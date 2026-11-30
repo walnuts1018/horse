@@ -69,7 +69,7 @@ RUN --mount=type=cache,id=horse-cargo-registry,target=/usr/local/cargo/registry,
     && cp "${CARGO_TARGET_DIR}/release/horse-api" /out/api \
     && cp "${CARGO_TARGET_DIR}/release/horse-worker" /out/worker
 
-FROM docker.io/arigaio/atlas:1.3.4-distroless AS atlas
+FROM docker.io/arigaio/atlas:1.4.2-distroless@sha256:aa383b5e7bc6f0bbdae936aa80bdeb45de12e6cb9645901de05a867ae0ca2900 AS atlas
 
 FROM debian:bookworm-slim AS rust-runtime-base
 
