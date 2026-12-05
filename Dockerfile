@@ -21,7 +21,7 @@ COPY web/ ./
 COPY graphql/ /src/graphql/
 RUN pnpm build
 
-FROM rust:1.99.1-bookworm AS rust-chef
+FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS rust-chef
 
 RUN cargo install --locked --version 0.1.78 cargo-chef
 
