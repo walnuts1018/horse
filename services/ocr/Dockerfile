@@ -2,7 +2,7 @@
 
 FROM ghcr.io/astral-sh/uv:0.13.1 AS uv
 
-FROM python:3.13-slim AS runtime-base
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS runtime-base
 
 RUN rm -f /etc/apt/apt.conf.d/docker-clean \
     && printf '%s\n' 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
