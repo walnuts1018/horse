@@ -34,6 +34,7 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
         home: "/households/$householdId",
         ledger: "/households/$householdId/ledger",
         new: "/households/$householdId/new",
+        draft: "/households/$householdId/new",
         settlement: "/households/$householdId/settlement",
         analysis: "/households/$householdId/analysis",
         imports: "/households/$householdId/imports",
@@ -82,6 +83,7 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
 }
 
 function appPageFromPath(pathname: string): AppPage {
+  if (/^\/households\/[^/]+\/drafts\/[^/]+\/?$/.test(pathname)) return "draft";
   const child = /^\/households\/[^/]+\/([^/]+)\/?$/.exec(pathname)?.[1];
   return isAppPage(child) ? child : "home";
 }

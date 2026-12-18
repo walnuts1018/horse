@@ -1304,6 +1304,10 @@ a {
     font-size: 16px;
   }
 
+  .desktop-sidebar {
+    display: none;
+  }
+
   .sidebar {
     transition:
       opacity var(--overlay-motion),

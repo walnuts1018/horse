@@ -198,10 +198,19 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       const requestId = `${purchaseId}:${requestVersion}:${after ?? "first"}`;
       if (loadingCorrectionPages.current.has(requestId)) return;
       loadingCorrectionPages.current.add(requestId);
-      setCorrectionPages((current) => ({
-        ...current,
-        [purchaseId]: { ...current[purchaseId], loading: true, error: "" },
-      }));
+      setCorrectionPages((current) => {
+        const previous = current[purchaseId];
+        return {
+          ...current,
+          [purchaseId]: {
+            corrections: previous?.corrections ?? [],
+            after: previous?.after ?? null,
+            hasNextPage: previous?.hasNextPage ?? false,
+            loading: true,
+            error: "",
+          },
+        };
+      });
       try {
         const result = await fetchQuery<PurchaseCorrectionsPaginationQuery>(
           relayEnvironment,
@@ -289,10 +298,19 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     });
   }, [first, hasNext, isLoadingNext, loadNext, refresh, refreshError, requestKey]);
 
+  const membershipFiltersRef = useRef(membershipFilters);
+  const scheduleRefreshRef = useRef(scheduleRefresh);
+  const syncCursorRef = useRef(data.purchases.syncCursor);
+  useEffect(() => {
+    membershipFiltersRef.current = membershipFilters;
+    scheduleRefreshRef.current = scheduleRefresh;
+    syncCursorRef.current = data.purchases.syncCursor;
+  }, [data.purchases.syncCursor, membershipFilters, scheduleRefresh]);
+
   useEffect(() => {
     const subscription = requestSubscription<PurchaseChangesSubscription>(relayEnvironment, {
       subscription: purchaseChangesSubscription,
-      variables: { householdId, after: data.purchases.syncCursor },
+      variables: { householdId, after: syncCursorRef.current },
       onNext: (payload) => {
         if (!payload) return;
         const change = payload.purchaseChanges;
@@ -308,7 +326,9 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
             return next;
           });
         }
-        if (purchaseChangeAffectsMembership(change, membershipFilters)) scheduleRefresh();
+        if (purchaseChangeAffectsMembership(change, membershipFiltersRef.current)) {
+          scheduleRefreshRef.current();
+        }
       },
     });
     return () => {
@@ -318,13 +338,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         subscriptionRefreshTimer.current = null;
       }
     };
-  }, [
-    data.purchases.syncCursor,
-    householdId,
-    membershipFilters,
-    relayEnvironment,
-    scheduleRefresh,
-  ]);
+  }, [householdId, relayEnvironment]);
 
   useEffect(() => {
     if (options.loadAll && hasNext && !isLoadingNext && !displayedMoreError) {

@@ -215,7 +215,9 @@ export function App() {
   const reportUnsavedChanges = useCallback(
     (unsaved: boolean) => {
       unsavedChangesRegistry.report(unsavedChangesRegistrationId, unsaved);
-      if (unsaved && getCurrentPage() === "new") clearAutoNavigate();
+      if (unsaved && (getCurrentPage() === "new" || getCurrentPage() === "draft")) {
+        clearAutoNavigate();
+      }
     },
     [unsavedChangesRegistrationId, unsavedChangesRegistry, getCurrentPage, clearAutoNavigate],
   );
@@ -349,189 +351,192 @@ export function App() {
       />
     );
 
+  const sidebarContent = (
+    <>
+      <div className="sidebar-top">
+        <Link
+          className="brand"
+          to="/households/$householdId"
+          params={{ householdId: householdId ?? "" }}
+        >
+          <span className="brand-mark">h</span>
+          <span>Horse</span>
+        </Link>
+        {isMobileViewport && (
+          <Dialog.Close
+            className="icon-button close-menu"
+            render={<button type="button" aria-label="メニューを閉じる" />}
+          >
+            <X size={19} aria-hidden="true" />
+          </Dialog.Close>
+        )}
+      </div>
+      {activeHousehold && (
+        <button
+          className="household-switch"
+          ref={householdSwitchRef}
+          type="button"
+          onClick={() => setHouseholdMenu((open) => !open)}
+          aria-expanded={householdMenuOpen}
+          aria-controls="household-menu"
+        >
+          <span className="household-name">
+            <b>{activeHousehold.name}</b>
+          </span>
+          <ChevronDown size={15} aria-hidden="true" />
+        </button>
+      )}
+      {householdMenuOpen && (
+        <div className="household-menu" id="household-menu">
+          {households.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={item.id === activeHousehold?.id ? "true" : undefined}
+              onClick={() => {
+                selectHousehold(item.id);
+                setHouseholdMenu(false);
+              }}
+            >
+              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+                {item.name}
+              </span>
+              {item.id === activeHousehold?.id && <Check size={14} aria-hidden="true" />}
+            </button>
+          ))}
+          <div className="household-menu-divider" />
+          <button
+            className="household-menu-create"
+            type="button"
+            onClick={() => {
+              setHouseholdMenu(false);
+              createHouseholdCompleted.current = false;
+              setCreateOpen(true);
+            }}
+          >
+            <Plus size={15} aria-hidden="true" />
+            <span>家計簿を追加</span>
+          </button>
+        </div>
+      )}
+      {activeHousehold && (
+        <Link
+          className="button button-primary sidebar-cta"
+          to="/households/$householdId/new"
+          params={{ householdId: activeHousehold.id }}
+          onClick={onNavigateToPurchase}
+        >
+          <Plus size={17} aria-hidden="true" /> 買い物を追加
+        </Link>
+      )}
+      <nav className="main-nav" aria-label="メニュー">
+        <NavItem
+          icon={<Home aria-hidden="true" />}
+          label="ホーム"
+          active={page === "home"}
+          to="/households/$householdId"
+          householdId={householdId ?? ""}
+        />
+        <NavItem
+          icon={<BookOpen aria-hidden="true" />}
+          label="帳簿"
+          active={page === "ledger"}
+          to="/households/$householdId/ledger"
+          householdId={householdId ?? ""}
+        />
+        <NavItem
+          icon={<BarChart3 aria-hidden="true" />}
+          label="支出内訳"
+          active={page === "analysis"}
+          to="/households/$householdId/analysis"
+          householdId={householdId ?? ""}
+        />
+        <NavItem
+          icon={<ArrowLeftRight aria-hidden="true" />}
+          label="精算"
+          active={page === "settlement"}
+          to="/households/$householdId/settlement"
+          householdId={householdId ?? ""}
+        />
+        <NavItem
+          icon={<FileImage aria-hidden="true" />}
+          label="証憑"
+          active={page === "imports"}
+          to="/households/$householdId/imports"
+          householdId={householdId ?? ""}
+        />
+      </nav>
+      <div className="sidebar-bottom">
+        <NavItem
+          icon={<Settings2 aria-hidden="true" />}
+          label="設定"
+          active={page === "settings"}
+          to="/households/$householdId/settings"
+          householdId={householdId ?? ""}
+        />
+        <div className="profile-row">
+          <div>
+            <b>{viewer.displayName}</b>
+          </div>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label="ログアウト"
+            disabled={loggingOut}
+            onClick={() => void logout()}
+          >
+            <LogOut size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </>
+  );
+
   return (
     <Dialog.Root
-      open={isMobileViewport === false || (isMobileViewport === true && mobileMenu)}
-      modal={isMobileViewport === true}
-      onOpenChange={(open) => setMobileMenuPathname(open ? pathname : null)}
+      open={isMobileViewport === true && mobileMenu}
+      onOpenChange={(open, details) => {
+        setMobileMenuPathname(open ? pathname : null);
+        if (open) setHouseholdMenu(details.trigger?.id === "mobile-household-switch");
+      }}
     >
       <div className="app-shell" ref={appShellRef}>
         <a className="skip-link" href="#main-content">
           メインコンテンツへ移動
         </a>
-        <Dialog.Portal container={appShellRef}>
-          <Dialog.Backdrop className="sidebar-scrim" />
-          <Dialog.Popup
-            className="sidebar"
-            id="primary-navigation"
-            aria-label="メインメニュー"
-            initialFocus={isMobileViewport === true}
-            render={<aside />}
-          >
-            <div className="sidebar-top">
-              <Link
-                className="brand"
-                to="/households/$householdId"
-                params={{ householdId: householdId ?? "" }}
-              >
-                <span className="brand-mark">h</span>
-                <span>Horse</span>
-              </Link>
-              <Dialog.Close
-                className="icon-button close-menu"
-                render={<button type="button" aria-label="メニューを閉じる" />}
-              >
-                <X size={19} />
-              </Dialog.Close>
-            </div>
-            {activeHousehold && (
-              <button
-                className="household-switch"
-                ref={householdSwitchRef}
-                type="button"
-                onClick={() => setHouseholdMenu((open) => !open)}
-                aria-expanded={householdMenuOpen}
-                aria-controls="household-menu"
-              >
-                <span className="household-name">
-                  <b>{activeHousehold.name}</b>
-                </span>
-                <ChevronDown size={15} aria-hidden="true" />
-              </button>
-            )}
-            {householdMenuOpen && (
-              <div className="household-menu" id="household-menu">
-                {households.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-current={item.id === activeHousehold?.id ? "true" : undefined}
-                    onClick={() => {
-                      selectHousehold(item.id);
-                      setHouseholdMenu(false);
-                    }}
-                  >
-                    <span
-                      style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}
-                    >
-                      {item.name}
-                    </span>
-                    {item.id === activeHousehold?.id && <Check size={14} aria-hidden="true" />}
-                  </button>
-                ))}
-                <div className="household-menu-divider" />
-                <button
-                  className="household-menu-create"
-                  type="button"
-                  onClick={() => {
-                    setHouseholdMenu(false);
-                    createHouseholdCompleted.current = false;
-                    setCreateOpen(true);
-                  }}
-                >
-                  <Plus size={15} aria-hidden="true" />
-                  <span>家計簿を追加</span>
-                </button>
-              </div>
-            )}
-            {activeHousehold && (
-              <Link
-                className="button button-primary sidebar-cta"
-                to="/households/$householdId/new"
-                params={{ householdId: activeHousehold.id }}
-                onClick={onNavigateToPurchase}
-              >
-                <Plus size={17} aria-hidden="true" /> 買い物を追加
-              </Link>
-            )}
-            <nav className="main-nav" aria-label="メニュー">
-              <NavItem
-                icon={<Home aria-hidden="true" />}
-                label="ホーム"
-                active={page === "home"}
-                to="/households/$householdId"
-                householdId={householdId ?? ""}
-              />
-              <NavItem
-                icon={<BookOpen aria-hidden="true" />}
-                label="帳簿"
-                active={page === "ledger"}
-                to="/households/$householdId/ledger"
-                householdId={householdId ?? ""}
-              />
-              <NavItem
-                icon={<BarChart3 aria-hidden="true" />}
-                label="支出内訳"
-                active={page === "analysis"}
-                to="/households/$householdId/analysis"
-                householdId={householdId ?? ""}
-              />
-              <NavItem
-                icon={<ArrowLeftRight aria-hidden="true" />}
-                label="精算"
-                active={page === "settlement"}
-                to="/households/$householdId/settlement"
-                householdId={householdId ?? ""}
-              />
-              <NavItem
-                icon={<FileImage aria-hidden="true" />}
-                label="証憑"
-                active={page === "imports"}
-                to="/households/$householdId/imports"
-                householdId={householdId ?? ""}
-              />
-            </nav>
-            <div className="sidebar-bottom">
-              <NavItem
-                icon={<Settings2 aria-hidden="true" />}
-                label="設定"
-                active={page === "settings"}
-                to="/households/$householdId/settings"
-                householdId={householdId ?? ""}
-              />
-              <div className="profile-row">
-                <div>
-                  <b>{viewer.displayName}</b>
-                </div>
-                <button
-                  className="icon-button"
-                  type="button"
-                  aria-label="ログアウト"
-                  disabled={loggingOut}
-                  onClick={() => void logout()}
-                >
-                  <LogOut size={16} />
-                </button>
-              </div>
-            </div>
-          </Dialog.Popup>
-        </Dialog.Portal>
+        {isMobileViewport === true ? (
+          <Dialog.Portal container={appShellRef}>
+            <Dialog.Backdrop className="sidebar-scrim" />
+            <Dialog.Popup
+              className="sidebar"
+              id="primary-navigation"
+              aria-label="メインメニュー"
+              initialFocus={householdMenuOpen ? householdSwitchRef : undefined}
+              finalFocus={mobileMenuPathname && mobileMenuPathname !== pathname ? false : undefined}
+            >
+              {sidebarContent}
+            </Dialog.Popup>
+          </Dialog.Portal>
+        ) : (
+          <aside className="sidebar desktop-sidebar">{sidebarContent}</aside>
+        )}
         <main className="main-area" id="main-content" ref={mainContentRef} tabIndex={-1}>
           <header className="topbar">
             <Dialog.Trigger
               className="icon-button menu-toggle"
-              aria-expanded={mobileMenu}
-              aria-controls="primary-navigation"
               render={<button type="button" aria-label="メニューを開く" />}
             >
-              <Menu size={20} />
+              <Menu size={20} aria-hidden="true" />
             </Dialog.Trigger>
             <div className="crumb">
               <b>{pageTitle(page)}</b>
             </div>
             <div className="topbar-actions">
               {activeHousehold && (
-                <button
-                  className="mobile-household-chip"
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuPathname(pathname);
-                    setHouseholdMenu(true);
-                  }}
-                >
+                <Dialog.Trigger className="mobile-household-chip" id="mobile-household-switch">
                   <span>{activeHousehold.name}</span>
                   <ChevronDown size={13} aria-hidden="true" />
-                </button>
+                </Dialog.Trigger>
               )}
               {syncLabel && (
                 <Link
@@ -825,6 +830,7 @@ function pageTitle(page: AppPage) {
       home: "ホーム",
       ledger: "帳簿",
       new: "買い物を追加",
+      draft: "共有下書き",
       settlement: "精算",
       analysis: "支出内訳",
       imports: "証憑",

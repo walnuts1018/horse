@@ -47,7 +47,7 @@ export function shouldAutoNavigateAfterPurchase(input: {
 }) {
   return (
     input.queuedKey === input.completedKey &&
-    input.currentPage === "new" &&
+    (input.currentPage === "new" || input.currentPage === "draft") &&
     input.currentHouseholdId === input.completedHouseholdId &&
     !input.hasUnsavedChanges
   );
@@ -108,10 +108,13 @@ export function usePurchaseOutboxSender({
     if (!senderId.current) senderId.current = crypto.randomUUID();
     const owner = senderId.current;
     const availableHouseholds = new Set(households.map((item) => item.id));
+    const now = Date.now();
     for (const entry of outbox.entries) {
       const key = entry.input.idempotencyKey;
+      const blockedUntil = Math.max(entry.nextRetryAt ?? 0, entry.leaseUntil ?? 0);
       if (
         entry.status !== "PENDING" ||
+        blockedUntil > now ||
         !availableHouseholds.has(entry.input.householdId) ||
         activeSends.current.has(key)
       )

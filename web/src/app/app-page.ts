@@ -2,6 +2,7 @@ export type AppPage =
   | "home"
   | "ledger"
   | "new"
+  | "draft"
   | "settlement"
   | "analysis"
   | "imports"
@@ -11,6 +12,7 @@ const appPages = new Set<string>([
   "home",
   "ledger",
   "new",
+  "draft",
   "settlement",
   "analysis",
   "imports",

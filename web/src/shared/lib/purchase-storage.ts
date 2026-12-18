@@ -737,7 +737,6 @@ export async function renewPurchaseOutboxLease(
       updatedAt: Date.now(),
     });
   });
-  notifyOutboxChanged();
 }
 
 export async function retryPurchaseOutbox(
@@ -795,10 +794,14 @@ export function usePurchaseOutbox(memberId?: string, householdId?: string) {
   const [storageError, setStorageError] = useState("");
   const [reloadMessage, setReloadMessage] = useState("");
   const memberIdRef = useRef(memberId);
+  const householdIdRef = useRef(householdId);
+  const refreshSequence = useRef(0);
   useEffect(() => {
     memberIdRef.current = memberId;
-  }, [memberId]);
+    householdIdRef.current = householdId;
+  }, [householdId, memberId]);
   const refresh = useCallback(async () => {
+    const requestId = ++refreshSequence.current;
     if (!memberId) {
       setEntries([]);
       setEntriesMemberId(undefined);
@@ -808,15 +811,31 @@ export function usePurchaseOutbox(memberId?: string, householdId?: string) {
     }
     try {
       const currentEntries = await listPurchaseOutbox(memberId, householdId);
-      if (memberIdRef.current !== memberId) return;
+      if (
+        refreshSequence.current !== requestId ||
+        memberIdRef.current !== memberId ||
+        householdIdRef.current !== householdId
+      )
+        return;
       setEntries(currentEntries);
       setEntriesMemberId(memberId);
       setStorageError("");
     } catch (reason) {
-      if (memberIdRef.current !== memberId) return;
+      if (
+        refreshSequence.current !== requestId ||
+        memberIdRef.current !== memberId ||
+        householdIdRef.current !== householdId
+      )
+        return;
       setStorageError(errorMessage(reason));
     } finally {
-      if (memberIdRef.current === memberId) setReadyMemberId(memberId);
+      if (
+        refreshSequence.current === requestId &&
+        memberIdRef.current === memberId &&
+        householdIdRef.current === householdId
+      ) {
+        setReadyMemberId(memberId);
+      }
     }
   }, [memberId, householdId]);
   useEffect(() => {
@@ -839,12 +858,21 @@ export function usePurchaseOutbox(memberId?: string, householdId?: string) {
       channel?.close();
     };
   }, [refresh]);
-  const hasPendingEntries = entries.some((entry) => entry.status === "PENDING");
   useEffect(() => {
-    if (!hasPendingEntries) return;
-    const interval = window.setInterval(() => void refresh(), 5000);
-    return () => window.clearInterval(interval);
-  }, [hasPendingEntries, refresh]);
+    const now = Date.now();
+    let nextWakeupAt = Number.POSITIVE_INFINITY;
+    for (const entry of entries) {
+      if (entry.status !== "PENDING") continue;
+      const wakeAt = Math.max(entry.nextRetryAt ?? 0, entry.leaseUntil ?? 0);
+      if (wakeAt > now && wakeAt < nextWakeupAt) {
+        nextWakeupAt = wakeAt;
+      }
+    }
+    if (!Number.isFinite(nextWakeupAt)) return;
+    const delay = Math.max(100, nextWakeupAt - now);
+    const timeout = window.setTimeout(() => void refresh(), delay);
+    return () => window.clearTimeout(timeout);
+  }, [entries, refresh]);
   const retry = useCallback(
     async (idempotencyKey: string) => {
       if (!memberId) return;

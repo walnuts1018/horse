@@ -111,12 +111,13 @@ function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
       amountYen < 1
     )
       throw new Error("品目名と金額を確認してください。");
+    const allocations = row.allocations?.filter(({ weight }) => weight > 0);
     return {
       name,
       amountYen,
       categoryId: row.categoryId || null,
       productVariantId: row.productVariantId || null,
-      allocations: row.allocations?.filter(({ weight }) => weight > 0) ?? null,
+      allocations: allocations && allocations.length > 0 ? allocations : null,
     };
   });
   const amountYen = items.reduce((sum, item) => sum + item.amountYen, 0);

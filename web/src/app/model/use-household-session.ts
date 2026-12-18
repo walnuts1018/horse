@@ -60,6 +60,9 @@ export function useHouseholdSession({
         if (householdRequestSequence.current !== requestSequence) return;
         loadingHouseholdId.current = undefined;
         setHousehold(data);
+        setHouseholds((current) =>
+          current.map((item) => (item.id === data.id ? { ...item, name: data.name } : item)),
+        );
         setHouseholdLoadErrorState(null);
       })
       .catch((reason: unknown) => {
