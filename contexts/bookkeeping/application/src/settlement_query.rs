@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GetSettlementQuery {
@@ -15,6 +15,14 @@ pub struct SettlementQueryResult {
     pub created_at_micros: Option<i64>,
     pub lines: Vec<SettlementQueryLine>,
     pub evidence: Vec<SettlementEvidence>,
+    pub pending_preview: Option<PendingSettlementQueryPreview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSettlementQueryPreview {
+    pub lines: Vec<SettlementQueryLine>,
+    pub evidence: Vec<SettlementEvidence>,
+    pub difference_yen_by_member: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

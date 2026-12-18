@@ -12,6 +12,17 @@ type OpenSettlement implements Node & Settlement {
   period: YearMonth!
   revision: Int!
   lines: [SettlementLine!]!
+  pendingPreview: PendingSettlementPreview!
+}
+
+type PendingSettlementPreview {
+  lines: [SettlementLine!]!
+  differences: [SettlementDifference!]!
+}
+
+type SettlementDifference {
+  memberId: ID!
+  amountDueDifferenceYen: Long!
 }
 
 type ClosedSettlement implements Node & Settlement {

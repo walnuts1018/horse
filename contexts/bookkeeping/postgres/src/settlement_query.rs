@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use bookkeeping_application::settlement_preview::PreviewAmount;
 use bookkeeping_application::settlement_query::{
-    GetSettlementQuery, SettlementEvidence, SettlementQueryError, SettlementQueryLine,
-    SettlementQueryResult, distinct_queries, validate_queries,
+    GetSettlementQuery, PendingSettlementQueryPreview, SettlementEvidence, SettlementQueryError,
+    SettlementQueryLine, SettlementQueryResult, distinct_queries, validate_queries,
 };
+use bookkeeping_domain::review::ReviewStatus;
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::RunQueryDsl;
@@ -150,12 +152,15 @@ pub async fn get_many(
                     });
             }
 
-            let evidence = load_evidence(conn, &ids, &starts, min_start, max_end, policy).await?;
+            let mut evidence =
+                load_evidence(conn, &ids, &starts, min_start, max_end, policy).await?;
             let mut unique_results = BTreeMap::new();
             for query in &unique {
                 let household = Uuid::parse_str(&query.household_id)
                     .map_err(|_| SettlementQueryPersistenceError::InvalidUuid)?;
                 let key = (household, query.period.clone());
+                let all_evidence = evidence.remove(&key).unwrap_or_default();
+                let confirmed_evidence = evidence_for_view(&all_evidence, false);
                 let result = if let Some((run_id, revision, created_at)) = closed_by_key.get(&key) {
                     SettlementQueryResult {
                         household_id: query.household_id.clone(),
@@ -164,39 +169,34 @@ pub async fn get_many(
                         revision: *revision,
                         created_at_micros: Some(created_at.timestamp_micros()),
                         lines: lines_by_run.remove(run_id).unwrap_or_default(),
-                        evidence: evidence.get(&key).cloned().unwrap_or_default(),
+                        evidence: confirmed_evidence,
+                        pending_preview: None,
                     }
                 } else {
-                    let preview = super::settlement_preview::calculate_preview_with_connection(
-                        conn,
-                        &query.household_id,
-                        &query.period,
-                        policy,
-                    )
-                    .await
-                    .map_err(|error| {
-                        SettlementQueryPersistenceError::Preview(format!("{error:?}"))
-                    })?;
+                    let preview =
+                        super::settlement_preview::calculate_review_preview_with_connection(
+                            conn,
+                            &query.household_id,
+                            &query.period,
+                            policy,
+                        )
+                        .await
+                        .map_err(|error| {
+                            SettlementQueryPersistenceError::Preview(format!("{error:?}"))
+                        })?;
                     SettlementQueryResult {
                         household_id: query.household_id.clone(),
                         period: query.period.clone(),
                         status: "OPEN".into(),
                         revision: 0,
                         created_at_micros: None,
-                        lines: preview
-                            .into_iter()
-                            .map(|line| SettlementQueryLine {
-                                member_id: line.member_id,
-                                member_name: line.member_name,
-                                scheduled_yen: line.scheduled_yen,
-                                paid_yen: line.paid_yen,
-                                carry_yen: line.carry_yen,
-                                monthly_adjustment_yen: line.monthly_adjustment_yen,
-                                advance_credit_yen: line.advance_credit_yen,
-                                amount_due_yen: line.amount_due_yen,
-                            })
-                            .collect(),
-                        evidence: evidence.get(&key).cloned().unwrap_or_default(),
+                        lines: preview_lines(preview.confirmed),
+                        evidence: confirmed_evidence,
+                        pending_preview: Some(PendingSettlementQueryPreview {
+                            lines: preview_lines(preview.including_pending),
+                            evidence: evidence_for_view(&all_evidence, true),
+                            difference_yen_by_member: preview.difference_yen_by_member,
+                        }),
                     }
                 };
                 unique_results.insert(key, result);
@@ -216,6 +216,40 @@ pub async fn get_many(
         .await
 }
 
+fn preview_lines(lines: Vec<PreviewAmount>) -> Vec<SettlementQueryLine> {
+    lines
+        .into_iter()
+        .map(|line| SettlementQueryLine {
+            member_id: line.member_id,
+            member_name: line.member_name,
+            scheduled_yen: line.scheduled_yen,
+            paid_yen: line.paid_yen,
+            carry_yen: line.carry_yen,
+            monthly_adjustment_yen: line.monthly_adjustment_yen,
+            advance_credit_yen: line.advance_credit_yen,
+            amount_due_yen: line.amount_due_yen,
+        })
+        .collect()
+}
+
+struct LoadedEvidence {
+    line: SettlementEvidence,
+    pending: bool,
+}
+
+type EvidenceByPeriod = BTreeMap<(Uuid, String), Vec<LoadedEvidence>>;
+
+fn evidence_for_view(
+    evidence: &[LoadedEvidence],
+    include_pending: bool,
+) -> Vec<SettlementEvidence> {
+    evidence
+        .iter()
+        .filter(|entry| include_pending || !entry.pending)
+        .map(|entry| entry.line.clone())
+        .collect()
+}
+
 async fn load_evidence(
     conn: &mut diesel_async::AsyncPgConnection,
     households: &[Uuid],
@@ -223,7 +257,7 @@ async fn load_evidence(
     min_start: NaiveDate,
     max_end: NaiveDate,
     policy: &mut impl super::settlement_preview::PolicySettlementData,
-) -> Result<BTreeMap<(Uuid, String), Vec<SettlementEvidence>>, SettlementQueryPersistenceError> {
+) -> Result<EvidenceByPeriod, SettlementQueryPersistenceError> {
     use public::accounting_periods::dsl as accounting_periods;
     use public::funding_obligations::dsl as obligations;
     use public::ledger_entries::dsl as ledger;
@@ -233,7 +267,7 @@ async fn load_evidence(
     use public::settlement_adjustments::dsl as adjustments;
     use public::transfers::dsl as transfers;
 
-    let mut result = BTreeMap::<(Uuid, String), Vec<SettlementEvidence>>::new();
+    let mut result = EvidenceByPeriod::new();
     let periods = starts
         .keys()
         .map(|(_, period)| period.clone())
@@ -483,6 +517,10 @@ async fn load_evidence(
     let purchase_rows = purchases::purchases
         .filter(purchases::household_id.eq_any(households))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq_any([
+            ReviewStatus::Confirmed.as_str(),
+            ReviewStatus::Pending.as_str(),
+        ]))
         .filter(purchases::occurred_at.ge(utc_start(min_start)?))
         .filter(purchases::occurred_at.lt(utc_start(max_end)?))
         .select((
@@ -490,8 +528,9 @@ async fn load_evidence(
             purchases::household_id,
             purchases::occurred_at,
             purchases::merchant,
+            purchases::review_status,
         ))
-        .load::<(Uuid, Uuid, DateTime<Utc>, String)>(conn)
+        .load::<(Uuid, Uuid, DateTime<Utc>, String, String)>(conn)
         .await?;
     let purchase_ids = purchase_rows.iter().map(|row| row.0).collect::<Vec<_>>();
     if !purchase_ids.is_empty() {
@@ -514,7 +553,7 @@ async fn load_evidence(
             ))
             .load::<(Uuid, Uuid, Uuid, i64)>(conn)
             .await?;
-        for (purchase_id, household, occurred, merchant) in purchase_rows {
+        for (purchase_id, household, occurred, merchant, review_status) in purchase_rows {
             let period = period_string(accounting_period_start(occurred));
             let key = (household, period);
             if !starts.contains_key(&key) {
@@ -531,10 +570,8 @@ async fn load_evidence(
             }
             for ((item_id, member), amount) in totals {
                 if let Some(item) = item_map.get(&item_id) {
-                    push_evidence(
-                        &mut result,
-                        key.clone(),
-                        SettlementEvidence {
+                    result.entry(key.clone()).or_default().push(LoadedEvidence {
+                        line: SettlementEvidence {
                             member_id: member.to_string(),
                             kind: "PURCHASE".into(),
                             label: format!("{merchant}・{}", item.2),
@@ -543,13 +580,15 @@ async fn load_evidence(
                             purchase_id: Some(purchase_id.to_string()),
                             occurred_at_micros: Some(occurred.timestamp_micros()),
                         },
-                    );
+                        pending: review_status == ReviewStatus::Pending.as_str(),
+                    });
                 }
             }
         }
     }
     for values in result.values_mut() {
         values.sort_by(|left, right| {
+            let (left, right) = (&left.line, &right.line);
             (
                 &left.member_id,
                 &left.kind,
@@ -568,12 +607,11 @@ async fn load_evidence(
     Ok(result)
 }
 
-fn push_evidence(
-    result: &mut BTreeMap<(Uuid, String), Vec<SettlementEvidence>>,
-    key: (Uuid, String),
-    item: SettlementEvidence,
-) {
-    result.entry(key).or_default().push(item);
+fn push_evidence(result: &mut EvidenceByPeriod, key: (Uuid, String), item: SettlementEvidence) {
+    result.entry(key).or_default().push(LoadedEvidence {
+        line: item,
+        pending: false,
+    });
 }
 
 fn period_start(period: &str) -> Result<NaiveDate, SettlementQueryPersistenceError> {

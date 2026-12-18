@@ -1,7 +1,11 @@
 use async_graphql::{Context, ID, InputObject, Interface, Result, SimpleObject, Union};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::{
-    settlement_query::GetSettlementQuery, workflow_failure::WorkflowFailure,
+    settlement_query::{
+        GetSettlementQuery, PendingSettlementQueryPreview, SettlementEvidence as QueryEvidence,
+        SettlementQueryLine,
+    },
+    workflow_failure::WorkflowFailure,
 };
 use bookkeeping_domain::close_period::ClosePeriodError;
 use chrono::{DateTime as ChronoDateTime, Utc};
@@ -43,6 +47,19 @@ pub struct OpenSettlement {
     period: super::policy_mutations::YearMonth,
     revision: i32,
     lines: Vec<SettlementLine>,
+    pending_preview: PendingSettlementPreview,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct PendingSettlementPreview {
+    lines: Vec<SettlementLine>,
+    differences: Vec<SettlementDifference>,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct SettlementDifference {
+    member_id: ID,
+    amount_due_difference_yen: Long,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -202,17 +219,56 @@ pub(crate) async fn load_settlements_for_nodes(
 }
 
 fn map_settlement_result(
-    mut result: bookkeeping_application::settlement_query::SettlementQueryResult,
+    result: bookkeeping_application::settlement_query::SettlementQueryResult,
 ) -> Result<Settlement> {
     let household_id = Uuid::parse_str(&result.household_id).map_err(crate::internal_error)?;
     let period_value = result.period.clone();
     let household_node_id = encode_uuid_node("Household", household_id)?;
     let settlement_id = encode_settlement_id(household_id, &period_value);
-    let mut lines = Vec::with_capacity(result.lines.len());
-    for line in result.lines.drain(..) {
+    let lines = map_settlement_lines(result.lines, &result.evidence)?;
+    let revision = i32::try_from(result.revision).map_err(crate::internal_error)?;
+    let period = super::policy_mutations::YearMonth::from_naive_date(
+        chrono::NaiveDate::parse_from_str(&format!("{}-01", period_value), "%Y-%m-%d")
+            .map_err(crate::internal_error)?,
+    );
+    match result.status.as_str() {
+        "OPEN" => {
+            Ok(Settlement::OpenSettlement(OpenSettlement {
+                id: ID(settlement_id),
+                household_id: household_node_id.clone(),
+                period,
+                revision,
+                lines,
+                pending_preview: map_pending_preview(result.pending_preview.ok_or_else(|| {
+                    crate::internal_error("open settlement has no pending preview")
+                })?)?,
+            }))
+        }
+        "CLOSED" => {
+            let micros = result
+                .created_at_micros
+                .ok_or_else(|| crate::internal_error("closed settlement has no creation time"))?;
+            Ok(Settlement::ClosedSettlement(ClosedSettlement {
+                id: ID(settlement_id),
+                household_id: household_node_id,
+                period,
+                revision,
+                lines,
+                created_at: datetime_from_micros(micros)?,
+            }))
+        }
+        _ => Err(crate::internal_error("unknown settlement status")),
+    }
+}
+
+fn map_settlement_lines(
+    query_lines: Vec<SettlementQueryLine>,
+    all_evidence: &[QueryEvidence],
+) -> Result<Vec<SettlementLine>> {
+    let mut lines = Vec::with_capacity(query_lines.len());
+    for line in query_lines {
         let member_id = Uuid::parse_str(&line.member_id).map_err(crate::internal_error)?;
-        let evidence = result
-            .evidence
+        let evidence = all_evidence
             .iter()
             .filter(|evidence| evidence.member_id == line.member_id)
             .map(|evidence| {
@@ -248,34 +304,23 @@ fn map_settlement_result(
             evidence,
         });
     }
-    let revision = i32::try_from(result.revision).map_err(crate::internal_error)?;
-    let period = super::policy_mutations::YearMonth::from_naive_date(
-        chrono::NaiveDate::parse_from_str(&format!("{}-01", period_value), "%Y-%m-%d")
-            .map_err(crate::internal_error)?,
-    );
-    match result.status.as_str() {
-        "OPEN" => Ok(Settlement::OpenSettlement(OpenSettlement {
-            id: ID(settlement_id),
-            household_id: household_node_id.clone(),
-            period,
-            revision,
-            lines,
-        })),
-        "CLOSED" => {
-            let micros = result
-                .created_at_micros
-                .ok_or_else(|| crate::internal_error("closed settlement has no creation time"))?;
-            Ok(Settlement::ClosedSettlement(ClosedSettlement {
-                id: ID(settlement_id),
-                household_id: household_node_id,
-                period,
-                revision,
-                lines,
-                created_at: datetime_from_micros(micros)?,
-            }))
-        }
-        _ => Err(crate::internal_error("unknown settlement status")),
-    }
+    Ok(lines)
+}
+
+fn map_pending_preview(preview: PendingSettlementQueryPreview) -> Result<PendingSettlementPreview> {
+    let lines = map_settlement_lines(preview.lines, &preview.evidence)?;
+    let differences = preview
+        .difference_yen_by_member
+        .into_iter()
+        .map(|(member_id, amount)| {
+            let member_id = Uuid::parse_str(&member_id).map_err(crate::internal_error)?;
+            Ok(SettlementDifference {
+                member_id: encode_uuid_node("Member", member_id)?,
+                amount_due_difference_yen: Long(amount),
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(PendingSettlementPreview { lines, differences })
 }
 
 pub async fn loan_balances(
@@ -422,5 +467,140 @@ fn user_error(code: MutationErrorCode) -> ClosePeriodUserError {
     ClosePeriodUserError {
         code,
         message: message.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use async_graphql::{EmptyMutation, EmptySubscription, Object, Schema};
+    use bookkeeping_application::settlement_query::SettlementQueryResult;
+    use serde_json::json;
+
+    use super::*;
+
+    struct Query {
+        open: Settlement,
+        closed: Settlement,
+    }
+
+    #[Object]
+    impl Query {
+        async fn open(&self) -> Settlement {
+            self.open.clone()
+        }
+
+        async fn closed(&self) -> Settlement {
+            self.closed.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn graphql_exposes_only_open_settlement_pending_preview_with_its_own_evidence() {
+        let member = Uuid::from_u128(2).to_string();
+        let base_line = SettlementQueryLine {
+            member_id: member.clone(),
+            member_name: "Member".to_owned(),
+            scheduled_yen: 0,
+            paid_yen: 0,
+            carry_yen: 0,
+            monthly_adjustment_yen: 100,
+            advance_credit_yen: 0,
+            amount_due_yen: 100,
+        };
+        let confirmed_evidence = QueryEvidence {
+            member_id: member.clone(),
+            kind: "PURCHASE".to_owned(),
+            label: "Confirmed purchase".to_owned(),
+            amount_yen: 100,
+            source_id: "confirmed".to_owned(),
+            purchase_id: None,
+            occurred_at_micros: None,
+        };
+        let base = SettlementQueryResult {
+            household_id: Uuid::from_u128(1).to_string(),
+            period: "2026-12".to_owned(),
+            status: "OPEN".to_owned(),
+            revision: 0,
+            created_at_micros: None,
+            lines: vec![base_line.clone()],
+            evidence: vec![confirmed_evidence.clone()],
+            pending_preview: None,
+        };
+        let open = map_settlement_result(SettlementQueryResult {
+            pending_preview: Some(PendingSettlementQueryPreview {
+                lines: vec![SettlementQueryLine {
+                    amount_due_yen: 150,
+                    ..base_line
+                }],
+                evidence: vec![
+                    confirmed_evidence.clone(),
+                    QueryEvidence {
+                        amount_yen: 50,
+                        source_id: "pending".to_owned(),
+                        label: "Pending purchase".to_owned(),
+                        ..confirmed_evidence
+                    },
+                ],
+                difference_yen_by_member: BTreeMap::from([(member, 50)]),
+            }),
+            ..base.clone()
+        })
+        .unwrap();
+        let closed = map_settlement_result(SettlementQueryResult {
+            status: "CLOSED".to_owned(),
+            revision: 4,
+            created_at_micros: Some(1),
+            ..base
+        })
+        .unwrap();
+        let schema = Schema::new(Query { open, closed }, EmptyMutation, EmptySubscription);
+        let response = schema
+            .execute(
+                "{
+                    open {
+                        __typename
+                        lines { amountDueYen evidence { label } }
+                        ... on OpenSettlement {
+                            pendingPreview {
+                                lines { amountDueYen evidence { label } }
+                                differences { amountDueDifferenceYen }
+                            }
+                        }
+                    }
+                    closed {
+                        __typename
+                        revision
+                        lines { amountDueYen }
+                        ... on OpenSettlement { pendingPreview { differences { amountDueDifferenceYen } } }
+                    }
+                }",
+            )
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(
+            response.data.into_json().unwrap(),
+            json!({
+                "open": {
+                    "__typename": "OpenSettlement",
+                    "lines": [{
+                        "amountDueYen": 100,
+                        "evidence": [{"label": "Confirmed purchase"}]
+                    }],
+                    "pendingPreview": {
+                        "lines": [{
+                            "amountDueYen": 150,
+                            "evidence": [
+                                {"label": "Confirmed purchase"},
+                                {"label": "Pending purchase"}
+                            ]
+                        }],
+                        "differences": [{"amountDueDifferenceYen": 50}]
+                    }
+                },
+                "closed": {"__typename": "ClosedSettlement", "revision": 4, "lines": [{"amountDueYen": 100}]}
+            })
+        );
     }
 }

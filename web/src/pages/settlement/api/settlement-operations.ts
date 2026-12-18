@@ -26,6 +26,19 @@ export const settlementQuery = graphql`
           occurredAt
         }
       }
+      ... on OpenSettlement {
+        pendingPreview {
+          lines {
+            memberId
+            memberName
+            amountDueYen
+          }
+          differences {
+            memberId
+            amountDueDifferenceYen
+          }
+        }
+      }
       ... on ClosedSettlement {
         createdAt
       }

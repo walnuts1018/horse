@@ -179,42 +179,50 @@ pub async fn calculate_review_preview(
         .repeatable_read()
         .read_only()
         .run(async |conn| {
-            let confirmed =
-                calculate_preview_with_connection(conn, household_id, period, policy).await?;
-            let including_pending = calculate_scoped_preview(
-                conn,
-                household_id,
-                period,
-                policy,
-                PurchaseReviewScope::IncludingPending,
-            )
-            .await?;
-            // 未精算額が残る退会済みメンバーは片方の表示にしか現れないため、もう片方の金額は0円として差額を出す。
-            let mut difference_yen_by_member = confirmed
-                .iter()
-                .map(|line| {
-                    let difference = line
-                        .amount_due_yen
-                        .checked_neg()
-                        .ok_or(SettlementPreviewError::AmountOverflow)?;
-                    Ok((line.member_id.clone(), difference))
-                })
-                .collect::<Result<BTreeMap<_, _>, SettlementPreviewPersistenceError>>()?;
-            for line in &including_pending {
-                let difference = difference_yen_by_member
-                    .entry(line.member_id.clone())
-                    .or_default();
-                *difference = difference
-                    .checked_add(line.amount_due_yen)
-                    .ok_or(SettlementPreviewError::AmountOverflow)?;
-            }
-            Ok(ReviewSettlementPreview {
-                confirmed,
-                including_pending,
-                difference_yen_by_member,
-            })
+            calculate_review_preview_with_connection(conn, household_id, period, policy).await
         })
         .await
+}
+
+pub(crate) async fn calculate_review_preview_with_connection(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_id: &str,
+    period: &str,
+    policy: &mut impl PolicySettlementData,
+) -> Result<ReviewSettlementPreview, SettlementPreviewPersistenceError> {
+    let confirmed = calculate_preview_with_connection(conn, household_id, period, policy).await?;
+    let including_pending = calculate_scoped_preview(
+        conn,
+        household_id,
+        period,
+        policy,
+        PurchaseReviewScope::IncludingPending,
+    )
+    .await?;
+    // 未精算額が残る退会済みメンバーは片方の表示にしか現れないため、もう片方の金額は0円として差額を出す。
+    let mut difference_yen_by_member = confirmed
+        .iter()
+        .map(|line| {
+            let difference = line
+                .amount_due_yen
+                .checked_neg()
+                .ok_or(SettlementPreviewError::AmountOverflow)?;
+            Ok((line.member_id.clone(), difference))
+        })
+        .collect::<Result<BTreeMap<_, _>, SettlementPreviewPersistenceError>>()?;
+    for line in &including_pending {
+        let difference = difference_yen_by_member
+            .entry(line.member_id.clone())
+            .or_default();
+        *difference = difference
+            .checked_add(line.amount_due_yen)
+            .ok_or(SettlementPreviewError::AmountOverflow)?;
+    }
+    Ok(ReviewSettlementPreview {
+        confirmed,
+        including_pending,
+        difference_yen_by_member,
+    })
 }
 
 pub async fn calculate_preview_with_connection(

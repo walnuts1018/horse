@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<18a5cdd5261093fee298af57bd6b8623>>
+ * @generated SignedSource<<190999502af787884f471dd374aa46a0>>
  * @lightSyntaxTransform
  */
 
@@ -36,6 +36,17 @@ export type SettlementQuery$data = {
       readonly priorBalanceYen: any;
       readonly scheduledYen: any;
     }>;
+    readonly pendingPreview?: {
+      readonly differences: ReadonlyArray<{
+        readonly amountDueDifferenceYen: any;
+        readonly memberId: string;
+      }>;
+      readonly lines: ReadonlyArray<{
+        readonly amountDueYen: any;
+        readonly memberId: string;
+        readonly memberName: string;
+      }>;
+    };
     readonly period: string;
     readonly revision: number;
   };
@@ -58,7 +69,28 @@ var v0 = [
     "name": "period"
   }
 ],
-v1 = [
+v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "memberId",
+  "storageKey": null
+},
+v2 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "memberName",
+  "storageKey": null
+},
+v3 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "amountDueYen",
+  "storageKey": null
+},
+v4 = [
   {
     "alias": null,
     "args": [
@@ -114,20 +146,8 @@ v1 = [
         "name": "lines",
         "plural": true,
         "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "memberId",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "memberName",
-            "storageKey": null
-          },
+          (v1/*:: as any*/),
+          (v2/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -170,13 +190,7 @@ v1 = [
             "name": "advanceCreditYen",
             "storageKey": null
           },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "amountDueYen",
-            "storageKey": null
-          },
+          (v3/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -239,6 +253,57 @@ v1 = [
           {
             "alias": null,
             "args": null,
+            "concreteType": "PendingSettlementPreview",
+            "kind": "LinkedField",
+            "name": "pendingPreview",
+            "plural": false,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "SettlementLine",
+                "kind": "LinkedField",
+                "name": "lines",
+                "plural": true,
+                "selections": [
+                  (v1/*:: as any*/),
+                  (v2/*:: as any*/),
+                  (v3/*:: as any*/)
+                ],
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "SettlementDifference",
+                "kind": "LinkedField",
+                "name": "differences",
+                "plural": true,
+                "selections": [
+                  (v1/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "amountDueDifferenceYen",
+                    "storageKey": null
+                  }
+                ],
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          }
+        ],
+        "type": "OpenSettlement",
+        "abstractKey": null
+      },
+      {
+        "kind": "InlineFragment",
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
             "kind": "ScalarField",
             "name": "createdAt",
             "storageKey": null
@@ -257,7 +322,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "SettlementQuery",
-    "selections": (v1/*:: as any*/),
+    "selections": (v4/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -266,19 +331,19 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "SettlementQuery",
-    "selections": (v1/*:: as any*/)
+    "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "d24bc39b53011d199c2c00f26b866874",
+    "cacheID": "de671a84b60fb9e68178721548df2463",
     "id": null,
     "metadata": {},
     "name": "SettlementQuery",
     "operationKind": "query",
-    "text": "query SettlementQuery(\n  $householdId: ID!\n  $period: YearMonth!\n) {\n  settlement(householdId: $householdId, period: $period) {\n    __typename\n    id\n    period\n    revision\n    lines {\n      memberId\n      memberName\n      scheduledYen\n      paidYen\n      carryYen\n      priorBalanceYen\n      monthlyAdjustmentYen\n      advanceCreditYen\n      amountDueYen\n      evidence {\n        kind\n        label\n        amountYen\n        sourceId\n        purchaseId\n        occurredAt\n      }\n    }\n    ... on ClosedSettlement {\n      createdAt\n    }\n  }\n}\n"
+    "text": "query SettlementQuery(\n  $householdId: ID!\n  $period: YearMonth!\n) {\n  settlement(householdId: $householdId, period: $period) {\n    __typename\n    id\n    period\n    revision\n    lines {\n      memberId\n      memberName\n      scheduledYen\n      paidYen\n      carryYen\n      priorBalanceYen\n      monthlyAdjustmentYen\n      advanceCreditYen\n      amountDueYen\n      evidence {\n        kind\n        label\n        amountYen\n        sourceId\n        purchaseId\n        occurredAt\n      }\n    }\n    ... on OpenSettlement {\n      pendingPreview {\n        lines {\n          memberId\n          memberName\n          amountDueYen\n        }\n        differences {\n          memberId\n          amountDueDifferenceYen\n        }\n      }\n    }\n    ... on ClosedSettlement {\n      createdAt\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "8eec0cde3255b0623fb074ce7f177a60";
+(node as any).hash = "6137dd426e03cfefaecf959ac2f87fdc";
 
 export default node;

@@ -27,8 +27,16 @@ export type SettlementEvidence = {
 };
 
 type SettlementLineWithEvidence = Settlement["lines"][number] & { evidence: SettlementEvidence[] };
+type PendingSettlementPreview = {
+  lines: { memberId: string; memberName: string; amountDueYen: number }[];
+  differences: { memberId: string; amountDueDifferenceYen: number }[];
+};
+
 export type SettlementWithEvidence =
-  | (Omit<OpenSettlement, "lines"> & { lines: SettlementLineWithEvidence[] })
+  | (Omit<OpenSettlement, "lines"> & {
+      lines: SettlementLineWithEvidence[];
+      pendingPreview: PendingSettlementPreview;
+    })
   | (Omit<ClosedSettlement, "lines"> & { lines: SettlementLineWithEvidence[] });
 
 export type LoanBalancePage = {
@@ -96,7 +104,22 @@ function mapSettlement(record: SettlementRecord): SettlementWithEvidence {
   };
   switch (record.__typename) {
     case "OpenSettlement":
-      return { ...fields, __typename: "OpenSettlement" };
+      if (!record.pendingPreview) throw new Error("精算の参考額を取得できませんでした");
+      return {
+        ...fields,
+        __typename: "OpenSettlement",
+        pendingPreview: {
+          lines: record.pendingPreview.lines.map((line) => ({
+            memberId: line.memberId,
+            memberName: line.memberName,
+            amountDueYen: Number(line.amountDueYen),
+          })),
+          differences: record.pendingPreview.differences.map((line) => ({
+            memberId: line.memberId,
+            amountDueDifferenceYen: Number(line.amountDueDifferenceYen),
+          })),
+        },
+      };
     case "ClosedSettlement":
       if (!record.createdAt) throw new Error("精算情報の確定日時を取得できませんでした");
       return { ...fields, __typename: "ClosedSettlement", createdAt: record.createdAt };

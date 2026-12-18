@@ -5,7 +5,11 @@ import type { Household } from "../../../shared/api";
 import type { SettlementEvidence, SettlementWithEvidence } from "../api/read-settlement";
 import type { FundingIntent } from "../model/pending-ledger-mutations";
 
-import { formatSettlementYen, settlementPeriodLabel } from "../model/settlement-view";
+import {
+  formatSettlementYen,
+  settlementFundingDue,
+  settlementPeriodLabel,
+} from "../model/settlement-view";
 
 export function SettlementPreview({
   household,
@@ -50,6 +54,15 @@ export function SettlementPreview({
       .map((pool) => pool.id),
   );
 
+  const reference = settlement?.__typename === "OpenSettlement" ? settlement.pendingPreview : null;
+  const referenceDue = reference ? settlementFundingDue(reference.lines) : 0;
+  const memberNames = new Map(
+    [...(reference?.lines ?? []), ...(settlement?.lines ?? [])].map(({ memberId, memberName }) => [
+      memberId,
+      memberName,
+    ]),
+  );
+
   return (
     <>
       <section className="settlement-hero">
@@ -66,6 +79,33 @@ export function SettlementPreview({
           <ArrowLeftRight size={32} />
         </div>
       </section>
+      {reference && (
+        <section className="panel settlement-panel" aria-label="未確認の会計を含めた参考額">
+          <div className="panel-heading">
+            <div>
+              <span className="eyebrow">未確認の会計を含む</span>
+              <h2>入金の参考額</h2>
+            </div>
+            <b>{formatSettlementYen(referenceDue)}</b>
+          </div>
+          <p>確認済みとの差額: {formatSettlementYen(referenceDue - totalDue)}</p>
+          {reference.differences.some(
+            ({ amountDueDifferenceYen }) => amountDueDifferenceYen !== 0,
+          ) && (
+            <details className="settlement-disclosure">
+              <summary className="settlement-disclosure-summary">メンバー別の差額</summary>
+              <dl className="settlement-breakdown">
+                {reference.differences.map(({ memberId, amountDueDifferenceYen }) => (
+                  <div key={memberId}>
+                    <dt>{memberNames.get(memberId) ?? "メンバー"}</dt>
+                    <dd>{formatSettlementYen(amountDueDifferenceYen)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          )}
+        </section>
+      )}
       <section className="panel settlement-panel">
         <div className="panel-heading">
           <div>
