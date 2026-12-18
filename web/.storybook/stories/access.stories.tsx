@@ -18,7 +18,7 @@ const loginHref = "#login";
 const householdActions = {
   onSelect: fn(),
   onCreated: fn(),
-  onCreate: fn(async () => ({ id: "story-new-household" })),
+  onCreate: fn(async (name: string) => ({ id: "story-new-household", name })),
 };
 
 export const SignIn: Story = {

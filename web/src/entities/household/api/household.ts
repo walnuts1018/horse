@@ -48,7 +48,7 @@ export async function readHousehold(id: string): Promise<Household> {
 
 export function createHousehold(
   input: CreateHouseholdMutation$variables["input"],
-): Promise<{ id: string }> {
+): Promise<{ id: string; name: string }> {
   return new Promise((resolve, reject) =>
     commitMutation<CreateHouseholdMutation>(getRelayEnvironment(), {
       mutation: createHouseholdMutation,
@@ -65,7 +65,7 @@ export function createHousehold(
               reject(new Error("家計簿を作成できませんでした"));
               return;
             }
-            resolve({ id: result.result.id });
+            resolve(result.result);
             return;
           case "MutationError":
             reject(

@@ -580,14 +580,20 @@ export function useLedgerPurchaseEditor({
       setEditError("決済元と金額を確認してください");
       return;
     }
-    const patch = {
-      merchant: purchaseDraft.merchant.trim(),
-      occurredAt:
+    let occurredAt = purchase.occurredAt;
+    if (purchaseDraft.occurredAt !== baselinePurchaseDraftRef.current?.occurredAt) {
+      const parsed = Date.parse(
         purchaseDraft.datePrecision === "DATE_ONLY"
-          ? new Date(`${purchaseDraft.occurredAt}T12:00:00+09:00`).toISOString()
-          : new Date(purchaseDraft.occurredAt).toISOString(),
-      paymentAllocations,
-    };
+          ? `${purchaseDraft.occurredAt}T12:00:00+09:00`
+          : purchaseDraft.occurredAt,
+      );
+      if (!Number.isFinite(parsed)) {
+        setEditError("購入日時を入力してください");
+        return;
+      }
+      occurredAt = new Date(parsed).toISOString();
+    }
+    const patch = { merchant: purchaseDraft.merchant.trim(), occurredAt, paymentAllocations };
     const purchasePatch = {
       ...(patch.merchant !== purchase.merchant ? { merchant: patch.merchant } : {}),
       ...(Date.parse(patch.occurredAt) !== Date.parse(purchase.occurredAt)

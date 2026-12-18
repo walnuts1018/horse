@@ -231,6 +231,14 @@ pub struct QueryRoot;
 
 #[Object(name = "Query")]
 impl QueryRoot {
+    async fn mcp_client_candidates(
+        &self,
+        ctx: &Context<'_>,
+        household_id: ID,
+    ) -> Result<Option<Vec<mcp_grants::McpClientCandidateObject>>> {
+        mcp_grants::list_candidates(ctx, household_id).await
+    }
+
     async fn mcp_grants(
         &self,
         ctx: &Context<'_>,

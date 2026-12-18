@@ -7,7 +7,7 @@ use household_postgres::{
     create_household::persist_create_household,
     mcp_grants::{
         GrantedScopes, McpGrantAdmin, McpGrantAdminError, McpScope, OAuthIdentity, authorize,
-        list_authorized,
+        list_authorized, observe_client,
     },
 };
 use uuid::Uuid;
@@ -100,6 +100,14 @@ async fn mcp_permissions_follow_client_scope_household_and_current_ownership() {
         admin.set_grant(owner, first_id, client_id, scopes).await,
         Err(McpGrantAdminError::NotFound)
     ));
+    observe_client(&pool, &identity).await.unwrap();
+    assert!(
+        admin
+            .list_client_candidates(owner, first_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     diesel::sql_query(
         "INSERT INTO mcp_oauth_subject_links (issuer, subject, member_id) VALUES ($1, $2, $3)",
     )
@@ -109,10 +117,45 @@ async fn mcp_permissions_follow_client_scope_household_and_current_ownership() {
     .execute(&mut conn)
     .await
     .unwrap();
+    observe_client(&pool, &identity).await.unwrap();
+    assert_eq!(
+        admin
+            .list_client_candidates(owner, first_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|candidate| candidate.client_id)
+            .collect::<Vec<_>>(),
+        [client_id]
+    );
+    assert!(
+        admin
+            .list_client_candidates(other_owner, second_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        admin.list_client_candidates(member, first_id).await,
+        Err(McpGrantAdminError::NotFound)
+    ));
+    assert!(
+        list_authorized(&mut conn, &identity, McpScope::Read)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let grant = admin
         .set_grant(owner, first_id, client_id, scopes)
         .await
         .unwrap();
+    assert!(
+        admin
+            .list_client_candidates(owner, first_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         admin.list_grants(owner, first_id).await.unwrap().as_slice(),
         std::slice::from_ref(&grant)

@@ -1,6 +1,8 @@
 use horse_authorization::{Operation, Role, authorize};
 use uuid::Uuid;
 
+use crate::create_household::HouseholdName;
+
 macro_rules! id_type {
     ($name:ident) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -175,7 +177,7 @@ pub fn decide_add_household_member(
 pub struct RenameHouseholdDecision {
     pub actor_id: ActorId,
     pub household_id: HouseholdId,
-    pub name: String,
+    pub name: HouseholdName,
 }
 
 pub fn decide_rename_household(
@@ -184,16 +186,13 @@ pub fn decide_rename_household(
     name: &str,
     actor_role: Option<&str>,
 ) -> Result<RenameHouseholdDecision, MembershipError> {
-    if authorize(actor_role, Operation::ManageMembers).is_err() {
+    if authorize(actor_role, Operation::ManageHousehold).is_err() {
         return Err(MembershipError::Forbidden);
     }
-    let name = name.trim();
-    if name.is_empty() || name.len() > 120 {
-        return Err(MembershipError::InvalidName);
-    }
+    let name = HouseholdName::new(name).map_err(|_| MembershipError::InvalidName)?;
     Ok(RenameHouseholdDecision {
         actor_id,
         household_id,
-        name: name.to_owned(),
+        name,
     })
 }

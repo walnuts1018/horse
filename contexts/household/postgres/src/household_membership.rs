@@ -8,14 +8,13 @@ use horse_household_change::UiChangeDescriptor;
 use household_application::membership::{
     AddHouseholdMemberCommand, AddedHouseholdMember, HouseholdMembershipHandler,
     LeaveHouseholdCommand, MembershipChange, MembershipChangeDecision, MembershipError,
-    MembershipFacts, MembershipHandlerError, RemoveHouseholdMemberCommand,
-    RenameHouseholdCommand, RenamedHousehold, TransferHouseholdOwnerOperations,
-    TransferOwnerCommand,
+    MembershipFacts, MembershipHandlerError, RemoveHouseholdMemberCommand, RenameHouseholdCommand,
+    RenamedHousehold, TransferHouseholdOwnerOperations, TransferOwnerCommand,
 };
+use household_application::workflow_failure::WorkflowFailure;
 use household_domain::membership::{
     ActorId, HouseholdId, decide_add_household_member, decide_rename_household,
 };
-use household_application::workflow_failure::WorkflowFailure;
 use std::future::Future;
 use std::pin::Pin;
 use uuid::Uuid;
@@ -92,7 +91,9 @@ impl HouseholdMembershipHandler for PostgresHouseholdMembership {
     fn add_member<'a>(
         &'a self,
         command: AddHouseholdMemberCommand,
-    ) -> Pin<Box<dyn Future<Output = Result<AddedHouseholdMember, MembershipHandlerError>> + Send + 'a>> {
+    ) -> Pin<
+        Box<dyn Future<Output = Result<AddedHouseholdMember, MembershipHandlerError>> + Send + 'a>,
+    > {
         Box::pin(async move {
             add_household_member_inner(&self.pool, command)
                 .await
@@ -103,7 +104,8 @@ impl HouseholdMembershipHandler for PostgresHouseholdMembership {
     fn rename_household<'a>(
         &'a self,
         command: RenameHouseholdCommand,
-    ) -> Pin<Box<dyn Future<Output = Result<RenamedHousehold, MembershipHandlerError>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<RenamedHousehold, MembershipHandlerError>> + Send + 'a>>
+    {
         Box::pin(async move {
             rename_household_inner(&self.pool, command)
                 .await
@@ -443,23 +445,11 @@ async fn load_locked_actor_role(
     household_id: Uuid,
     actor_id: Uuid,
 ) -> Result<Option<String>, HouseholdMembershipError> {
-    use public::{household_members as members, households};
-    households::table
-        .filter(households::id.eq(household_id))
-        .for_update()
-        .select(households::id)
-        .first::<Uuid>(&mut *conn)
+    if !crate::household_access::lock_household_for_update(conn, household_id).await? {
+        return Err(HouseholdMembershipError::HouseholdNotFound);
+    }
+    crate::household_access::active_member_role(conn, household_id, actor_id)
         .await
-        .optional()?
-        .ok_or(HouseholdMembershipError::HouseholdNotFound)?;
-    members::table
-        .filter(members::household_id.eq(household_id))
-        .filter(members::member_id.eq(actor_id))
-        .filter(members::left_at.is_null())
-        .select(members::role)
-        .first::<String>(&mut *conn)
-        .await
-        .optional()
         .map_err(Into::into)
 }
 
@@ -539,24 +529,27 @@ async fn rename_household_inner(
                 &command.name,
                 actor_role.as_deref(),
             )?;
-            diesel::update(households::table.filter(households::id.eq(household_uuid)))
-                .set((
-                    households::name.eq(&decision.name),
-                    households::updated_at.eq(now),
-                ))
-                .execute(&mut *conn)
-                .await?;
-            record_change(
-                conn,
-                household_uuid,
-                household_uuid,
-                actor_uuid,
-                household_application::ui_changes::household_renamed(),
+            let changed = diesel::update(
+                households::table
+                    .filter(households::id.eq(household_uuid))
+                    .filter(households::name.ne(decision.name.as_str())),
             )
+            .set(households::name.eq(decision.name.as_str()))
+            .execute(&mut *conn)
             .await?;
+            if changed != 0 {
+                record_change(
+                    conn,
+                    household_uuid,
+                    household_uuid,
+                    actor_uuid,
+                    household_application::ui_changes::household_renamed(),
+                )
+                .await?;
+            }
             Ok(RenamedHousehold {
                 household_id: household_uuid.to_string(),
-                name: decision.name,
+                name: decision.name.as_str().to_owned(),
             })
         })
         .await

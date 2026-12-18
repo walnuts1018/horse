@@ -80,7 +80,9 @@ pub trait HouseholdMembershipHandler: Send + Sync {
     fn add_member<'a>(
         &'a self,
         command: AddHouseholdMemberCommand,
-    ) -> Pin<Box<dyn Future<Output = Result<AddedHouseholdMember, MembershipHandlerError>> + Send + 'a>>;
+    ) -> Pin<
+        Box<dyn Future<Output = Result<AddedHouseholdMember, MembershipHandlerError>> + Send + 'a>,
+    >;
 
     fn rename_household<'a>(
         &'a self,

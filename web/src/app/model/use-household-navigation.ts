@@ -29,7 +29,7 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
   });
 
   const navigateToHouseholdPage = useCallback(
-    (id: string, nextPage: AppPage, replace = false) => {
+    (id: string, nextPage: AppPage, replace = false, ignoreBlocker = false) => {
       const toByPage = {
         home: "/households/$householdId",
         ledger: "/households/$householdId/ledger",
@@ -43,6 +43,7 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
         to: toByPage[nextPage],
         params: { householdId: id },
         replace,
+        ignoreBlocker,
       });
     },
     [navigate],

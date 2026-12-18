@@ -1,13 +1,16 @@
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage } from "../../../shared/lib";
 import { readMcpAccountLink } from "../api/mcp-account-link";
 import {
+  readMcpClientCandidates,
   readMcpGrants,
   revokeMcpGrant,
   setMcpGrant,
+  type McpClientCandidate,
   type McpGrant,
   type McpGrantInput,
 } from "../api/mcp-grants";
@@ -27,6 +30,16 @@ type Scope = (typeof availableScopes)[number][0];
 type GrantDraft = { clientId: string; scopes: readonly Scope[]; grantId?: string };
 
 const newDraft = (): GrantDraft => ({ clientId: "", scopes: ["READ"] });
+
+const seenAt = new Intl.DateTimeFormat("ja-JP", {
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const shortClientId = (clientId: string) =>
+  clientId.length > 18 ? `${clientId.slice(0, 8)}…${clientId.slice(-6)}` : clientId;
 
 export function ManageMcpGrants({
   householdId,
@@ -54,16 +67,26 @@ export function ManageMcpGrants({
     enabled: account.data === true,
     gcTime: 0,
   });
+  const candidatesQuery = useQuery({
+    queryKey: ["mcp-client-candidates", householdId, viewerId],
+    queryFn: () => readMcpClientCandidates(householdId),
+    enabled: account.data === true && query.data != null,
+    gcTime: 0,
+  });
   const [draft, setDraft] = useState<GrantDraft>(newDraft);
+  const [approvalTarget, setApprovalTarget] = useState<McpClientCandidate | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<McpGrant | null>(null);
   const [pending, setPending] = useState<"save" | "revoke" | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const cancelRevokeRef = useRef<HTMLButtonElement>(null);
+  const cancelApprovalRef = useRef<HTMLButtonElement>(null);
+  const approvalActionRef = useRef<HTMLButtonElement>(null);
   const editorRef = useRef<HTMLInputElement>(null);
   const feedbackRef = useRef<HTMLOutputElement>(null);
   const revokeConfirmed = useRef(false);
+  const approvalConfirmed = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -72,15 +95,29 @@ export function ManageMcpGrants({
     };
   }, [markFormClean, setSettingsPending]);
 
+  useEffect(() => {
+    if (draft.grantId) editorRef.current?.focus();
+  }, [draft.grantId]);
+
   if (account.data === null || (account.data === undefined && !account.isError)) return null;
   const grants = query.data ?? [];
+  const ownGrantedClients = new Set(
+    grants
+      .filter(({ ownerMemberId }) => ownerMemberId === viewerId)
+      .map(({ clientId }) => clientId),
+  );
+  const candidates = (candidatesQuery.data ?? []).filter(
+    ({ clientId }) => !ownGrantedClients.has(clientId),
+  );
+  const availableApproval = candidates.some(
+    ({ clientId }) => clientId === approvalTarget?.clientId,
+  );
 
   const showEditor = (next: GrantDraft) => {
     setDraft(next);
     markFormClean("mcp-grant");
     setError("");
     setStatus("");
-    editorRef.current?.focus();
   };
 
   const updateGrants = (update: (current: readonly McpGrant[]) => readonly McpGrant[]) => {
@@ -91,18 +128,12 @@ export function ManageMcpGrants({
 
   const save = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const clientId = draft.clientId.trim();
-    if (inFlight.current || query.data === undefined || !clientId || draft.scopes.length === 0) {
-      return;
-    }
-    if (
-      !draft.grantId &&
-      grants.some((grant) => grant.ownerMemberId === viewerId && grant.clientId === clientId)
-    ) {
-      setStatus("");
-      setError("このクライアントIDには既に許可があります。一覧の「変更」から編集してください。");
-      return;
-    }
+    if (!draft.grantId || draft.scopes.length === 0) return;
+    await saveGrant(draft.clientId, draft.scopes, true);
+  };
+
+  const saveGrant = async (clientId: string, scopes: readonly Scope[], editing: boolean) => {
+    if (inFlight.current || query.data == null || !clientId) return;
     inFlight.current = true;
     setSettingsPending("mcp-grant", true);
     setPending("save");
@@ -110,15 +141,20 @@ export function ManageMcpGrants({
     setError("");
     try {
       await queryClient.cancelQueries({ queryKey });
-      const input: McpGrantInput = { householdId, clientId, scopes: draft.scopes };
+      const input: McpGrantInput = { householdId, clientId, scopes };
       const saved = await setMcpGrant(input);
       updateGrants((current) => {
         if (!current.some((grant) => grant.id === saved.id)) return [saved, ...current];
         return current.map((grant) => (grant.id === saved.id ? saved : grant));
       });
-      setDraft(newDraft());
-      markFormClean("mcp-grant");
-      setStatus(draft.grantId ? "許可を更新しました。" : "許可を追加しました。");
+      if (editing) {
+        setDraft(newDraft());
+        markFormClean("mcp-grant");
+      } else {
+        approvalConfirmed.current = true;
+        setApprovalTarget(null);
+      }
+      setStatus(editing ? "許可を更新しました。" : "読み取りを許可しました。");
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -251,67 +287,119 @@ export function ManageMcpGrants({
               ))}
             </ul>
           )}
-          <form
-            className={styles.form}
-            data-unsaved-id="mcp-grant"
-            onSubmit={(event) => void save(event)}
-          >
-            <h3>{draft.grantId ? "許可の変更" : "許可の追加"}</h3>
-            <label className={styles.clientField}>
-              クライアントID
-              <input
-                ref={editorRef}
-                value={draft.clientId}
-                onChange={(event) => setDraft({ ...draft, clientId: event.currentTarget.value })}
-                required
-                readOnly={Boolean(draft.grantId)}
-                disabled={pending !== null}
-                autoCapitalize="none"
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={512}
-              />
-            </label>
-            <fieldset disabled={pending !== null} className={styles.scopes}>
-              <legend>許可する操作</legend>
-              {availableScopes.map(([scope, label]) => (
-                <label key={scope}>
-                  <input
-                    type="checkbox"
-                    checked={draft.scopes.includes(scope)}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        scopes: event.currentTarget.checked
-                          ? [...draft.scopes, scope]
-                          : draft.scopes.filter((value) => value !== scope),
-                      })
-                    }
-                  />
-                  {label}
-                </label>
-              ))}
-            </fieldset>
-            <div className={styles.actions}>
+          <section className={styles.candidates} aria-label="接続したアプリ">
+            <div className={styles.candidateHeading}>
+              <h3>接続したアプリ</h3>
               <button
-                type="submit"
-                className="button button-primary"
-                disabled={pending !== null || !draft.clientId.trim() || draft.scopes.length === 0}
+                type="button"
+                className="button"
+                disabled={candidatesQuery.isFetching || pending !== null}
+                onClick={() => void candidatesQuery.refetch()}
               >
-                {draft.grantId ? "変更を保存" : "許可を追加"}
+                <RefreshCw size={16} aria-hidden="true" /> 更新
               </button>
-              {draft.grantId && (
-                <button
-                  type="button"
-                  className="button"
-                  disabled={pending !== null}
-                  onClick={() => showEditor(newDraft())}
-                >
-                  編集をやめる
-                </button>
-              )}
             </div>
-          </form>
+            {candidates.length > 0 ? (
+              <ul className={styles.list} aria-busy={candidatesQuery.isFetching}>
+                {candidates.map((candidate) => (
+                  <li className={styles.candidateRow} key={candidate.clientId}>
+                    <div className={styles.grant}>
+                      <code dir="ltr">{shortClientId(candidate.clientId)}</code>
+                      <time dateTime={candidate.lastSeenAt}>
+                        {seenAt.format(new Date(candidate.lastSeenAt))}
+                      </time>
+                    </div>
+                    <div className={styles.actions}>
+                      <button
+                        type="button"
+                        className="button"
+                        aria-label={`許可する ${shortClientId(candidate.clientId)}`}
+                        disabled={pending !== null}
+                        onClick={(event) => {
+                          approvalConfirmed.current = false;
+                          approvalActionRef.current = event.currentTarget;
+                          setError("");
+                          setStatus("");
+                          setApprovalTarget(candidate);
+                        }}
+                      >
+                        許可する
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <output className={styles.candidateState}>
+                {candidatesQuery.isPending && !candidatesQuery.isError
+                  ? "読み込み中…"
+                  : candidatesQuery.isError || candidatesQuery.data === null
+                    ? "接続したアプリを取得できませんでした。"
+                    : "AIアプリから接続すると表示されます。"}
+              </output>
+            )}
+          </section>
+          {draft.grantId && (
+            <form
+              className={styles.form}
+              data-unsaved-id="mcp-grant"
+              onSubmit={(event) => void save(event)}
+            >
+              <h3>許可の変更</h3>
+              <label className={styles.clientField}>
+                クライアントID
+                <input
+                  ref={editorRef}
+                  value={draft.clientId}
+                  readOnly
+                  disabled={pending !== null}
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={512}
+                />
+              </label>
+              <fieldset disabled={pending !== null} className={styles.scopes}>
+                <legend>許可する操作</legend>
+                {availableScopes.map(([scope, label]) => (
+                  <label key={scope}>
+                    <input
+                      type="checkbox"
+                      checked={draft.scopes.includes(scope)}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          scopes: event.currentTarget.checked
+                            ? [...draft.scopes, scope]
+                            : draft.scopes.filter((value) => value !== scope),
+                        })
+                      }
+                    />
+                    {label}
+                  </label>
+                ))}
+              </fieldset>
+              <div className={styles.actions}>
+                <button
+                  type="submit"
+                  className="button button-primary"
+                  disabled={pending !== null || !draft.clientId.trim() || draft.scopes.length === 0}
+                >
+                  変更を保存
+                </button>
+                {draft.grantId && (
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={pending !== null}
+                    onClick={() => showEditor(newDraft())}
+                  >
+                    編集をやめる
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
           <output
             ref={feedbackRef}
             tabIndex={-1}
@@ -322,6 +410,54 @@ export function ManageMcpGrants({
           </output>
         </>
       )}
+      <AlertDialog.Root
+        open={approvalTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && pending !== "save") setApprovalTarget(null);
+        }}
+      >
+        <AlertDialog.Portal>
+          <AlertDialog.Backdrop className={styles.backdrop} />
+          <AlertDialog.Popup
+            className={`panel ${styles.dialog}`}
+            initialFocus={cancelApprovalRef}
+            finalFocus={() =>
+              approvalConfirmed.current ? feedbackRef.current : approvalActionRef.current
+            }
+          >
+            <AlertDialog.Title>家計簿の読み取りを許可しますか？</AlertDialog.Title>
+            <AlertDialog.Description>
+              <code dir="ltr">{approvalTarget?.clientId}</code>
+            </AlertDialog.Description>
+            {(!availableApproval || error) && (
+              <p role="alert">
+                {error || "接続候補が見つかりません。AIアプリからもう一度接続してください。"}
+              </p>
+            )}
+            <div className={styles.actions}>
+              <AlertDialog.Close
+                ref={cancelApprovalRef}
+                type="button"
+                className="button"
+                disabled={pending !== null}
+              >
+                戻る
+              </AlertDialog.Close>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={pending !== null || !availableApproval}
+                onClick={() => {
+                  if (approvalTarget && availableApproval)
+                    void saveGrant(approvalTarget.clientId, ["READ"], false);
+                }}
+              >
+                読み取りを許可
+              </button>
+            </div>
+          </AlertDialog.Popup>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
       <AlertDialog.Root
         open={revokeTarget !== null}
         onOpenChange={(open) => {

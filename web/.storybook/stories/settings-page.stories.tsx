@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { useCallback, useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 
 import type { SettingsTab } from "../../src/pages/settings/model/settings-navigation";
 
@@ -185,6 +185,7 @@ const graphQL = {
       },
     ],
   }),
+  McpClientCandidatesQuery: () => ({ mcpClientCandidates: [] }),
 };
 
 function setupSettings({ accountLoadError = false, grantOwnerId = storyViewerId } = {}) {
@@ -256,6 +257,62 @@ export const Allocation: Story = { name: "負担", args: { initialTab: "allocati
 export const Catalog: Story = { name: "分類", args: { initialTab: "catalog" } };
 export const Planning: Story = { name: "予算・予定", args: { initialTab: "planning" } };
 export const Members: Story = { name: "メンバー", args: { initialTab: "members" } };
+
+const connectedClientId = "connected-client-example-01234567";
+export const McpClientConsent: Story = {
+  name: "接続したAIアプリの許可",
+  args: { initialTab: "members" },
+  globals: narrow,
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        ...graphQL,
+        McpGrantsQuery: () => graphQL.McpGrantsQuery(storyViewerId),
+        McpClientCandidatesQuery: () => ({
+          mcpClientCandidates: [{ clientId: connectedClientId, lastSeenAt: recordedAt }],
+        }),
+        SetMcpGrantMutation: ({ input }) => {
+          expect(input).toEqual({
+            householdId: storyHousehold.id,
+            clientId: connectedClientId,
+            scopes: ["READ"],
+          });
+          return {
+            setMcpGrant: {
+              __typename: "SetMcpGrantSuccess",
+              grant: {
+                id: "settings-story-new-grant",
+                ownerMemberId: storyViewerId,
+                clientId: connectedClientId,
+                scopes: ["READ"],
+              },
+            },
+          };
+        },
+      },
+      http: (request) =>
+        new URL(request.url).pathname === "/auth/mcp-link"
+          ? Response.json({ linked: true })
+          : undefined,
+    }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const candidates = await canvas.findByRole("region", { name: "接続したアプリ" });
+    const approve = await within(candidates).findByRole("button", { name: /許可する/ });
+    await userEvent.click(approve);
+    const body = within(canvasElement.ownerDocument.body);
+    const dialog = await body.findByRole("alertdialog", {
+      name: "家計簿の読み取りを許可しますか？",
+    });
+    await expect(within(dialog).getByText(connectedClientId)).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: "戻る" }));
+    await waitFor(() => expect(approve).toHaveFocus());
+    await userEvent.click(approve);
+    await userEvent.click(body.getByRole("button", { name: /^読み取りを許可$/ }));
+    await expect(await canvas.findByText("読み取りを許可しました。")).toBeVisible();
+    await expect(within(candidates).queryByRole("button", { name: /許可する/ })).toBeNull();
+  },
+};
 
 const rawViewerId = "00000000-0000-0000-0000-000000000e2e";
 export const MembersWithAuthUuid: Story = {

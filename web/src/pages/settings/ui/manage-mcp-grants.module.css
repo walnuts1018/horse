@@ -50,6 +50,40 @@
   margin-block: 0 1rem;
 }
 
+.candidates {
+  display: grid;
+  gap: 0.375rem;
+  margin-block-start: 1rem;
+}
+
+.candidateHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.candidateHeading h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.candidateHeading button {
+  min-block-size: 44px;
+}
+
+.candidates .candidateRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.candidateState {
+  display: block;
+  min-block-size: 2.5rem;
+  color: var(--muted);
+}
+
 .form {
   display: grid;
   max-inline-size: 34rem;

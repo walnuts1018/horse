@@ -29,6 +29,7 @@ export function SettingsPage({
   viewerId,
   onLeave,
   onRefresh,
+  onRenameCommitted,
   onNotice,
   onUnsavedChanges,
   activeTab,
@@ -39,6 +40,7 @@ export function SettingsPage({
   viewerId: string | null;
   onLeave: () => void;
   onRefresh: () => Promise<void>;
+  onRenameCommitted?: (name: string) => void;
   onNotice: (message: string, kind?: "success" | "error" | "warning" | "info") => void;
   onUnsavedChanges: (unsaved: boolean) => void;
   activeTab: SettingsTab;
@@ -200,6 +202,9 @@ export function SettingsPage({
           hidden={activeTab !== "members"}
           disabled={isPending("settings")}
           onRefresh={onRefresh}
+          onRenameCommitted={onRenameCommitted}
+          onFormClean={changes.markFormClean}
+          onPendingChange={(pending) => changes.setPending("household-members", pending)}
           onLeave={onLeave}
           onNotice={onNotice}
         />

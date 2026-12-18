@@ -7,7 +7,9 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub use household_application::mcp_grants::GrantedScopes;
-use household_application::mcp_grants::{GrantFuture, McpGrantAdminPort, McpGrantError};
+use household_application::mcp_grants::{
+    GrantFuture, McpClientCandidate, McpGrantAdminPort, McpGrantError,
+};
 use uuid::Uuid;
 
 use crate::{AsyncPgConnection, PgPool};
@@ -166,6 +168,40 @@ impl McpGrantAdmin {
         .await
     }
 
+    pub async fn list_client_candidates(
+        &self,
+        actor_id: Uuid,
+        household_id: Uuid,
+    ) -> Result<Vec<McpClientCandidate>, McpGrantAdminError> {
+        let mut conn = self.pool.get().await.map_err(pool_error)?;
+        conn.transaction(async |conn| {
+            lock_owner(conn, actor_id, household_id).await?;
+            let rows = sql_query(
+                "SELECT c.client_id, c.last_seen_at \
+                 FROM mcp_oauth_observed_clients c \
+                 JOIN mcp_oauth_subject_links l USING (issuer, subject) \
+                 WHERE l.member_id = $1 AND l.issuer = $2 AND NOT EXISTS ( \
+                     SELECT 1 FROM mcp_oauth_grants g WHERE g.issuer = c.issuer \
+                     AND g.subject = c.subject AND g.client_id = c.client_id \
+                     AND g.household_id = $3 AND g.revoked_at IS NULL \
+                 ) ORDER BY c.last_seen_at DESC, c.client_id LIMIT 12",
+            )
+            .bind::<SqlUuid, _>(actor_id)
+            .bind::<Text, _>(&self.issuer)
+            .bind::<SqlUuid, _>(household_id)
+            .load::<ClientObservation>(conn)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| McpClientCandidate {
+                    client_id: row.client_id,
+                    last_seen_at: row.last_seen_at,
+                })
+                .collect())
+        })
+        .await
+    }
+
     pub async fn revoke_grant(
         &self,
         actor_id: Uuid,
@@ -222,6 +258,18 @@ impl McpGrantAdminPort for McpGrantAdmin {
         })
     }
 
+    fn list_candidates(
+        &self,
+        actor_id: Uuid,
+        household_id: Uuid,
+    ) -> GrantFuture<'_, Vec<McpClientCandidate>> {
+        Box::pin(async move {
+            self.list_client_candidates(actor_id, household_id)
+                .await
+                .map_err(Into::into)
+        })
+    }
+
     fn revoke(&self, actor_id: Uuid, household_id: Uuid, grant_id: Uuid) -> GrantFuture<'_, ()> {
         Box::pin(async move {
             self.revoke_grant(actor_id, household_id, grant_id)
@@ -263,6 +311,59 @@ fn pool_error(error: diesel_async::pooled_connection::bb8::RunError) -> McpGrant
 
 fn valid_identifier(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 512 && !value.contains('\0')
+}
+
+#[derive(QueryableByName)]
+struct ClientObservation {
+    #[diesel(sql_type = Text)]
+    client_id: String,
+    #[diesel(sql_type = Timestamptz)]
+    last_seen_at: DateTime<Utc>,
+}
+
+pub async fn observe_client(
+    pool: &PgPool,
+    identity: &OAuthIdentity<'_>,
+) -> Result<(), McpGrantAdminError> {
+    if !valid_identifier(identity.client_id) {
+        return Err(McpGrantAdminError::InvalidInput);
+    }
+    let mut conn = pool.get().await.map_err(pool_error)?;
+    conn.transaction(async |conn| {
+        // 同じ連携先への観測を直列化し、並行リクエストでも登録候補が上限を超えないようにする。
+        let link = sql_query(
+            "SELECT subject FROM mcp_oauth_subject_links \
+             WHERE issuer = $1 AND subject = $2 FOR NO KEY UPDATE",
+        )
+        .bind::<Text, _>(identity.issuer)
+        .bind::<Text, _>(identity.subject)
+        .get_result::<LinkedSubject>(conn)
+        .await
+        .optional()?;
+        if link.is_none() {
+            return Ok(());
+        }
+        sql_query(
+            "INSERT INTO mcp_oauth_observed_clients (issuer, subject, client_id) VALUES ($1, $2, $3) \
+             ON CONFLICT (issuer, subject, client_id) DO UPDATE SET last_seen_at = clock_timestamp()",
+        )
+        .bind::<Text, _>(identity.issuer)
+        .bind::<Text, _>(identity.subject)
+        .bind::<Text, _>(identity.client_id)
+        .execute(conn)
+        .await?;
+        sql_query(
+            "DELETE FROM mcp_oauth_observed_clients WHERE issuer = $1 AND subject = $2 \
+             AND client_id IN (SELECT client_id FROM mcp_oauth_observed_clients \
+                 WHERE issuer = $1 AND subject = $2 \
+                 ORDER BY last_seen_at DESC, client_id OFFSET 12)",
+        )
+        .bind::<Text, _>(identity.issuer)
+        .bind::<Text, _>(identity.subject)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }).await
 }
 
 #[derive(QueryableByName)]

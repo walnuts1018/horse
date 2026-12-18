@@ -67,6 +67,7 @@ export type HouseholdRouteContext = {
   onPurchaseQueued: (idempotencyKey: string) => void;
   onBackFromPurchase: () => void;
   refreshHousehold: (id: string) => Promise<void>;
+  updateHouseholdName: (id: string, name: string) => void;
   showNotice: (message: string, kind?: NoticeKind) => void;
 };
 

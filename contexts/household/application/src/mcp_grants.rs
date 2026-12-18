@@ -25,6 +25,12 @@ pub struct McpGrant {
     pub granted_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpClientCandidate {
+    pub client_id: String,
+    pub last_seen_at: DateTime<Utc>,
+}
+
 #[derive(Debug)]
 pub enum McpGrantError {
     BadInput,
@@ -44,6 +50,12 @@ pub trait McpGrantAdminPort: Send + Sync {
     ) -> GrantFuture<'a, McpGrant>;
 
     fn list(&self, actor_id: Uuid, household_id: Uuid) -> GrantFuture<'_, Vec<McpGrant>>;
+
+    fn list_candidates(
+        &self,
+        actor_id: Uuid,
+        household_id: Uuid,
+    ) -> GrantFuture<'_, Vec<McpClientCandidate>>;
 
     fn revoke(&self, actor_id: Uuid, household_id: Uuid, grant_id: Uuid) -> GrantFuture<'_, ()>;
 }

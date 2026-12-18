@@ -21,8 +21,14 @@ export const Route = createFileRoute("/households/$householdId/settings")({
 function HouseholdSettings() {
   const navigate = Route.useNavigate();
   const { tab = defaultSettingsTab, mcpLink } = Route.useSearch();
-  const { household, refreshHousehold, reportUnsavedChanges, showNotice, viewerId } =
-    useHouseholdRouteContext();
+  const {
+    household,
+    refreshHousehold,
+    updateHouseholdName,
+    reportUnsavedChanges,
+    showNotice,
+    viewerId,
+  } = useHouseholdRouteContext();
   if (!household) return null;
   return (
     <SettingsPage
@@ -36,6 +42,7 @@ function HouseholdSettings() {
       }
       onUnsavedChanges={reportUnsavedChanges}
       onRefresh={() => refreshHousehold(household.id)}
+      onRenameCommitted={(name) => updateHouseholdName(household.id, name)}
       onNotice={showNotice}
     />
   );

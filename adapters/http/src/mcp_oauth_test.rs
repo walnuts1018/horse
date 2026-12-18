@@ -256,7 +256,10 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
                 "search_purchases",
                 "get_purchase",
                 "list_unmatched_observations",
-                "get_settlement"
+                "get_settlement",
+                "search_items",
+                "find_duplicate_candidates",
+                "list_pending_reviews",
             ]
         );
 

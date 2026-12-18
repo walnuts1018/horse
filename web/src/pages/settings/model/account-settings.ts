@@ -17,6 +17,16 @@ import {
   type PoolKind,
 } from "../api/account-settings";
 
+export const maximumOpeningBalanceYen = 1_000_000_000_000;
+
+export function parseOpeningBalance(value: string): number | null | undefined {
+  const amount = Number(value);
+  if (!Number.isSafeInteger(amount) || amount < 0 || amount > maximumOpeningBalanceYen) {
+    return undefined;
+  }
+  return amount === 0 ? null : amount;
+}
+
 type FundingDraft = {
   ownerMemberId: string;
   policy: SharedPoolSettlementPolicy;
@@ -103,6 +113,7 @@ export function useAccountSettings({
   const [accountCardLast4, setAccountCardLast4Draft] = useState("");
   const [cardLast4Drafts, setCardLast4Drafts] = useState<Record<string, string | undefined>>({});
   const [openingBalanceYen, setOpeningBalanceYen] = useState("");
+  const openingBalanceAmount = parseOpeningBalance(openingBalanceYen);
   const [openingBalanceAt, setOpeningBalanceAt] = useState(() => {
     const date = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000);
     return date.toISOString().slice(0, 10);
@@ -158,12 +169,7 @@ export function useAccountSettings({
   const addAccount = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canAddAccount) return;
-    if (
-      openingBalanceYen !== "" &&
-      (!Number.isSafeInteger(Number(openingBalanceYen)) || Number(openingBalanceYen) < 1)
-    ) {
-      return;
-    }
+    if (openingBalanceAmount === undefined) return;
     setPending(true);
     void createAccount({
       householdId: household.id,
@@ -171,10 +177,10 @@ export function useAccountSettings({
       kind: accountKind,
       ...(accountKind === "CARD" && accountCardLast4 ? { cardLast4: accountCardLast4 } : {}),
       poolId: accountPool || null,
-      ...(openingBalanceYen !== ""
+      ...(openingBalanceAmount !== null
         ? {
             openingBalance: {
-              amountYen: Number(openingBalanceYen),
+              amountYen: openingBalanceAmount,
               at: openingBalanceAt,
             },
           }
@@ -293,6 +299,8 @@ export function useAccountSettings({
     setCardLast4Drafts,
     openingBalanceYen,
     setOpeningBalanceYen,
+    hasOpeningBalance: openingBalanceAmount != null,
+    openingBalanceInvalid: openingBalanceAmount === undefined,
     openingBalanceAt,
     setOpeningBalanceAt,
     fundingDrafts,

@@ -135,6 +135,17 @@ export function useHouseholdSession({
     [getCurrentHouseholdId],
   );
 
+  const updateHouseholdName = useCallback(
+    (id: string, name: string) => {
+      if (getCurrentHouseholdId() === id) householdRefreshSequence.current++;
+      setHousehold((current) => (current?.id === id ? { ...current, name } : current));
+      setHouseholds((current) =>
+        current.map((item) => (item.id === id ? { ...item, name } : item)),
+      );
+    },
+    [getCurrentHouseholdId],
+  );
+
   const retryHousehold = useCallback(() => {
     if (householdId && hasRequestedHousehold) loadHousehold(householdId);
   }, [householdId, hasRequestedHousehold, loadHousehold]);
@@ -163,6 +174,7 @@ export function useHouseholdSession({
     householdLoading,
     householdLoadError,
     refreshHousehold,
+    updateHouseholdName,
     retryHousehold,
     selectHousehold,
   };

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9db9276cd9ceb32f4faaeda1bff72104>>
+ * @generated SignedSource<<6ae769a5e6a43d1ad88d9c2e0ffe4aef>>
  * @lightSyntaxTransform
  */
 
@@ -23,6 +23,7 @@ export type CreateHouseholdMutation$data = {
     readonly message?: string;
     readonly result?: {
       readonly id: string;
+      readonly name: string;
     };
   };
 };
@@ -78,6 +79,13 @@ v1 = [
                 "kind": "ScalarField",
                 "name": "id",
                 "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "name",
+                "storageKey": null
               }
             ],
             "storageKey": null
@@ -129,16 +137,16 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "f2ad79ef0b52d6614ca70e2c1d18ef2d",
+    "cacheID": "03043c32710fe9949e5628eabe40ff9a",
     "id": null,
     "metadata": {},
     "name": "CreateHouseholdMutation",
     "operationKind": "mutation",
-    "text": "mutation CreateHouseholdMutation(\n  $input: CreateHouseholdInput!\n) {\n  createHousehold(input: $input) {\n    __typename\n    ... on CreateHouseholdSuccess {\n      result {\n        id\n      }\n    }\n    ... on MutationError {\n      __isMutationError: __typename\n      code\n      message\n    }\n  }\n}\n"
+    "text": "mutation CreateHouseholdMutation(\n  $input: CreateHouseholdInput!\n) {\n  createHousehold(input: $input) {\n    __typename\n    ... on CreateHouseholdSuccess {\n      result {\n        id\n        name\n      }\n    }\n    ... on MutationError {\n      __isMutationError: __typename\n      code\n      message\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "cc3ce2a3de369a76b541deb586df3cf0";
+(node as any).hash = "4594e22998596ed7d2728f925e00035a";
 
 export default node;
