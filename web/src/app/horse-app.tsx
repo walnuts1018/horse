@@ -342,7 +342,9 @@ export function App() {
                       setHouseholdMenu(false);
                     }}
                   >
-                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+                    <span
+                      style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}
+                    >
                       {item.name}
                     </span>
                     {item.id === activeHousehold?.id && <Check size={14} aria-hidden="true" />}
@@ -671,12 +673,14 @@ export function App() {
                   </p>
                 )}
                 <div className="dialog-actions">
-                  <Dialog.Close
+                  <button
                     className="button button-outline"
-                    render={<button type="button" disabled={creatingHousehold} />}
+                    type="button"
+                    disabled={creatingHousehold}
+                    onClick={() => setCreateOpen(false)}
                   >
                     キャンセル
-                  </Dialog.Close>
+                  </button>
                   <button
                     className="button button-primary"
                     type="submit"

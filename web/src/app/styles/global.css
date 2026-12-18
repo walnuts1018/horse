@@ -78,7 +78,6 @@ summary,
 [role="button"],
 [role="tab"] {
   touch-action: manipulation;
-  -webkit-user-select: none;
   user-select: none;
 }
 

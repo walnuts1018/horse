@@ -90,25 +90,29 @@ export function addHouseholdMember(input: {
   householdId: string;
   displayName: string;
 }): Promise<{ memberId: string; displayName: string }> {
-  return commitGraphQLMutation<AddHouseholdMemberOperation, { memberId: string; displayName: string }>(
-    addHouseholdMemberMutation,
-    { input },
-    (response) => {
-      assertGraphQLMutationSuccess(
-        response.addHouseholdMember,
-        "AddHouseholdMemberSuccess",
-        "メンバーを追加できませんでした",
-        "未対応のメンバー追加結果です",
-      );
-      if (response.addHouseholdMember?.__typename !== "AddHouseholdMemberSuccess") {
-        throw new Error("メンバーを追加できませんでした");
-      }
-      return {
-        memberId: response.addHouseholdMember.memberId,
-        displayName: response.addHouseholdMember.displayName,
-      };
-    },
-  );
+  return commitGraphQLMutation<
+    AddHouseholdMemberOperation,
+    { memberId: string; displayName: string }
+  >(addHouseholdMemberMutation, { input }, (response) => {
+    const payload = response.addHouseholdMember;
+    assertGraphQLMutationSuccess(
+      payload,
+      "AddHouseholdMemberSuccess",
+      "メンバーを追加できませんでした",
+      "未対応のメンバー追加結果です",
+    );
+    if (
+      payload.__typename !== "AddHouseholdMemberSuccess" ||
+      !payload.memberId ||
+      !payload.displayName
+    ) {
+      throw new Error("メンバーを追加できませんでした");
+    }
+    return {
+      memberId: payload.memberId,
+      displayName: payload.displayName,
+    };
+  });
 }
 
 export function renameHousehold(input: {
@@ -119,16 +123,17 @@ export function renameHousehold(input: {
     renameHouseholdMutation,
     { input },
     (response) => {
+      const payload = response.renameHousehold;
       assertGraphQLMutationSuccess(
-        response.renameHousehold,
+        payload,
         "RenameHouseholdSuccess",
         "家計簿名を変更できませんでした",
         "未対応の家計簿名変更結果です",
       );
-      if (response.renameHousehold?.__typename !== "RenameHouseholdSuccess") {
+      if (payload.__typename !== "RenameHouseholdSuccess" || !payload.name) {
         throw new Error("家計簿名を変更できませんでした");
       }
-      return { name: response.renameHousehold.name };
+      return { name: payload.name };
     },
   );
 }
