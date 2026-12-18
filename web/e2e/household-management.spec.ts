@@ -66,6 +66,8 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   const createdName = `別の家計簿 ${suffix}`;
   const id = await seedHousehold(page, request, baseURL!, originalName);
   await page.goto(`/households/${id}/settings?tab=catalog`);
+  const catalogTab = page.getByRole("tab", { name: "分類", exact: true });
+  await expect(catalogTab).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
   const category = page.getByPlaceholder("カテゴリ名", { exact: true });
   await expect(category).toBeVisible();
 

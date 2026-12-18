@@ -53,7 +53,11 @@ pub(crate) async fn load(
     // 1件ずつ取得すると要求数に比例してクエリが増えるため、一括取得に渡す。
     let mut purchase_ids_to_load = purchase_ids.clone();
     purchase_ids_to_load.extend(item_parents.iter().map(|parent| parent.purchase_id));
-    purchase_ids_to_load.extend(correction_rows.iter().map(|correction| correction.purchase_id));
+    purchase_ids_to_load.extend(
+        correction_rows
+            .iter()
+            .map(|correction| correction.purchase_id),
+    );
     let purchase_ids_to_load = purchase_ids_to_load.into_iter().collect::<Vec<_>>();
     let projections = purchase_query
         .purchases_by_ids(actor.0, household_ids, &purchase_ids_to_load)
@@ -63,8 +67,8 @@ pub(crate) async fn load(
     for projection in projections {
         let household_id = projection.household_id;
         let purchase_id = projection.id;
-        let purchase =
-            purchase_mutations::PurchaseObject::try_from(projection).map_err(crate::internal_error)?;
+        let purchase = purchase_mutations::PurchaseObject::try_from(projection)
+            .map_err(crate::internal_error)?;
         purchase_nodes.insert((household_id, purchase_id), purchase);
     }
 

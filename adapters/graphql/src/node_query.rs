@@ -429,9 +429,11 @@ pub async fn graphql_nodes(
             .await?
             {
                 for (type_name, id) in &household_types {
-                    if let Some(node) = crate::household_lifecycle::resolve_household_node_from_model(
-                        &household, type_name, *id,
-                    ) {
+                    if let Some(node) =
+                        crate::household_lifecycle::resolve_household_node_from_model(
+                            &household, type_name, *id,
+                        )
+                    {
                         household_nodes
                             .entry(((*type_name).clone(), *id))
                             .or_insert(node);
@@ -495,8 +497,7 @@ pub async fn graphql_nodes(
                 .collect::<HashMap<_, _>>()
         })
     };
-    let observations =
-        crate::node_observation_batch::load(ctx, &household_ids, &observation_keys);
+    let observations = crate::node_observation_batch::load(ctx, &household_ids, &observation_keys);
     let (
         mut household_nodes,
         account_nodes,

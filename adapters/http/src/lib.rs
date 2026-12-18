@@ -2073,8 +2073,8 @@ async fn reconciliation_candidate_rows(
     } else {
         // 候補ごとの時間窓は異なるため、全候補の窓を含む範囲と金額の集合で先に絞り、
         // 各候補の厳密な条件はメモリ上で適用する。
-        let earliest = *nearby_times.iter().min().expect("times is not empty")
-            - chrono::Duration::hours(73);
+        let earliest =
+            *nearby_times.iter().min().expect("times is not empty") - chrono::Duration::hours(73);
         let latest =
             *nearby_times.iter().max().expect("times is not empty") + chrono::Duration::hours(73);
         source_observations::table
