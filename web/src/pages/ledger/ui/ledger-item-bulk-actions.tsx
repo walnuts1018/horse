@@ -101,20 +101,22 @@ export function LedgerItemBulkActions({
                   </label>
                   {edit.allocationsActive &&
                     household.pools.map((pool) => (
-                      <label key={pool.id}>
-                        <input
-                          type="checkbox"
-                          checked={edit.allocations[pool.id] !== undefined}
-                          onChange={(event) =>
-                            edit.setAllocations((current) => {
-                              const next = { ...current };
-                              if (event.target.checked) next[pool.id] = "1";
-                              else delete next[pool.id];
-                              return next;
-                            })
-                          }
-                        />
-                        {pool.name}
+                      <div className={styles.allocationRow} key={pool.id}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={edit.allocations[pool.id] !== undefined}
+                            onChange={(event) =>
+                              edit.setAllocations((current) => {
+                                const next = { ...current };
+                                if (event.target.checked) next[pool.id] = "1";
+                                else delete next[pool.id];
+                                return next;
+                              })
+                            }
+                          />
+                          {pool.name}
+                        </label>
                         {edit.allocations[pool.id] !== undefined && (
                           <input
                             aria-label={`${pool.name}の負担比率`}
@@ -131,7 +133,7 @@ export function LedgerItemBulkActions({
                             }
                           />
                         )}
-                      </label>
+                      </div>
                     ))}
                 </fieldset>
               )}

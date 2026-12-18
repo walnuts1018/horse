@@ -231,3 +231,9 @@
     max-height: 250px;
   }
 }
+
+.allocationRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
