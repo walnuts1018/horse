@@ -184,33 +184,6 @@ export const purchaseChangesSubscription = graphql`
   }
 `;
 
-export const createPurchaseMutation = graphql`
-  mutation CreatePurchaseMutation($input: CreatePurchaseInput!) {
-    createPurchase(input: $input) {
-      __typename
-      ... on CreatePurchaseSuccess {
-        result {
-          id
-          householdId
-          occurredAt
-          datePrecision
-          merchant
-          totalYen
-          revision
-          status
-          items {
-            ...PurchaseItemFields @relay(mask: false)
-          }
-        }
-      }
-      ... on MutationError {
-        code
-        message
-      }
-    }
-  }
-`;
-
 export const createAndPostPurchaseMutation = graphql`
   mutation CreateAndPostPurchaseMutation($input: CreatePurchaseInput!) {
     createAndPostPurchase(input: $input) {

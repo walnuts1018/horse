@@ -33,10 +33,6 @@ export type {
   CreateAndPostPurchaseMutation$variables,
 } from "./__generated__/CreateAndPostPurchaseMutation.graphql";
 export type {
-  CreatePurchaseMutation,
-  CreatePurchaseMutation$data,
-} from "./__generated__/CreatePurchaseMutation.graphql";
-export type {
   PostPurchaseMutation,
   PostPurchaseMutation$data,
 } from "./__generated__/PostPurchaseMutation.graphql";
