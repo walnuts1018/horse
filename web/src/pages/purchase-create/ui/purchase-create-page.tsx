@@ -114,17 +114,31 @@ function PurchaseCreatePageContent({
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
+    let frame = 0;
     const updateKeyboardInset = () => {
-      const activeElement = document.activeElement;
-      const editingText =
-        activeElement instanceof HTMLElement &&
-        activeElement.matches("input:not([type=checkbox]), textarea");
-      const keyboardOpen = editingText && viewport.height < window.innerHeight * 0.8;
-      const inset =
-        window.matchMedia("(max-width: 760px)").matches && keyboardOpen
-          ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
-          : 0;
-      composerRef.current?.style.setProperty("--purchase-keyboard-inset", `${inset}px`);
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const composer = composerRef.current;
+        const active = document.activeElement;
+        if (!composer) return;
+        const editing =
+          active instanceof HTMLElement &&
+          composer.contains(active) &&
+          active.matches(
+            'textarea, [contenteditable="true"], input:not([type]), input:is([type="text"], [type="search"], [type="tel"], [type="email"], [type="url"], [type="number"])',
+          );
+        const overlap = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+        const keyboardOpen =
+          editing &&
+          window.matchMedia("(max-width: 760px)").matches &&
+          Math.abs(viewport.scale - 1) < 0.01 &&
+          overlap >= 80;
+        composer.toggleAttribute("data-keyboard-open", keyboardOpen);
+        composer.style.setProperty(
+          "--purchase-keyboard-inset",
+          keyboardOpen ? `${overlap}px` : "0px",
+        );
+      });
     };
     updateKeyboardInset();
     viewport.addEventListener("resize", updateKeyboardInset);
@@ -133,6 +147,7 @@ function PurchaseCreatePageContent({
     document.addEventListener("focusin", updateKeyboardInset);
     document.addEventListener("focusout", updateKeyboardInset);
     return () => {
+      window.cancelAnimationFrame(frame);
       viewport.removeEventListener("resize", updateKeyboardInset);
       viewport.removeEventListener("scroll", updateKeyboardInset);
       window.removeEventListener("resize", updateKeyboardInset);
@@ -425,10 +440,7 @@ function PurchaseCreatePageContent({
       );
       if (!input) return;
       input.focus({ preventScroll: true });
-      input.scrollIntoView({
-        block: "center",
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-      });
+      input.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
     updateMerchant(purchase.merchant, false, true);
     setCopiedPurchase({ ...purchase });
@@ -591,41 +603,47 @@ function PurchaseCreatePageContent({
         onDirty={markUnsaved}
         onHistoryAvailabilityChange={setHistoryAvailability}
       >
-        {historyAvailability.undo && (
-          <button
-            type="button"
-            className="button button-soft"
-            onClick={() => {
-              const snapshot = itemsCommands.current?.undo();
-              if (snapshot && Object.hasOwn(snapshot, "merchant"))
-                setMerchant(snapshot.merchant ?? "");
-              if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
-                setCopiedPurchase(snapshot.copiedPurchase ?? null);
-            }}
-          >
-            <Undo2 size={16} />
-            元に戻す
-          </button>
-        )}
-        {historyAvailability.redo && (
-          <button
-            type="button"
-            className="button button-soft"
-            onClick={() => {
-              const snapshot = itemsCommands.current?.redo();
-              if (snapshot && Object.hasOwn(snapshot, "merchant"))
-                setMerchant(snapshot.merchant ?? "");
-              if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
-                setCopiedPurchase(snapshot.copiedPurchase ?? null);
-            }}
-          >
-            <Redo2 size={16} />
-            やり直す
-          </button>
+        <button
+          type="button"
+          className="button button-soft composer-history-button"
+          disabled={!historyAvailability.undo}
+          aria-label="元に戻す"
+          onClick={() => {
+            const snapshot = itemsCommands.current?.undo();
+            if (snapshot && Object.hasOwn(snapshot, "merchant"))
+              setMerchant(snapshot.merchant ?? "");
+            if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
+              setCopiedPurchase(snapshot.copiedPurchase ?? null);
+          }}
+        >
+          <Undo2 size={16} aria-hidden />
+          <span>元に戻す</span>
+        </button>
+        <button
+          type="button"
+          className="button button-soft composer-history-button"
+          disabled={!historyAvailability.redo}
+          aria-label="やり直す"
+          onClick={() => {
+            const snapshot = itemsCommands.current?.redo();
+            if (snapshot && Object.hasOwn(snapshot, "merchant"))
+              setMerchant(snapshot.merchant ?? "");
+            if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
+              setCopiedPurchase(snapshot.copiedPurchase ?? null);
+          }}
+        >
+          <Redo2 size={16} aria-hidden />
+          <span>やり直す</span>
+        </button>
+        {message && (
+          <p id="purchase-submit-error" className="composer-submit-error" role="alert">
+            {message}
+          </p>
         )}
         <button
           type="submit"
           className="button button-primary"
+          aria-describedby={message ? "purchase-submit-error" : undefined}
           disabled={
             pending ||
             submissionQueued ||
@@ -700,10 +718,12 @@ function PurchaseCreatePageContent({
           })}
         </section>
       )}
-      {(outbox.storageError || message || draftSaveError || sharedSync?.recoveryError) && (
+      {(outbox.storageError ||
+        draftSaveError ||
+        sharedSync?.recoveryError ||
+        sharedSync?.error) && (
         <div className={styles.errors}>
           {outbox.storageError && <InlineError message={outbox.storageError} />}
-          {message && <InlineError message={message} />}
           {sharedSync?.recoveryError && <InlineError message={sharedSync.recoveryError} />}
           {draftSaveError && (
             <div className={styles.draftSaveFailure} role="alert">

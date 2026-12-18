@@ -562,6 +562,7 @@
 }
 
 .composer-bottom {
+  position: relative;
   margin-top: 15px;
   display: flex;
   justify-content: space-between;
@@ -800,7 +801,7 @@
     z-index: 19;
     left: max(8px, env(safe-area-inset-left, 0px));
     right: max(8px, env(safe-area-inset-right, 0px));
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px) + var(--purchase-keyboard-inset, 0px));
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
     width: auto;
     max-width: 1050px;
     box-sizing: border-box;
@@ -811,6 +812,30 @@
     box-shadow:
       0 0 0 1px #e9ede9,
       0 6px 22px #273a2c20;
+  }
+
+  [data-keyboard-open] .composer-bottom {
+    bottom: var(--purchase-keyboard-inset, 0);
+  }
+
+  [data-keyboard-open] :is(input, textarea) {
+    scroll-margin-block: 3.5rem 4.5rem;
+  }
+
+  body:has([data-keyboard-open]) .mobile-dock {
+    visibility: hidden;
+  }
+
+  .composer-actions .composer-history-button {
+    inline-size: 44px;
+    flex: 0 0 44px;
+    min-inline-size: 44px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .composer-history-button span {
+    display: none;
   }
 
   .total-label strong {
@@ -861,16 +886,6 @@
 }
 
 @media (width <= 380px) {
-  .composer-actions .button-soft {
-    font-size: 0;
-    width: 35px;
-    padding: 0;
-  }
-
-  .composer-actions .button-soft svg {
-    width: 16px;
-  }
-
   .entry-hint span:last-child {
     display: none;
   }
@@ -907,4 +922,18 @@
   .app-shell .page-content .save-status {
     font-size: max(var(--mobile-font-supporting), 1em);
   }
+}
+
+.composer-submit-error {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 0.375rem);
+  z-index: 1;
+  color: var(--danger);
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  background: white;
+  border: 1px solid currentcolor;
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
 }

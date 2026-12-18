@@ -24,6 +24,26 @@ function readScope() {
   }
 }
 
+function householdForDraftPath(pathname) {
+  const match = /^\/households\/([^/]+)\/new\/?$/.exec(pathname);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+}
+
+function scopesMatch(expected, current) {
+  return current?.memberId === expected.memberId && current.householdId === expected.householdId;
+}
+
+function mayReplaceDraft(observed, persisted, storageKey) {
+  return (
+    isPurchaseDraft(persisted, storageKey) && JSON.stringify(persisted) === JSON.stringify(observed)
+  );
+}
+
 function openExistingDatabase() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(databaseName);
@@ -50,7 +70,7 @@ function openExistingDatabase() {
 
 function isPurchaseDraft(value, storageKey) {
   return (
-    value &&
+    Boolean(value) &&
     value.storageKey === storageKey &&
     value.cleared !== true &&
     typeof value.merchant === "string" &&
@@ -81,11 +101,35 @@ function showMessage(title, message) {
 
 async function start() {
   const scope = readScope();
-  const requestedHouseholdId = /^\/households\/([^/]+)\/new\/?$/.exec(location.pathname)?.[1];
+  const requestedHouseholdId = householdForDraftPath(location.pathname);
   const offlineEditor = document.querySelector("#offline-editor");
   const openDraft = document.querySelector("#open-draft");
   const returnOnline = document.querySelector("#return-online");
   const form = document.querySelector("#draft-form");
+  let active = true;
+  let saveTimer;
+  let activeWrite;
+  let hasUnsavedChanges = false;
+  function hideDraft(title, message) {
+    active = false;
+    hasUnsavedChanges = false;
+    if (saveTimer !== undefined) window.clearTimeout(saveTimer);
+    saveTimer = undefined;
+    if (activeWrite) {
+      try {
+        activeWrite.abort();
+      } catch {
+        // 完了済みのトランザクションは中断できない。
+      }
+    }
+    offlineEditor.hidden = true;
+    openDraft.hidden = true;
+    form.hidden = true;
+    form.reset();
+    document.querySelector("#draft-items").replaceChildren();
+    showMessage(title, message);
+  }
+
   document.querySelector("#offline-logout").addEventListener("click", () => {
     try {
       localStorage.removeItem(scopeStorageKey);
@@ -93,31 +137,22 @@ async function start() {
       showMessage("下書きを隠せませんでした", "");
       return;
     }
-    offlineEditor.hidden = true;
-    openDraft.hidden = true;
-    form.reset();
-    document.querySelector("#draft-items").replaceChildren();
-    showMessage("下書きを隠しました", "端末内の下書きは削除されていません。");
+    hideDraft("下書きを隠しました", "端末内の下書きは削除されていません。");
   });
-  if (!scope) {
-    showMessage("下書きを開けません", "オンラインでログインしてください。");
-    return;
-  }
-  offlineEditor.hidden = false;
+  if (!scope) return;
 
-  let householdId = scope.householdId;
-  try {
-    if (requestedHouseholdId) householdId = decodeURIComponent(requestedHouseholdId);
-  } catch {
-    showMessage("下書きを開けません", "オンラインで再読み込みしてください。");
-    return;
-  }
-  const target = `/households/${encodeURIComponent(householdId)}/new`;
-  openDraft.href = target;
-  openDraft.hidden = Boolean(requestedHouseholdId);
-  returnOnline.href = target;
-  if (householdId !== scope.householdId) {
-    showMessage("下書きを開けません", "オンラインでこの家計簿を確認してください。");
+  const target = `/households/${encodeURIComponent(scope.householdId)}/new`;
+  returnOnline.href = location.pathname;
+  window.addEventListener("storage", (event) => {
+    if ((event.key === scopeStorageKey || event.key === null) && !scopesMatch(scope, readScope())) {
+      hideDraft("下書きを閉じました", "端末で使用中の家計簿やアカウントが変わりました。");
+    }
+  });
+  if (requestedHouseholdId !== scope.householdId) {
+    if (requestedHouseholdId === undefined && location.pathname === "/") {
+      openDraft.href = target;
+      openDraft.hidden = false;
+    }
     return;
   }
 
@@ -147,15 +182,15 @@ async function start() {
     } finally {
       database.close();
     }
+    if (!active || !scopesMatch(scope, readScope())) return;
     if (!isPurchaseDraft(draft, storageKey)) {
       showMessage("下書きがありません", "");
       return;
     }
 
     let currentDraft = structuredClone(draft);
-    let hasUnsavedChanges = false;
+    let lastSavedDraft = draft;
     let editVersion = 0;
-    let saveTimer;
     let writeQueue = Promise.resolve();
     const itemList = document.querySelector("#draft-items");
     const status = document.querySelector("#offline-status");
@@ -206,33 +241,56 @@ async function start() {
       const version = editVersion;
       status.textContent = "保存中";
       const write = writeQueue.then(async () => {
+        if (!active || !scopesMatch(scope, readScope())) return false;
         const writeDatabase = await openExistingDatabase();
         if (!writeDatabase) throw new Error("The local draft database is unavailable");
         try {
-          const writeTransaction = writeDatabase.transaction(draftsStore, "readwrite");
-          writeTransaction.objectStore(draftsStore).put(nextDraft);
+          if (!active || !scopesMatch(scope, readScope())) return false;
+          const transaction = writeDatabase.transaction(draftsStore, "readwrite");
+          activeWrite = transaction;
+          let written = false;
           await new Promise((resolve, reject) => {
-            writeTransaction.oncomplete = resolve;
-            writeTransaction.onerror = () => reject(writeTransaction.error);
-            writeTransaction.onabort = () => reject(writeTransaction.error);
+            transaction.oncomplete = resolve;
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error);
+            const store = transaction.objectStore(draftsStore);
+            const read = store.get(storageKey);
+            read.onsuccess = () => {
+              // 読み出しと保存を同じtransactionで行い、別のタブが転記済みにした下書きを復活させない。
+              if (!active || !scopesMatch(scope, readScope())) return;
+              if (!mayReplaceDraft(lastSavedDraft, read.result, storageKey)) return;
+              store.put(nextDraft);
+              written = true;
+            };
           });
+          if (!written) {
+            hideDraft(
+              "下書きを閉じました",
+              "別の画面で下書きが変更されました。オンラインで開き直してください。",
+            );
+            return false;
+          }
+          lastSavedDraft = nextDraft;
+          return true;
         } finally {
+          activeWrite = undefined;
           writeDatabase.close();
         }
       });
       writeQueue = write.catch(() => {});
       return write
-        .then(() => {
-          if (editVersion !== version) return;
+        .then((saved) => {
+          if (!saved || !active || editVersion !== version) return;
           currentDraft = nextDraft;
           hasUnsavedChanges = false;
           status.textContent = "保存しました";
         })
         .catch(() => {
-          if (editVersion === version) status.textContent = "保存できませんでした";
+          if (active && editVersion === version) status.textContent = "保存できませんでした";
         });
     };
     const scheduleSave = () => {
+      if (!active) return;
       hasUnsavedChanges = true;
       editVersion += 1;
       status.textContent = "未保存の変更があります";

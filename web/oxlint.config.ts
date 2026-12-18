@@ -114,6 +114,10 @@ export default defineConfig({
     "typescript/no-deprecated": "warn",
     "import/no-cycle": "warn",
     "import/no-duplicates": "error",
+    "jsx-a11y/alt-text": "error",
+    "jsx-a11y/aria-role": "error",
+    "jsx-a11y/no-aria-hidden-on-focusable": "error",
+    "jsx-a11y/tabindex-no-positive": "error",
     "jsx-a11y/anchor-is-valid": [
       "error",
       {

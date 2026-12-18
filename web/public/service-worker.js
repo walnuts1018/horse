@@ -1,7 +1,7 @@
-const CACHE_NAME = "horse-static-v2";
+const CACHE_NAME = "horse-static-v3";
 const OFFLINE_URL = "/offline.html";
 const OFFLINE_SCRIPT = "/offline-shell.js";
-const API_PATHS = ["/graphql", "/auth/", "/events", "/documents", "/purchases/"];
+const API_PATHS = ["/graphql", "/auth/", "/events", "/documents", "/purchases/", "/mcp"];
 const STATIC_DESTINATIONS = new Set(["script", "style", "font", "image"]);
 
 self.addEventListener("install", (event) => {
@@ -35,7 +35,22 @@ self.addEventListener("fetch", (event) => {
   if (API_PATHS.some((path) => url.pathname === path || url.pathname.startsWith(path))) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(fetch(request).catch(() => caches.match(OFFLINE_URL)));
+    event.respondWith(
+      fetch(request).catch(async () => {
+        const cache = await caches.open(CACHE_NAME);
+        return (await cache.match(OFFLINE_URL)) ?? Response.error();
+      }),
+    );
+    return;
+  }
+
+  if (url.pathname === OFFLINE_SCRIPT && request.destination === "script") {
+    event.respondWith(
+      caches
+        .open(CACHE_NAME)
+        .then((cache) => cache.match(OFFLINE_SCRIPT))
+        .then((cached) => cached ?? fetch(request)),
+    );
     return;
   }
 
@@ -48,7 +63,11 @@ self.addEventListener("fetch", (event) => {
     (async () => {
       try {
         const response = await fetch(request);
-        if (response.ok && response.type === "basic") {
+        if (
+          response.ok &&
+          response.type === "basic" &&
+          !/\b(?:private|no-store)\b/i.test(response.headers.get("cache-control") ?? "")
+        ) {
           try {
             const cache = await caches.open(CACHE_NAME);
             await cache.put(request, response.clone());
