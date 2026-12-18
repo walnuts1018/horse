@@ -15,6 +15,20 @@ use crate::{PgPool, schema::public};
 
 const OPENING_BALANCE_SOURCE_KIND: &str = "ACCOUNT_OPENING_BALANCE";
 
+/// 口座残高分析の並び順。同一時刻では通常仕訳を期首残高より先に置く。
+/// ソートとカーソル絞り込みで同じキーを使わないと、ページ境界で行の欠落や重複が起きる。
+fn change_sort_key(
+    occurred_at: DateTime<Utc>,
+    source_kind: &str,
+    journal_id: Uuid,
+) -> (DateTime<Utc>, bool, Uuid) {
+    (
+        occurred_at,
+        source_kind != OPENING_BALANCE_SOURCE_KIND,
+        journal_id,
+    )
+}
+
 #[derive(Debug)]
 pub enum AccountBalanceAnalysisError {
     Pool(String),
@@ -194,11 +208,7 @@ pub async fn account_balance_analysis_for_period(
         changes.push((row, amount_yen));
     }
     changes.sort_by_key(|(row, _)| {
-        (
-            row.occurred_at,
-            i32::from(row.source_kind != OPENING_BALANCE_SOURCE_KIND),
-            row.journal_id,
-        )
+        change_sort_key(row.occurred_at, &row.source_kind, row.journal_id)
     });
 
     let mut balance = 0_i64;
@@ -234,17 +244,11 @@ pub async fn account_balance_analysis_for_period(
             .iter()
             .find(|change| change.journal_id == cursor_id)
             .ok_or(AccountBalanceAnalysisError::CursorNotFound)?;
-        let cursor_key = (
-            cursor.occurred_at,
-            cursor.source_kind == OPENING_BALANCE_SOURCE_KIND,
-            cursor.journal_id,
-        );
+        let cursor_key =
+            change_sort_key(cursor.occurred_at, &cursor.source_kind, cursor.journal_id);
         period_changes.retain(|change| {
-            (
-                change.occurred_at,
-                change.source_kind == OPENING_BALANCE_SOURCE_KIND,
-                change.journal_id,
-            ) < cursor_key
+            change_sort_key(change.occurred_at, &change.source_kind, change.journal_id)
+                < cursor_key
         });
     }
     period_changes.reverse();
