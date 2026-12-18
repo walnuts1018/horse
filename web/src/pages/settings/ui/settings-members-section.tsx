@@ -1,8 +1,9 @@
 import { Plus } from "lucide-react";
-import { useState, type SubmitEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
+import { isValidHouseholdName } from "../../../entities/household";
 import {
   addHouseholdMember,
   leaveHousehold,
@@ -22,6 +23,9 @@ export function SettingsMembersSection({
   hidden,
   disabled,
   onRefresh,
+  onRenameCommitted,
+  onFormClean,
+  onPendingChange,
   onLeave,
   onNotice,
 }: {
@@ -33,10 +37,14 @@ export function SettingsMembersSection({
   hidden: boolean;
   disabled: boolean;
   onRefresh: () => Promise<void>;
+  onRenameCommitted?: (name: string) => void;
+  onFormClean: (formId: string) => void;
+  onPendingChange: (pending: boolean) => void;
   onLeave: () => void;
   onNotice: (message: string, kind?: "success" | "error" | "warning" | "info") => void;
 }) {
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
   const [nameDraft, setNameDraft] = useState(householdName);
   const [prevHouseholdName, setPrevHouseholdName] = useState(householdName);
   const [newMemberName, setNewMemberName] = useState("");
@@ -46,42 +54,71 @@ export function SettingsMembersSection({
     setNameDraft(householdName);
   }
 
+  const invalidHouseholdName = !!nameDraft.trim() && !isValidHouseholdName(nameDraft);
+  const invalidMemberName = !!newMemberName.trim() && !isValidHouseholdName(newMemberName);
+  const begin = (trackPending = false) => {
+    if (disabled || pendingRef.current) return false;
+    pendingRef.current = true;
+    setPending(true);
+    if (trackPending) onPendingChange(true);
+    return true;
+  };
+  const finish = () => {
+    pendingRef.current = false;
+    setPending(false);
+    onPendingChange(false);
+  };
+  const refresh = async () => {
+    try {
+      await onRefresh();
+    } catch {
+      onNotice("変更は保存されました。画面を再読み込みしてください", "warning");
+    }
+  };
+
   const handleRename = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = nameDraft.trim();
-    if (pending || !trimmed || trimmed === householdName) return;
-    setPending(true);
+    if (!isValidHouseholdName(trimmed) || trimmed === householdName || !begin(true)) return;
     try {
-      await renameHousehold({ householdId, name: trimmed });
-      await onRefresh();
+      const renamed = await renameHousehold({ householdId, name: trimmed });
+      setNameDraft(renamed.name);
+      onRenameCommitted?.(renamed.name);
+      onFormClean("rename-household");
       onNotice("家計簿名を変更しました", "success");
+      await refresh();
     } catch (error) {
       onNotice(error instanceof Error ? error.message : "家計簿名を変更できませんでした", "error");
     } finally {
-      setPending(false);
+      finish();
     }
   };
 
   const handleAddMember = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = newMemberName.trim();
-    if (pending || !trimmed) return;
-    setPending(true);
+    if (!isValidHouseholdName(trimmed) || !begin(true)) return;
     try {
-      await addHouseholdMember({ householdId, displayName: trimmed });
+      const added = await addHouseholdMember({ householdId, displayName: trimmed });
       setNewMemberName("");
-      await onRefresh();
-      onNotice(`${trimmed}を追加しました`, "success");
+      onFormClean("add-household-member");
+      onNotice(`${added.displayName}を追加しました`, "success");
+      await refresh();
     } catch (error) {
       onNotice(error instanceof Error ? error.message : "メンバーを追加できませんでした", "error");
     } finally {
-      setPending(false);
+      finish();
     }
   };
 
   const handleRemove = async (memberId: string) => {
-    if (pending || !window.confirm("このメンバーを家計簿から除名しますか？")) return;
-    setPending(true);
+    if (
+      disabled ||
+      pendingRef.current ||
+      !window.confirm("このメンバーを家計簿から除名しますか？") ||
+      !begin()
+    )
+      return;
     try {
       await removeHouseholdMember({ householdId, memberId });
       await onRefresh();
@@ -89,26 +126,36 @@ export function SettingsMembersSection({
     } catch (error) {
       onNotice(error instanceof Error ? error.message : "メンバーを除名できませんでした", "error");
     } finally {
-      setPending(false);
+      finish();
     }
   };
 
   const handleLeave = async () => {
-    if (pending || !window.confirm("この家計簿から脱退しますか？")) return;
-    setPending(true);
+    if (
+      disabled ||
+      pendingRef.current ||
+      !window.confirm("この家計簿から脱退しますか？") ||
+      !begin()
+    )
+      return;
     try {
       await leaveHousehold({ householdId });
       onLeave();
     } catch (error) {
       onNotice(error instanceof Error ? error.message : "家計簿から脱退できませんでした", "error");
     } finally {
-      setPending(false);
+      finish();
     }
   };
 
   const handleTransfer = async (memberId: string, displayName: string) => {
-    if (pending || !window.confirm(`${displayName}にオーナーを移譲しますか？`)) return;
-    setPending(true);
+    if (
+      disabled ||
+      pendingRef.current ||
+      !window.confirm(`${displayName}にオーナーを移譲しますか？`) ||
+      !begin()
+    )
+      return;
     try {
       await transferHouseholdOwner({ householdId, newOwnerId: memberId });
       await onRefresh();
@@ -116,7 +163,7 @@ export function SettingsMembersSection({
     } catch (error) {
       onNotice(error instanceof Error ? error.message : "オーナーを移譲できませんでした", "error");
     } finally {
-      setPending(false);
+      finish();
     }
   };
 
@@ -127,26 +174,52 @@ export function SettingsMembersSection({
           <div className={`panel-heading ${styles.panelHeading}`}>
             <h2>家計簿名</h2>
           </div>
-          <form className="inline-create" onSubmit={(event) => void handleRename(event)}>
+          <form
+            className="inline-create"
+            data-unsaved-id="rename-household"
+            onSubmit={(event) => void handleRename(event)}
+          >
             <label>
               名前
               <input
                 value={nameDraft}
                 onChange={(event) => setNameDraft(event.currentTarget.value)}
                 disabled={disabled || pending}
-                maxLength={120}
+                aria-invalid={invalidHouseholdName}
+                aria-describedby={
+                  invalidHouseholdName ? "settings-household-name-error" : undefined
+                }
                 required
               />
+              {invalidHouseholdName && (
+                <small id="settings-household-name-error">家計簿名が長すぎます</small>
+              )}
             </label>
             <button
               type="submit"
               className="button button-soft"
               disabled={
-                disabled || pending || !nameDraft.trim() || nameDraft.trim() === householdName
+                disabled ||
+                pending ||
+                !isValidHouseholdName(nameDraft) ||
+                nameDraft.trim() === householdName
               }
             >
               名前を変更
             </button>
+            {nameDraft !== householdName && (
+              <button
+                type="button"
+                className="button button-outline"
+                disabled={pending}
+                onClick={() => {
+                  setNameDraft(householdName);
+                  onFormClean("rename-household");
+                }}
+              >
+                取消
+              </button>
+            )}
           </form>
         </div>
       )}
@@ -155,7 +228,11 @@ export function SettingsMembersSection({
         <span className="count-badge">{members.length}</span>
       </div>
       {isOwner && (
-        <form className="inline-create" onSubmit={(event) => void handleAddMember(event)}>
+        <form
+          className="inline-create"
+          data-unsaved-id="add-household-member"
+          onSubmit={(event) => void handleAddMember(event)}
+        >
           <label>
             新しいメンバー名
             <input
@@ -163,14 +240,18 @@ export function SettingsMembersSection({
               onChange={(event) => setNewMemberName(event.currentTarget.value)}
               placeholder="例: パートナー"
               disabled={disabled || pending}
-              maxLength={120}
+              aria-invalid={invalidMemberName}
+              aria-describedby={invalidMemberName ? "settings-member-name-error" : undefined}
               required
             />
+            {invalidMemberName && (
+              <small id="settings-member-name-error">メンバー名が長すぎます</small>
+            )}
           </label>
           <button
             type="submit"
             className="button button-primary"
-            disabled={disabled || pending || !newMemberName.trim()}
+            disabled={disabled || pending || !isValidHouseholdName(newMemberName)}
           >
             <Plus size={16} aria-hidden="true" />
             メンバーを追加

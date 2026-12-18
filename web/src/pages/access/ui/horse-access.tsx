@@ -1,6 +1,7 @@
 import { ChevronRight, Plus } from "lucide-react";
-import { useState, type SubmitEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 
+import { isValidHouseholdName } from "../../../entities/household";
 import { errorMessage } from "../../../shared/lib";
 
 export function HorseSignIn({
@@ -42,24 +43,28 @@ export function HouseholdSelection({
 }: {
   households: Array<{ id: string; name: string }>;
   onSelect: (id: string) => void;
-  onCreated: (id: string) => void;
-  onCreate: (name: string) => Promise<{ id: string }>;
+  onCreated: (created: { id: string; name: string }) => void;
+  onCreate: (name: string) => Promise<{ id: string; name: string }>;
 }) {
   const [name, setName] = useState("");
   const [creationError, setCreationError] = useState("");
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
+  const invalidName = !!name.trim() && !isValidHouseholdName(name);
   const create = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = name.trim();
-    if (pending || !value) return;
+    if (inFlight.current || !isValidHouseholdName(value)) return;
+    inFlight.current = true;
     setCreationError("");
     setPending(true);
     try {
       const household = await onCreate(value);
-      onCreated(household.id);
+      onCreated(household);
     } catch (reason) {
       setCreationError(errorMessage(reason));
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   };
@@ -88,13 +93,24 @@ export function HouseholdSelection({
           <input
             value={name}
             onChange={(event) => setName(event.currentTarget.value)}
+            aria-invalid={invalidName}
+            aria-describedby={invalidName ? "initial-household-name-error" : undefined}
             disabled={pending}
             required
           />
         </label>
-        <button className="button button-primary" type="submit" disabled={pending || !name.trim()}>
+        <button
+          className="button button-primary"
+          type="submit"
+          disabled={pending || !isValidHouseholdName(name)}
+        >
           家計簿を作成 <Plus size={16} aria-hidden="true" />
         </button>
+        {invalidName && (
+          <output id="initial-household-name-error" className="inline-error" role="alert">
+            家計簿名が長すぎます
+          </output>
+        )}
         {creationError && <output className="inline-error">{creationError}</output>}
       </form>
     </section>

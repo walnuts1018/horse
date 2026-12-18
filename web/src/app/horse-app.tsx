@@ -31,7 +31,7 @@ import {
 
 import type { AppPage } from "./app-page";
 
-import { createHousehold } from "../entities/household";
+import { createHousehold, isValidHouseholdName } from "../entities/household";
 import { useCreateAndPostPurchase } from "../entities/purchase";
 import { HorseSignIn, HouseholdSelection } from "../pages/access";
 import { errorMessage, usePurchaseOutbox } from "../shared/lib";
@@ -97,6 +97,17 @@ export function App() {
   const [newMemberNames, setNewMemberNames] = useState("");
   const [creatingHousehold, setCreatingHousehold] = useState(false);
   const [createError, setCreateError] = useState("");
+  const createHouseholdInFlight = useRef(false);
+  const createHouseholdCompleted = useRef(false);
+  const householdSwitchRef = useRef<HTMLButtonElement>(null);
+  const newHouseholdNameRef = useRef<HTMLInputElement>(null);
+  const parsedMemberNames = newMemberNames
+    .split(/[,、\n]/)
+    .map((name) => name.trim())
+    .filter(Boolean);
+  const invalidHouseholdName = !!newHouseholdName.trim() && !isValidHouseholdName(newHouseholdName);
+  const invalidMemberNames =
+    parsedMemberNames.length > 12 || parsedMemberNames.some((name) => !isValidHouseholdName(name));
   const [notice, setNotice] = useState<{ message: string; kind: NoticeKind } | null>(null);
   const noticeTimeout = useRef<number | undefined>(undefined);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -135,6 +146,7 @@ export function App() {
     loading,
     error,
     refreshHousehold,
+    updateHouseholdName,
     retryHousehold,
     selectHousehold,
   } = session;
@@ -241,6 +253,45 @@ export function App() {
       setLoggingOut(false);
     }
   };
+  const addHouseholdToMenu = (created: { id: string; name: string }) => {
+    setHouseholds((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+  };
+  const closeCreateHousehold = () => {
+    setCreateOpen(false);
+    setCreateError("");
+    setNewHouseholdName("");
+    setNewMemberNames("");
+  };
+  const createFromMenu = async () => {
+    const name = newHouseholdName.trim();
+    if (createHouseholdInFlight.current || !isValidHouseholdName(name) || invalidMemberNames)
+      return;
+    const previousHouseholdId = getCurrentHouseholdId();
+    const previousPage = getCurrentPage();
+    const dirtyIds = new Set(unsavedChangesRegistry.getDirtyIds());
+    if (dirtyIds.size && !window.confirm("未保存の変更を破棄して、新しい家計簿を作成しますか？"))
+      return;
+    createHouseholdInFlight.current = true;
+    setCreatingHousehold(true);
+    setCreateError("");
+    try {
+      const created = await createHousehold({ name, memberNames: parsedMemberNames });
+      addHouseholdToMenu(created);
+      createHouseholdCompleted.current = true;
+      closeCreateHousehold();
+      setMobileMenuPathname(null);
+      if (getCurrentHouseholdId() === previousHouseholdId && getCurrentPage() === previousPage) {
+        const alreadyConfirmed =
+          dirtyIds.size > 0 && unsavedChangesRegistry.getDirtyIds().every((id) => dirtyIds.has(id));
+        navigateToHouseholdPage(created.id, "home", false, alreadyConfirmed);
+      }
+    } catch (reason) {
+      setCreateError(errorMessage(reason));
+    } finally {
+      createHouseholdInFlight.current = false;
+      setCreatingHousehold(false);
+    }
+  };
   const routeContext = useMemo(
     () => ({
       household: activeHousehold,
@@ -251,6 +302,7 @@ export function App() {
       onPurchaseQueued,
       onBackFromPurchase,
       refreshHousehold,
+      updateHouseholdName,
       showNotice,
     }),
     [
@@ -262,6 +314,7 @@ export function App() {
       onPurchaseQueued,
       onBackFromPurchase,
       refreshHousehold,
+      updateHouseholdName,
       showNotice,
     ],
   );
@@ -320,6 +373,7 @@ export function App() {
             {activeHousehold && (
               <button
                 className="household-switch"
+                ref={householdSwitchRef}
                 type="button"
                 onClick={() => setHouseholdMenu((open) => !open)}
                 aria-expanded={householdMenuOpen}
@@ -337,6 +391,7 @@ export function App() {
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={item.id === activeHousehold?.id ? "true" : undefined}
                     onClick={() => {
                       selectHousehold(item.id);
                       setHouseholdMenu(false);
@@ -356,12 +411,12 @@ export function App() {
                   type="button"
                   onClick={() => {
                     setHouseholdMenu(false);
-                    setCreateError("");
+                    createHouseholdCompleted.current = false;
                     setCreateOpen(true);
                   }}
                 >
                   <Plus size={15} aria-hidden="true" />
-                  <span>新しい家計簿を作成</span>
+                  <span>家計簿を追加</span>
                 </button>
               </div>
             )}
@@ -531,10 +586,10 @@ export function App() {
                       households={households}
                       onSelect={selectHousehold}
                       onCreate={(name) => createHousehold({ name, memberNames: [] })}
-                      onCreated={(id) => {
-                        void refreshHousehold(id);
+                      onCreated={(created) => {
+                        addHouseholdToMenu(created);
                         setHouseholdMenu(false);
-                        setHouseholds((items) => [{ id, name: "家計簿" }, ...items]);
+                        navigateToHouseholdPage(created.id, "home", true);
                       }}
                     />
                   )}
@@ -597,18 +652,23 @@ export function App() {
         <Dialog.Root
           open={createOpen}
           onOpenChange={(open) => {
-            setCreateOpen(open);
-            if (!open) setCreateError("");
+            if (!open && !createHouseholdInFlight.current) closeCreateHousehold();
           }}
         >
           <Dialog.Portal>
             <Dialog.Backdrop className="dialog-backdrop" />
-            <Dialog.Popup className="dialog-popup">
+            <Dialog.Popup
+              className="dialog-popup"
+              initialFocus={newHouseholdNameRef}
+              finalFocus={() =>
+                createHouseholdCompleted.current ? false : householdSwitchRef.current
+              }
+            >
               <div className="dialog-header">
-                <Dialog.Title>新しい家計簿を作成</Dialog.Title>
+                <Dialog.Title>家計簿を追加</Dialog.Title>
                 <Dialog.Close
                   className="icon-button"
-                  render={<button type="button" aria-label="閉じる" />}
+                  render={<button type="button" aria-label="閉じる" disabled={creatingHousehold} />}
                 >
                   <X size={18} aria-hidden="true" />
                 </Dialog.Close>
@@ -617,55 +677,53 @@ export function App() {
                 className="dialog-form"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  const trimmedName = newHouseholdName.trim();
-                  if (!trimmedName || creatingHousehold) return;
-                  const memberNames = newMemberNames
-                    .split(/[,、\n]/)
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  setCreatingHousehold(true);
-                  setCreateError("");
-                  void createHousehold({ name: trimmedName, memberNames })
-                    .then((created) => {
-                      setHouseholds((current) => [
-                        { id: created.id, name: trimmedName },
-                        ...current.filter((item) => item.id !== created.id),
-                      ]);
-                      setCreateOpen(false);
-                      setNewHouseholdName("");
-                      setNewMemberNames("");
-                      navigateToHouseholdPage(created.id, "home");
-                      showNotice("家計簿を作成しました", "success");
-                    })
-                    .catch((reason) => {
-                      setCreateError(errorMessage(reason));
-                    })
-                    .finally(() => {
-                      setCreatingHousehold(false);
-                    });
+                  void createFromMenu();
                 }}
               >
                 <div className="field-group">
                   <label htmlFor="new-household-name">家計簿名</label>
                   <input
                     id="new-household-name"
+                    ref={newHouseholdNameRef}
+                    aria-invalid={invalidHouseholdName}
+                    aria-describedby={invalidHouseholdName ? "new-household-name-error" : undefined}
                     value={newHouseholdName}
-                    onChange={(event) => setNewHouseholdName(event.currentTarget.value)}
+                    onChange={(event) => {
+                      setNewHouseholdName(event.currentTarget.value);
+                      setCreateError("");
+                    }}
                     placeholder="例: ふたり暮らし、実家"
                     required
                     disabled={creatingHousehold}
                   />
+                  {invalidHouseholdName && (
+                    <small id="new-household-name-error">家計簿名が長すぎます</small>
+                  )}
                 </div>
                 <div className="field-group">
                   <label htmlFor="new-household-members">一緒に使うメンバー名（任意）</label>
                   <input
                     id="new-household-members"
+                    aria-invalid={invalidMemberNames}
+                    aria-describedby={
+                      invalidMemberNames ? "new-household-members-error" : undefined
+                    }
                     value={newMemberNames}
-                    onChange={(event) => setNewMemberNames(event.currentTarget.value)}
+                    onChange={(event) => {
+                      setNewMemberNames(event.currentTarget.value);
+                      setCreateError("");
+                    }}
                     placeholder="例: パートナー（カンマ区切りで複数可）"
                     disabled={creatingHousehold}
                   />
                 </div>
+                {invalidMemberNames && (
+                  <small id="new-household-members-error">
+                    {parsedMemberNames.length > 12
+                      ? "メンバーは12人までです"
+                      : "長すぎるメンバー名があります"}
+                  </small>
+                )}
                 {createError && (
                   <p className="inline-error" role="alert">
                     <span>!</span>
@@ -677,14 +735,18 @@ export function App() {
                     className="button button-outline"
                     type="button"
                     disabled={creatingHousehold}
-                    onClick={() => setCreateOpen(false)}
+                    onClick={closeCreateHousehold}
                   >
                     キャンセル
                   </button>
                   <button
                     className="button button-primary"
                     type="submit"
-                    disabled={creatingHousehold || !newHouseholdName.trim()}
+                    disabled={
+                      creatingHousehold ||
+                      !isValidHouseholdName(newHouseholdName) ||
+                      invalidMemberNames
+                    }
                   >
                     {creatingHousehold ? "作成中…" : "作成する"}
                   </button>

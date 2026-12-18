@@ -1,0 +1,165 @@
+import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
+const sessionToken = "horse-e2e-session-token";
+
+async function openHouseholdMenu(page: Page, name: string) {
+  const mobileMenu = page.getByRole("button", { name: "メニューを開く" });
+  if (await mobileMenu.isVisible()) await mobileMenu.click();
+  await page.getByRole("button", { name, exact: true }).click();
+}
+
+async function seedHousehold(
+  page: Page,
+  request: APIRequestContext,
+  baseURL: string,
+  name: string,
+) {
+  await page.context().addCookies([
+    {
+      name: "horse_session",
+      value: sessionToken,
+      url: baseURL,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  const seed = await request.post("/graphql", {
+    headers: { origin: baseURL, cookie: `horse_session=${sessionToken}` },
+    data: {
+      variables: { name },
+      query: `mutation SeedHousehold($name: String!) {
+        createHousehold(input: { name: $name, memberNames: [] }) {
+          ... on CreateHouseholdSuccess { result { id } }
+        }
+      }`,
+    },
+  });
+  const {
+    data: {
+      createHousehold: {
+        result: { id },
+      },
+    },
+  } = z
+    .object({
+      data: z.object({ createHousehold: z.object({ result: z.object({ id: z.string() }) }) }),
+    })
+    .parse(await seed.json());
+  return id;
+}
+
+test("家計簿が1冊の状態から2冊目を追加し、保存した名前で切り替える", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const suffix = randomUUID().slice(0, 6);
+  const originalName = `元の家計簿 ${suffix}`;
+  const createdName = `別の家計簿 ${suffix}`;
+  const id = await seedHousehold(page, request, baseURL!, originalName);
+  await page.goto(`/households/${id}/settings?tab=catalog`);
+  const category = page.getByPlaceholder("カテゴリ名", { exact: true });
+  await category.fill("未保存のカテゴリ");
+  await openHouseholdMenu(page, originalName);
+  const add = page.getByRole("button", { name: "家計簿を追加", exact: true });
+  await add.click();
+  const dialog = page.getByRole("dialog", { name: "家計簿を追加" });
+  const name = dialog.getByLabel("家計簿名");
+  await expect(name).toBeFocused();
+  await name.fill("破棄する名前");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: originalName, exact: true })).toBeFocused();
+  await openHouseholdMenu(page, originalName);
+  await add.click();
+  await expect(name).toHaveValue("");
+  const create = dialog.getByRole("button", { name: "作成する" });
+  await name.fill("家".repeat(41));
+  await expect(create).toBeDisabled();
+  await expect(dialog.getByText("家計簿名が長すぎます")).toBeVisible();
+  await name.fill(`  ${createdName}  `);
+  page.once("dialog", (confirmation) => void confirmation.dismiss());
+  await create.click();
+  await expect(create).toBeEnabled();
+  await expect(page).toHaveURL(new RegExp(`/households/${id}/settings`));
+  await expect(category).toHaveValue("未保存のカテゴリ");
+
+  const delayed = Promise.withResolvers<void>();
+  const createRequested = Promise.withResolvers<void>();
+  let createRequests = 0;
+  await page.route("**/graphql", async (route) => {
+    const request = route.request();
+    if (
+      request.method() === "POST" &&
+      String(request.postDataJSON()?.query).includes("mutation CreateHouseholdMutation")
+    ) {
+      createRequests++;
+      createRequested.resolve();
+      await delayed.promise;
+    }
+    await route.continue();
+  });
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/graphql") &&
+      String(response.request().postDataJSON()?.query).includes("mutation CreateHouseholdMutation"),
+  );
+  page.once("dialog", (confirmation) => void confirmation.accept());
+  await create.click();
+  await createRequested.promise;
+  await expect(dialog.getByRole("button", { name: "閉じる" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "作成中…" })).toBeDisabled();
+  delayed.resolve();
+  expect((await (await saved).json()).data.createHousehold.result.name).toBe(createdName);
+  expect(createRequests).toBe(1);
+  await expect(page.getByRole("heading", { name: createdName })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#main-content")).toBeFocused();
+  await openHouseholdMenu(page, createdName);
+  await page.getByRole("button", { name: originalName, exact: true }).click();
+  await expect(page.getByRole("heading", { name: originalName })).toBeVisible();
+  const width = page.viewportSize()?.width ?? 1280;
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    width,
+  );
+});
+
+test("設定で変更した家計簿名がメニューとホームに反映される", async ({ page, request, baseURL }) => {
+  const suffix = randomUUID().slice(0, 6);
+  const originalName = `変更前の家計簿 ${suffix}`;
+  const updatedName = `変更後の家計簿 ${suffix}`;
+  const id = await seedHousehold(page, request, baseURL!, originalName);
+  await page.goto(`/households/${id}/settings?tab=members`);
+  const input = page.getByRole("textbox", { name: "名前", exact: true });
+  const rename = page.getByRole("button", { name: "名前を変更", exact: true });
+  await expect(input).toHaveValue(originalName);
+  await input.fill("家".repeat(41));
+  await expect(rename).toBeDisabled();
+  await expect(page.getByText("家計簿名が長すぎます")).toBeVisible();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(input).toHaveValue(originalName);
+  await input.fill(`  ${updatedName}  `);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/graphql") &&
+      String(response.request().postDataJSON()?.query).includes("mutation RenameHouseholdMutation"),
+  );
+  await rename.click();
+  expect((await (await saved).json()).data.renameHousehold.name).toBe(updatedName);
+  await expect(input).toHaveValue(updatedName);
+  await openHouseholdMenu(page, updatedName);
+  await expect(
+    page.locator("#household-menu").getByRole("button", { name: updatedName }),
+  ).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "メニュー", exact: true })
+    .getByRole("link", { name: "ホーム" })
+    .click();
+  await expect(page.getByRole("heading", { name: updatedName })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: updatedName })).toBeVisible();
+});

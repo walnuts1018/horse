@@ -66,6 +66,7 @@ export const createHouseholdMutation = graphql`
       ... on CreateHouseholdSuccess {
         result {
           id
+          name
         }
       }
       ... on MutationError {
