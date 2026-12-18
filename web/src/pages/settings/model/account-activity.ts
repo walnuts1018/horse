@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { makeIdempotencyKey, MutationUserError } from "../../../shared/api";
-import { errorMessage } from "../../../shared/lib";
+import {
+  errorMessage,
+  parsePositiveYen,
+  parseTokyoDateTimeLocal,
+} from "../../../shared/lib";
 import {
   readAccountActivity,
   readMoreAccountIncomes,
@@ -182,7 +186,13 @@ export function useAccountActivity({
 
   const saveIncome = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!pendingIncomeIntent && (!incomeAccountId || !Number(incomeAmount))) return;
+    if (!pendingIncomeIntent) {
+      if (!incomeAccountId) return;
+      if (parsePositiveYen(incomeAmount) === null || parseTokyoDateTimeLocal(incomeDate) === null) {
+        onNoticeRef.current("金額は1円以上の整数で、日付は正しい日時で入力してください", "error");
+        return;
+      }
+    }
     setPending(true);
     onPendingChange(true);
     try {
@@ -190,13 +200,18 @@ export function useAccountActivity({
         pendingIncomeIntent ??
         (() => {
           const idempotencyKey = makeIdempotencyKey();
+          const amountYen = parsePositiveYen(incomeAmount);
+          const occurredAt = parseTokyoDateTimeLocal(incomeDate);
+          if (amountYen === null || occurredAt === null) {
+            throw new Error("金額と日付を確認してください");
+          }
           return {
             idempotencyKey,
             input: {
               householdId,
               accountId: incomeAccountId,
-              amountYen: Number(incomeAmount),
-              occurredAt: new Date(incomeDate).toISOString(),
+              amountYen,
+              occurredAt,
               description: incomeDescription.trim(),
               idempotencyKey,
             },
@@ -228,11 +243,16 @@ export function useAccountActivity({
 
   const saveMovement = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (
-      !pendingMovementIntent &&
-      (!movementFrom || !movementTo || movementFrom === movementTo || !Number(movementAmount))
-    )
-      return;
+    if (!pendingMovementIntent) {
+      if (!movementFrom || !movementTo || movementFrom === movementTo) return;
+      if (
+        parsePositiveYen(movementAmount) === null ||
+        parseTokyoDateTimeLocal(movementDate) === null
+      ) {
+        onNoticeRef.current("金額は1円以上の整数で、日付は正しい日時で入力してください", "error");
+        return;
+      }
+    }
     setPending(true);
     onPendingChange(true);
     try {
@@ -240,6 +260,11 @@ export function useAccountActivity({
         pendingMovementIntent ??
         (() => {
           const idempotencyKey = makeIdempotencyKey();
+          const amountYen = parsePositiveYen(movementAmount);
+          const occurredAt = parseTokyoDateTimeLocal(movementDate);
+          if (amountYen === null || occurredAt === null) {
+            throw new Error("金額と日付を確認してください");
+          }
           return {
             idempotencyKey,
             input: {
@@ -247,8 +272,8 @@ export function useAccountActivity({
               kind: movementKind,
               fromAccountId: movementFrom,
               toAccountId: movementTo,
-              amountYen: Number(movementAmount),
-              occurredAt: new Date(movementDate).toISOString(),
+              amountYen,
+              occurredAt,
               description: movementDescription.trim(),
               idempotencyKey,
             },

@@ -6,7 +6,7 @@ import {
   useBulkUpdatePurchasesMutation,
   type BulkUpdatePurchasesMutation$variables,
 } from "../../../entities/purchase";
-import { errorMessage } from "../../../shared/lib";
+import { errorMessage, parseTokyoDateTimeLocal } from "../../../shared/lib";
 
 type PurchaseBulkPatch = BulkUpdatePurchasesMutation$variables["input"]["targets"][number]["patch"];
 
@@ -127,7 +127,11 @@ export function usePurchaseBulkEdit({
       ...(paymentAccountId ? ["paymentAllocations"] : []),
     ];
     if (!targets.length || !changedFields.length) return;
-    const occurredAtValue = occurredAtActive ? new Date(occurredAt).toISOString() : undefined;
+    const occurredAtValue = occurredAtActive ? parseTokyoDateTimeLocal(occurredAt) : undefined;
+    if (occurredAtActive && !occurredAtValue) {
+      patchForm({ error: "日付を入力してください" });
+      return;
+    }
     setPending(true);
     patchForm({ error: "", undo: null });
     const undoEntries: PurchaseBulkUndo = [];

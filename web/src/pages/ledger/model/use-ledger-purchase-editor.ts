@@ -18,7 +18,12 @@ import {
   type PurchaseItem,
   type PurchasePaymentInput,
 } from "../../../shared/api";
-import { errorMessage, parseQuantity } from "../../../shared/lib";
+import {
+  errorMessage,
+  parseNonNegativeYen,
+  parseQuantity,
+  parseTokyoDateTimeLocal,
+} from "../../../shared/lib";
 import { readLedgerPurchase } from "../api/read-ledger-purchase";
 import {
   createLedgerItemDraft,
@@ -440,13 +445,9 @@ export function useLedgerPurchaseEditor({
     for (const item of purchase.items) {
       const draft = itemDrafts[item.id];
       if (!draft) continue;
-      const amountYen = Number(draft.amountYen);
+      const amountYen = parseNonNegativeYen(draft.amountYen);
       const amountChanged = amountYen !== item.amountYen;
-      if (
-        !draft.name.trim() ||
-        (amountChanged &&
-          (!Number.isSafeInteger(amountYen) || amountYen < 0 || amountYen > 1_000_000_000_000))
-      ) {
+      if (!draft.name.trim() || amountYen === null) {
         setEditError("品名と金額を確認してください");
         return null;
       }
@@ -463,11 +464,8 @@ export function useLedgerPurchaseEditor({
       const hasPrintedPrice = Boolean(
         printedPriceText || draft.printedBasisQuantity.trim() || draft.printedUnitPriceUnit.trim(),
       );
-      const printedPrice = printedPriceText ? Number(printedPriceText.replace(/\D/g, "")) : null;
-      if (
-        hasPrintedPrice &&
-        (!printedBasis || printedPrice === null || !Number.isSafeInteger(printedPrice))
-      ) {
+      const printedPrice = printedPriceText ? parseNonNegativeYen(printedPriceText) : null;
+      if (hasPrintedPrice && (!printedBasis || printedPrice === null)) {
         setEditError("印字単価、基準量、単位を確認してください");
         return null;
       }
@@ -582,16 +580,16 @@ export function useLedgerPurchaseEditor({
     }
     let occurredAt = purchase.occurredAt;
     if (purchaseDraft.occurredAt !== baselinePurchaseDraftRef.current?.occurredAt) {
-      const parsed = Date.parse(
+      // 日付のみは正午、日時は画面表示と同じAsia/Tokyoとして解釈する。
+      const parsed =
         purchaseDraft.datePrecision === "DATE_ONLY"
-          ? `${purchaseDraft.occurredAt}T12:00:00+09:00`
-          : purchaseDraft.occurredAt,
-      );
-      if (!Number.isFinite(parsed)) {
+          ? parseTokyoDateTimeLocal(`${purchaseDraft.occurredAt}T12:00`)
+          : parseTokyoDateTimeLocal(purchaseDraft.occurredAt);
+      if (!parsed) {
         setEditError("購入日時を入力してください");
         return;
       }
-      occurredAt = new Date(parsed).toISOString();
+      occurredAt = parsed;
     }
     const patch = { merchant: purchaseDraft.merchant.trim(), occurredAt, paymentAllocations };
     const purchasePatch = {
@@ -685,6 +683,9 @@ export function useLedgerPurchaseEditor({
                 setDirty(hasLaterChanges);
                 changeConflict(null);
                 onDirtyChange(hasLaterChanges);
+              } catch (reason) {
+                // 競合解決の再送はイベントハンドラから呼ばれるため、失敗を放置すると未処理のrejectになる。
+                setEditError(errorMessage(reason));
               } finally {
                 savingPurchaseRef.current = false;
                 setSavingPurchase(false);
