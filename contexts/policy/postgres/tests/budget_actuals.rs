@@ -3,9 +3,7 @@ use diesel::{ExpressionMethods, insert_into};
 use diesel_async::RunQueryDsl;
 use horse_postgres_common::schema::public::{categories, members, purchase_items, purchases};
 use household_application::create_household::CreateHouseholdCommand;
-use policy_application::budget::{
-    BudgetActorId, BudgetCategoryId, BudgetHouseholdId, BudgetId,
-};
+use policy_application::budget::{BudgetActorId, BudgetCategoryId, BudgetHouseholdId, BudgetId};
 use policy_domain::budget;
 use policy_postgres::{policy, policy_query};
 use uuid::Uuid;
@@ -79,10 +77,13 @@ async fn budget_actuals_count_only_confirmed_posted_purchases() {
         .with_timezone(&Utc);
     {
         let mut conn = pool.get().await.unwrap();
-        for (index, (review_status, amount_yen)) in
-            [("confirmed", 1_000_i64), ("pending", 2_000), ("rejected", 3_000)]
-                .into_iter()
-                .enumerate()
+        for (index, (review_status, amount_yen)) in [
+            ("confirmed", 1_000_i64),
+            ("pending", 2_000),
+            ("rejected", 3_000),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let purchase_id = Uuid::now_v7();
             insert_into(purchases::table)

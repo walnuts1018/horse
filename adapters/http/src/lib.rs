@@ -15,9 +15,7 @@ use axum::{
 use diesel::{BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use futures_util::{Stream, StreamExt, stream};
-use horse_auth::{
-    AuthService, Cookie, OidcError, origins_match, resolve_cookie, revoke_cookie,
-};
+use horse_auth::{AuthService, Cookie, OidcError, origins_match, resolve_cookie, revoke_cookie};
 use horse_graphql_api::{
     Actor, Schema as GraphqlSchema, subscriptions::SessionTokenHash, viewer_query::ViewerIdentity,
 };
@@ -874,7 +872,8 @@ async fn load_latest_confirmed_sources(
         ))
         .load::<SourceConfirmationTuple>(connection)
         .await?;
-    let mut latest = std::collections::HashMap::<(uuid::Uuid, String), SourceConfirmationTuple>::new();
+    let mut latest =
+        std::collections::HashMap::<(uuid::Uuid, String), SourceConfirmationTuple>::new();
     for row in rows {
         let key = (row.0, row.1.clone());
         let replaces = latest
@@ -911,7 +910,8 @@ async fn load_latest_confirmed_sources(
         )
         .collect::<Vec<_>>();
     rows.sort_by(|left, right| {
-        (left.document_id, &left.source_reference).cmp(&(right.document_id, &right.source_reference))
+        (left.document_id, &left.source_reference)
+            .cmp(&(right.document_id, &right.source_reference))
     });
     Ok(rows)
 }
@@ -2904,7 +2904,7 @@ async fn require_session_principal(
     if state.config.auth.is_none() {
         return Err(StatusCode::UNAUTHORIZED.into_response());
     }
-    let cookie = cookie_header(&headers);
+    let cookie = cookie_header(headers);
     match resolve_cookie(&state.pool, &cookie).await {
         Ok(Some(principal)) => Ok(principal),
         Ok(None) => Err(StatusCode::UNAUTHORIZED.into_response()),
