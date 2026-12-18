@@ -1,0 +1,99 @@
+import { asRecord, type DocumentFilters } from "../model/imports";
+import { deleteDocument, documentListURL } from "./document-http";
+
+export type StoredDocumentReference = Readonly<{ id: string; name: string }>;
+
+export type StoredDocument = StoredDocumentReference &
+  Readonly<{
+    householdId: string;
+    mimeType: string;
+    sourceKind: string;
+    createdAt: string;
+    isConfirmed: boolean;
+    hasEvidence: boolean;
+    attachments: StoredDocumentReference[];
+    attachmentParent: StoredDocumentReference | null;
+  }>;
+
+function reference(value: unknown): StoredDocumentReference {
+  const record = asRecord(value);
+  if (!record || typeof record.id !== "string" || !record.id || typeof record.name !== "string") {
+    throw new Error("証憑の参照を読み込めませんでした");
+  }
+  return { id: record.id, name: record.name };
+}
+
+export function parseStoredDocument(value: unknown): StoredDocument {
+  const base = reference(value);
+  const entry = asRecord(value);
+  if (
+    !entry ||
+    typeof entry.householdId !== "string" ||
+    typeof entry.mimeType !== "string" ||
+    typeof entry.sourceKind !== "string" ||
+    typeof entry.createdAt !== "string" ||
+    typeof entry.hasEvidence !== "boolean" ||
+    !Array.isArray(entry.confirmations) ||
+    !Array.isArray(entry.attachments)
+  ) {
+    throw new Error("証憑の情報を読み込めませんでした");
+  }
+  return {
+    ...base,
+    householdId: entry.householdId,
+    mimeType: entry.mimeType,
+    sourceKind: entry.sourceKind,
+    createdAt: entry.createdAt,
+    isConfirmed: entry.confirmations.length > 0,
+    hasEvidence: entry.hasEvidence,
+    attachments: entry.attachments.map(reference),
+    attachmentParent: entry.attachmentParent == null ? null : reference(entry.attachmentParent),
+  };
+}
+
+export async function readStoredDocument(documentId: string, signal?: AbortSignal) {
+  const response = await fetch(`/documents/${encodeURIComponent(documentId)}`, {
+    credentials: "include",
+    signal,
+  });
+  if (!response.ok) throw new Error(`証憑を取得できませんでした (${response.status})`);
+  return parseStoredDocument(await response.json());
+}
+
+export async function readStoredDocuments(
+  householdId: string,
+  filters: DocumentFilters,
+  cursor: string | undefined,
+  signal?: AbortSignal,
+) {
+  const response = await fetch(documentListURL(householdId, filters, cursor), {
+    credentials: "include",
+    signal,
+  });
+  if (!response.ok) throw new Error(`証憑一覧を取得できませんでした (${response.status})`);
+  const body = asRecord(await response.json());
+  if (!Array.isArray(body?.documents)) throw new Error("証憑一覧を読み込めませんでした");
+  return {
+    documents: body.documents.map(parseStoredDocument),
+    nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : undefined,
+  };
+}
+
+export async function uploadStoredDocument(householdId: string, file: File, sourceKind: string) {
+  const body = new FormData();
+  body.set("file", file);
+  body.set("householdId", householdId);
+  body.set("sourceKind", sourceKind);
+  const response = await fetch("/documents", { body, method: "POST", credentials: "include" });
+  if (!response.ok) throw new Error(`証憑を登録できませんでした (${response.status})`);
+  const result = asRecord(await response.json());
+  if (typeof result?.id !== "string" || !result.id) {
+    throw new Error("登録された証憑のIDを取得できませんでした");
+  }
+  return { id: result.id, duplicate: result.duplicate === true };
+}
+
+export const storedDocumentContentUrl = (id: string) =>
+  `/documents/${encodeURIComponent(id)}/content`;
+
+export { deleteDocument as deleteStoredDocument };

@@ -85,3 +85,98 @@ async fn household_member_cannot_read_another_households_document_header() {
     }
     postgres.terminate().await.unwrap();
 }
+
+#[tokio::test]
+async fn uploaded_documents_are_deduplicated_within_each_household_without_extraction_jobs() {
+    use diesel::QueryDsl;
+    use evidence_application::RegisterDocumentCommand;
+    use evidence_postgres::document_registration::register_document;
+    use horse_postgres_common::schema::public::extraction_jobs;
+
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    let member_a = Uuid::now_v7();
+    let member_b = Uuid::now_v7();
+    let household_a = Uuid::now_v7();
+    let household_b = Uuid::now_v7();
+    {
+        let mut conn = pool.get().await.unwrap();
+        for (member, household, subject) in
+            [(member_a, household_a, "a"), (member_b, household_b, "b")]
+        {
+            insert_into(members::table)
+                .values((
+                    members::id.eq(member),
+                    members::oidc_subject.eq(subject),
+                    members::display_name.eq(subject),
+                ))
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+            insert_into(households::table)
+                .values((households::id.eq(household), households::name.eq(subject)))
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+            insert_into(household_members::table)
+                .values((
+                    household_members::household_id.eq(household),
+                    household_members::member_id.eq(member),
+                    household_members::role.eq("OWNER"),
+                ))
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+        }
+    }
+    let request = |household_id, created_by, key: &str| RegisterDocumentCommand {
+        household_id,
+        created_by,
+        source_kind: "receipt".to_owned(),
+        original_filename: "receipt.pdf".to_owned(),
+        mime_type: "application/pdf".to_owned(),
+        sha256: "a".repeat(64),
+        object_key: key.to_owned(),
+        metadata: serde_json::json!({}),
+    };
+    let first = register_document(&pool, request(household_a, member_a, "a/first"))
+        .await
+        .unwrap();
+    let again = register_document(&pool, request(household_a, member_a, "a/again"))
+        .await
+        .unwrap();
+    let other = register_document(&pool, request(household_b, member_b, "b/first"))
+        .await
+        .unwrap();
+    assert!(!first.duplicate && again.duplicate && !other.duplicate);
+    assert_eq!(
+        (first.document_id, first.created_at),
+        (again.document_id, again.created_at)
+    );
+    assert_ne!(first.document_id, other.document_id);
+
+    let mut conn = pool.get().await.unwrap();
+    let jobs: i64 = extraction_jobs::table
+        .count()
+        .get_result(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(jobs, 0);
+    assert!(
+        load_document_header(&mut conn, member_a, first.document_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        load_document_header(&mut conn, member_b, first.document_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    drop(conn);
+    postgres.terminate().await.unwrap();
+}

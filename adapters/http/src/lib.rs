@@ -519,16 +519,9 @@ async fn upload_document(
 
     let mut household_id = None;
     let mut source_kind = None;
-    let mut purpose = "interactive".to_owned();
-    let mut model = "free".to_owned();
     let mut filename = String::new();
     let mut content_type = String::new();
     let mut data = None;
-    let mut analysis_filename = String::new();
-    let mut analysis_mime_type = String::new();
-    let mut analysis_data = None;
-    let mut analysis_transform = Value::Null;
-    let mut analysis_transform_was_supplied = false;
     loop {
         let field = match multipart.next_field().await {
             Ok(Some(field)) => field,
@@ -539,8 +532,6 @@ async fn upload_document(
         match name.as_str() {
             "householdId" => household_id = field.text().await.ok(),
             "sourceKind" => source_kind = field.text().await.ok(),
-            "purpose" => purpose = field.text().await.unwrap_or_default(),
-            "model" => model = field.text().await.unwrap_or_default(),
             "file" => {
                 filename = field.file_name().unwrap_or_default().to_owned();
                 content_type = field.content_type().unwrap_or_default().to_owned();
@@ -550,40 +541,6 @@ async fn upload_document(
                     }
                     _ => return (StatusCode::BAD_REQUEST, "invalid document size").into_response(),
                 };
-            }
-            "analysisFile" => {
-                analysis_filename = field.file_name().unwrap_or_default().to_owned();
-                analysis_mime_type = field.content_type().unwrap_or_default().to_owned();
-                analysis_data = match field.bytes().await {
-                    Ok(bytes) if !bytes.is_empty() && bytes.len() <= 20 << 20 => {
-                        Some(bytes.to_vec())
-                    }
-                    _ => {
-                        return (StatusCode::BAD_REQUEST, "invalid analysis image").into_response();
-                    }
-                };
-            }
-            "analysisTransform" => {
-                analysis_transform_was_supplied = true;
-                let value = match field
-                    .text()
-                    .await
-                    .ok()
-                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                {
-                    Some(Value::Array(values))
-                        if values.len() == 9
-                            && values
-                                .iter()
-                                .all(|value| value.as_f64().is_some_and(f64::is_finite)) =>
-                    {
-                        Value::Array(values)
-                    }
-                    _ => {
-                        return (StatusCode::BAD_REQUEST, "invalid analysis image").into_response();
-                    }
-                };
-                analysis_transform = value;
             }
             _ => {}
         }
@@ -596,40 +553,12 @@ async fn upload_document(
         Some("receipt" | "order" | "email" | "card" | "bank") => source_kind.unwrap_or_default(),
         _ => return (StatusCode::BAD_REQUEST, "invalid source kind").into_response(),
     };
-    if !matches!(purpose.as_str(), "interactive" | "background")
-        || !is_supported_extraction_model(&model)
-    {
-        return (StatusCode::BAD_REQUEST, "invalid extraction options").into_response();
-    }
     let Some(data) = data else {
         return (StatusCode::BAD_REQUEST, "document file is required").into_response();
     };
-    if analysis_data.is_some() != analysis_transform_was_supplied {
-        return (StatusCode::BAD_REQUEST, "invalid analysis image").into_response();
-    }
     let mime_type = match document_mime(&filename, &content_type, &data) {
         Some(mime_type) => mime_type,
         None => return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
-    };
-    let analysis_mime = if let Some(analysis_data) = analysis_data.as_ref() {
-        let Some(analysis_mime) =
-            document_mime(&analysis_filename, &analysis_mime_type, analysis_data)
-        else {
-            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
-        };
-        if !matches!(mime_type, "image/jpeg" | "image/png" | "image/webp")
-            || !matches!(analysis_mime, "image/jpeg" | "image/png" | "image/webp")
-            || !valid_analysis_transform(&analysis_transform)
-        {
-            return (
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                "unsupported analysis image type",
-            )
-                .into_response();
-        }
-        Some(analysis_mime)
-    } else {
-        None
     };
     use horse_postgres_common::schema::public::household_members;
     let mut pooled = match state.pool.get().await {
@@ -664,26 +593,7 @@ async fn upload_document(
             return StatusCode::BAD_GATEWAY.into_response();
         }
     };
-    let stored_analysis = match (analysis_data.as_deref(), analysis_mime) {
-        (Some(bytes), Some(analysis_mime)) => {
-            match store.put(household_id, analysis_mime, bytes).await {
-                Ok((key, hash)) => Some((key, hash, analysis_mime.to_owned())),
-                Err(error) => {
-                    tracing::error!(error = ?error, "Document analysis image storage write failed");
-                    delete_unreferenced_object(&state.pool, store, &object_key).await;
-                    return StatusCode::BAD_GATEWAY.into_response();
-                }
-            }
-        }
-        _ => None,
-    };
     let cleanup_object_key = object_key.clone();
-    let cleanup_analysis_key = stored_analysis.as_ref().map(|(key, _, _)| key.clone());
-    let metadata = json!({});
-    let (analysis_object_key, analysis_mime_type) = stored_analysis
-        .as_ref()
-        .map(|(key, _, mime_type)| (Some(key.clone()), Some(mime_type.clone())))
-        .unwrap_or((None, None));
     let result = evidence_postgres::document_registration::register_document(
         &state.pool,
         evidence_application::RegisterDocumentCommand {
@@ -694,31 +604,14 @@ async fn upload_document(
             mime_type: mime_type.to_owned(),
             sha256: sha256.clone(),
             object_key,
-            analysis_object_key,
-            analysis_mime_type,
-            analysis_transform: stored_analysis.as_ref().map(|_| analysis_transform.clone()),
-            metadata,
-            provider: "gemini_developer_api".to_owned(),
-            model,
-            purpose,
-            idempotency_key: format!("upload:{}", uuid::Uuid::now_v7()),
-            request: Value::Object(Default::default()),
-            attachments: Vec::new(),
+            metadata: json!({}),
         },
     )
     .await;
     match result {
         Ok(document) => {
-            let mut job_ids = document.attachment_job_ids.clone();
-            if let Some(job_id) = document.job_id {
-                job_ids.push(job_id);
-            }
-            publish_jobs(&state, job_ids).await;
             if document.duplicate {
                 delete_unreferenced_object(&state.pool, store, cleanup_object_key.as_str()).await;
-                if let Some(key) = cleanup_analysis_key.as_deref() {
-                    delete_unreferenced_object(&state.pool, store, key).await;
-                }
             }
             let response = json!({
                 "id": document.document_id,
@@ -727,10 +620,8 @@ async fn upload_document(
                 "sha256": sha256,
                 "mimeType": mime_type,
                 "sourceKind": source_kind,
-                "status": "queued",
-                "jobId": document.job_id,
                 "duplicate": document.duplicate,
-                "createdAt": chrono::Utc::now(),
+                "createdAt": document.created_at,
                 "confirmations": [],
                 "hasEvidence": false
             });
@@ -747,43 +638,9 @@ async fn upload_document(
         Err(error) => {
             tracing::error!(error = ?error, "Document registration failed");
             delete_unreferenced_object(&state.pool, store, cleanup_object_key.as_str()).await;
-            if let Some(key) = cleanup_analysis_key.as_deref() {
-                delete_unreferenced_object(&state.pool, store, key).await;
-            }
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
-}
-
-fn valid_analysis_transform(value: &Value) -> bool {
-    let Some(values) = value.as_array() else {
-        return false;
-    };
-    if values.len() != 9
-        || values
-            .iter()
-            .any(|value| !value.as_f64().is_some_and(f64::is_finite))
-    {
-        return false;
-    }
-    let values = values
-        .iter()
-        .map(|value| value.as_f64().unwrap_or_default())
-        .collect::<Vec<_>>();
-    if values[6] != 0.0
-        || values[7] != 0.0
-        || values[8] != 1.0
-        || (values[0] * values[4] - values[1] * values[3]).abs() < 1e-12
-    {
-        return false;
-    }
-    [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
-        .iter()
-        .all(|[x, y]| {
-            let mapped_x = values[0] * *x + values[1] * *y + values[2];
-            let mapped_y = values[3] * *x + values[4] * *y + values[5];
-            (0.0..=1.0).contains(&mapped_x) && (0.0..=1.0).contains(&mapped_y)
-        })
 }
 
 async fn delete_unreferenced_object(pool: &PgPool, store: &ObjectStore, object_key: &str) {
@@ -891,7 +748,7 @@ async fn list_documents(
         None => None,
     };
     use horse_postgres_common::schema::public::{
-        evidence_links, extraction_jobs, household_members, source_documents,
+        evidence_links, household_members, source_documents,
     };
     let mut pooled = match state.pool.get().await {
         Ok(pooled) => pooled,
@@ -1013,65 +870,6 @@ async fn list_documents(
     };
     let mut results = Vec::new();
     for (id, sha256, mime_type, source_kind, name, created_at) in documents {
-        let latest = extraction_jobs::table
-            .filter(extraction_jobs::household_id.eq(household_id))
-            .filter(extraction_jobs::source_document_id.eq(id))
-            .order_by(extraction_jobs::version.desc())
-            .select((
-                extraction_jobs::id,
-                extraction_jobs::status,
-                extraction_jobs::model,
-                extraction_jobs::error_code,
-                extraction_jobs::result,
-                extraction_jobs::request,
-                extraction_jobs::interaction_reply_preview,
-            ))
-            .first::<(
-                uuid::Uuid,
-                String,
-                String,
-                Option<String>,
-                Option<Value>,
-                Value,
-                String,
-            )>(&mut *pooled)
-            .await
-            .optional();
-        let (job_id, status, model, error_code, mut result, request, interaction_reply_preview) =
-            match latest {
-                Ok(Some(job)) => job,
-                Ok(None) => (
-                    uuid::Uuid::nil(),
-                    "queued".to_owned(),
-                    String::new(),
-                    None,
-                    None,
-                    Value::Null,
-                    String::new(),
-                ),
-                Err(error) => {
-                    tracing::error!(error = ?error, "Document extraction status lookup failed");
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                }
-            };
-        if result.is_none() {
-            result = match extraction_jobs::table
-                .filter(extraction_jobs::household_id.eq(household_id))
-                .filter(extraction_jobs::source_document_id.eq(id))
-                .filter(extraction_jobs::status.eq("succeeded"))
-                .order_by(extraction_jobs::version.desc())
-                .select(extraction_jobs::result)
-                .first::<Option<Value>>(&mut *pooled)
-                .await
-                .optional()
-            {
-                Ok(result) => result.flatten(),
-                Err(error) => {
-                    tracing::error!(error = ?error, "Previous document extraction result lookup failed");
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                }
-            };
-        }
         let has_evidence = diesel::select(diesel::dsl::exists(
             evidence_links::table
                 .filter(evidence_links::household_id.eq(household_id))
@@ -1094,35 +892,8 @@ async fn list_documents(
                     return StatusCode::SERVICE_UNAVAILABLE.into_response();
                 }
             };
-        let model = request
-            .get("model")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .unwrap_or(&model);
-        let pending_interaction =
-            pending_document_interaction(&job_id, &status, &request, &interaction_reply_preview);
-        if !store_filter.is_empty() {
-            let needle = store_filter.to_lowercase();
-            let receipt_match = result
-                .as_ref()
-                .and_then(|value| value.pointer("/receipt/merchant"))
-                .and_then(Value::as_str)
-                .is_some_and(|merchant| merchant.to_lowercase().contains(&needle));
-            let statement_match = result
-                .as_ref()
-                .and_then(|value| value.get("statements"))
-                .and_then(Value::as_array)
-                .is_some_and(|entries| {
-                    entries.iter().any(|entry| {
-                        entry
-                            .get("merchant")
-                            .and_then(Value::as_str)
-                            .is_some_and(|merchant| merchant.to_lowercase().contains(&needle))
-                    })
-                });
-            if !receipt_match && !statement_match {
-                continue;
-            }
+        if !store_filter.is_empty() && !name.to_lowercase().contains(&store_filter.to_lowercase()) {
+            continue;
         }
         results.push(json!({
             "id": id,
@@ -1131,12 +902,6 @@ async fn list_documents(
             "sha256": sha256,
             "mimeType": mime_type,
             "sourceKind": source_kind,
-            "status": status,
-            "model": model,
-            "pendingInteraction": pending_interaction,
-            "errorCode": error_code,
-            "jobId": if job_id.is_nil() { None } else { Some(job_id) },
-            "result": result,
             "createdAt": created_at,
             "confirmations": confirmations,
             "hasEvidence": has_evidence,
@@ -1239,8 +1004,7 @@ async fn document_relationships(
     document_id: uuid::Uuid,
 ) -> Result<(Vec<Value>, Vec<Value>, Option<Value>), diesel::result::Error> {
     use horse_postgres_common::schema::public::{
-        extraction_jobs, purchase_corrections, source_confirmations, source_document_attachments,
-        source_documents,
+        purchase_corrections, source_confirmations, source_document_attachments, source_documents,
     };
     let confirmation_rows = source_confirmations::table
         .filter(source_confirmations::household_id.eq(household_id))
@@ -1306,21 +1070,11 @@ async fn document_relationships(
             .select(source_documents::original_filename)
             .first::<String>(connection)
             .await?;
-        let latest_job = extraction_jobs::table
-            .filter(extraction_jobs::household_id.eq(household_id))
-            .filter(extraction_jobs::source_document_id.eq(child_id))
-            .order_by(extraction_jobs::version.desc())
-            .select((extraction_jobs::id, extraction_jobs::status))
-            .first::<(uuid::Uuid, String)>(connection)
-            .await
-            .optional()?;
         attachments.push(json!({
             "id": child_id,
             "name": child_name,
             "filename": filename,
-            "mimeType": mime_type,
-            "status": latest_job.as_ref().map(|job| job.1.as_str()),
-            "jobId": latest_job.map(|job| job.0)
+            "mimeType": mime_type
         }));
     }
     let parent_relation = source_document_attachments::table
@@ -1348,37 +1102,6 @@ async fn document_relationships(
         None
     };
     Ok((confirmations, attachments, attachment_parent))
-}
-
-fn pending_document_interaction(
-    job_id: &uuid::Uuid,
-    status: &str,
-    request: &Value,
-    preview: &str,
-) -> Option<Value> {
-    if !matches!(status, "queued" | "running" | "failed")
-        || request.get("purpose").and_then(Value::as_str) != Some("interactive")
-    {
-        return None;
-    }
-    let message = request
-        .get("clarification")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())?;
-    let mut interaction = json!({"jobId": job_id, "status": status, "message": message});
-    if !preview.is_empty() {
-        interaction["replyPreview"] = json!(preview);
-    }
-    for (key, value_key) in [("model", "model"), ("baseJobId", "baseJobId")] {
-        if let Some(value) = request
-            .get(value_key)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-        {
-            interaction[key] = json!(value);
-        }
-    }
-    Some(interaction)
 }
 
 async fn publish_jobs(state: &ApiState, job_ids: Vec<uuid::Uuid>) {
@@ -1409,7 +1132,7 @@ async fn read_document(
         Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    use horse_postgres_common::schema::public::{evidence_links, extraction_jobs};
+    use horse_postgres_common::schema::public::evidence_links;
     let mut pooled = match state.pool.get().await {
         Ok(pooled) => pooled,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -1420,64 +1143,20 @@ async fn read_document(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let latest = extraction_jobs::table
-        .filter(extraction_jobs::household_id.eq(household_id))
-        .filter(extraction_jobs::source_document_id.eq(document_id))
-        .order_by(extraction_jobs::version.desc())
-        .select((
-            extraction_jobs::id,
-            extraction_jobs::status,
-            extraction_jobs::model,
-            extraction_jobs::error_code,
-            extraction_jobs::result,
-            extraction_jobs::request,
-            extraction_jobs::interaction_reply_preview,
-        ))
-        .first::<(
-            uuid::Uuid,
-            String,
-            String,
-            Option<String>,
-            Option<Value>,
-            Value,
-            String,
-        )>(&mut *pooled)
-        .await;
-    let (job_id, status, model, error_code, mut result, request, interaction_reply_preview) =
-        match latest {
-            Ok(job) => job,
-            Err(diesel::result::Error::NotFound) => (
-                uuid::Uuid::nil(),
-                "queued".to_owned(),
-                String::new(),
-                None,
-                None,
-                Value::Null,
-                String::new(),
-            ),
-            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-        };
-    if result.is_none() {
-        result = extraction_jobs::table
-            .filter(extraction_jobs::household_id.eq(household_id))
-            .filter(extraction_jobs::source_document_id.eq(document_id))
-            .filter(extraction_jobs::status.eq("succeeded"))
-            .order_by(extraction_jobs::version.desc())
-            .select(extraction_jobs::result)
-            .first::<Option<Value>>(&mut *pooled)
-            .await
-            .optional()
-            .unwrap_or(None)
-            .flatten();
-    }
     let has_evidence = diesel::select(diesel::dsl::exists(
         evidence_links::table
             .filter(evidence_links::household_id.eq(household_id))
             .filter(evidence_links::source_document_id.eq(document_id)),
     ))
     .get_result::<bool>(&mut *pooled)
-    .await
-    .unwrap_or(false);
+    .await;
+    let has_evidence = match has_evidence {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = ?error, "Document evidence lookup failed");
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    };
     let (confirmations, attachments, attachment_parent) =
         match document_relationships(&mut pooled, household_id, document_id).await {
             Ok(relationships) => relationships,
@@ -1486,13 +1165,6 @@ async fn read_document(
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
         };
-    let model = request
-        .get("model")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(&model);
-    let pending_interaction =
-        pending_document_interaction(&job_id, &status, &request, &interaction_reply_preview);
     Json(json!({
         "id": document_id,
         "householdId": household_id,
@@ -1500,12 +1172,6 @@ async fn read_document(
         "sha256": sha256,
         "mimeType": mime_type,
         "sourceKind": source_kind,
-        "status": status,
-        "model": model,
-        "pendingInteraction": pending_interaction,
-        "errorCode": error_code,
-        "jobId": if job_id.is_nil() { None } else { Some(job_id) },
-        "result": result,
         "createdAt": created_at,
         "confirmations": confirmations,
         "hasEvidence": has_evidence,
@@ -1583,8 +1249,8 @@ async fn delete_document(
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     use horse_postgres_common::schema::public::{
-        evidence_links, extraction_jobs, household_members, source_confirmations,
-        source_document_attachments, source_documents,
+        evidence_links, household_members, source_confirmations, source_document_attachments,
+        source_documents,
     };
     let mut pooled = match state.pool.get().await {
         Ok(pooled) => pooled,
@@ -1614,16 +1280,6 @@ async fn delete_document(
             .await?;
             if !member_exists {
                 return Err(diesel::result::Error::NotFound);
-            }
-            let status = extraction_jobs::table
-                .filter(extraction_jobs::household_id.eq(household_id))
-                .filter(extraction_jobs::source_document_id.eq(document_id))
-                .order_by(extraction_jobs::version.desc())
-                .select(extraction_jobs::status)
-                .first::<String>(conn)
-                .await?;
-            if status != "succeeded" && status != "failed" {
-                return Err(diesel::result::Error::RollbackTransaction);
             }
             let has_evidence = diesel::select(diesel::dsl::exists(
                 evidence_links::table

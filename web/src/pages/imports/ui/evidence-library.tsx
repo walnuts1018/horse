@@ -1,0 +1,354 @@
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Camera, FileText, Upload } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+
+import { errorMessage } from "../../../shared/lib/errors";
+import { InlineError } from "../../../shared/ui";
+import {
+  deleteStoredDocument,
+  readStoredDocument,
+  readStoredDocuments,
+  storedDocumentContentUrl,
+  uploadStoredDocument,
+} from "../api/stored-documents";
+import {
+  defaultUploadSourceKind,
+  isSupportedFile,
+  sourceKindLabel,
+  type DocumentFilters,
+} from "../model/imports";
+import { CameraCapture, type CameraCaptureHandle } from "./camera-capture";
+
+import "./evidence-library.css";
+
+const sourceKinds = ["receipt", "order", "email", "card", "bank"] as const;
+
+export function EvidenceLibrary({
+  householdId,
+  documentFilters,
+  captureRequested,
+  onCaptureHandled,
+  onApplyDocumentFilters,
+}: {
+  householdId: string;
+  documentFilters: DocumentFilters;
+  captureRequested: boolean;
+  onCaptureHandled: () => void;
+  onApplyDocumentFilters: (filters: DocumentFilters) => void;
+}) {
+  const files = useRef<HTMLInputElement>(null);
+  const camera = useRef<CameraCaptureHandle>(null);
+  const client = useQueryClient();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [sourceKind, setSourceKind] = useState("");
+  const listKey = ["stored-documents", householdId];
+  const records = useInfiniteQuery({
+    queryKey: [...listKey, documentFilters],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      readStoredDocuments(householdId, documentFilters, pageParam, signal),
+    getNextPageParam: (page) => page.nextCursor,
+  });
+  const selected = useQuery({
+    queryKey: ["stored-document", householdId, selectedId],
+    queryFn: ({ signal }) => {
+      if (!selectedId) throw new Error("証憑が選択されていません");
+      return readStoredDocument(selectedId, signal);
+    },
+    enabled: selectedId !== null,
+  });
+  const active = selected.data?.householdId === householdId ? selected.data : undefined;
+
+  useEffect(() => {
+    if (!captureRequested) return;
+    const frame = window.requestAnimationFrame(() => {
+      camera.current?.open();
+      onCaptureHandled();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [captureRequested, onCaptureHandled]);
+
+  async function upload(list: File[]) {
+    if (pending || !list.length) return;
+    setPending(true);
+    setError("");
+    setNotice("");
+    let duplicates = 0;
+    let added = 0;
+    try {
+      for (const file of list) {
+        if (!isSupportedFile(file)) throw new Error("対応していないファイル形式です");
+        const result = await uploadStoredDocument(
+          householdId,
+          file,
+          sourceKind || defaultUploadSourceKind(file),
+        );
+        setSelectedId(result.id);
+        if (result.duplicate) duplicates += 1;
+        else added += 1;
+      }
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      if (added || duplicates) {
+        await client.invalidateQueries({ queryKey: listKey });
+        setNotice(
+          [added ? `${added}件登録しました` : "", duplicates ? `${duplicates}件は登録済みです` : ""]
+            .filter(Boolean)
+            .join("。"),
+        );
+      }
+      setPending(false);
+    }
+  }
+
+  async function remove(id: string) {
+    if (pending || !window.confirm("この証憑の原本を削除しますか？")) return;
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      await deleteStoredDocument(id);
+      setSelectedId(null);
+      await client.invalidateQueries({ queryKey: listKey });
+      setNotice("証憑を削除しました");
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function applyFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const value = (key: keyof DocumentFilters) => String(fields.get(key) ?? "");
+    onApplyDocumentFilters({
+      store: value("store"),
+      from: value("from"),
+      to: value("to"),
+      sourceKind: value("sourceKind"),
+      confirmed: value("confirmed"),
+    });
+  }
+
+  const documents = records.data?.pages.flatMap((page) => page.documents) ?? [];
+  return (
+    <section className="evidence-library">
+      <header className="page-heading">
+        <h1>証憑</h1>
+        <div className="evidence-library-actions">
+          <label>
+            登録時の種別
+            <select
+              value={sourceKind}
+              disabled={pending}
+              onChange={(event) => setSourceKind(event.target.value)}
+            >
+              <option value="">ファイルの種類に合わせる</option>
+              {sourceKinds.map((kind) => (
+                <option key={kind} value={kind}>
+                  {sourceKindLabel(kind)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="button button-soft"
+            type="button"
+            disabled={pending}
+            onClick={() => camera.current?.open()}
+          >
+            <Camera size={16} /> 撮影
+          </button>
+          <button
+            className="button"
+            type="button"
+            disabled={pending}
+            onClick={() => files.current?.click()}
+          >
+            <Upload size={16} /> 証憑を登録
+          </button>
+        </div>
+        <input
+          ref={files}
+          type="file"
+          hidden
+          multiple
+          accept="image/jpeg,image/png,image/webp,application/pdf,.csv,.eml"
+          onChange={(event) => {
+            const list = [...(event.currentTarget.files ?? [])];
+            event.currentTarget.value = "";
+            void upload(list);
+          }}
+        />
+        <CameraCapture
+          ref={camera}
+          onAdd={({ originalFile }) => void upload([originalFile])}
+          onError={setError}
+        />
+      </header>
+      {error && <InlineError message={error} />}
+      {(notice || pending) && <p role="status">{pending ? "処理中…" : notice}</p>}
+      <form
+        className="evidence-library-filters"
+        key={JSON.stringify(documentFilters)}
+        onSubmit={applyFilters}
+      >
+        <label>
+          ファイル名
+          <input type="search" name="store" defaultValue={documentFilters.store} />
+        </label>
+        <label>
+          登録日(開始)
+          <input type="date" name="from" defaultValue={documentFilters.from} />
+        </label>
+        <label>
+          登録日(終了)
+          <input type="date" name="to" defaultValue={documentFilters.to} />
+        </label>
+        <label>
+          種別
+          <select name="sourceKind" defaultValue={documentFilters.sourceKind}>
+            <option value="">すべて</option>
+            {sourceKinds.map((kind) => (
+              <option key={kind} value={kind}>
+                {sourceKindLabel(kind)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          確認
+          <select name="confirmed" defaultValue={documentFilters.confirmed}>
+            <option value="">すべて</option>
+            <option value="true">確認済み</option>
+            <option value="false">未確認</option>
+          </select>
+        </label>
+        <button className="button button-soft" type="submit">
+          絞り込む
+        </button>
+      </form>
+      <div className="evidence-library-grid">
+        <section aria-label="証憑一覧">
+          {records.error ? (
+            <InlineError message={errorMessage(records.error)} />
+          ) : records.isPending ? (
+            <p role="status">読み込み中…</p>
+          ) : documents.length ? (
+            <ul className="evidence-library-list">
+              {documents.map((document) => (
+                <li key={document.id}>
+                  <button
+                    type="button"
+                    aria-pressed={selectedId === document.id}
+                    onClick={() => setSelectedId(document.id)}
+                  >
+                    <FileText size={18} />
+                    <span>
+                      <strong>{document.name}</strong>
+                      <small>
+                        {sourceKindLabel(document.sourceKind)} ·{" "}
+                        {document.isConfirmed ? "確認済み" : "未確認"}
+                      </small>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>証憑はありません。</p>
+          )}
+          {records.hasNextPage && (
+            <button
+              className="button button-soft"
+              type="button"
+              disabled={records.isFetchingNextPage}
+              onClick={() => void records.fetchNextPage()}
+            >
+              さらに表示
+            </button>
+          )}
+        </section>
+        <section aria-label="証憑の詳細" className="evidence-library-detail">
+          {selected.error && <InlineError message={errorMessage(selected.error)} />}
+          {selectedId && selected.isPending && <p role="status">証憑を開いています…</p>}
+          {active && (
+            <>
+              <h2>{active.name}</h2>
+              <p>
+                {sourceKindLabel(active.sourceKind)} · {active.isConfirmed ? "確認済み" : "未確認"}
+              </p>
+              <div className="evidence-library-actions">
+                <a
+                  className="button button-soft"
+                  href={storedDocumentContentUrl(active.id)}
+                  download={active.name}
+                >
+                  原本を保存
+                </a>
+                {!active.isConfirmed &&
+                  !active.hasEvidence &&
+                  !active.attachments.length &&
+                  !active.attachmentParent && (
+                    <button
+                      className="button button-soft"
+                      type="button"
+                      disabled={pending}
+                      onClick={() => void remove(active.id)}
+                    >
+                      削除
+                    </button>
+                  )}
+              </div>
+              {active.attachmentParent && (
+                <p>
+                  <button
+                    className="text-button"
+                    type="button"
+                    onClick={() => setSelectedId(active.attachmentParent?.id ?? null)}
+                  >
+                    親の証憑を表示
+                  </button>
+                </p>
+              )}
+              {active.attachments.map((attachment) => (
+                <p key={attachment.id}>
+                  <button
+                    className="text-button"
+                    type="button"
+                    onClick={() => setSelectedId(attachment.id)}
+                  >
+                    {attachment.name}
+                  </button>
+                </p>
+              ))}
+              {active.mimeType === "application/pdf" && (
+                <>
+                  <p>
+                    <a href={storedDocumentContentUrl(active.id)} target="_blank" rel="noreferrer">
+                      PDFを別のタブで開く
+                    </a>
+                  </p>
+                  <iframe
+                    className="evidence-library-pdf"
+                    src={storedDocumentContentUrl(active.id)}
+                    title={active.name}
+                    loading="lazy"
+                  />
+                </>
+              )}
+              {active.mimeType.startsWith("image/") && (
+                <img src={storedDocumentContentUrl(active.id)} alt={active.name} />
+              )}
+            </>
+          )}
+        </section>
+      </div>
+    </section>
+  );
+}

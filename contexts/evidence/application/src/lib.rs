@@ -22,9 +22,12 @@ pub struct EvidenceLink {
     pub ignore_duplicate: bool,
 }
 
-pub fn document_registered(job_id: Uuid) -> UiChangeDescriptor {
-    UiChangeDescriptor::new("receipt.document.registered", "source_document", ["status"])
-        .with_payload(serde_json::json!({"jobId": job_id.to_string()}))
+pub fn document_registered() -> UiChangeDescriptor {
+    UiChangeDescriptor::new(
+        "evidence.document.registered",
+        "source_document",
+        ["document"],
+    )
 }
 
 pub fn extraction_started(job_id: Uuid) -> UiChangeDescriptor {
@@ -63,38 +66,12 @@ pub struct RegisterDocumentCommand {
     pub mime_type: String,
     pub sha256: String,
     pub object_key: String,
-    pub analysis_object_key: Option<String>,
-    pub analysis_mime_type: Option<String>,
-    pub analysis_transform: Option<Value>,
     pub metadata: Value,
-    pub provider: String,
-    pub model: String,
-    pub purpose: String,
-    pub idempotency_key: String,
-    pub request: Value,
-    pub attachments: Vec<RegisterDocumentAttachment>,
-}
-
-#[derive(Debug, Clone)]
-pub struct RegisterDocumentAttachment {
-    pub source_kind: String,
-    pub original_filename: String,
-    pub mime_type: String,
-    pub sha256: String,
-    pub object_key: String,
-    pub metadata: Value,
-    pub provider: String,
-    pub model: String,
-    pub purpose: String,
-    pub idempotency_key: String,
-    pub request: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisteredDocument {
     pub document_id: Uuid,
-    pub job_id: Option<Uuid>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
     pub duplicate: bool,
-    pub attachment_ids: Vec<Uuid>,
-    pub attachment_job_ids: Vec<Uuid>,
 }

@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { BookOpen, Camera, ChevronRight, Plus, Upload, Wallet } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -16,7 +15,6 @@ import {
 import { japanMonth } from "../../../shared/lib";
 import { EmptyState } from "../../../shared/ui";
 import { homeDashboardQuery } from "../model/home-summary";
-import { pendingImportMessage, readPendingImportStatus } from "../model/pending-imports";
 import { summarizeSettlementDues } from "../model/settlement-dues";
 import { SettlementStatus } from "./settlement-status";
 import { SetupGuidance } from "./setup-guidance";
@@ -95,15 +93,6 @@ export function HomePage({
     { householdId: household.id },
     { fetchPolicy: "network-only", fetchKey: refreshKey },
   );
-  const pendingImports = useQuery({
-    queryKey: ["home-pending-imports", household.id],
-    queryFn: ({ signal }) => readPendingImportStatus(household.id, signal),
-    refetchInterval: 60_000,
-    staleTime: 30_000,
-  });
-  const pendingImportStatusMessage = pendingImports.data
-    ? pendingImportMessage(pendingImports.data)
-    : undefined;
   const homeSummary = {
     dailySpending: dashboard.homeSummary.dailySpending.map((day) => ({
       date: day.date,
@@ -268,8 +257,7 @@ export function HomePage({
             <Upload />
           </span>
           <span>
-            <b>ファイルを取り込む</b>
-            {pendingImportStatusMessage && <small>{pendingImportStatusMessage}</small>}
+            <b>証憑を登録</b>
           </span>
           <ChevronRight aria-hidden="true" />
         </Link>
