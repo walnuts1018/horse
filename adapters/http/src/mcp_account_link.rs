@@ -146,7 +146,7 @@ impl McpAccountLink {
     fn return_to_settings(&self, household: Uuid, success: bool) -> Response {
         let mut url = self.frontend_origin.clone();
         let household = horse_graphql_api::encode_household_id(household);
-        url.set_path(&format!("/households/{household}/settings"));
+        url.set_path(&format!("/households/{}/settings", household.as_str()));
         url.query_pairs_mut()
             .append_pair("tab", "members")
             .append_pair("mcpLink", if success { "success" } else { "failed" });
