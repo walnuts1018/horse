@@ -1,5 +1,6 @@
 pub use horse_postgres_common::{AsyncPgConnection, PgPool, schema};
 
+pub mod agent_tokens;
 pub mod create_household;
 pub mod default_allocation_snapshot;
 pub mod household_access;

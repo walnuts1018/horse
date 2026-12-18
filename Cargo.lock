@@ -2440,9 +2440,11 @@ dependencies = [
 name = "household-postgres"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "diesel",
  "diesel-async",
+ "getrandom 0.4.3",
  "horse-authorization",
  "horse-household-change",
  "horse-postgres-common",
