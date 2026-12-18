@@ -36,11 +36,7 @@ pub struct Config {
     pub frontend_origin: String,
     pub auth: Option<AuthService>,
     pub object_store: Option<Arc<ObjectStore>>,
-<<<<<<< HEAD
-=======
-    pub mcp_gateway_issuer: Option<String>,
     pub shutdown: Option<tokio::sync::watch::Receiver<bool>>,
->>>>>>> 8e954271 (OIDCとイベント配信を堅牢化し文書の同時登録競合を防止)
 }
 
 #[derive(Clone)]

@@ -312,11 +312,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 frontend_origin,
                 auth,
                 object_store,
-<<<<<<< HEAD
-=======
-                mcp_gateway_issuer,
                 shutdown: Some(signal.clone()),
->>>>>>> 8e954271 (OIDCとイベント配信を堅牢化し文書の同時登録競合を防止)
             },
             graphql_schema,
         )
