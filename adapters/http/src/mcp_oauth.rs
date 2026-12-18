@@ -59,6 +59,11 @@ impl VerifiedOAuthIdentity {
     pub fn has_scope(&self, scope: &str) -> bool {
         self.scopes.iter().any(|value| value == scope)
     }
+
+    #[cfg(feature = "mcp-pending-write")]
+    pub(crate) fn scopes(&self) -> &[String] {
+        &self.scopes
+    }
 }
 
 #[derive(Deserialize)]

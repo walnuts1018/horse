@@ -132,11 +132,9 @@ export function usePurchasePayments(
 
   const add = () => {
     onDirty();
-    dispatch({
-      type: "add",
-      payment: { key: crypto.randomUUID(), paymentAccountId: "", amountYen: "" },
-      itemTotal,
-    });
+    const key = crypto.randomUUID();
+    dispatch({ type: "add", payment: { key, paymentAccountId: "", amountYen: "" }, itemTotal });
+    return key;
   };
   const patch = (key: string, value: Partial<PaymentDraft>) => {
     onDirty();

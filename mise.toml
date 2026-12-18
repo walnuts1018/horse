@@ -92,7 +92,7 @@ run = "cargo check --workspace --locked"
 [tasks."rust:test"]
 alias = "test"
 description = "Rust workspaceのテスト"
-run = "cargo test --workspace --locked"
+run = "cargo test --workspace --locked --features horse-api/mcp-pending-write"
 
 [tasks."rust:db:schema"]
 description = "Atlas schemaからDiesel schemaを生成"

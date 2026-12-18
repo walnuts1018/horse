@@ -1,0 +1,20 @@
+extend type Mutation {
+  renameAccount(input: RenameAccountInput!): RenameAccountResult!
+}
+
+input RenameAccountInput {
+  accountId: ID!
+  expectedName: String!
+  name: String!
+}
+
+union RenameAccountResult = RenameAccountSuccess | RenameAccountUserError
+
+type RenameAccountSuccess {
+  result: Account!
+}
+
+type RenameAccountUserError implements MutationError {
+  code: MutationErrorCode!
+  message: String!
+}

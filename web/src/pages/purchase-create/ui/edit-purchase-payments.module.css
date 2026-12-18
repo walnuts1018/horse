@@ -132,3 +132,26 @@
 .registerActions {
   justify-content: end;
 }
+
+@media (width <= 760px) {
+  .splitRow {
+    grid-template-columns: minmax(0, 1fr) minmax(4.75rem, 7rem) 48px;
+  }
+
+  .account,
+  .register :is(input, select),
+  .amount,
+  .remainderToggle,
+  .actions > button {
+    min-block-size: 48px;
+  }
+
+  .remove {
+    min-inline-size: 48px;
+    min-block-size: 48px;
+  }
+
+  .amount input {
+    min-block-size: 46px;
+  }
+}

@@ -1,0 +1,62 @@
+.trigger {
+  justify-self: start;
+  min-block-size: 44px;
+  padding-inline: 0.625rem;
+}
+
+.trigger[aria-disabled="true"] {
+  opacity: 0.55;
+}
+
+.form {
+  display: grid;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.field {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.field input {
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.actions > button {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+.error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .trigger,
+  .field input,
+  .actions > button {
+    min-block-size: 48px;
+  }
+
+  .trigger,
+  .actions > button {
+    min-inline-size: 48px;
+  }
+}

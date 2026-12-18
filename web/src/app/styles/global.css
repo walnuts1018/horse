@@ -34,6 +34,17 @@
   --mobile-font-input: 16px;
   --mobile-font-supporting: 12px;
   --mobile-font-dense: 12px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-bottom-max: max(var(--safe-bottom), env(safe-area-max-inset-bottom, 0px));
+  --dock-height: 64px;
+  --overlay-motion: 150ms cubic-bezier(0.2, 0, 0, 1);
+  --safe-dialog-top: calc(50% + (var(--safe-top) - var(--safe-bottom)) / 2);
+  --safe-dialog-left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
+  --safe-dialog-width: calc(100% - var(--safe-left) - var(--safe-right) - 2rem);
+  --safe-dialog-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2rem);
 }
 
 html {
@@ -44,8 +55,8 @@ html {
   font-synthesis: none;
   text-rendering: optimizelegibility;
   -webkit-font-smoothing: antialiased;
-  scroll-padding-top: 72px;
-  scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-top: calc(72px + var(--safe-top));
+  scroll-padding-bottom: calc(var(--dock-height) + 20px + var(--safe-bottom-max));
 }
 
 * {
@@ -221,10 +232,10 @@ a {
 .skip-link {
   position: fixed;
   z-index: 1000;
-  top: 8px;
-  left: 8px;
+  top: calc(8px + var(--safe-top));
+  left: max(8px, var(--safe-left));
   padding: 10px 14px;
-  transform: translateY(-160%);
+  transform: translateY(calc(-100% - var(--safe-top) - 8px));
   border-radius: var(--radius-sm);
   background: var(--accent-dark);
   color: #fff;
@@ -276,7 +287,8 @@ a {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: max(24px, var(--safe-top)) max(24px, var(--safe-right)) max(24px, var(--safe-bottom))
+    max(24px, var(--safe-left));
   background: var(--bg);
 }
 
@@ -331,17 +343,20 @@ a {
   cursor: pointer;
   white-space: nowrap;
   transition:
-    transform 100ms ease,
     background-color 140ms ease,
     color 140ms ease,
     border-color 140ms ease;
 }
 
-.button:active:not(:disabled),
+.button:not(:disabled):active,
+.icon-button:not(:disabled):active {
+  opacity: 0.8;
+}
+
 .nav-item:active,
 .household-switch:active,
 .household-option:active {
-  transform: scale(0.97);
+  background-color: var(--accent-wash);
 }
 
 .button-primary {
@@ -430,23 +445,36 @@ a {
   inset: 0;
   z-index: 60;
   background: rgb(26 25 23 / 0.42);
+  transition: opacity var(--overlay-motion);
+}
+
+.dialog-backdrop:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
 }
 
 .dialog-popup {
   position: fixed;
-  top: 50%;
-  left: 50%;
+  top: var(--safe-dialog-top);
+  left: var(--safe-dialog-left);
   z-index: 61;
-  width: min(440px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
+  width: min(440px, var(--safe-dialog-width));
+  max-height: var(--safe-dialog-height);
   overflow-y: auto;
-  overscroll-behavior: contain;
-  transform: translate(-50%, -50%);
+  overscroll-behavior-y: contain;
+  translate: -50% -50%;
+  transition:
+    opacity var(--overlay-motion),
+    translate var(--overlay-motion);
   padding: 24px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--paper);
   box-shadow: var(--shadow-lg);
+}
+
+.dialog-popup:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  translate: -50% calc(-50% + 4px);
 }
 
 .dialog-header {
@@ -486,7 +514,8 @@ a {
   inset: 0 auto 0 0;
   background: var(--surface-subtle);
   border-right: 1px solid var(--line);
-  padding: 20px 14px 16px;
+  padding: max(20px, var(--safe-top)) max(14px, var(--safe-right)) max(16px, var(--safe-bottom))
+    max(14px, var(--safe-left));
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -566,7 +595,6 @@ a {
   background: var(--paper);
   padding: 6px;
   box-shadow: var(--shadow-lg);
-  overscroll-behavior: contain;
 }
 
 .household-menu button {
@@ -689,13 +717,17 @@ a {
 }
 
 .topbar {
-  min-height: 54px;
+  --topbar-gutter: clamp(16px, 3vw, 36px);
+
+  min-height: calc(54px + var(--safe-top));
   border-bottom: 1px solid var(--line);
   background: var(--surface-subtle);
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 clamp(16px, 3vw, 36px);
+  padding-block-start: var(--safe-top);
+  padding-inline: max(var(--topbar-gutter), var(--safe-left))
+    max(var(--topbar-gutter), var(--safe-right));
   position: sticky;
   top: 0;
   z-index: 10;
@@ -747,7 +779,8 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 12px 24px 0;
+  margin-block: 12px 0;
+  margin-inline: max(24px, var(--safe-left)) max(24px, var(--safe-right));
   padding: 10px 14px;
   border: 1px solid #e6bdb8;
   border-radius: var(--radius-md);
@@ -770,7 +803,9 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 12px clamp(16px, 3vw, 36px) 0;
+  margin-block: 12px 0;
+  margin-inline: max(clamp(16px, 3vw, 36px), var(--safe-left))
+    max(clamp(16px, 3vw, 36px), var(--safe-right));
   padding: 12px 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -781,8 +816,12 @@ a {
 
 /* Page Layout & Common Containers */
 .page-content {
+  --page-gutter: clamp(16px, 3vw, 36px);
+
   width: min(100%, 1180px);
-  padding: 28px clamp(16px, 3vw, 36px) 72px;
+  padding-block: 28px calc(72px + var(--safe-bottom-max));
+  padding-inline: max(var(--page-gutter), var(--safe-left))
+    max(var(--page-gutter), var(--safe-right));
   margin: 0 auto;
 }
 
@@ -969,15 +1008,7 @@ a {
 .skeleton-list i {
   height: 36px;
   border-radius: 8px;
-  background: linear-gradient(90deg, #ede9e0, #f7f4ee, #ede9e0);
-  background-size: 200% 100%;
-  animation: shimmer 1.3s infinite;
-}
-
-@keyframes shimmer {
-  to {
-    background-position: -200% 0;
-  }
+  background: var(--surface-subtle);
 }
 
 /* Forms & Feedback */
@@ -1153,14 +1184,6 @@ a {
   box-shadow: var(--shadow-lg);
   font-size: 14px;
   font-weight: 500;
-  animation: toast-in 180ms ease-out;
-}
-
-@keyframes toast-in {
-  from {
-    transform: translateY(8px);
-    opacity: 0;
-  }
 }
 
 .route-error {
@@ -1276,20 +1299,22 @@ a {
   }
 }
 
-@media (width <= 760px) {
+@media (width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse) {
   body {
     font-size: 16px;
   }
 
   .sidebar {
-    transform: translateX(-100%);
-    transition: transform 200ms ease-out;
+    transition:
+      opacity var(--overlay-motion),
+      translate var(--overlay-motion);
     width: min(280px, 82vw);
     box-shadow: 12px 0 34px rgb(26 25 23 / 0.16);
   }
 
-  .sidebar-open {
-    transform: translateX(0);
+  .sidebar:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    translate: -12px 0;
   }
 
   .sidebar-scrim {
@@ -1299,7 +1324,11 @@ a {
     background: rgb(26 25 23 / 0.42);
     border: 0;
     z-index: 19;
-    touch-action: pinch-zoom;
+    transition: opacity var(--overlay-motion);
+  }
+
+  .sidebar-scrim:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
   }
 
   .close-menu,
@@ -1316,9 +1345,7 @@ a {
   }
 
   .topbar {
-    min-height: 54px;
-    padding-top: env(safe-area-inset-top, 0);
-    padding-inline: 12px;
+    --topbar-gutter: 12px;
   }
 
   .mobile-household-chip {
@@ -1326,7 +1353,8 @@ a {
     align-items: center;
     gap: 4px;
     max-width: 150px;
-    min-height: 36px;
+    min-width: 0;
+    min-height: 44px;
     padding: 0 10px;
     border: 1px solid var(--line);
     border-radius: 999px;
@@ -1337,29 +1365,32 @@ a {
     cursor: pointer;
   }
 
+  .mobile-household-chip:active {
+    background-color: var(--accent-wash);
+  }
+
   .mobile-household-chip span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .mobile-household-chip svg {
+    flex: none;
+  }
+
   .dialog-popup {
     inset: auto 0 0;
     width: 100%;
-    max-height: 88dvh;
-    transform: none;
+    max-height: min(88dvh, calc(100dvh - var(--safe-top) - 1rem));
+    padding-block: 12px calc(20px + var(--safe-bottom));
+    padding-inline: max(20px, var(--safe-left)) max(20px, var(--safe-right));
     border-radius: 20px 20px 0 0;
-    padding: 12px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+    translate: none;
   }
 
-  .dialog-popup::before {
-    content: "";
-    display: block;
-    width: 36px;
-    height: 4px;
-    margin: 0 auto 14px;
-    border-radius: 999px;
-    background: var(--line-strong);
+  .dialog-popup:is([data-starting-style], [data-ending-style]) {
+    translate: 0 6px;
   }
 
   .dialog-actions {
@@ -1369,7 +1400,9 @@ a {
   }
 
   .page-content {
-    padding: 18px 16px calc(88px + env(safe-area-inset-bottom, 0px));
+    --page-gutter: 16px;
+
+    padding-block: 18px calc(var(--dock-height) + 24px + var(--safe-bottom-max));
   }
 
   .page-heading {
@@ -1415,10 +1448,12 @@ a {
     z-index: 18;
     left: 0;
     right: 0;
-    bottom: 0;
-    height: calc(64px + env(safe-area-inset-bottom, 0px));
-    padding: 4px max(8px, env(safe-area-inset-right, 0px))
-      calc(4px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+
+    /* Chromium can move the dock with browser chrome without resizing its controls. */
+    bottom: calc(env(safe-area-inset-bottom, 0px) - var(--safe-bottom-max));
+    height: calc(var(--dock-height) + var(--safe-bottom-max));
+    padding: 4px max(8px, var(--safe-right)) calc(4px + var(--safe-bottom-max))
+      max(8px, var(--safe-left));
     background: var(--surface-subtle);
     border-top: 1px solid var(--line);
     display: flex;
@@ -1439,16 +1474,17 @@ a {
     flex-direction: column;
     gap: 2px;
     cursor: pointer;
-    transition: transform 100ms ease;
   }
 
   .mobile-dock :is(button, a):active {
-    transform: scale(0.95);
+    background-color: var(--accent-wash);
   }
 
   .mobile-dock :is(button, a) svg {
-    width: 20px;
-    height: 20px;
+    width: 48px;
+    height: 28px;
+    padding: 4px 12px;
+    border-radius: 999px;
     stroke-width: 1.9;
   }
 
@@ -1462,10 +1498,6 @@ a {
   }
 
   .mobile-dock .dock-active:not(.dock-add) svg {
-    width: 48px;
-    height: 28px;
-    padding: 4px 12px;
-    border-radius: 999px;
     background: var(--accent-wash);
   }
 
@@ -1475,17 +1507,15 @@ a {
 
   .mobile-dock .dock-add svg {
     width: 40px;
-    height: 28px;
     padding: 4px 10px;
-    border-radius: 999px;
     background: var(--accent);
     color: #fdfcf9;
   }
 
   .toast {
-    left: 12px;
-    right: 12px;
-    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    left: max(12px, var(--safe-left));
+    right: max(12px, var(--safe-right));
+    bottom: calc(var(--dock-height) + 10px + var(--safe-bottom));
     justify-content: center;
   }
 
@@ -1501,27 +1531,18 @@ a {
   .invitation-prompt {
     align-items: stretch;
     flex-direction: column;
-    margin-inline: 12px;
+    margin-inline: max(12px, var(--safe-left)) max(12px, var(--safe-right));
   }
 }
 
 @media (width <= 380px) {
   .page-content {
-    padding-left: 12px;
-    padding-right: 12px;
-  }
-}
-
-@supports (backdrop-filter: blur(12px)) {
-  .topbar,
-  .mobile-dock {
-    background: rgb(239 235 226 / 0.88);
-    backdrop-filter: saturate(180%) blur(12px);
+    --page-gutter: 12px;
   }
 }
 
 @media (hover: none) {
-  .nav-item:hover,
+  .nav-item:hover:not(:active),
   .button-outline:hover:not(:disabled),
   .text-button:hover:not(:disabled) {
     background: transparent;

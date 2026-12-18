@@ -87,7 +87,15 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
         horse_graphql_api::subscriptions::SubscriptionRoot,
     )
     .finish();
-    let app = router(pool.clone(), Some(oauth), graphql);
+    assert!(!pending_write_enabled(None));
+    assert!(!pending_write_enabled(Some("1")));
+    assert_eq!(
+        pending_write_enabled(Some("true")),
+        cfg!(feature = "mcp-pending-write")
+    );
+    let app = router_with_pending_write(pool.clone(), Some(oauth.clone()), graphql.clone(), false);
+    #[cfg(feature = "mcp-pending-write")]
+    let write_app = router_with_pending_write(pool.clone(), Some(oauth), graphql, true);
 
     let metadata = app
         .clone()
@@ -288,6 +296,138 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
             assert_eq!(result[0]["name"], name);
         }
     }
+    #[cfg(feature = "mcp-pending-write")]
+    {
+        use diesel::QueryDsl;
+
+        let scoped = fixtures["both_scopes"].as_str().unwrap();
+        let read_only = fixtures["valid"].as_str().unwrap();
+        let household_id = households::table
+            .filter(households::name.eq("First household"))
+            .select(households::id)
+            .first::<Uuid>(&mut conn)
+            .await
+            .unwrap();
+        let other_household_id = households::table
+            .filter(households::name.eq("Second household"))
+            .select(households::id)
+            .first::<Uuid>(&mut conn)
+            .await
+            .unwrap();
+        let call_gate = |app: Router, method, params: Value, token: &str| {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::HOST, "horse.example")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header("mcp-protocol-version", "2025-06-18")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::from(
+                    json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string(),
+                ))
+                .unwrap();
+            async move { read_response(app.oneshot(request).await.unwrap()).await }
+        };
+        let purchase_args = |household_id| {
+            json!({
+                "name":"create_purchase_draft",
+                "arguments":{
+                    "household_id":household_id,
+                    "occurred_on":"2026-12-18",
+                    "merchant":"Fixture shop",
+                    "items":[{"name":"Item","amount_yen":100}],
+                    "document_id":Uuid::now_v7(),
+                    "source_reference":"row 1",
+                    "rationale":"Matching amount",
+                    "confidence":"high",
+                    "idempotency_key":"test-draft"
+                }
+            })
+        };
+
+        let has_write = |listed: Value| {
+            listed["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "create_purchase_draft")
+        };
+        assert!(!has_write(
+            call_gate(write_app.clone(), "tools/list", json!({}), scoped).await
+        ));
+        let no_grant = call_gate(
+            write_app.clone(),
+            "tools/call",
+            purchase_args(household_id),
+            scoped,
+        )
+        .await;
+        assert_eq!(no_grant["error"]["code"], -32602);
+        assert!(
+            no_grant["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("cannot create")
+        );
+
+        diesel::sql_query(
+            "UPDATE mcp_oauth_grants SET can_write_pending = true WHERE household_id = $1",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(household_id)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+        assert!(!has_write(
+            call_gate(app.clone(), "tools/list", json!({}), scoped).await
+        ));
+        let disabled = call_gate(
+            app.clone(),
+            "tools/call",
+            purchase_args(household_id),
+            scoped,
+        )
+        .await;
+        assert_eq!(disabled["error"]["message"], "Unknown tool");
+
+        assert!(!has_write(
+            call_gate(write_app.clone(), "tools/list", json!({}), read_only).await
+        ));
+        let no_scope = call_gate(
+            write_app.clone(),
+            "tools/call",
+            purchase_args(household_id),
+            read_only,
+        )
+        .await;
+        assert_eq!(no_scope["error"]["code"], -32602);
+        assert!(
+            no_scope["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("cannot create")
+        );
+
+        assert!(has_write(
+            call_gate(write_app.clone(), "tools/list", json!({}), scoped).await
+        ));
+        let other_household = call_gate(
+            write_app,
+            "tools/call",
+            purchase_args(other_household_id),
+            scoped,
+        )
+        .await;
+        assert_eq!(other_household["error"]["code"], -32602);
+        assert!(
+            other_household["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("cannot create")
+        );
+    }
+
     let unavailable = read_response(
         call(
             "tools/call",

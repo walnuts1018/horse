@@ -2,28 +2,28 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#2f5d50" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#efebe2" />
     <title>オフライン | horse</title>
     <link rel="icon" href="/icons/horse-192.png" />
     <style>
       :root {
         color-scheme: light;
         font-family: system-ui, sans-serif;
-        background: #f6f3eb;
-        color: #20342d;
-      }
-      html {
-        overscroll-behavior-y: none;
+        background: #f5f2eb;
+        color: #1a1917;
       }
       body {
         min-height: 100svh;
         margin: 0;
         display: grid;
         place-items: center;
+        box-sizing: border-box;
+        padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px))
+          max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
       }
       main {
-        width: min(calc(100% - 2rem), 42rem);
+        width: min(100%, 42rem);
         padding: 2rem;
         box-sizing: border-box;
       }
@@ -41,7 +41,7 @@
         margin-top: 1rem;
         padding: 0.75rem 1.25rem;
         border-radius: 999px;
-        background: #2f5d50;
+        background: #1d3557;
         color: white;
         text-decoration: none;
       }
@@ -76,13 +76,13 @@
         padding: 0.65rem 1rem;
         border: 0;
         border-radius: 999px;
-        background: #2f5d50;
+        background: #1d3557;
         color: white;
         font: inherit;
       }
       button.secondary {
-        background: #e4e9e5;
-        color: #20342d;
+        background: #e8e3d8;
+        color: #1a1917;
       }
       [hidden] {
         display: none !important;

@@ -10,6 +10,7 @@ import {
 } from "../../../shared/api";
 import { isOneOf } from "../../../shared/lib/guard";
 import { maximumOpeningBalanceYen } from "../model/account-settings";
+import { EditAccountName } from "./edit-account-name";
 
 import styles from "./settings-page.module.css";
 
@@ -77,6 +78,12 @@ export function ManageAccountSettings({
                     </small>
                   </div>
                 </div>
+                <EditAccountName
+                  account={account}
+                  pending={model.pending}
+                  rename={model.saveAccountName}
+                  clean={model.clearAccountNameDraft}
+                />
                 {account.kind === "CARD" && (
                   <form
                     className={`inline-create ${styles.cardLast4Form}`}

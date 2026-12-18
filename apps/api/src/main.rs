@@ -85,6 +85,9 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                     pool.clone(),
                 ),
             ),
+            rename_account: Arc::new(
+                bookkeeping_postgres::account_name::PostgresRenameAccountHandler::new(pool.clone()),
+            ),
             set_card_last4: Arc::new(
                 bookkeeping_postgres::account_card_last4::PostgresSetCardLast4Handler::new(
                     pool.clone(),

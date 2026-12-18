@@ -612,16 +612,7 @@ function PurchaseCreatePageContent({
                 if (lastPaymentKey) clearFieldError("paymentAmount", lastPaymentKey);
                 payments.setAutoTotal(enabled, amount);
               }}
-              onAdd={() => {
-                payments.add();
-                requestAnimationFrame(() => {
-                  const amount = composerRef.current?.querySelector<HTMLInputElement>(
-                    'input[aria-label="決済額 1"]',
-                  );
-                  amount?.focus();
-                  amount?.select();
-                });
-              }}
+              onAdd={payments.add}
               onPatch={(key, patch) => {
                 if (patch.paymentAccountId !== undefined) clearFieldError("paymentAccount", key);
                 if (patch.amountYen !== undefined) clearFieldError("paymentAmount", key);

@@ -7,6 +7,7 @@ pub mod account_balances;
 pub mod account_creation;
 pub mod account_history;
 pub mod account_mutations;
+pub mod account_name;
 pub mod allocation_rule_query;
 pub mod card_last4;
 pub mod catalog_mutations;
@@ -61,6 +62,7 @@ pub struct Ports {
         std::sync::Arc<dyn bookkeeping_application::account_balances_query::AccountBalancesQuery>,
     pub create_account:
         std::sync::Arc<dyn bookkeeping_application::create_account::CreateAccountHandler>,
+    pub rename_account: std::sync::Arc<dyn bookkeeping_application::account_name::RenameAccountHandler>,
     pub set_card_last4:
         std::sync::Arc<dyn bookkeeping_application::account_card_last4::SetCardLast4Handler>,
     pub financial_mutations: std::sync::Arc<
@@ -173,6 +175,7 @@ pub fn schema(ports: Ports) -> Schema {
         .data(ports.account_balances_query)
         .data(ports.create_account)
         .data(ports.set_card_last4)
+        .data(ports.rename_account)
         .data(ports.financial_mutations)
         .data(ports.funding_mutation)
         .data(ports.settlement_workflow)
@@ -845,6 +848,14 @@ impl MutationRoot {
         catalog_mutations::set_product_alias(ctx, input).await
     }
 
+    async fn rename_account(
+        &self,
+        ctx: &Context<'_>,
+        input: account_name::RenameAccountInput,
+    ) -> Result<account_name::RenameAccountResult> {
+        account_name::rename_account(ctx, input).await
+    }
+
     async fn set_account_card_last4(
         &self,
         ctx: &Context<'_>,
@@ -1218,6 +1229,7 @@ pub enum MutationError {
     CreateProductVariantUserError(catalog_mutations::CreateProductVariantUserError),
     SetProductAliasUserError(catalog_mutations::SetProductAliasUserError),
     SetAccountCardLast4UserError(card_last4::SetAccountCardLast4UserError),
+    RenameAccountUserError(account_name::RenameAccountUserError),
     CreateBudgetUserError(policy_mutations::CreateBudgetUserError),
     UpdateBudgetUserError(policy_mutations::UpdateBudgetUserError),
     ArchiveBudgetUserError(policy_mutations::ArchiveBudgetUserError),

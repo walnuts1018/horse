@@ -33,7 +33,16 @@ mod read_tools;
 pub use oauth::McpOAuth;
 use oauth::{OAuthError, READ_SCOPE};
 
-struct ReadOnlyHorse(horse_graphql_api::Schema, PgPool);
+#[cfg(feature = "mcp-pending-write")]
+#[path = "mcp_pending_purchase_tool.rs"]
+mod pending_purchase_tool;
+
+struct Horse {
+    schema: horse_graphql_api::Schema,
+    pool: PgPool,
+    #[cfg(feature = "mcp-pending-write")]
+    pending_write: bool,
+}
 
 #[derive(Clone, Serialize)]
 struct HouseholdContext {
@@ -52,7 +61,7 @@ struct McpState {
     pool: PgPool,
 }
 
-impl ServerHandler for ReadOnlyHorse {
+impl ServerHandler for Horse {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("horse", env!("CARGO_PKG_VERSION")))
@@ -61,14 +70,31 @@ impl ServerHandler for ReadOnlyHorse {
     async fn list_tools(
         &self,
         _: Option<PaginatedRequestParams>,
-        _: RequestContext<RoleServer>,
+        _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(
-            read_tools::READ_TOOLS.iter().map(mcp_tool).collect(),
-        ))
+        let tools = read_tools::READ_TOOLS
+            .iter()
+            .map(mcp_tool)
+            .collect::<Vec<_>>();
+        #[cfg(feature = "mcp-pending-write")]
+        if self.pending_write
+            && let Some(parts) = _context.extensions.get::<Parts>()
+            && let Some(caller) = parts.extensions.get::<oauth::VerifiedOAuthIdentity>()
+            && let Some(households) = parts.extensions.get::<AuthorizedHouseholds>()
+            && pending_purchase_tool::can_list(&self.pool, caller, &households.0).await
+        {
+            let mut tools = tools;
+            tools.push(pending_purchase_tool::tool());
+            return Ok(ListToolsResult::with_all_items(tools));
+        }
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
+        #[cfg(feature = "mcp-pending-write")]
+        if self.pending_write && name == pending_purchase_tool::NAME {
+            return Some(pending_purchase_tool::tool());
+        }
         read_tools::READ_TOOLS
             .iter()
             .find(|tool| tool.name == name)
@@ -80,19 +106,38 @@ impl ServerHandler for ReadOnlyHorse {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let parts = context
+            .extensions
+            .get::<Parts>()
+            .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
+        let households = parts
+            .extensions
+            .get::<AuthorizedHouseholds>()
+            .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
+
+        #[cfg(feature = "mcp-pending-write")]
+        if self.pending_write && request.name == pending_purchase_tool::NAME {
+            let caller = parts
+                .extensions
+                .get::<oauth::VerifiedOAuthIdentity>()
+                .ok_or_else(|| ErrorData::internal_error("OAuth context unavailable", None))?;
+            return Ok(pending_purchase_tool::execute(
+                &self.pool,
+                caller,
+                &households.0,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+
         let tool = read_tools::READ_TOOLS
             .iter()
             .find(|tool| tool.name == request.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
-        let households = context
-            .extensions
-            .get::<Parts>()
-            .and_then(|parts| parts.extensions.get::<AuthorizedHouseholds>())
-            .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
-
         Ok(read_tools::execute(
-            &self.0,
-            &self.1,
+            &self.schema,
+            &self.pool,
             &households.0,
             tool.parameters,
             request.arguments,
@@ -120,6 +165,21 @@ pub(crate) fn router(
     oauth: Option<McpOAuth>,
     schema: horse_graphql_api::Schema,
 ) -> Router {
+    let pending_write =
+        pending_write_enabled(std::env::var("HORSE_MCP_PENDING_WRITE").ok().as_deref());
+    router_with_pending_write(pool, oauth, schema, pending_write)
+}
+
+fn pending_write_enabled(setting: Option<&str>) -> bool {
+    cfg!(feature = "mcp-pending-write") && setting == Some("true")
+}
+
+fn router_with_pending_write(
+    pool: PgPool,
+    oauth: Option<McpOAuth>,
+    schema: horse_graphql_api::Schema,
+    pending_write: bool,
+) -> Router {
     let Some(oauth) = oauth else {
         return Router::new();
     };
@@ -136,9 +196,16 @@ pub(crate) fn router(
         .with_legacy_session_mode(false)
         .with_json_response(true)
         .with_max_request_body_bytes(64 * 1024);
-    let read_pool = pool.clone();
+    let handler_pool = pool.clone();
     let service = StreamableHttpService::new(
-        move || Ok(ReadOnlyHorse(schema.clone(), read_pool.clone())),
+        move || {
+            Ok(Horse {
+                schema: schema.clone(),
+                pool: handler_pool.clone(),
+                #[cfg(feature = "mcp-pending-write")]
+                pending_write,
+            })
+        },
         Arc::new(NeverSessionManager::default()),
         config,
     );
@@ -157,17 +224,23 @@ pub(crate) fn router(
                     "/.well-known/oauth-protected-resource/mcp",
                     get(protected_resource_metadata),
                 )
-                .with_state(oauth),
+                .with_state((oauth, pending_write)),
         )
 }
 
-async fn protected_resource_metadata(State(oauth): State<McpOAuth>) -> impl IntoResponse {
+async fn protected_resource_metadata(
+    State((oauth, pending_write)): State<(McpOAuth, bool)>,
+) -> impl IntoResponse {
+    let mut scopes = vec![READ_SCOPE];
+    if pending_write {
+        scopes.push(McpScope::WritePending.oauth_scope());
+    }
     (
         [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
         Json(json!({
             "resource": oauth.resource().as_str(),
             "authorization_servers": [oauth.issuer()],
-            "scopes_supported": [READ_SCOPE],
+            "scopes_supported": scopes,
             "bearer_methods_supported": ["header"],
         })),
     )
