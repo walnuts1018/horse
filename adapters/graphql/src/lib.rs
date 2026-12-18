@@ -1201,6 +1201,8 @@ pub enum MutationError {
     LeaveHouseholdUserError(household_membership::LeaveHouseholdUserError),
     RemoveHouseholdMemberUserError(household_membership::RemoveHouseholdMemberUserError),
     TransferHouseholdOwnerUserError(household_membership::TransferHouseholdOwnerUserError),
+    AddHouseholdMemberUserError(household_membership::AddHouseholdMemberUserError),
+    RenameHouseholdUserError(household_membership::RenameHouseholdUserError),
     CreateTagUserError(catalog_mutations::CreateTagUserError),
     UpdateTagUserError(catalog_mutations::UpdateTagUserError),
     ArchiveTagUserError(catalog_mutations::ArchiveTagUserError),
