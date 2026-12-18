@@ -990,7 +990,6 @@ fn policy_error_message(code: MutationErrorCode) -> &'static str {
         MutationErrorCode::BadInput => "入力を確認してください。",
         MutationErrorCode::Conflict => "データが更新されています。再読み込みしてください。",
         MutationErrorCode::NotFound => "対象が見つかりません。",
-        MutationErrorCode::MailForwardingDisabled => "操作を完了できませんでした。",
     }
 }
 

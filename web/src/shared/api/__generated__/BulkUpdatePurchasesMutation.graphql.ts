@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<37f25fc448c590872f0eb8ed5ccd13ea>>
+ * @generated SignedSource<<75a199e69ea2c222f9abeb3f3871780c>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import type { ConcreteRequest } from 'relay-runtime';
-export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "MAIL_FORWARDING_DISABLED" | "NOT_FOUND" | "%future added value";
+export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type PurchaseDatePrecision = "DATE_ONLY" | "DATE_TIME" | "%future added value";
 export type BulkUpdatePurchasesInput = {
   targets: ReadonlyArray<PurchaseUpdateTargetInput>;

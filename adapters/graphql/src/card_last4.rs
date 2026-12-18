@@ -116,7 +116,6 @@ fn user_error(code: MutationErrorCode) -> SetAccountCardLast4UserError {
         MutationErrorCode::BadInput => "入力を確認してください。",
         MutationErrorCode::Conflict => "最新の状態を読み込んでから再試行してください。",
         MutationErrorCode::NotFound => "対象が見つかりません。",
-        MutationErrorCode::MailForwardingDisabled => "この操作は現在利用できません。",
     };
     SetAccountCardLast4UserError {
         code,

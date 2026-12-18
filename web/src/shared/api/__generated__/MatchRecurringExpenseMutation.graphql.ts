@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6adb041132dde686860a6a74db53f2fb>>
+ * @generated SignedSource<<53b4839e9154152adc192c97b4a9e234>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import type { ConcreteRequest } from 'relay-runtime';
-export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "MAIL_FORWARDING_DISABLED" | "NOT_FOUND" | "%future added value";
+export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type RecurringExpenseCadence = "MONTHLY" | "WEEKLY" | "YEARLY" | "%future added value";
 export type MatchRecurringExpenseInput = {
   baseRevision: number;

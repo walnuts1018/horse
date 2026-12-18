@@ -1,15 +1,7 @@
 mod email;
-mod mailbox;
 mod object_store;
 mod processing;
 mod statement_csv;
-
-pub use email::EmailAttachment;
-pub use mailbox::MailboxConfig;
-
-pub fn parse_email_attachments(data: &[u8]) -> Result<Vec<EmailAttachment>, &'static str> {
-    email::parse_email(data).map(|email| email.attachments)
-}
 
 use std::{
     env,
@@ -35,7 +27,6 @@ pub struct Worker {
     pool: horse_postgres_common::PgPool,
     store: ObjectStore,
     config: ProcessConfig,
-    mailbox: Option<MailboxConfig>,
 }
 
 impl Worker {
@@ -43,12 +34,10 @@ impl Worker {
         let database_url = required_env("DATABASE_URL")?;
         let store = ObjectStore::from_env().await?;
         let pool = connect(database_url).await?;
-        let mailbox = MailboxConfig::from_env()?;
         Ok(Self {
             pool,
             store,
             config: ProcessConfig::from_env().map_err(std::io::Error::other)?,
-            mailbox,
         })
     }
 
@@ -56,14 +45,6 @@ impl Worker {
         &self,
         shutdown: tokio::sync::watch::Receiver<bool>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        if let Some(config) = &self.mailbox {
-            let (worker_result, ()) = tokio::join!(
-                self.run_extractions(shutdown.clone()),
-                mailbox::run(&self.pool, &self.store, config, shutdown),
-            );
-            worker_result?;
-            return Ok(());
-        }
         self.run_extractions(shutdown).await
     }
 

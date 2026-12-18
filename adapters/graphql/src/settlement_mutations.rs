@@ -418,7 +418,6 @@ fn user_error(code: MutationErrorCode) -> ClosePeriodUserError {
         MutationErrorCode::BadInput => "入力を確認してください。",
         MutationErrorCode::Conflict => "最新の状態を読み込んでから再試行してください。",
         MutationErrorCode::NotFound => "対象が見つかりません。",
-        MutationErrorCode::MailForwardingDisabled => "この操作は利用できません。",
     };
     ClosePeriodUserError {
         code,

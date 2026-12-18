@@ -679,53 +679,6 @@ async fn upload_document(
     };
     let cleanup_object_key = object_key.clone();
     let cleanup_analysis_key = stored_analysis.as_ref().map(|(key, _, _)| key.clone());
-    let mut cleanup_attachment_keys: Vec<String> = Vec::new();
-    let mut attachments = Vec::new();
-    if mime_type == "message/rfc822" {
-        let parsed = match horse_worker_runtime::parse_email_attachments(&data) {
-            Ok(attachments) => attachments,
-            Err(_) => {
-                delete_unreferenced_object(&state.pool, store, &cleanup_object_key).await;
-                if let Some(key) = cleanup_analysis_key.as_deref() {
-                    delete_unreferenced_object(&state.pool, store, key).await;
-                }
-                return (StatusCode::BAD_REQUEST, "invalid email message").into_response();
-            }
-        };
-        for (index, attachment) in parsed.into_iter().enumerate() {
-            let (attachment_key, attachment_hash) = match store
-                .put(household_id, &attachment.mime_type, &attachment.data)
-                .await
-            {
-                Ok(stored) => stored,
-                Err(error) => {
-                    tracing::error!(error = ?error, "Email attachment storage write failed");
-                    delete_unreferenced_object(&state.pool, store, &cleanup_object_key).await;
-                    if let Some(key) = cleanup_analysis_key.as_deref() {
-                        delete_unreferenced_object(&state.pool, store, key).await;
-                    }
-                    for key in &cleanup_attachment_keys {
-                        delete_unreferenced_object(&state.pool, store, key).await;
-                    }
-                    return StatusCode::BAD_GATEWAY.into_response();
-                }
-            };
-            cleanup_attachment_keys.push(attachment_key.clone());
-            attachments.push(evidence_application::RegisterDocumentAttachment {
-                source_kind: "receipt".to_owned(),
-                original_filename: attachment.filename,
-                mime_type: attachment.mime_type,
-                sha256: attachment_hash,
-                object_key: attachment_key,
-                metadata: json!({}),
-                provider: "gemini_developer_api".to_owned(),
-                model: model.clone(),
-                purpose: purpose.clone(),
-                idempotency_key: format!("upload:{}:attachment:{index}", uuid::Uuid::now_v7()),
-                request: json!({}),
-            });
-        }
-    }
     let metadata = json!({});
     let (analysis_object_key, analysis_mime_type) = stored_analysis
         .as_ref()
@@ -750,7 +703,7 @@ async fn upload_document(
             purpose,
             idempotency_key: format!("upload:{}", uuid::Uuid::now_v7()),
             request: Value::Object(Default::default()),
-            attachments,
+            attachments: Vec::new(),
         },
     )
     .await;
@@ -764,9 +717,6 @@ async fn upload_document(
             if document.duplicate {
                 delete_unreferenced_object(&state.pool, store, cleanup_object_key.as_str()).await;
                 if let Some(key) = cleanup_analysis_key.as_deref() {
-                    delete_unreferenced_object(&state.pool, store, key).await;
-                }
-                for key in &cleanup_attachment_keys {
                     delete_unreferenced_object(&state.pool, store, key).await;
                 }
             }
@@ -798,9 +748,6 @@ async fn upload_document(
             tracing::error!(error = ?error, "Document registration failed");
             delete_unreferenced_object(&state.pool, store, cleanup_object_key.as_str()).await;
             if let Some(key) = cleanup_analysis_key.as_deref() {
-                delete_unreferenced_object(&state.pool, store, key).await;
-            }
-            for key in &cleanup_attachment_keys {
                 delete_unreferenced_object(&state.pool, store, key).await;
             }
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

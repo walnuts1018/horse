@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e5d1b6fb4123ba0c578544ba71fe9d9a>>
+ * @generated SignedSource<<717e1ecb4dad324a780355c2195a9e6a>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import type { ConcreteRequest } from 'relay-runtime';
-export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "MAIL_FORWARDING_DISABLED" | "NOT_FOUND" | "%future added value";
+export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type UpdatePurchaseItemInput = {
   allocations?: ReadonlyArray<UpdatePurchaseItemAllocationInput> | null | undefined;
   amountYen?: any | null | undefined;

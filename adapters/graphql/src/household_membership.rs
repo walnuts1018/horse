@@ -210,9 +210,6 @@ fn error_message(code: crate::MutationErrorCode) -> String {
         crate::MutationErrorCode::BadInput => "入力を確認してください。".to_owned(),
         crate::MutationErrorCode::Conflict => "メンバーの状態を確認してください。".to_owned(),
         crate::MutationErrorCode::NotFound => "対象が見つかりません。".to_owned(),
-        crate::MutationErrorCode::MailForwardingDisabled => {
-            "この操作は現在利用できません。".to_owned()
-        }
     }
 }
 

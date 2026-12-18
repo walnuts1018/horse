@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6000906384238cc74e4f688b16875ef9>>
+ * @generated SignedSource<<cbf32e56620c4746b556d6ddb9276976>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import type { ConcreteRequest } from 'relay-runtime';
-export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "MAIL_FORWARDING_DISABLED" | "NOT_FOUND" | "%future added value";
+export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type UpdateBudgetInput = {
   amountYen: any;
   baseRevision: number;

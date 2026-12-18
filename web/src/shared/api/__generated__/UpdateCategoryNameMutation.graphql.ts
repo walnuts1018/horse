@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<656ce05317a70a79f3b6523a0ca4eba6>>
+ * @generated SignedSource<<c506a031d509d54d6b2b55204b262285>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import type { ConcreteRequest } from 'relay-runtime';
-export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "MAIL_FORWARDING_DISABLED" | "NOT_FOUND" | "%future added value";
+export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type UpdateCategoryNameInput = {
   categoryId: string;
   name: string;

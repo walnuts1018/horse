@@ -8,7 +8,6 @@ import { useAllocationCatalog } from "../model/allocation-catalog";
 import { useSettingsChangeTracking } from "../model/settings-change-tracking";
 import { useSettingsMutations } from "../model/settings-mutations";
 import { useSettingsNavigation, type SettingsTab } from "../model/settings-navigation";
-import { MailForwardingAddress } from "./mail-forwarding-address";
 import { ManageAccountActivity } from "./manage-account-activity";
 import { ManageAccountSettings } from "./manage-account-settings";
 import { ManageAllocationCatalog } from "./manage-allocation-catalog";
@@ -143,15 +142,6 @@ export function SettingsPage({
             onNotice={onNotice}
             onPendingChange={(pending) => changes.setPending("invitations", pending)}
             onInvitationFormSaved={() => changes.markFormClean("create-invitation")}
-          />
-        )}
-        {isOwner && (
-          <MailForwardingAddress
-            householdId={household.id}
-            hidden={activeTab !== "members"}
-            disabled={isPending("settings") || isPending("mail-forwarding")}
-            onNotice={onNotice}
-            onPendingChange={(pending) => changes.setPending("mail-forwarding", pending)}
           />
         )}
         <ManageTags

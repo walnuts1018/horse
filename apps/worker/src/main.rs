@@ -12,9 +12,7 @@ const QUEUE_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let log_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info"))
-        .add_directive("async_imap=off".parse()?);
+    let log_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let telemetry = Telemetry::init("horse-worker", log_filter)?;
 
     let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], 8081))).await?;

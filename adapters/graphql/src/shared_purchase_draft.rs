@@ -181,7 +181,6 @@ fn shared_draft_error(code: MutationErrorCode) -> SharedPurchaseDraftUserError {
             MutationErrorCode::BadInput => "入力を確認してください。",
             MutationErrorCode::NotFound => "対象が見つかりません。",
             MutationErrorCode::Conflict => "最新の状態を読み込んでから再試行してください。",
-            MutationErrorCode::MailForwardingDisabled => "メール転送は無効です。",
         }
         .to_owned(),
     }

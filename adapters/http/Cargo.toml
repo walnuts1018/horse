@@ -20,7 +20,6 @@ hex = { workspace = true }
 horse-graphql-api = { path = "../graphql" }
 horse-object-storage = { path = "../object-storage" }
 horse-postgres-common = { path = "../../platform/postgres-common" }
-horse-worker-runtime = { path = "../worker-runtime" }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }

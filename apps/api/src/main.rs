@@ -3,7 +3,7 @@ use std::{env, error::Error, net::SocketAddr, sync::Arc};
 use axum::middleware;
 use horse_auth::{AuthConfig, AuthService};
 use horse_extraction_queue::ExtractionQueue;
-use horse_graphql_api::{Config as GraphqlConfig, schema};
+use horse_graphql_api::schema;
 use horse_http_api::{Config, router};
 use horse_object_storage::ObjectStore;
 use horse_observability::Telemetry;
@@ -38,31 +38,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         },
     )
     .await?;
-    let mailbox_domain = env::var("MAIL_FORWARDING_MAILBOX_DOMAIN").unwrap_or_default();
-    let local_part_prefix =
-        env::var("MAIL_FORWARDING_ADDRESS_LOCAL_PART_PREFIX").unwrap_or_default();
-    let recipient_base = env::var("MAILBOX_RECIPIENT_BASE").unwrap_or_default();
-    let (recipient_local_part, recipient_domain) =
-        recipient_base.split_once('@').unwrap_or_default();
-    let mailbox_enabled = [
-        "MAILBOX_IMAPS_ADDRESS",
-        "MAILBOX_IMAPS_SERVER_NAME",
-        "MAILBOX_IMAPS_MAILBOX",
-        "MAILBOX_IMAPS_USERNAME",
-        "MAILBOX_IMAPS_PASSWORD",
-    ]
-    .iter()
-    .all(|key| env::var(key).is_ok_and(|value| !value.is_empty()))
-        && !mailbox_domain.is_empty()
-        && local_part_prefix.ends_with('+')
-        && recipient_local_part == local_part_prefix.trim_end_matches('+')
-        && recipient_domain.eq_ignore_ascii_case(&mailbox_domain);
     let graphql_schema = schema(
-        GraphqlConfig {
-            mail_forwarding_enabled: mailbox_enabled,
-            mailbox_domain,
-            local_part_prefix,
-        },
         horse_graphql_api::Ports {
             account_history_query: Arc::new(
                 bookkeeping_postgres::account_history_query::PostgresAccountHistoryQuery::new(
@@ -176,11 +152,6 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 household_postgres::household_query::PostgresHouseholdQuery::new(pool.clone()),
             ),
             create_household: Arc::new(household_postgres::create_household::PostgresHouseholds::new(pool.clone())),
-            mail_forwarding_handler: Arc::new(
-                household_postgres::mail_forwarding_handler::PostgresMailForwardingHandler::new(
-                    pool.clone(),
-                ),
-            ),
             household_membership: Arc::new(
                 household_postgres::household_membership::PostgresHouseholdMembership::new(
                     pool.clone(),

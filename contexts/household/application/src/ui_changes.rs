@@ -26,23 +26,3 @@ pub fn membership_changed(
         ),
     }
 }
-
-pub fn mail_forwarding_issued(rotated: bool) -> UiChangeDescriptor {
-    UiChangeDescriptor::new(
-        if rotated {
-            "household.mail_forwarding.rotated"
-        } else {
-            "household.mail_forwarding.issued"
-        },
-        "mail_forwarding",
-        ["mailForwardingAddress"],
-    )
-}
-
-pub fn mail_forwarding_revoked() -> UiChangeDescriptor {
-    UiChangeDescriptor::new(
-        "household.mail_forwarding.revoked",
-        "mail_forwarding",
-        ["mailForwardingAddress"],
-    )
-}

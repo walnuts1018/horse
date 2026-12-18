@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b9985c342048e20d8c8433fdd068ac7f>>
+ * @generated SignedSource<<0a2c807d781f0f8a9a2a864e6e525b8f>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,7 @@
 
 import type { ConcreteRequest } from 'relay-runtime';
 export type AccountKind = "BANK" | "CARD" | "CASH" | "OTHER" | "%future added value";
-export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "MAIL_FORWARDING_DISABLED" | "NOT_FOUND" | "%future added value";
+export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type CreateAccountInput = {
   cardLast4?: string | null | undefined;
   householdId: string;

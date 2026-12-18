@@ -35,7 +35,6 @@ enum MutationErrorCode {
   BAD_INPUT
   CONFLICT
   NOT_FOUND
-  MAIL_FORWARDING_DISABLED
 }
 
 interface MutationError {

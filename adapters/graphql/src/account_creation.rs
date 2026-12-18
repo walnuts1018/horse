@@ -158,7 +158,6 @@ fn user_error(code: crate::MutationErrorCode) -> CreateAccountUserError {
         crate::MutationErrorCode::BadInput => "入力を確認してください。",
         crate::MutationErrorCode::Conflict => "対象月は締め済みです。",
         crate::MutationErrorCode::NotFound => "対象が見つかりません。",
-        crate::MutationErrorCode::MailForwardingDisabled => "この操作は現在利用できません。",
     };
     CreateAccountUserError {
         code,

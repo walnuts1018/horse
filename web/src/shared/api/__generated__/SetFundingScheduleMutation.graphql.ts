@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9d2f635b92365cd22eb5ab942306055b>>
+ * @generated SignedSource<<81c1470b343a9c69cd4aaf6794f9f513>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,7 @@
 
 import type { ConcreteRequest } from 'relay-runtime';
 export type FundingScheduleCadence = "CUSTOM" | "MONTHLY" | "WEEKLY" | "%future added value";
-export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "MAIL_FORWARDING_DISABLED" | "NOT_FOUND" | "%future added value";
+export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type SetFundingScheduleInput = {
   amountYen: any;
   cadence: FundingScheduleCadence;

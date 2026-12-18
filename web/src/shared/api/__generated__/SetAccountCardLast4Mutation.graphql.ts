@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b301286593ffd6dc46d3a7f6b5ac4eed>>
+ * @generated SignedSource<<5832b608de3b6d53e792b0565bd62fa1>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import type { ConcreteRequest } from 'relay-runtime';
-export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "MAIL_FORWARDING_DISABLED" | "NOT_FOUND" | "%future added value";
+export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type SetAccountCardLast4Input = {
   accountId: string;
   cardLast4?: string | null | undefined;

@@ -1,12 +1,5 @@
-use async_graphql::{
-    Context, Enum, Error, ID, Interface, Object, Result, Schema as GraphqlSchema, SimpleObject,
-    Union,
-};
+use async_graphql::{Context, Enum, Error, ID, Interface, Object, Result, Schema as GraphqlSchema};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use household_application::{
-    mail_forwarding,
-    mail_forwarding_handler::{MailForwardingHandler, MailForwardingHandlerError},
-};
 use uuid::Uuid;
 
 pub mod account_balance_analysis;
@@ -58,13 +51,6 @@ pub mod viewer_query;
 pub use scalars::{DateTime, Long};
 
 pub type Schema = GraphqlSchema<QueryRoot, MutationRoot, subscriptions::SubscriptionRoot>;
-
-#[derive(Clone, Debug)]
-pub struct Config {
-    pub mailbox_domain: String,
-    pub local_part_prefix: String,
-    pub mail_forwarding_enabled: bool,
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Actor(pub Uuid);
@@ -148,8 +134,6 @@ pub struct Ports {
     >,
     pub household_query: std::sync::Arc<dyn household_application::household_query::HouseholdQuery>,
     pub create_household: std::sync::Arc<dyn household_application::ports::HouseholdStore>,
-    pub mail_forwarding_handler:
-        std::sync::Arc<dyn household_application::mail_forwarding_handler::MailForwardingHandler>,
     pub household_membership:
         std::sync::Arc<dyn household_application::membership::HouseholdMembershipHandler>,
     pub household_invitation:
@@ -182,7 +166,7 @@ pub struct Ports {
         std::sync::Arc<dyn catalog_application::node_batch_query::CatalogNodeBatchQuery>,
 }
 
-pub fn schema(config: Config, ports: Ports) -> Schema {
+pub fn schema(ports: Ports) -> Schema {
     GraphqlSchema::build(QueryRoot, MutationRoot, subscriptions::SubscriptionRoot)
         .data(ports.account_balances_query)
         .data(ports.create_account)
@@ -217,7 +201,6 @@ pub fn schema(config: Config, ports: Ports) -> Schema {
         .data(ports.observation_node_batch_query)
         .data(ports.household_query)
         .data(ports.create_household)
-        .data(ports.mail_forwarding_handler)
         .data(ports.household_membership)
         .data(ports.household_invitation)
         .data(ports.household_invitation_node_query)
@@ -235,7 +218,6 @@ pub fn schema(config: Config, ports: Ports) -> Schema {
         .data(ports.category_mutation)
         .data(ports.catalog_mutation)
         .data(ports.catalog_node_batch_query)
-        .data(config)
         .data(subscriptions::SubscriptionHub::new())
         .register_output_type::<MutationError>()
         .finish()
@@ -448,27 +430,6 @@ impl QueryRoot {
     ) -> Result<account_history::AccountIncomeConnection> {
         account_history::graphql_account_incomes(ctx, household_id, after, before, first, last)
             .await
-    }
-
-    async fn household_mail_forwarding(
-        &self,
-        ctx: &Context<'_>,
-        household_id: ID,
-    ) -> Result<Option<HouseholdMailForwardingStatus>> {
-        let actor = actor(ctx)?;
-        let household_id = decode_household_id(&household_id)?;
-        match ctx
-            .data::<std::sync::Arc<dyn MailForwardingHandler>>()?
-            .active(mail_forwarding::Command {
-                actor_id: actor.0.to_string(),
-                household_id: household_id.to_string(),
-            })
-            .await
-        {
-            Ok(status) => Ok(Some(status.into())),
-            Err(MailForwardingHandlerError::NotFound) => Ok(None),
-            Err(error) => Err(internal_error(error)),
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -704,73 +665,6 @@ pub struct MutationRoot;
 
 #[Object]
 impl MutationRoot {
-    async fn issue_household_mail_forwarding(
-        &self,
-        ctx: &Context<'_>,
-        input: HouseholdMailForwardingInput,
-    ) -> Result<IssueHouseholdMailForwardingResult> {
-        let config = ctx.data::<Config>()?;
-        if !config.mail_forwarding_enabled {
-            return Ok(HouseholdMailForwardingUserError::disabled(
-                "メール転送先の発行は現在利用できません。",
-            )
-            .into());
-        }
-        let actor = actor(ctx)?;
-        match issue_or_rotate(ctx, actor, input, false).await {
-            Ok(address) => Ok(IssueHouseholdMailForwardingSuccess { result: address }.into()),
-            Err(error) => Ok(error.into()),
-        }
-    }
-
-    async fn rotate_household_mail_forwarding(
-        &self,
-        ctx: &Context<'_>,
-        input: HouseholdMailForwardingInput,
-    ) -> Result<RotateHouseholdMailForwardingResult> {
-        let config = ctx.data::<Config>()?;
-        if !config.mail_forwarding_enabled {
-            return Ok(HouseholdMailForwardingUserError::disabled(
-                "メール転送先の交換は現在利用できません。",
-            )
-            .into());
-        }
-        let actor = actor(ctx)?;
-        match issue_or_rotate(ctx, actor, input, true).await {
-            Ok(address) => Ok(RotateHouseholdMailForwardingSuccess { result: address }.into()),
-            Err(error) => Ok(error.into()),
-        }
-    }
-
-    async fn revoke_household_mail_forwarding(
-        &self,
-        ctx: &Context<'_>,
-        input: HouseholdMailForwardingInput,
-    ) -> Result<RevokeHouseholdMailForwardingResult> {
-        let actor = actor(ctx)?;
-        let household_id = match decode_household_id(&input.household_id) {
-            Ok(value) => value,
-            Err(_) => return Ok(bad_input_error().into()),
-        };
-        match ctx
-            .data::<std::sync::Arc<dyn MailForwardingHandler>>()?
-            .revoke(mail_forwarding::Command {
-                actor_id: actor.0.to_string(),
-                household_id: household_id.to_string(),
-            })
-            .await
-        {
-            Ok(status) => Ok(RevokeHouseholdMailForwardingSuccess {
-                result: status.into(),
-            }
-            .into()),
-            Err(error) => match mutation_user_error(&error) {
-                Some(error) => Ok(error.into()),
-                None => Err(internal_error(error)),
-            },
-        }
-    }
-
     async fn create_category(
         &self,
         ctx: &Context<'_>,
@@ -1196,41 +1090,6 @@ impl MutationRoot {
     }
 }
 
-async fn issue_or_rotate(
-    ctx: &Context<'_>,
-    actor: Actor,
-    input: HouseholdMailForwardingInput,
-    rotate: bool,
-) -> Result<HouseholdMailForwardingAddress, HouseholdMailForwardingUserError> {
-    let household_id = decode_household_id(&input.household_id).map_err(|_| bad_input_error())?;
-    let config = ctx.data::<Config>().map_err(|_| bad_input_error())?;
-    let command = mail_forwarding::IssueCommand {
-        command: mail_forwarding::Command {
-            actor_id: actor.0.to_string(),
-            household_id: household_id.to_string(),
-        },
-        mailbox_domain: config.mailbox_domain.clone(),
-        local_part_prefix: config.local_part_prefix.clone(),
-    };
-    let handler = ctx
-        .data::<std::sync::Arc<dyn MailForwardingHandler>>()
-        .map_err(|_| bad_input_error())?;
-    let result = if rotate {
-        handler.rotate(command).await
-    } else {
-        handler.issue(command).await
-    };
-    result
-        .map(|address| HouseholdMailForwardingAddress {
-            address: address.address,
-            status: HouseholdMailForwardingStatus {
-                created_at: address.created_at.into(),
-                active: true,
-            },
-        })
-        .map_err(|error| mutation_user_error(&error).unwrap_or_else(bad_input_error))
-}
-
 pub(crate) fn actor(ctx: &Context<'_>) -> Result<Actor> {
     ctx.data::<Actor>()
         .copied()
@@ -1257,60 +1116,9 @@ pub(crate) fn decode_household_id(id: &ID) -> Result<Uuid> {
     Ok(id)
 }
 
-fn mutation_user_error(
-    error: &MailForwardingHandlerError,
-) -> Option<HouseholdMailForwardingUserError> {
-    use MailForwardingHandlerError as E;
-    match error {
-        E::InvalidInput => Some(bad_input_error()),
-        E::NotFound => Some(HouseholdMailForwardingUserError {
-            code: MutationErrorCode::NotFound,
-            message: "対象が見つかりません。".to_owned(),
-        }),
-        E::Conflict => Some(HouseholdMailForwardingUserError {
-            code: MutationErrorCode::Conflict,
-            message: "最新の状態を読み込んでから再試行してください。".to_owned(),
-        }),
-        E::Infrastructure(_) => None,
-    }
-}
-
-fn bad_input_error() -> HouseholdMailForwardingUserError {
-    HouseholdMailForwardingUserError {
-        code: MutationErrorCode::BadInput,
-        message: "入力を確認してください。".to_owned(),
-    }
-}
-
 pub(crate) fn internal_error(error: impl std::fmt::Debug) -> Error {
     tracing::error!(error = ?error, "GraphQL operation failed");
     Error::new("internal server error")
-}
-
-#[derive(Clone, Debug, SimpleObject)]
-pub struct HouseholdMailForwardingStatus {
-    created_at: DateTime,
-    active: bool,
-}
-
-impl From<mail_forwarding::Status> for HouseholdMailForwardingStatus {
-    fn from(value: mail_forwarding::Status) -> Self {
-        Self {
-            created_at: value.created_at.into(),
-            active: value.active,
-        }
-    }
-}
-
-#[derive(Clone, Debug, SimpleObject)]
-pub struct HouseholdMailForwardingAddress {
-    address: String,
-    status: HouseholdMailForwardingStatus,
-}
-
-#[derive(Clone, Debug, async_graphql::InputObject)]
-pub struct HouseholdMailForwardingInput {
-    household_id: ID,
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -1318,22 +1126,6 @@ pub enum MutationErrorCode {
     BadInput,
     Conflict,
     NotFound,
-    MailForwardingDisabled,
-}
-
-#[derive(Clone, Debug, SimpleObject)]
-pub struct HouseholdMailForwardingUserError {
-    code: MutationErrorCode,
-    message: String,
-}
-
-impl HouseholdMailForwardingUserError {
-    fn disabled(message: &str) -> Self {
-        Self {
-            code: MutationErrorCode::MailForwardingDisabled,
-            message: message.to_owned(),
-        }
-    }
 }
 
 #[derive(Interface)]
@@ -1342,7 +1134,6 @@ impl HouseholdMailForwardingUserError {
     field(name = "message", ty = "&String")
 )]
 pub enum MutationError {
-    HouseholdMailForwardingUserError(HouseholdMailForwardingUserError),
     CreateCategoryUserError(category::CreateCategoryUserError),
     UpdateCategoryNameUserError(category::UpdateCategoryNameUserError),
     SetCategoryArchivedUserError(category::SetCategoryArchivedUserError),
@@ -1401,37 +1192,4 @@ pub enum MutationError {
     UpdateSharedPurchaseDraftConflict(shared_purchase_draft::UpdateSharedPurchaseDraftConflict),
     BulkUpdatePurchasesUserError(purchase_bulk_mutations::BulkUpdatePurchasesUserError),
     SavePurchaseItemEditsUserError(purchase_bulk_mutations::SavePurchaseItemEditsUserError),
-}
-
-#[derive(Clone, Debug, SimpleObject)]
-pub struct IssueHouseholdMailForwardingSuccess {
-    result: HouseholdMailForwardingAddress,
-}
-
-#[derive(Clone, Debug, SimpleObject)]
-pub struct RotateHouseholdMailForwardingSuccess {
-    result: HouseholdMailForwardingAddress,
-}
-
-#[derive(Clone, Debug, SimpleObject)]
-pub struct RevokeHouseholdMailForwardingSuccess {
-    result: HouseholdMailForwardingStatus,
-}
-
-#[derive(Union)]
-pub enum IssueHouseholdMailForwardingResult {
-    Success(IssueHouseholdMailForwardingSuccess),
-    UserError(HouseholdMailForwardingUserError),
-}
-
-#[derive(Union)]
-pub enum RotateHouseholdMailForwardingResult {
-    Success(RotateHouseholdMailForwardingSuccess),
-    UserError(HouseholdMailForwardingUserError),
-}
-
-#[derive(Union)]
-pub enum RevokeHouseholdMailForwardingResult {
-    Success(RevokeHouseholdMailForwardingSuccess),
-    UserError(HouseholdMailForwardingUserError),
 }

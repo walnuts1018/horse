@@ -368,6 +368,5 @@ fn error_message(code: MutationErrorCode) -> String {
         MutationErrorCode::BadInput => "入力を確認してください。".to_owned(),
         MutationErrorCode::Conflict => "最新の状態を読み込んでから再試行してください。".to_owned(),
         MutationErrorCode::NotFound => "対象が見つかりません。".to_owned(),
-        MutationErrorCode::MailForwardingDisabled => "この操作は現在利用できません。".to_owned(),
     }
 }
