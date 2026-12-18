@@ -464,7 +464,13 @@ export class ApiError extends Error {
   }
 }
 
-export class MutationUserError extends ApiError {}
+export class MutationUserError extends ApiError {
+  constructor(message: string, code?: string, status?: number) {
+    super(message, code, status);
+    // 業務エラーの文言はサーバーが返した具体的な内容を優先し、コードごとの汎用文言で上書きしない。
+    this.message = message;
+  }
+}
 
 type GraphQLIssue = { message: string; extensions?: Record<string, unknown> };
 type GraphQLPayload = { data?: Record<string, unknown> | null; errors?: GraphQLIssue[] };

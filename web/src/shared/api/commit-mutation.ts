@@ -2,11 +2,12 @@ import type { GraphQLTaggedNode, IEnvironment, MutationParameters } from "relay-
 
 import { commitMutation as commitRelayMutation } from "react-relay";
 
-import { getRelayEnvironment } from "./household";
+import { getRelayEnvironment, MutationUserError } from "./household";
 
 type MutationResponse = {
   __typename: string;
   message?: string | null;
+  code?: string | null;
 };
 
 export function commitGraphQLMutation<TOperation extends MutationParameters, TResult>(
@@ -43,7 +44,10 @@ export function assertGraphQLMutationSuccess(
 ): void {
   if (response.__typename === successType) return;
   if (response.__typename === "MutationError" || response.__typename.endsWith("UserError")) {
-    throw new Error(response.message ?? failureMessage);
+    throw new MutationUserError(
+      response.message ?? failureMessage,
+      response.code ?? undefined,
+    );
   }
   throw new Error(
     typeof unknownTypeMessage === "string"

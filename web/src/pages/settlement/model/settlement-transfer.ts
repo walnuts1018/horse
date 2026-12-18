@@ -1,6 +1,10 @@
 import { useEffect, useState, type SubmitEvent } from "react";
 
-import { makeIdempotencyKey, type Household } from "../../../shared/api";
+import {
+  makeIdempotencyKey,
+  MutationUserError,
+  type Household,
+} from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
 import { recordSettlementTransfer } from "../api/settlement-mutations";
 import {
@@ -128,6 +132,11 @@ export function useSettlementTransfer({
       setSuccess("送金を記録しました");
       await onRecorded();
     } catch (reason) {
+      // 業務エラーで失敗した intent を残すと、入力を直しても同じ失敗が再送され続けるため破棄する。
+      if (reason instanceof MutationUserError) {
+        clearTransferIntent(household.id);
+        setPendingTransfer(null);
+      }
       setError(errorMessage(reason));
     } finally {
       setPending(false);

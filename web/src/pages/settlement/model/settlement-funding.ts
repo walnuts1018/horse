@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import {
   isSharedPool,
   makeIdempotencyKey,
+  MutationUserError,
   type Household,
   type Settlement,
 } from "../../../shared/api";
@@ -179,6 +180,15 @@ export function useSettlementFunding({
       setSuccess("入金を記録しました");
       await onRecorded();
     } catch (reason) {
+      // 業務エラーで失敗した intent を残すと、入力を直しても同じ失敗が再送され続けるため破棄する。
+      if (reason instanceof MutationUserError) {
+        clearFundingIntent(household.id, memberId);
+        setPendingFunding((current) => {
+          const next = { ...current };
+          delete next[memberId];
+          return next;
+        });
+      }
       setError(errorMessage(reason));
     } finally {
       setPending(false);
