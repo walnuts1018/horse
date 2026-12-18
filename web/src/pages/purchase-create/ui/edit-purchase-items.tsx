@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
   type Ref,
 } from "react";
 
@@ -64,6 +65,7 @@ export function EditPurchaseItems({
   history,
   value,
   commandsRef,
+  itemActions,
   classNames,
   onChange,
   onDirty,
@@ -76,6 +78,7 @@ export function EditPurchaseItems({
   history: Purchase[];
   value: PurchaseItemsValue;
   commandsRef: Ref<EditPurchaseItemsCommands>;
+  itemActions: ReactNode;
   classNames: {
     itemHeading: string;
     itemTable: string;
@@ -122,25 +125,6 @@ export function EditPurchaseItems({
           })),
     [household.defaultAllocation, household.pools],
   );
-  const defaultAllocationLabel = useMemo(() => {
-    const namedAllocations = defaultAllocations
-      .map((allocation) => ({
-        name: household.pools.find((pool) => pool.id === allocation.poolId)?.name,
-        weight: allocation.weight,
-      }))
-      .filter((allocation): allocation is { name: string; weight: number } =>
-        Boolean(allocation.name && allocation.weight > 0),
-      );
-    const totalWeight = namedAllocations.reduce((sum, allocation) => sum + allocation.weight, 0);
-    return totalWeight > 0
-      ? namedAllocations
-          .map(
-            (allocation) =>
-              `${allocation.name} ${new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 1 }).format((allocation.weight / totalWeight) * 100)}%`,
-          )
-          .join(" / ")
-      : "設定なし";
-  }, [defaultAllocations, household.pools]);
   useEffect(() => {
     let active = true;
     void readPurchaseAllocationData(householdId)
@@ -558,15 +542,16 @@ export function EditPurchaseItems({
   return (
     <>
       <div className={`panel-heading entry-heading ${classNames.itemHeading}`}>
-        <div>
-          <span className="eyebrow">品目</span>
-          <h2>買ったもの</h2>
-        </div>
+        <h2>
+          品目 <span className="entry-count">{draft.items.length}</span>
+        </h2>
         <div className={styles.selectionHeadingActions}>
+          {itemActions}
           <button
             className={`button button-soft ${styles.mobileSelectionToggle}`}
             type="button"
             aria-pressed={mobileSelectionMode}
+            disabled={draft.items.length === 0}
             onClick={() => {
               if (mobileSelectionMode) clearSelection();
               else setMobileSelectionMode(true);
@@ -574,67 +559,8 @@ export function EditPurchaseItems({
           >
             {mobileSelectionMode ? "選択を終了" : "選択"}
           </button>
-          <span className="entry-default">
-            標準負担 <b>{defaultAllocationLabel}</b>
-          </span>
         </div>
       </div>
-      {pasteReview && (
-        <PurchaseItemPasteReview
-          review={pasteReview}
-          onClose={() => setPasteReview(null)}
-          onRawTextChange={replacePasteRawText}
-          onInvalidRowChange={updatePasteInvalidRow}
-          onAdd={addPastedItems}
-        />
-      )}
-      {selectedItems.length > 0 && (
-        <div className={styles.bulkActions} aria-label="選択した品目の一括操作">
-          <span className={styles.selectionCount}>{selectedItems.length}品目を選択中</span>
-          <label>
-            <span>カテゴリ</span>
-            <select
-              value={bulkCategory}
-              onChange={(event) => applyBulkCategory(event.target.value)}
-            >
-              <option value="">変更なし</option>
-              <option value="__uncategorized">未分類</option>
-              {enabledCategories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <EditPurchaseItemAllocations
-            allocations={bulkAllocation ?? []}
-            defaultAllocations={defaultAllocations}
-            pools={household.pools}
-            onChange={applyBulkAllocation}
-          />
-          <button className="button button-soft" type="button" onClick={removeSelectedItems}>
-            削除
-          </button>
-          <button className="text-button" type="button" onClick={clearSelection}>
-            選択解除
-          </button>
-        </div>
-      )}
-      <PurchaseItemsGrid
-        items={draft.items}
-        copiedPrices={copiedPrices}
-        household={household}
-        allocationDefaultsForItem={allocationDefaultsForItem}
-        enabledCategories={enabledCategories}
-        classNames={{ itemTable: classNames.itemTable, itemList: classNames.itemList }}
-        selectedKeys={selectedItemKeys}
-        mobileSelectionMode={mobileSelectionMode}
-        gridRef={itemGridRef}
-        onKeyDown={onItemGridKey}
-        onSelectionChange={changeSelection}
-        onPatch={patchItem}
-        onRemove={removeItem}
-      />
       <PurchaseItemEntry
         itemName={draft.itemName}
         itemAmount={draft.itemAmount}
@@ -712,6 +638,62 @@ export function EditPurchaseItems({
         }}
         onAdd={addItem}
         invalidEntryField={invalidEntryField}
+      />
+      {pasteReview && (
+        <PurchaseItemPasteReview
+          review={pasteReview}
+          onClose={() => setPasteReview(null)}
+          onRawTextChange={replacePasteRawText}
+          onInvalidRowChange={updatePasteInvalidRow}
+          onAdd={addPastedItems}
+        />
+      )}
+      {selectedItems.length > 0 && (
+        <div className={styles.bulkActions} aria-label="選択した品目の一括操作">
+          <span className={styles.selectionCount}>{selectedItems.length}品目を選択中</span>
+          <label>
+            <span>カテゴリ</span>
+            <select
+              value={bulkCategory}
+              onChange={(event) => applyBulkCategory(event.target.value)}
+            >
+              <option value="">変更なし</option>
+              <option value="__uncategorized">未分類</option>
+              {enabledCategories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <EditPurchaseItemAllocations
+            allocations={bulkAllocation ?? []}
+            defaultAllocations={defaultAllocations}
+            pools={household.pools}
+            onChange={applyBulkAllocation}
+          />
+          <button className="button button-soft" type="button" onClick={removeSelectedItems}>
+            削除
+          </button>
+          <button className="text-button" type="button" onClick={clearSelection}>
+            選択解除
+          </button>
+        </div>
+      )}
+      <PurchaseItemsGrid
+        items={draft.items}
+        copiedPrices={copiedPrices}
+        household={household}
+        allocationDefaultsForItem={allocationDefaultsForItem}
+        enabledCategories={enabledCategories}
+        classNames={{ itemTable: classNames.itemTable, itemList: classNames.itemList }}
+        selectedKeys={selectedItemKeys}
+        mobileSelectionMode={mobileSelectionMode}
+        gridRef={itemGridRef}
+        onKeyDown={onItemGridKey}
+        onSelectionChange={changeSelection}
+        onPatch={patchItem}
+        onRemove={removeItem}
       />
     </>
   );

@@ -3,7 +3,6 @@ import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
   AlertCircle,
-  BarChart3,
   BookOpen,
   CloudUpload,
   ChevronDown,
@@ -15,7 +14,6 @@ import {
   Plus,
   Settings2,
   X,
-  Search,
   WifiOff,
 } from "lucide-react";
 import {
@@ -307,9 +305,7 @@ export function App() {
                 params={{ householdId: householdId ?? "" }}
               >
                 <span className="brand-mark">h</span>
-                <span>
-                  horse<small>HOUSEHOLD</small>
-                </span>
+                <span>Horse</span>
               </Link>
               <Dialog.Close
                 className="icon-button close-menu"
@@ -318,23 +314,24 @@ export function App() {
                 <X size={19} />
               </Dialog.Close>
             </div>
-            <button
-              className="household-switch"
-              type="button"
-              disabled={households.length <= 1}
-              onClick={() => {
-                if (households.length > 1) setHouseholdMenu((open) => !open);
-              }}
-              aria-expanded={householdMenuOpen}
-              aria-controls={households.length > 1 ? "household-menu" : undefined}
-            >
-              <span className="household-avatar">{activeHousehold?.name.slice(0, 1) ?? "家"}</span>
-              <div className="household-name">
+            {households.length > 1 ? (
+              <button
+                className="household-switch"
+                type="button"
+                onClick={() => setHouseholdMenu((open) => !open)}
+                aria-expanded={householdMenuOpen}
+                aria-controls="household-menu"
+              >
+                <span className="household-name">
+                  <b>{activeHousehold?.name ?? "家計簿"}</b>
+                </span>
+                <ChevronDown size={15} aria-hidden="true" />
+              </button>
+            ) : (
+              <div className="household-static">
                 <b>{activeHousehold?.name ?? "家計簿"}</b>
-                <small>{activeHousehold?.members.length ?? 0}人で共有</small>
               </div>
-              <ChevronDown size={15} />
-            </button>
+            )}
             {householdMenuOpen && (
               <div className="household-menu" id="household-menu">
                 {households.map((item) => (
@@ -346,14 +343,12 @@ export function App() {
                       setHouseholdMenu(false);
                     }}
                   >
-                    <span className="household-avatar">{item.name.slice(0, 1)}</span>
                     {item.name}
                   </button>
                 ))}
               </div>
             )}
-            <p className="nav-label">メニュー</p>
-            <nav className="main-nav">
+            <nav className="main-nav" aria-label="メニュー">
               <NavItem
                 icon={<Home />}
                 label="ホーム"
@@ -376,13 +371,6 @@ export function App() {
                 householdId={householdId ?? ""}
               />
               <NavItem
-                icon={<BarChart3 />}
-                label="分析"
-                active={page === "analysis"}
-                to="/households/$householdId/analysis"
-                householdId={householdId ?? ""}
-              />
-              <NavItem
                 icon={<FileImage />}
                 label="証憑"
                 active={page === "imports"}
@@ -391,14 +379,6 @@ export function App() {
               />
             </nav>
             <div className="sidebar-bottom">
-              <div className="shared-status">
-                <span>メンバー</span>
-                <span className="shared-avatars">
-                  {activeHousehold?.members.slice(0, 3).map((member) => (
-                    <i key={member.id}>{member.displayName.slice(0, 1)}</i>
-                  ))}
-                </span>
-              </div>
               <NavItem
                 icon={<Settings2 />}
                 label="設定"
@@ -407,10 +387,8 @@ export function App() {
                 householdId={householdId ?? ""}
               />
               <div className="profile-row">
-                <div className="profile-avatar">{viewer.displayName.slice(0, 1)}</div>
                 <div>
                   <b>{viewer.displayName}</b>
-                  <small>{viewer.email ?? "メンバー"}</small>
                 </div>
                 <button
                   className="icon-button"
@@ -436,8 +414,6 @@ export function App() {
               <Menu size={20} />
             </Dialog.Trigger>
             <div className="crumb">
-              <span>{activeHousehold?.name ?? "家計簿"}</span>
-              <ChevronRight size={14} />
               <b>{pageTitle(page)}</b>
             </div>
             <div className="topbar-actions">
@@ -466,14 +442,6 @@ export function App() {
                   <span>{syncLabel}</span>
                 </Link>
               )}
-              <Link
-                className="search-pill"
-                to="/households/$householdId/ledger"
-                params={{ householdId: householdId ?? "" }}
-              >
-                <Search size={16} />
-                <span>帳簿を開く</span>
-              </Link>
             </div>
           </header>
           {outbox.reloadMessage && (
@@ -486,7 +454,6 @@ export function App() {
           )}
           {pendingInvitation && (
             <section className="invitation-prompt" aria-label="家計簿への招待">
-              <span>家計簿への招待があります</span>
               <button
                 className="button button-primary"
                 type="button"
@@ -582,13 +549,13 @@ export function App() {
             <span>精算</span>
           </Link>
           <Link
-            className={page === "analysis" ? "dock-active" : ""}
-            aria-current={page === "analysis" ? "page" : undefined}
-            to="/households/$householdId/analysis"
+            className={page === "settings" ? "dock-active" : ""}
+            aria-current={page === "settings" ? "page" : undefined}
+            to="/households/$householdId/settings"
             params={{ householdId: householdId ?? "" }}
           >
-            <BarChart3 />
-            <span>分析</span>
+            <Settings2 />
+            <span>設定</span>
           </Link>
         </nav>
       </div>
@@ -610,7 +577,6 @@ function NavItem({
     | "/households/$householdId"
     | "/households/$householdId/ledger"
     | "/households/$householdId/settlement"
-    | "/households/$householdId/analysis"
     | "/households/$householdId/imports"
     | "/households/$householdId/settings";
   householdId: string;
@@ -636,7 +602,7 @@ function pageTitle(page: AppPage) {
       ledger: "帳簿",
       new: "買い物を追加",
       settlement: "精算",
-      analysis: "分析",
+      analysis: "支出内訳",
       imports: "証憑",
       settings: "設定",
     } as Record<AppPage, string>
@@ -652,24 +618,27 @@ function EmptyHousehold({
   onSelect: (id: string) => void;
   onCreated: (id: string) => void;
 }) {
-  const [name, setName] = useState("わが家");
+  const [name, setName] = useState("");
+  const [creationError, setCreationError] = useState("");
   const [pending, setPending] = useState(false);
   const create = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const value = name.trim();
+    if (pending || !value) return;
+    setCreationError("");
     setPending(true);
     try {
-      const household = await createHousehold({ name, memberNames: [] });
+      const household = await createHousehold({ name: value, memberNames: [] });
       onCreated(household.id);
     } catch (reason) {
-      window.alert(errorMessage(reason));
+      setCreationError(errorMessage(reason));
     } finally {
       setPending(false);
     }
   };
   return (
     <section className="welcome-panel">
-      <span className="eyebrow">はじめましょう</span>
-      <h1>家計簿を選ぶ</h1>
+      <h1>家計簿</h1>
       {households.length > 0 && (
         <div className="household-options">
           {households.map((item) => (
@@ -688,12 +657,18 @@ function EmptyHousehold({
       )}
       <form className="create-household" onSubmit={create}>
         <label>
-          新しい家計簿名
-          <input value={name} onChange={(e) => setName(e.target.value)} required />
+          家計簿名
+          <input
+            value={name}
+            onChange={(event) => setName(event.currentTarget.value)}
+            disabled={pending}
+            required
+          />
         </label>
-        <button className="button button-primary" type="submit" disabled={pending}>
-          家計簿を作成 <Plus size={16} />
+        <button className="button button-primary" type="submit" disabled={pending || !name.trim()}>
+          家計簿を作成 <Plus size={16} aria-hidden="true" />
         </button>
+        {creationError && <output className="inline-error">{creationError}</output>}
       </form>
     </section>
   );

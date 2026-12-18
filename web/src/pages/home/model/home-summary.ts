@@ -19,13 +19,6 @@ export const homeDashboardQuery = graphql`
     $to: YearMonth!
     $period: YearMonth!
   ) {
-    homeSummary(householdId: $householdId) {
-      dailySpending {
-        date
-        amountYen
-      }
-      monthlyItemCount
-    }
     monthlyCategorySpending(householdId: $householdId, from: $from, to: $to) {
       period
       amountYen
@@ -33,8 +26,6 @@ export const homeDashboardQuery = graphql`
     settlement(householdId: $householdId, period: $period) {
       __typename
       lines {
-        memberId
-        memberName
         amountDueYen
       }
     }

@@ -32,10 +32,7 @@ export function AnalysisControls({
 }: Props) {
   return (
     <div className="page-heading">
-      <div>
-        <span className="eyebrow">支出の傾向</span>
-        <h1>分析</h1>
-      </div>
+      <h1>支出内訳</h1>
       <div className="analysis-controls">
         <label className="select-filter">
           <span>期間</span>

@@ -124,7 +124,7 @@ export function PurchaseItemEntry({
               onCompositionStart={onCompositionStart}
               onCompositionEnd={onCompositionEnd}
               enterKeyHint="next"
-              placeholder="品名を入力"
+              placeholder="品名"
               aria-label="品名"
               aria-invalid={invalidEntryField === "name"}
               aria-describedby={
@@ -132,7 +132,6 @@ export function PurchaseItemEntry({
               }
               autoComplete="off"
             />
-            {!selectedProductVariantId && <kbd>Enter</kbd>}
             <Combobox.Portal>
               <Combobox.Positioner>
                 <Combobox.Popup className="suggestions product-suggestions product-variant-select__popup">
@@ -225,7 +224,10 @@ export function PurchaseItemEntry({
           <span>品目を追加</span>
         </button>
       </div>
-      <div className={`entry-feedback ${classNames.entryHint}`}>
+      <div
+        className={`entry-feedback ${classNames.entryHint}`}
+        hidden={!invalidEntryField && !recentPurchasePrice}
+      >
         {invalidEntryField ? (
           <small className="entry-error" id="purchase-item-entry-error" role="alert">
             {invalidEntryField === "name"
@@ -243,14 +245,7 @@ export function PurchaseItemEntry({
               {`前回 ¥${amountLabel}`}
             </button>
           </div>
-        ) : (
-          <div className="entry-hint">
-            <span>
-              <kbd>Enter</kbd>で金額へ、もう一度で追加
-            </span>
-            <span>表計算の行を貼り付けできます</span>
-          </div>
-        )}
+        ) : null}
       </div>
     </>
   );

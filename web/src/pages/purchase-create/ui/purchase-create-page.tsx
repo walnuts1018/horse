@@ -110,7 +110,6 @@ function PurchaseCreatePageContent({
   const markUnsavedRef = useRef<() => void>(() => {});
   const markUnsaved = useCallback(() => markUnsavedRef.current(), []);
   const [copiedPurchase, setCopiedPurchase] = useState<Purchase | null>(null);
-  const [copiedAt, setCopiedAt] = useState<number | null>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
@@ -294,7 +293,6 @@ function PurchaseCreatePageContent({
   const {
     storageReady,
     hasUnsavedChanges,
-    savedAt,
     saveError: draftSaveError,
     persistDraft,
     queued,
@@ -354,6 +352,17 @@ function PurchaseCreatePageContent({
     },
   });
   const { pending, message, setMessage, fieldError, clearFieldError, submit } = submission;
+  const [dismissedFieldError, setDismissedFieldError] = useState<typeof fieldError>(null);
+  const showDetails =
+    detailsExpanded || (fieldError !== null && fieldError !== dismissedFieldError);
+  useEffect(() => {
+    if (!fieldError) return;
+    const input = composerRef.current?.querySelector<HTMLElement>(
+      '#purchase-details-fields [aria-invalid="true"]',
+    );
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: "center" });
+  }, [fieldError]);
   const [sharing, setSharing] = useState(false);
   const shareDraft = async () => {
     if (!onShareDraft || sharing) return;
@@ -384,11 +393,10 @@ function PurchaseCreatePageContent({
         minute: "2-digit",
       });
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending || submissionQueued || !outbox.ready || outbox.storageError) return;
     const submittedItems = itemsCommands.current?.prepareForSubmit();
-    if (!submittedItems) {
-      event.preventDefault();
-      return;
-    }
+    if (!submittedItems) return;
     const submittedItemTotal = sum(submittedItems.map((item) => Number(item.amount) || 0));
     const submittedPaymentAmount = (payment: (typeof paymentRows)[number]) =>
       paymentAutoTotal && paymentRows.at(-1)?.key === payment.key
@@ -417,20 +425,6 @@ function PurchaseCreatePageContent({
     items.length ||
     paymentRows.some((payment) => payment.paymentAccountId || payment.amountYen.trim()),
   );
-  const draftStatus = sharedSync
-    ? sharedSync.status === "saving"
-      ? "同期中"
-      : sharedSync.status === "conflict"
-        ? "競合"
-        : sharedSync.status === "error"
-          ? "同期失敗"
-          : "共有済み"
-    : hasUnsavedChanges
-      ? "未保存"
-      : hasDraftContent && savedAt
-        ? "下書き保存済み"
-        : "入力待ち";
-
   const copyPurchaseItems = (purchase: Purchase, mode: "replace" | "append") => {
     itemsCommands.current?.copy(purchase, mode);
     const firstCopiedRow = mode === "append" ? items.length : 0;
@@ -444,7 +438,6 @@ function PurchaseCreatePageContent({
     });
     updateMerchant(purchase.merchant, false, true);
     setCopiedPurchase({ ...purchase });
-    setCopiedAt(Date.now());
     setMessage("");
   };
   if (!storageReady)
@@ -457,9 +450,8 @@ function PurchaseCreatePageContent({
     <form ref={composerRef} className={`composer ${styles.composer}`} onSubmit={handleSubmit}>
       <div className={`composer-heading ${styles.heading}`}>
         <div>
-          <button type="button" className="back-link" onClick={onBack}>
-            <ChevronLeft size={16} />
-            戻る
+          <button type="button" className="back-link" aria-label="戻る" onClick={onBack}>
+            <ChevronLeft size={20} aria-hidden />
           </button>
           <h1>{sharedDraft ? "共有下書き" : "買い物を追加"}</h1>
         </div>
@@ -474,10 +466,7 @@ function PurchaseCreatePageContent({
               {sharing ? "共有中" : "共有する"}
             </button>
           )}
-          <span className={`save-status ${styles.saveStatus}`}>
-            <span className={`status-dot ${styles.statusDot}`} />
-            {draftStatus}
-          </span>
+          {sharedSync?.status === "saving" && <output>同期中</output>}
         </div>
       </div>
       {sharedSync?.status === "conflict" && sharedSync.serverDraft && (
@@ -514,11 +503,8 @@ function PurchaseCreatePageContent({
       <EditPurchaseDetails
         merchant={merchant}
         occurredAt={occurredAt}
-        history={history}
         recentMerchants={recentMerchants}
         recentPurchases={recentPurchases}
-        copiedPurchase={copiedPurchase}
-        copiedAt={copiedAt}
         currentItemCount={items.length}
         occurredAtError={fieldError?.field === "occurredAt"}
         summary={
@@ -526,13 +512,14 @@ function PurchaseCreatePageContent({
             {dateSummary} · {paymentSummary}
           </span>
         }
-        detailsExpanded={detailsExpanded || Boolean(fieldError)}
-        onToggleDetails={() => setDetailsExpanded((expanded) => !expanded)}
+        detailsExpanded={showDetails}
+        onToggleDetails={() => {
+          setDetailsExpanded(!showDetails);
+          setDismissedFieldError(fieldError);
+        }}
         classNames={{
           details: styles.details,
-          history: styles.history,
           summary: styles.detailsSummary,
-          summaryMerchant: styles.summaryMerchant,
           summaryToggle: styles.detailsSummaryToggle,
           detailsFields: styles.detailsFields,
         }}
@@ -543,10 +530,6 @@ function PurchaseCreatePageContent({
           markUnsaved();
           clearFieldError("occurredAt");
           setOccurredAt(value);
-        }}
-        onSelectMerchant={(value) => {
-          updateMerchant(value, true);
-          setCopiedPurchase(null);
         }}
         onCopyPurchase={copyPurchaseItems}
       >
@@ -586,9 +569,42 @@ function PurchaseCreatePageContent({
         value={itemsValue}
         commandsRef={itemsCommands}
         itemTotal={itemTotal}
-        hasDraftContent={hasDraftContent}
-        hasUnsavedChanges={hasUnsavedChanges}
-        savedAt={savedAt}
+        itemActions={
+          <>
+            <button
+              type="button"
+              className="button button-soft composer-history-button"
+              disabled={!historyAvailability.undo}
+              aria-label="元に戻す"
+              title="元に戻す"
+              onClick={() => {
+                const snapshot = itemsCommands.current?.undo();
+                if (snapshot && Object.hasOwn(snapshot, "merchant"))
+                  setMerchant(snapshot.merchant ?? "");
+                if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
+                  setCopiedPurchase(snapshot.copiedPurchase ?? null);
+              }}
+            >
+              <Undo2 size={16} aria-hidden />
+            </button>
+            <button
+              type="button"
+              className="button button-soft composer-history-button"
+              disabled={!historyAvailability.redo}
+              aria-label="やり直す"
+              title="やり直す"
+              onClick={() => {
+                const snapshot = itemsCommands.current?.redo();
+                if (snapshot && Object.hasOwn(snapshot, "merchant"))
+                  setMerchant(snapshot.merchant ?? "");
+                if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
+                  setCopiedPurchase(snapshot.copiedPurchase ?? null);
+              }}
+            >
+              <Redo2 size={16} aria-hidden />
+            </button>
+          </>
+        }
         classNames={{
           items: styles.items,
           itemHeading: styles.itemHeading,
@@ -603,38 +619,6 @@ function PurchaseCreatePageContent({
         onDirty={markUnsaved}
         onHistoryAvailabilityChange={setHistoryAvailability}
       >
-        <button
-          type="button"
-          className="button button-soft composer-history-button"
-          disabled={!historyAvailability.undo}
-          aria-label="元に戻す"
-          onClick={() => {
-            const snapshot = itemsCommands.current?.undo();
-            if (snapshot && Object.hasOwn(snapshot, "merchant"))
-              setMerchant(snapshot.merchant ?? "");
-            if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
-              setCopiedPurchase(snapshot.copiedPurchase ?? null);
-          }}
-        >
-          <Undo2 size={16} aria-hidden />
-          <span>元に戻す</span>
-        </button>
-        <button
-          type="button"
-          className="button button-soft composer-history-button"
-          disabled={!historyAvailability.redo}
-          aria-label="やり直す"
-          onClick={() => {
-            const snapshot = itemsCommands.current?.redo();
-            if (snapshot && Object.hasOwn(snapshot, "merchant"))
-              setMerchant(snapshot.merchant ?? "");
-            if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
-              setCopiedPurchase(snapshot.copiedPurchase ?? null);
-          }}
-        >
-          <Redo2 size={16} aria-hidden />
-          <span>やり直す</span>
-        </button>
         {message && (
           <p id="purchase-submit-error" className="composer-submit-error" role="alert">
             {message}
@@ -718,10 +702,7 @@ function PurchaseCreatePageContent({
           })}
         </section>
       )}
-      {(outbox.storageError ||
-        draftSaveError ||
-        sharedSync?.recoveryError ||
-        sharedSync?.error) && (
+      {(outbox.storageError || draftSaveError || sharedSync?.recoveryError) && (
         <div className={styles.errors}>
           {outbox.storageError && <InlineError message={outbox.storageError} />}
           {sharedSync?.recoveryError && <InlineError message={sharedSync.recoveryError} />}
@@ -733,7 +714,6 @@ function PurchaseCreatePageContent({
               </button>
             </div>
           )}
-          {sharedSync?.error && <InlineError message={sharedSync.error} />}
         </div>
       )}
     </form>

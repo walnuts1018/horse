@@ -1,10 +1,8 @@
 import type { ReactNode, Ref } from "react";
 
 import type { Household, Purchase } from "../../../shared/api";
-import type { PurchaseDraftItem } from "../../../shared/lib";
 import type { PurchaseItemsValue } from "../model/purchase-items";
 
-import { pendingPurchaseEntryAmount } from "../model/purchase-entry-total";
 import { EditPurchaseItems, type EditPurchaseItemsCommands } from "./edit-purchase-items";
 
 export function PurchaseItemsComposer({
@@ -16,9 +14,7 @@ export function PurchaseItemsComposer({
   value,
   commandsRef,
   itemTotal,
-  hasDraftContent,
-  hasUnsavedChanges,
-  savedAt,
+  itemActions,
   classNames,
   onChange,
   onDirty,
@@ -33,9 +29,7 @@ export function PurchaseItemsComposer({
   value: PurchaseItemsValue;
   commandsRef: Ref<EditPurchaseItemsCommands>;
   itemTotal: number;
-  hasDraftContent: boolean;
-  hasUnsavedChanges: boolean;
-  savedAt: Date | null;
+  itemActions: ReactNode;
   classNames: {
     items: string;
     itemHeading: string;
@@ -51,10 +45,6 @@ export function PurchaseItemsComposer({
   onHistoryAvailabilityChange: (availability: { undo: boolean; redo: boolean }) => void;
   children: ReactNode;
 }) {
-  const items: PurchaseDraftItem[] = value.items;
-  const uncategorizedItemCount = items.filter((item) => !item.categoryId).length;
-  const hasPendingItem = pendingPurchaseEntryAmount(value.itemName, value.itemAmount) > 0;
-
   return (
     <>
       <section className={`panel item-entry-panel ${classNames.items}`}>
@@ -66,6 +56,7 @@ export function PurchaseItemsComposer({
           history={history}
           value={value}
           commandsRef={commandsRef}
+          itemActions={itemActions}
           classNames={{
             itemHeading: classNames.itemHeading,
             itemTable: classNames.itemTable,
@@ -80,27 +71,8 @@ export function PurchaseItemsComposer({
         />
       </section>
       <div className={`composer-bottom ${classNames.bottom}`}>
-        <div>
-          <div className="total-label">
-            {hasPendingItem ? "合計（入力中を含む）" : "合計"} <strong>{yen(itemTotal)}</strong>
-          </div>
-          <span>
-            {items.length}品目
-            {hasDraftContent && (
-              <>
-                {" · "}
-                {hasUnsavedChanges
-                  ? "未保存"
-                  : savedAt
-                    ? "下書き保存 " +
-                      savedAt.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })
-                    : "未保存"}
-              </>
-            )}
-          </span>
-          {uncategorizedItemCount > 0 && (
-            <small className="uncategorized-notice">未分類 {uncategorizedItemCount}品目</small>
-          )}
+        <div className="total-label">
+          合計 <strong>{yen(itemTotal)}</strong>
         </div>
         <div className="composer-actions">{children}</div>
       </div>

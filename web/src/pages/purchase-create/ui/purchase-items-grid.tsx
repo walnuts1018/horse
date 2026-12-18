@@ -1,4 +1,4 @@
-import { ReceiptJapaneseYen, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useRef, type KeyboardEvent, type RefObject } from "react";
 
 import type { Household } from "../../../shared/api";
@@ -49,7 +49,7 @@ export function PurchaseItemsGrid({
 
   return (
     <>
-      <div className={`item-table-head ${classNames.itemTable}`}>
+      <div className={`item-table-head ${classNames.itemTable}`} hidden={items.length === 0}>
         <span>品名</span>
         <span>金額</span>
         <span>カテゴリ</span>
@@ -170,12 +170,6 @@ export function PurchaseItemsGrid({
             </div>
           );
         })}
-        {items.length === 0 && (
-          <div className="empty-items">
-            <ReceiptJapaneseYen size={24} />
-            <span>品名と金額を入力して追加</span>
-          </div>
-        )}
       </div>
     </>
   );

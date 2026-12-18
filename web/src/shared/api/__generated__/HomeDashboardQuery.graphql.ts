@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<155694f97c4c1766eac5058ef5d54a8d>>
+ * @generated SignedSource<<79a5192a4627beaf0c6c67667f7a3e73>>
  * @lightSyntaxTransform
  */
 
@@ -15,13 +15,6 @@ export type HomeDashboardQuery$variables = {
   to: string;
 };
 export type HomeDashboardQuery$data = {
-  readonly homeSummary: {
-    readonly dailySpending: ReadonlyArray<{
-      readonly amountYen: any;
-      readonly date: string;
-    }>;
-    readonly monthlyItemCount: any;
-  };
   readonly monthlyCategorySpending: ReadonlyArray<{
     readonly amountYen: any;
     readonly period: string;
@@ -30,8 +23,6 @@ export type HomeDashboardQuery$data = {
     readonly __typename: string;
     readonly lines: ReadonlyArray<{
       readonly amountDueYen: any;
-      readonly memberId: string;
-      readonly memberName: string;
     }>;
   };
 };
@@ -68,52 +59,6 @@ v4 = {
 },
 v5 = {
   "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "amountYen",
-  "storageKey": null
-},
-v6 = {
-  "alias": null,
-  "args": [
-    (v4/*:: as any*/)
-  ],
-  "concreteType": "HomeSummary",
-  "kind": "LinkedField",
-  "name": "homeSummary",
-  "plural": false,
-  "selections": [
-    {
-      "alias": null,
-      "args": null,
-      "concreteType": "HomeDailySpending",
-      "kind": "LinkedField",
-      "name": "dailySpending",
-      "plural": true,
-      "selections": [
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "date",
-          "storageKey": null
-        },
-        (v5/*:: as any*/)
-      ],
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "monthlyItemCount",
-      "storageKey": null
-    }
-  ],
-  "storageKey": null
-},
-v7 = {
-  "alias": null,
   "args": [
     {
       "kind": "Variable",
@@ -139,11 +84,17 @@ v7 = {
       "name": "period",
       "storageKey": null
     },
-    (v5/*:: as any*/)
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "amountYen",
+      "storageKey": null
+    }
   ],
   "storageKey": null
 },
-v8 = [
+v6 = [
   (v4/*:: as any*/),
   {
     "kind": "Variable",
@@ -151,14 +102,14 @@ v8 = [
     "variableName": "period"
   }
 ],
-v9 = {
+v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "__typename",
   "storageKey": null
 },
-v10 = {
+v8 = {
   "alias": null,
   "args": null,
   "concreteType": "SettlementLine",
@@ -166,20 +117,6 @@ v10 = {
   "name": "lines",
   "plural": true,
   "selections": [
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "memberId",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "memberName",
-      "storageKey": null
-    },
     {
       "alias": null,
       "args": null,
@@ -202,18 +139,17 @@ return {
     "metadata": null,
     "name": "HomeDashboardQuery",
     "selections": [
-      (v6/*:: as any*/),
-      (v7/*:: as any*/),
+      (v5/*:: as any*/),
       {
         "alias": null,
-        "args": (v8/*:: as any*/),
+        "args": (v6/*:: as any*/),
         "concreteType": null,
         "kind": "LinkedField",
         "name": "settlement",
         "plural": false,
         "selections": [
-          (v9/*:: as any*/),
-          (v10/*:: as any*/)
+          (v7/*:: as any*/),
+          (v8/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -232,18 +168,17 @@ return {
     "kind": "Operation",
     "name": "HomeDashboardQuery",
     "selections": [
-      (v6/*:: as any*/),
-      (v7/*:: as any*/),
+      (v5/*:: as any*/),
       {
         "alias": null,
-        "args": (v8/*:: as any*/),
+        "args": (v6/*:: as any*/),
         "concreteType": null,
         "kind": "LinkedField",
         "name": "settlement",
         "plural": false,
         "selections": [
-          (v9/*:: as any*/),
-          (v10/*:: as any*/),
+          (v7/*:: as any*/),
+          (v8/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -257,16 +192,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "141bbc51e242796d17ed6eaf22fe9c92",
+    "cacheID": "320518dd0cbc8abb8399653a7ab526a5",
     "id": null,
     "metadata": {},
     "name": "HomeDashboardQuery",
     "operationKind": "query",
-    "text": "query HomeDashboardQuery(\n  $householdId: ID!\n  $from: YearMonth!\n  $to: YearMonth!\n  $period: YearMonth!\n) {\n  homeSummary(householdId: $householdId) {\n    dailySpending {\n      date\n      amountYen\n    }\n    monthlyItemCount\n  }\n  monthlyCategorySpending(householdId: $householdId, from: $from, to: $to) {\n    period\n    amountYen\n  }\n  settlement(householdId: $householdId, period: $period) {\n    __typename\n    lines {\n      memberId\n      memberName\n      amountDueYen\n    }\n    id\n  }\n}\n"
+    "text": "query HomeDashboardQuery(\n  $householdId: ID!\n  $from: YearMonth!\n  $to: YearMonth!\n  $period: YearMonth!\n) {\n  monthlyCategorySpending(householdId: $householdId, from: $from, to: $to) {\n    period\n    amountYen\n  }\n  settlement(householdId: $householdId, period: $period) {\n    __typename\n    lines {\n      amountDueYen\n    }\n    id\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "832ef98f8c4b6689744dae36abf5ffa9";
+(node as any).hash = "cd8cccc786cf42fac18cded35c90b87c";
 
 export default node;

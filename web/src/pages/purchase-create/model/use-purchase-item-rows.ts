@@ -138,7 +138,7 @@ export function usePurchaseItemRows({
         targetColumn = "amount";
       } else return;
       event.preventDefault();
-      if (targetRow === draft.items.length && event.key === "ArrowDown") {
+      if (targetRow < 0 && event.key === "ArrowUp") {
         (targetColumn === "name" ? nameRef : amountRef).current?.focus();
         return;
       }

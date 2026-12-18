@@ -1,110 +1,50 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Circle } from "lucide-react";
 
 import type { Household } from "../../../shared/api";
 
 import styles from "./setup-guidance.module.css";
 
-type SetupStep = {
-  destination: "settings" | "new";
-  action: string;
-  hash?: string;
-};
-
-export function SetupGuidance({
-  household,
-  purchaseCount,
-  onNavigateToPurchase,
-}: {
-  household: Household;
-  purchaseCount: number;
-  onNavigateToPurchase: () => void;
-}) {
-  const poolsConfigured =
-    household.pools.length > 0 &&
-    household.pools.every((pool) => !pool.__typename.startsWith("Unconfigured"));
+export function SetupGuidance({ household }: { household: Household }) {
+  const poolsConfigured = household.pools.some(
+    (pool) => !pool.__typename.startsWith("Unconfigured"),
+  );
   const defaultAllocationConfigured =
-    household.pools.length > 0 &&
-    household.defaultAllocation.length === household.pools.length &&
+    household.defaultAllocation.length > 0 &&
     household.defaultAllocation.every((allocation) => allocation.weight > 0);
-  const steps: SetupStep[] = [
-    ...(!poolsConfigured
-      ? [
-          {
-            destination: "settings" as const,
-            action: "負担先を設定",
-            hash: "pool-settings",
-          },
-        ]
-      : []),
-    ...(household.accounts.length === 0
-      ? [
-          {
-            destination: "settings" as const,
-            action: "決済元を登録",
-            hash: "payment-source-settings",
-          },
-        ]
-      : []),
-    ...(!defaultAllocationConfigured
-      ? [
-          {
-            destination: "settings" as const,
-            action: "標準の負担割合を決める",
-            hash: "default-allocation-settings",
-          },
-        ]
-      : []),
-    ...(purchaseCount === 0
-      ? [
-          {
-            destination: "new" as const,
-            action: "買い物を記録",
-          },
-        ]
-      : []),
-  ];
-
-  if (steps.length === 0) return null;
+  const steps = [
+    !poolsConfigured && { action: "負担先を設定", tab: "accounts" as const, hash: "pool-settings" },
+    household.accounts.length === 0 && {
+      action: "決済元を登録",
+      tab: "accounts" as const,
+      hash: "payment-source-settings",
+    },
+    !defaultAllocationConfigured && {
+      action: "負担割合を設定",
+      tab: "allocation" as const,
+      hash: "default-allocation-settings",
+    },
+  ] as const;
+  if (!steps.some(Boolean)) return null;
 
   return (
     <section className={`panel ${styles.panel}`} aria-labelledby="setup-guidance-title">
-      <div className={styles.heading}>
-        <h2 id="setup-guidance-title">初期設定</h2>
-        <span className={styles.count} aria-label={`未完了${steps.length}件`}>
-          {steps.length}
-        </span>
+      <h2 id="setup-guidance-title">初期設定</h2>
+      <div className={styles.actions}>
+        {steps.map((step) =>
+          step ? (
+            <Link
+              key={step.hash}
+              className="button button-soft"
+              to="/households/$householdId/settings"
+              params={{ householdId: household.id }}
+              search={{ tab: step.tab }}
+              hash={step.hash}
+            >
+              {step.action}
+            </Link>
+          ) : null,
+        )}
       </div>
-      <ol className={styles.steps}>
-        {steps.map((step) => (
-          <li className={styles.step} key={step.action}>
-            <Circle className={styles.status} size={17} aria-hidden="true" />
-            {step.destination === "settings" ? (
-              <Link
-                className={`button button-soft ${styles.action}`}
-                to="/households/$householdId/settings"
-                params={{ householdId: household.id }}
-                hash={step.hash}
-                aria-label={step.action}
-              >
-                {step.action}
-                <ArrowRight size={15} aria-hidden="true" />
-              </Link>
-            ) : (
-              <Link
-                className={`button button-soft ${styles.action}`}
-                to="/households/$householdId/new"
-                params={{ householdId: household.id }}
-                onClick={onNavigateToPurchase}
-                aria-label={step.action}
-              >
-                {step.action}
-                <ArrowRight size={15} aria-hidden="true" />
-              </Link>
-            )}
-          </li>
-        ))}
-      </ol>
     </section>
   );
 }
