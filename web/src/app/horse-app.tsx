@@ -147,6 +147,7 @@ export function App() {
     error,
     refreshHousehold,
     updateHouseholdName,
+    leaveHouseholdSession,
     retryHousehold,
     selectHousehold,
   } = session;
@@ -292,6 +293,15 @@ export function App() {
       setCreatingHousehold(false);
     }
   };
+  const onHouseholdLeft = useCallback(
+    (leftHouseholdId: string) => {
+      unsavedChangesRegistry.clearAll();
+      const nextHouseholdId = leaveHouseholdSession(leftHouseholdId);
+      if (nextHouseholdId) navigateToHouseholdPage(nextHouseholdId, "home", true, true);
+      else void navigate({ to: "/", replace: true });
+    },
+    [leaveHouseholdSession, navigate, navigateToHouseholdPage, unsavedChangesRegistry],
+  );
   const routeContext = useMemo(
     () => ({
       household: activeHousehold,
@@ -303,6 +313,7 @@ export function App() {
       onBackFromPurchase,
       refreshHousehold,
       updateHouseholdName,
+      onHouseholdLeft,
       showNotice,
     }),
     [
@@ -315,6 +326,7 @@ export function App() {
       onBackFromPurchase,
       refreshHousehold,
       updateHouseholdName,
+      onHouseholdLeft,
       showNotice,
     ],
   );

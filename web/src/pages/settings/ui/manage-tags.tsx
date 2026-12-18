@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useCallback, useEffect, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { readTags } from "../../../entities/tag";
 import { type Tag } from "../../../shared/api";
@@ -29,12 +29,15 @@ export function ManageTags({
   const [tagDrafts, setTagDrafts] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const refreshSequence = useRef(0);
 
   const refresh = useCallback(
     async (savedTagId?: string, resetDrafts = false) => {
+      const requestId = ++refreshSequence.current;
       setLoadError("");
       try {
         const result = await readTags(householdId, true);
+        if (refreshSequence.current !== requestId) return;
         setTags(result);
         setTagDrafts((current) =>
           Object.fromEntries(
@@ -45,6 +48,7 @@ export function ManageTags({
           ),
         );
       } catch (reason) {
+        if (refreshSequence.current !== requestId) return;
         setLoadError(errorMessage(reason));
         throw reason;
       }

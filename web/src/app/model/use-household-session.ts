@@ -33,6 +33,8 @@ export function useHouseholdSession({
   const householdRequestSequence = useRef(0);
   const householdRefreshSequence = useRef(0);
   const loadingHouseholdId = useRef<string | undefined>(undefined);
+  const householdsRef = useRef<HouseholdSummary[]>([]);
+  householdsRef.current = households;
   const hasRequestedHousehold = households.some((item) => item.id === householdId);
   const householdLoading = Boolean(
     householdId &&
@@ -163,6 +165,19 @@ export function useHouseholdSession({
     [households, household?.id, householdId, navigateToHouseholdPage, page, loadHousehold],
   );
 
+  const leaveHouseholdSession = useCallback((leftHouseholdId: string): string | undefined => {
+    householdRequestSequence.current++;
+    householdRefreshSequence.current++;
+    loadingHouseholdId.current = undefined;
+    clearOfflineDraftScope();
+    const remaining = householdsRef.current.filter((item) => item.id !== leftHouseholdId);
+    householdsRef.current = remaining;
+    setHouseholds(remaining);
+    setHousehold((current) => (current?.id === leftHouseholdId ? null : current));
+    setHouseholdLoadErrorState((current) => (current?.id === leftHouseholdId ? null : current));
+    return remaining[0]?.id;
+  }, []);
+
   return {
     viewer,
     households,
@@ -175,6 +190,7 @@ export function useHouseholdSession({
     householdLoadError,
     refreshHousehold,
     updateHouseholdName,
+    leaveHouseholdSession,
     retryHousehold,
     selectHousehold,
   };

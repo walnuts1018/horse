@@ -1,8 +1,8 @@
 import { HeadContent, Scripts, createRootRoute } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { RelayEnvironmentProvider } from "react-relay";
 
-import { getRelayEnvironment } from "../../shared/api";
+import { createRelayEnvironment } from "../../shared/api";
 import { QueryProvider } from "../data/query-provider";
 import { App } from "../horse-app";
 
@@ -32,6 +32,8 @@ export const Route = createRootRoute({
 });
 
 function Root() {
+  const [relayEnvironment] = useState(() => createRelayEnvironment());
+
   useEffect(() => {
     if (import.meta.env.PROD && "serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/service-worker.js").catch(() => undefined);
@@ -41,7 +43,7 @@ function Root() {
   return (
     <RootDocument>
       <QueryProvider>
-        <RelayEnvironmentProvider environment={getRelayEnvironment()}>
+        <RelayEnvironmentProvider environment={relayEnvironment}>
           <App />
         </RelayEnvironmentProvider>
       </QueryProvider>

@@ -34,6 +34,7 @@ export function ManageHouseholdInvitations({
   const [issuedInvitationId, setIssuedInvitationId] = useState("");
   const [expiresInDays, setExpiresInDays] = useState("7");
   const onNoticeRef = useRef(onNotice);
+  const invitationsRequestSequence = useRef(0);
   const pendingInvitationCount = invitations.filter(
     (invitation) => invitation.__typename === "PendingHouseholdInvitation",
   ).length;
@@ -43,7 +44,9 @@ export function ManageHouseholdInvitations({
   }, [onNotice]);
 
   const refreshInvitations = useCallback(async () => {
+    const requestId = ++invitationsRequestSequence.current;
     const page = await readHouseholdInvitations(householdId);
+    if (invitationsRequestSequence.current !== requestId) return;
     setInvitations(page.invitations);
     setInvitationsCursor(page.endCursor);
     setInvitationsHasNextPage(page.hasNextPage);
@@ -51,13 +54,16 @@ export function ManageHouseholdInvitations({
 
   const loadMoreInvitations = async () => {
     if (!invitationsCursor || invitationsPageLoading) return;
+    const requestId = invitationsRequestSequence.current;
     setInvitationsPageLoading(true);
     try {
       const page = await readHouseholdInvitations(householdId, invitationsCursor);
+      if (invitationsRequestSequence.current !== requestId) return;
       setInvitations((current) => [...current, ...page.invitations]);
       setInvitationsCursor(page.endCursor);
       setInvitationsHasNextPage(page.hasNextPage);
     } catch (reason) {
+      if (invitationsRequestSequence.current !== requestId) return;
       onNoticeRef.current(errorMessage(reason), "error");
     } finally {
       setInvitationsPageLoading(false);

@@ -226,3 +226,35 @@ export type {
 export type { PurchaseChangesSubscription } from "./__generated__/PurchaseChangesSubscription.graphql";
 export type { PurchaseCorrectionsPaginationQuery } from "./__generated__/PurchaseCorrectionsPaginationQuery.graphql";
 export type { PurchaseListFragment$key } from "./__generated__/PurchaseListFragment.graphql";
+export type {
+  StatementRefundCorrectionsQuery,
+  StatementRefundCorrectionsQuery$data,
+} from "./__generated__/StatementRefundCorrectionsQuery.graphql";
+export type {
+  LinkStatementRefundCorrectionMutation,
+  LinkStatementRefundCorrectionMutation$data,
+} from "./__generated__/LinkStatementRefundCorrectionMutation.graphql";
+export type {
+  LinkStatementTransferMutation,
+  LinkStatementTransferMutation$data,
+} from "./__generated__/LinkStatementTransferMutation.graphql";
+export type {
+  LinkStatementAccountMovementMutation,
+  LinkStatementAccountMovementMutation$data,
+} from "./__generated__/LinkStatementAccountMovementMutation.graphql";
+export type {
+  LinkStatementAccountIncomeMutation,
+  LinkStatementAccountIncomeMutation$data,
+} from "./__generated__/LinkStatementAccountIncomeMutation.graphql";
+export type {
+  StatementTransferCandidatesQuery,
+  StatementTransferCandidatesQuery$data,
+} from "./__generated__/StatementTransferCandidatesQuery.graphql";
+export type {
+  AccountMovementsQuery,
+  AccountMovementsQuery$data,
+} from "./__generated__/AccountMovementsQuery.graphql";
+export type {
+  AccountIncomesQuery,
+  AccountIncomesQuery$data,
+} from "./__generated__/AccountIncomesQuery.graphql";

@@ -25,6 +25,7 @@ function HouseholdSettings() {
     household,
     refreshHousehold,
     updateHouseholdName,
+    onHouseholdLeft,
     reportUnsavedChanges,
     showNotice,
     viewerId,
@@ -32,9 +33,10 @@ function HouseholdSettings() {
   if (!household) return null;
   return (
     <SettingsPage
+      key={household.id}
       household={household}
       viewerId={viewerId}
-      onLeave={() => void navigate({ to: "/", replace: true })}
+      onLeave={() => onHouseholdLeft(household.id)}
       activeTab={tab}
       mcpLinkFailed={mcpLink === "failed"}
       onSelectTab={(nextTab) =>

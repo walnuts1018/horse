@@ -68,6 +68,7 @@ export type HouseholdRouteContext = {
   onBackFromPurchase: () => void;
   refreshHousehold: (id: string) => Promise<void>;
   updateHouseholdName: (id: string, name: string) => void;
+  onHouseholdLeft: (leftHouseholdId: string) => void;
   showNotice: (message: string, kind?: NoticeKind) => void;
 };
 

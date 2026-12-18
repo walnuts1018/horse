@@ -6,6 +6,7 @@ export {
   useCorrectPurchaseMutation,
   useCorrectPurchaseFromStatementMutation,
   useCreatePurchaseMutation,
+  useLinkStatementRefundCorrectionMutation,
   usePostPurchaseMutation,
   useUpdatePurchaseMutation,
 } from "./api/use-purchase-mutations";
@@ -22,6 +23,7 @@ export {
   purchaseCorrectionsPaginationQuery,
   purchaseChangesSubscription,
   purchasesQuery,
+  statementRefundCorrectionsQuery,
 } from "./api/operations";
 export type {
   PurchasesQuery,

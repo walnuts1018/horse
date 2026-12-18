@@ -11,6 +11,8 @@ import {
   type CorrectPurchaseFromStatementMutation$data,
   type CreatePurchaseMutation,
   type CreatePurchaseMutation$data,
+  type LinkStatementRefundCorrectionMutation,
+  type LinkStatementRefundCorrectionMutation$data,
   type PostPurchaseMutation,
   type PostPurchaseMutation$data,
   type UpdatePurchaseMutation,
@@ -22,6 +24,7 @@ import {
   correctPurchaseMutation,
   correctPurchaseFromStatementMutation,
   createPurchaseMutation,
+  linkStatementRefundCorrectionMutation,
   postPurchaseMutation,
   updatePurchaseMutation,
 } from "./operations";
@@ -111,6 +114,22 @@ export function useCorrectPurchaseFromStatementMutation() {
     correctPurchaseFromStatement: readMutationResult(
       correctPurchaseFromStatement,
       "返品を明細へ記録できませんでした",
+    ),
+  }));
+}
+
+export function useLinkStatementRefundCorrectionMutation() {
+  return useTypedGraphqlMutation<
+    LinkStatementRefundCorrectionMutation,
+    {
+      linkStatementRefundCorrection: NonNullable<
+        LinkStatementRefundCorrectionMutation$data["linkStatementRefundCorrection"]["result"]
+      >;
+    }
+  >(linkStatementRefundCorrectionMutation, ({ linkStatementRefundCorrection }) => ({
+    linkStatementRefundCorrection: readMutationResult(
+      linkStatementRefundCorrection,
+      "返金訂正へ明細を紐付けできませんでした",
     ),
   }));
 }

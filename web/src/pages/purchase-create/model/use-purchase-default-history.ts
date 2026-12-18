@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { fetchQuery } from "react-relay";
+import { fetchQuery, useRelayEnvironment } from "react-relay";
 
-import { getRelayEnvironment, type PurchaseDefaultsQuery } from "../../../shared/api";
+import type { PurchaseDefaultsQuery } from "../../../shared/api";
 import {
   initialPurchaseDefaultsFromHistory,
   merchantsFromHistory,
@@ -12,6 +12,7 @@ import {
 import { purchaseDefaultsQuery } from "./purchase-defaults-operations";
 
 export function usePurchaseDefaultHistory(householdId: string, accountIds: string[]) {
+  const relayEnvironment = useRelayEnvironment();
   const accountIdsKey = accountIds.join("\u0000");
   const stableAccountIds = useMemo(
     () => accountIdsKey.split("\u0000").filter(Boolean),
@@ -25,7 +26,7 @@ export function usePurchaseDefaultHistory(householdId: string, accountIds: strin
 
   useEffect(() => {
     let active = true;
-    void fetchQuery<PurchaseDefaultsQuery>(getRelayEnvironment(), purchaseDefaultsQuery, {
+    void fetchQuery<PurchaseDefaultsQuery>(relayEnvironment, purchaseDefaultsQuery, {
       householdId,
     })
       .toPromise()
@@ -48,7 +49,7 @@ export function usePurchaseDefaultHistory(householdId: string, accountIds: strin
     return () => {
       active = false;
     };
-  }, [householdId]);
+  }, [householdId, relayEnvironment]);
 
   const currentState = purchaseDefaultHistoryForHousehold(state, householdId);
 

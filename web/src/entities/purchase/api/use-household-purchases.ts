@@ -4,6 +4,7 @@ import {
   requestSubscription,
   useLazyLoadQuery,
   usePaginationFragment,
+  useRelayEnvironment,
 } from "react-relay";
 
 import type {
@@ -20,7 +21,6 @@ import type {
   PurchaseReviewStatus,
 } from "../../../shared/api";
 
-import { getRelayEnvironment } from "../../../shared/api";
 import { isOneOf } from "../../../shared/lib";
 import { purchaseChangeAffectsMembership } from "../model/purchase-subscription-refresh";
 import { mapPurchaseItem } from "./map-purchase-item";
@@ -147,6 +147,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       options.uncategorized,
     ],
   );
+  const relayEnvironment = useRelayEnvironment();
   const query = useLazyLoadQuery<PurchasesQuery>(purchasesQuery, variables, {
     fetchPolicy: "store-or-network",
   });
@@ -202,7 +203,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     }));
     try {
       const result = await fetchQuery<PurchaseCorrectionsPaginationQuery>(
-        getRelayEnvironment(),
+        relayEnvironment,
         purchaseCorrectionsPaginationQuery,
         { purchaseId, first: 50, after: after ?? null },
         { fetchPolicy: "network-only" },
@@ -283,10 +284,20 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
           });
       },
     });
-  }, [first, hasNext, isLoadingNext, loadNext, refresh, refreshError, requestKey]);
+  }, [
+    data.purchases.syncCursor,
+    first,
+    hasNext,
+    isLoadingNext,
+    loadNext,
+    refresh,
+    refreshError,
+    relayEnvironment,
+    requestKey,
+  ]);
 
   useEffect(() => {
-    const subscription = requestSubscription<PurchaseChangesSubscription>(getRelayEnvironment(), {
+    const subscription = requestSubscription<PurchaseChangesSubscription>(relayEnvironment, {
       subscription: purchaseChangesSubscription,
       variables: { householdId, after: data.purchases.syncCursor },
       onNext: (payload) => {
@@ -314,7 +325,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         subscriptionRefreshTimer.current = null;
       }
     };
-  }, [data.purchases.syncCursor, householdId, membershipFilters, scheduleRefresh]);
+  }, [data.purchases.syncCursor, householdId, membershipFilters, relayEnvironment, scheduleRefresh]);
 
   useEffect(() => {
     if (options.loadAll && hasNext && !isLoadingNext && !displayedMoreError) {

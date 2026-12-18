@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchQuery, requestSubscription, useLazyLoadQuery } from "react-relay";
+import { fetchQuery, requestSubscription, useLazyLoadQuery, useRelayEnvironment } from "react-relay";
 
 import {
-  getRelayEnvironment,
   type Household,
   type SharedPurchaseDraftChangesSubscription,
   type SharedPurchaseDraftQuery,
@@ -188,6 +187,7 @@ function SharedPurchaseDraftEditor({
     [household.id, onUnsavedChanges, record.id],
   );
 
+  const relayEnvironment = useRelayEnvironment();
   useEffect(() => {
     if (!recoveryInitialized) return;
     if (paused.current || syncStatus === "error" || latestPayload === savedPayloadRef.current)
@@ -245,13 +245,14 @@ function SharedPurchaseDraftEditor({
   useEffect(() => {
     if (!recoveryInitialized) return;
     let active = true;
-    const environment = getRelayEnvironment();
-    const subscription = requestSubscription<SharedPurchaseDraftChangesSubscription>(environment, {
+    const subscription = requestSubscription<SharedPurchaseDraftChangesSubscription>(
+      relayEnvironment,
+      {
       subscription: sharedPurchaseDraftChangesSubscription,
       variables: { id: record.id, after: String(record.revision) },
       onNext: () => {
         fetchQuery<SharedPurchaseDraftQuery>(
-          environment,
+          relayEnvironment,
           sharedPurchaseDraftQuery,
           { id: record.id },
           {
@@ -274,7 +275,7 @@ function SharedPurchaseDraftEditor({
       active = false;
       subscription.dispose();
     };
-  }, [receiveServerDraft, recoveryInitialized, record.id, record.revision]);
+  }, [receiveServerDraft, recoveryInitialized, record.id, record.revision, relayEnvironment]);
 
   const updateLocalDraft = useCallback(
     (draft: Parameters<typeof encodeSharedPurchaseDraft>[0]) => {

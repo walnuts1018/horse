@@ -1,4 +1,4 @@
-import type { GraphQLTaggedNode, MutationParameters } from "relay-runtime";
+import type { GraphQLTaggedNode, IEnvironment, MutationParameters } from "relay-runtime";
 
 import { commitMutation as commitRelayMutation } from "react-relay";
 
@@ -13,9 +13,10 @@ export function commitGraphQLMutation<TOperation extends MutationParameters, TRe
   mutation: GraphQLTaggedNode,
   variables: TOperation["variables"],
   readResult: (response: TOperation["response"]) => TResult,
+  environment: IEnvironment = getRelayEnvironment(),
 ): Promise<TResult> {
   return new Promise((resolve, reject) =>
-    commitRelayMutation<TOperation>(getRelayEnvironment(), {
+    commitRelayMutation<TOperation>(environment, {
       mutation,
       variables,
       onCompleted: (response, errors) => {
@@ -87,8 +88,12 @@ export function commitGraphQLMutationResult<TOperation extends MutationParameter
   ) => MutationResponse & { result?: TResult | null },
   successType: string,
   failureMessage: string,
+  environment?: IEnvironment,
 ): Promise<TResult> {
-  return commitGraphQLMutation<TOperation, TResult>(mutation, variables, (response) =>
-    readGraphQLMutationResult(readMutation(response), successType, failureMessage),
+  return commitGraphQLMutation<TOperation, TResult>(
+    mutation,
+    variables,
+    (response) => readGraphQLMutationResult(readMutation(response), successType, failureMessage),
+    environment,
   );
 }

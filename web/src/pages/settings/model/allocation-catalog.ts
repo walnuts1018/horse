@@ -63,6 +63,8 @@ export function useAllocationCatalog({
 }) {
   const onNoticeRef = useRef(onNotice);
   const onFormCleanRef = useRef(onFormClean);
+  const rulesRequestSequence = useRef(0);
+  const catalogRequestSequence = useRef(0);
   const [allocationRules, setAllocationRules] = useState<CatalogAllocationRule[]>([]);
   const [allocationRulesCount, setAllocationRulesCount] = useState(0);
   const [allocationRulesCursor, setAllocationRulesCursor] = useState<string | null>(null);
@@ -79,15 +81,25 @@ export function useAllocationCatalog({
     ),
   );
 
-  // pools変更時はruleWeightsを即時導出し、effectでの同期setStateを廃止
+  // pools変更時は現在世帯のpoolId集合へ正規化し、旧世帯のpoolIdが残留しないようにする
   const ruleWeightsDerived =
     household.pools.length === 0
       ? {}
       : Object.fromEntries(
           household.pools.map((pool) => [pool.id, String(pool.defaultShareWeight || 1)]),
         );
-  const effectiveRuleWeights =
-    Object.keys(ruleWeights).length === 0 ? ruleWeightsDerived : ruleWeights;
+  const currentPoolIds = new Set(household.pools.map((pool) => pool.id));
+  const ruleWeightKeys = Object.keys(ruleWeights);
+  const hasCurrentPoolWeights =
+    ruleWeightKeys.length > 0 && ruleWeightKeys.every((poolId) => currentPoolIds.has(poolId));
+  const effectiveRuleWeights = hasCurrentPoolWeights
+    ? Object.fromEntries(
+        household.pools.map((pool) => [
+          pool.id,
+          ruleWeights[pool.id] ?? String(pool.defaultShareWeight || 1),
+        ]),
+      )
+    : ruleWeightsDerived;
   const [catalog, setCatalog] = useState<ProductConcept[]>([]);
   const [conceptName, setConceptName] = useState("");
   const [conceptCategoryId, setConceptCategoryId] = useState("");
@@ -109,7 +121,9 @@ export function useAllocationCatalog({
   }, [onFormClean, onNotice]);
 
   const refreshRules = useCallback(async () => {
+    const requestId = ++rulesRequestSequence.current;
     const result = await readAllocationRules(household.id);
+    if (rulesRequestSequence.current !== requestId) return;
     setAllocationRules(result.edges.map((edge) => edge.node));
     setAllocationRulesCount(result.totalCount);
     setAllocationRulesCursor(result.pageInfo.endCursor ?? null);
@@ -117,7 +131,10 @@ export function useAllocationCatalog({
   }, [household.id]);
 
   const refreshCatalog = useCallback(async () => {
-    setCatalog(await readCatalog(household.id));
+    const requestId = ++catalogRequestSequence.current;
+    const result = await readCatalog(household.id);
+    if (catalogRequestSequence.current !== requestId) return;
+    setCatalog(result);
   }, [household.id]);
 
   useEffect(() => {

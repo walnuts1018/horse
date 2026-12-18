@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { commitMutation } from "react-relay";
+import { commitMutation, useRelayEnvironment } from "react-relay";
 import {
   Environment,
   Network,
@@ -500,10 +500,25 @@ function issueCode(issue: GraphQLIssue): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-let environment: Environment | undefined;
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
-export function getRelayEnvironment() {
-  if (environment) return environment;
+let browserEnvironment: Environment | undefined;
+
+export function createRelayEnvironment(): Environment {
   const network = Network.create(
     async (operation, variables) => {
       const response = await fetch("/graphql", {
@@ -556,13 +571,10 @@ export function getRelayEnvironment() {
               if (!response.body) throw new ApiError("GraphQL subscription stream is unavailable");
 
               const reader = response.body.getReader();
+              const decoder = new TextDecoder();
               let buffer = "";
               let completed = false;
-              for (;;) {
-                if (isAborted()) break;
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += new TextDecoder().decode(value, { stream: true });
+              const drainBuffer = () => {
                 for (;;) {
                   const boundary = /\r?\n\r?\n/.exec(buffer);
                   if (!boundary) break;
@@ -579,7 +591,13 @@ export function getRelayEnvironment() {
                     break;
                   }
                   if (eventName !== "next" || data.length === 0) continue;
-                  const payload = readGraphQLPayload(JSON.parse(data.join("\n")));
+                  let parsed: unknown;
+                  try {
+                    parsed = JSON.parse(data.join("\n"));
+                  } catch {
+                    continue;
+                  }
+                  const payload = readGraphQLPayload(parsed);
                   if (!payload) continue;
                   const issue = payload.errors?.[0];
                   if (issue) throw new ApiError(issue.message, issueCode(issue));
@@ -592,10 +610,25 @@ export function getRelayEnvironment() {
                   sink.next(frameResponse);
                   retryDelay = 1000;
                 }
+              };
+              for (;;) {
+                if (isAborted()) break;
+                const { done, value } = await reader.read();
+                if (done) {
+                  buffer += decoder.decode();
+                  drainBuffer();
+                  break;
+                }
+                buffer += decoder.decode(value, { stream: true });
+                drainBuffer();
                 if (completed) break;
               }
               await reader.cancel().catch(() => undefined);
               if (isAborted()) return;
+              if (completed) {
+                sink.complete();
+                return;
+              }
             } catch (error) {
               if (isAborted()) return;
               if (error instanceof ApiError) {
@@ -604,7 +637,7 @@ export function getRelayEnvironment() {
               }
             }
 
-            await new Promise((resolve) => setTimeout(resolve, retryDelay));
+            await sleepWithSignal(retryDelay, controller.signal);
             retryDelay = Math.min(retryDelay * 2, 10_000);
           }
         };
@@ -615,15 +648,22 @@ export function getRelayEnvironment() {
         };
       }),
   );
-  const relayEnvironment = new Environment({ network, store: new Store(new RecordSource()) });
-  environment = relayEnvironment;
-  return relayEnvironment;
+  return new Environment({ network, store: new Store(new RecordSource()) });
+}
+
+export function getRelayEnvironment() {
+  if (typeof window === "undefined") return createRelayEnvironment();
+  if (!browserEnvironment) browserEnvironment = createRelayEnvironment();
+  return browserEnvironment;
 }
 
 export function useTypedGraphqlMutation<TOperation extends MutationParameters, TResult>(
   operation: GraphQLTaggedNode,
   readResult: (response: TOperation["response"]) => TResult,
 ) {
+  const relayEnvironment = useRelayEnvironment();
+  const readResultRef = useRef(readResult);
+  readResultRef.current = readResult;
   const inFlightRef = useRef(0);
   const [inFlightCount, setInFlightCount] = useState(0);
   const mutate = useCallback(
@@ -639,7 +679,7 @@ export function useTypedGraphqlMutation<TOperation extends MutationParameters, T
           setInFlightCount(inFlightRef.current);
         };
         try {
-          commitMutation<TOperation>(getRelayEnvironment(), {
+          commitMutation<TOperation>(relayEnvironment, {
             mutation: operation,
             variables,
             onCompleted: (response, errors) => {
@@ -649,7 +689,7 @@ export function useTypedGraphqlMutation<TOperation extends MutationParameters, T
                 return;
               }
               try {
-                resolve(readResult(response));
+                resolve(readResultRef.current(response));
               } catch (reason) {
                 reject(reason);
               }
@@ -664,7 +704,7 @@ export function useTypedGraphqlMutation<TOperation extends MutationParameters, T
           reject(reason);
         }
       }),
-    [operation, readResult],
+    [operation, relayEnvironment],
   );
   // 呼び出し側が依存配列に使えるよう、戻り値のオブジェクトも安定させる
   return useMemo(() => ({ mutate, isInFlight: inFlightCount > 0 }), [mutate, inFlightCount]);
