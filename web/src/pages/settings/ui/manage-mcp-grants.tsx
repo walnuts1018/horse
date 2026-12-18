@@ -161,7 +161,6 @@ export function ManageMcpGrants({
       <div className={`panel-heading ${panel.panelHeading}`}>
         <div>
           <h2>AIアプリ連携</h2>
-          <p>アカウント連携後、この家計簿へのアクセスをアプリごとに許可できます。</p>
         </div>
       </div>
       {account.data === undefined ? (
@@ -185,9 +184,7 @@ export function ManageMcpGrants({
         />
       )}
       {account.data !== true ? null : query.isPending ? (
-        <p className={styles.feedback} role="status">
-          許可を読み込み中…
-        </p>
+        <output className={styles.feedback}>読み込み中…</output>
       ) : query.data == null ? (
         <div className={styles.actions}>
           <p>許可の一覧を読み込めませんでした。</p>

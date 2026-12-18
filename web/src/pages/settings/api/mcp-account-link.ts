@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const endpoint = "/auth/mcp-link";
 const linkStatus = z.object({ linked: z.boolean() });
-const linkStart = z.object({ authorizationUrl: z.string().url() });
+const linkStart = z.object({ authorizationUrl: z.url() });
 
 export async function readMcpAccountLink(signal: AbortSignal) {
   const response = await fetch(endpoint, { signal, cache: "no-store" });
