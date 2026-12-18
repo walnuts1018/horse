@@ -50,7 +50,8 @@ import { useUnsavedChanges } from "./model/use-unsaved-changes";
 
 export { shouldAutoNavigateAfterPurchase };
 
-const mobileViewportQuery = "(width <= 760px)";
+const mobileViewportQuery =
+  "(width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse)";
 
 function subscribeToMobileViewport(callback: () => void) {
   const media = window.matchMedia(mobileViewportQuery);
@@ -360,7 +361,7 @@ export function App() {
         <Dialog.Portal container={appShellRef}>
           <Dialog.Backdrop className="sidebar-scrim" />
           <Dialog.Popup
-            className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}
+            className="sidebar"
             id="primary-navigation"
             aria-label="メインメニュー"
             initialFocus={isMobileViewport === true}

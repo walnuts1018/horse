@@ -732,7 +732,16 @@
 
   .expanded-item > .correction-trigger {
     grid-column: -2 / -1;
-    min-height: 36px;
+    min-inline-size: 48px;
+    min-block-size: 48px;
+  }
+
+  .purchase-overview {
+    grid-template-columns: 48px minmax(0, 1fr);
+  }
+
+  .purchase-select-control {
+    min-block-size: 48px;
   }
 
   .ledger-item-row {
@@ -833,21 +842,34 @@
   z-index: 1100;
   inset: 0;
   background-color: rgb(16 23 20 / 0.45);
+  transition: opacity var(--overlay-motion);
+}
+
+.purchase-review-backdrop:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
 }
 
 .purchase-review-dialog {
   position: fixed;
   z-index: 1101;
   inset: auto;
-  inset-block-start: 50%;
-  inset-inline-start: 50%;
+  top: var(--safe-dialog-top);
+  left: var(--safe-dialog-left);
   box-sizing: border-box;
-  inline-size: min(28rem, calc(100% - 2rem));
-  max-block-size: calc(100dvh - 2rem);
+  inline-size: min(28rem, var(--safe-dialog-width));
+  max-block-size: var(--safe-dialog-height);
   padding: 1.25rem;
-  overflow: auto;
-  overscroll-behavior: contain;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   translate: -50% -50%;
+  transition:
+    opacity var(--overlay-motion),
+    translate var(--overlay-motion);
+}
+
+.purchase-review-dialog:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  translate: -50% calc(-50% + 4px);
 }
 
 .purchase-review-dialog h2 {
@@ -887,4 +909,12 @@
 .ledger-review-result > button {
   min-block-size: 44px;
   scroll-margin-block: inherit;
+}
+
+@media (width <= 760px) {
+  .purchase-review-buttons button,
+  .purchase-review-dialog-actions > button,
+  .purchase-review-reload {
+    min-block-size: 48px;
+  }
 }

@@ -533,7 +533,7 @@
   }
 }
 
-@media (width <= 760px) {
+@media (width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse) {
   .item-entry-panel {
     padding: 15px 12px 10px;
   }
@@ -655,7 +655,7 @@
   .composer-bottom {
     position: sticky;
     z-index: 4;
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--dock-height) + var(--safe-bottom));
     width: auto;
     max-width: 1050px;
     box-sizing: border-box;
@@ -668,7 +668,7 @@
   }
 
   html:has(.composer) {
-    scroll-padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(9rem + var(--safe-bottom-max));
   }
 
   html:has([data-keyboard-open]) {
@@ -678,10 +678,6 @@
   .composer-bottom:not(:has(button[type="submit"])),
   [data-keyboard-open] .composer-bottom {
     position: static;
-  }
-
-  .app-shell:has(.composer) .topbar {
-    background: var(--paper);
   }
 
   [data-keyboard-open] :is(input, textarea) {
@@ -703,7 +699,7 @@
   }
 
   .composer-actions .button {
-    min-height: 44px;
+    min-height: 48px;
     padding: 0 10px;
     font-size: 12px;
     gap: 5px;
@@ -711,9 +707,10 @@
   }
 
   .button-add,
+  .entry-input-wrap,
   .entry-category select,
   .item-edit-row select {
-    min-height: 44px;
+    min-height: 48px;
   }
 
   .allocation-chip,

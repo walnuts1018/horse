@@ -1,5 +1,5 @@
 import { Plus, X } from "lucide-react";
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 
 import type { Household, Purchase } from "../../../shared/api";
 import type { PaymentDraft } from "../model/purchase-payments";
@@ -41,7 +41,7 @@ export function EditPurchasePayments({
   itemTotal: number;
   difference: number;
   onSetAutoTotal: (enabled: boolean, materializedAmount?: string) => void;
-  onAdd: () => void;
+  onAdd: () => string;
   onPatch: (key: string, patch: Partial<PaymentDraft>) => void;
   onRemove: (key: string) => void;
   onAccountCreated: (
@@ -50,6 +50,14 @@ export function EditPurchasePayments({
   ) => void;
 }) {
   const id = useId();
+  const newPaymentKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const key = newPaymentKey.current;
+    if (!key || !rows.some((row) => row.key === key)) return;
+    const method = document.getElementById(`${id}-account-${key}`);
+    newPaymentKey.current = null;
+    method?.focus();
+  }, [id, rows]);
   const accounts = orderPaymentAccountsByUsage(household.accounts, history);
   const split = rows.length > 1;
   const accountFor = (row: PaymentDraft) =>
@@ -82,6 +90,7 @@ export function EditPurchasePayments({
                 ) : (
                   <select
                     className={styles.account}
+                    id={`${id}-account-${payment.key}`}
                     aria-label={`支払い方法 ${index + 1}`}
                     aria-invalid={error === "paymentAccount"}
                     aria-describedby={error === "paymentAccount" ? errorId : undefined}
@@ -166,7 +175,13 @@ export function EditPurchasePayments({
       {(canSplit || (split && difference !== 0)) && (
         <div className={styles.actions}>
           {canSplit && (
-            <button className="text-button" type="button" onClick={onAdd}>
+            <button
+              className="text-button"
+              type="button"
+              onClick={() => {
+                newPaymentKey.current = onAdd();
+              }}
+            >
               <Plus size={14} aria-hidden="true" />
               分けて支払う
             </button>

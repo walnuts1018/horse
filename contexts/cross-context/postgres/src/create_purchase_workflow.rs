@@ -13,7 +13,8 @@ use uuid::Uuid;
 
 use crate::{PgPool, schema::public};
 use bookkeeping_postgres::create_purchase::{
-    CreatePurchasePersistenceError, PersistCreatePurchase, persist_create_purchase_in_transaction,
+    CreatePurchasePersistenceError, PersistCreatePurchase, PurchaseCreationMode,
+    persist_create_purchase_with_mode_in_transaction,
 };
 
 #[derive(Debug)]
@@ -24,7 +25,12 @@ pub enum CreatePurchaseWorkflowAdapterError {
     InvalidAllocationContext,
 }
 
-const OPERATION: &str = "createPurchase";
+#[path = "mcp_create_purchase.rs"]
+mod mcp;
+pub use mcp::{
+    McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, McpPurchaseRequestError,
+    create_mcp_pending_purchase,
+};
 
 pub async fn create_purchase_workflow(
     pool: &PgPool,
@@ -35,7 +41,10 @@ pub async fn create_purchase_workflow(
 > {
     match with_transaction(pool, |conn| {
         Box::pin(async move {
-            let mut operations = PgCreatePurchaseOperations { conn };
+            let mut operations = PgCreatePurchaseOperations {
+                conn,
+                mode: PurchaseCreationMode::Web,
+            };
             application::create_purchase(&mut operations, command)
                 .await
                 .map_err(TransactionError::Workflow)
@@ -105,6 +114,7 @@ fn classify_create_purchase_failure(
 
 struct PgCreatePurchaseOperations<'a> {
     conn: &'a mut diesel_async::AsyncPgConnection,
+    mode: PurchaseCreationMode,
 }
 
 impl application::CreatePurchaseOperations for PgCreatePurchaseOperations<'_> {
@@ -157,7 +167,7 @@ impl application::CreatePurchaseOperations for PgCreatePurchaseOperations<'_> {
         use public::idempotency_records::dsl as idem;
         let existing = idem::idempotency_records
             .filter(idem::household_id.eq(household_id))
-            .filter(idem::operation.eq(OPERATION))
+            .filter(idem::operation.eq(self.mode.operation()))
             .filter(idem::key.eq(&persistence.idempotency_key))
             .select((
                 idem::request_fingerprint,
@@ -266,7 +276,7 @@ impl application::CreatePurchaseOperations for PgCreatePurchaseOperations<'_> {
         decision: bookkeeping_domain::purchase_commands::CreatePurchaseDecision,
     ) -> Result<CreatedPurchase, Self::Error> {
         let mut cross_context = crate::purchase_creation_context::PurchaseCreationContext;
-        let persisted = persist_create_purchase_in_transaction(
+        let persisted = persist_create_purchase_with_mode_in_transaction(
             &mut *self.conn,
             PersistCreatePurchase {
                 household_id: persistence.household_id,
@@ -276,6 +286,7 @@ impl application::CreatePurchaseOperations for PgCreatePurchaseOperations<'_> {
             },
             decision,
             &mut cross_context,
+            self.mode,
         )
         .await
         .map_err(CreatePurchaseWorkflowAdapterError::Persistence)?;

@@ -10,10 +10,6 @@
   gap: 8px;
   margin-bottom: 16px;
   overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
-  touch-action: pan-x pan-y;
-  scrollbar-width: none;
   padding-bottom: 4px;
 }
 
@@ -327,7 +323,13 @@
   min-block-size: 44px;
   flex: none;
   white-space: nowrap;
-  scroll-snap-align: start;
+}
+
+@media (pointer: coarse) {
+  .settingsTabs button {
+    min-inline-size: 48px;
+    min-block-size: 48px;
+  }
 }
 
 .accountForm {

@@ -9,6 +9,10 @@ pub fn account_created() -> UiChangeDescriptor {
     )
 }
 
+pub fn account_renamed() -> UiChangeDescriptor {
+    UiChangeDescriptor::new("account.renamed", "account", ["name"])
+}
+
 pub fn account_card_last4_updated() -> UiChangeDescriptor {
     UiChangeDescriptor::new("account.card_last4_updated", "account", ["cardLast4"])
 }

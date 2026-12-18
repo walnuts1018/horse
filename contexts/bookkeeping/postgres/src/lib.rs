@@ -12,6 +12,7 @@ pub mod account_command_result;
 pub mod account_history_query;
 pub mod account_income;
 pub mod account_movement;
+pub mod account_name;
 pub mod account_node_batch_query;
 pub mod bulk_delete_purchase_items;
 pub mod bulk_update_purchase_items;

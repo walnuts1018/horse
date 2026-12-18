@@ -3,7 +3,12 @@ name = "horse-http-api"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+mcp-pending-write = ["dep:bookkeeping-domain", "dep:cross-context-postgres"]
+
 [dependencies]
+bookkeeping-domain = { path = "../../contexts/bookkeeping/domain", optional = true }
+cross-context-postgres = { path = "../../contexts/cross-context/postgres", optional = true }
 axum = { version = "0.8.9", features = ["multipart"] }
 base64 = { workspace = true }
 async-graphql = { version = "7", features = ["chrono"] }

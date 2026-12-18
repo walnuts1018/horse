@@ -169,7 +169,8 @@ jobs:
   publish:
     if: github.event_name == 'push'
     concurrency:
-      group: ci-publish-${{ github.ref }}-${{ github.job }}
+      # github.job is only set on the runner, so the queue needs a literal lane name.
+      group: ci-publish-web-${{ github.ref }}
       cancel-in-progress: false
       queue: max
     needs: quality
@@ -226,7 +227,7 @@ jobs:
   publish-rust-amd64:
     if: github.event_name == 'push'
     concurrency:
-      group: ci-publish-${{ github.ref }}-${{ github.job }}
+      group: ci-publish-rust-amd64-${{ github.ref }}
       cancel-in-progress: false
       queue: max
     needs: quality
@@ -302,7 +303,7 @@ jobs:
   publish-rust-arm64:
     if: github.event_name == 'push'
     concurrency:
-      group: ci-publish-${{ github.ref }}-${{ github.job }}
+      group: ci-publish-rust-arm64-${{ github.ref }}
       cancel-in-progress: false
       queue: max
     needs: quality
@@ -378,7 +379,7 @@ jobs:
   publish-rust-index:
     if: github.event_name == 'push'
     concurrency:
-      group: ci-publish-${{ github.ref }}-${{ github.job }}
+      group: ci-publish-rust-index-${{ github.ref }}
       cancel-in-progress: false
       queue: max
     needs:

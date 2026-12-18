@@ -84,7 +84,7 @@ pub async fn set_account_card_last4(
     }
 }
 
-fn decode_node_id(value: &ID, expected_kind: &str) -> std::result::Result<Uuid, ()> {
+pub(crate) fn decode_node_id(value: &ID, expected_kind: &str) -> std::result::Result<Uuid, ()> {
     let bytes = URL_SAFE_NO_PAD.decode(value.as_str()).map_err(|_| ())?;
     let separator = bytes.iter().position(|byte| *byte == b':').ok_or(())?;
     let (kind, payload_with_separator) = bytes.split_at(separator);

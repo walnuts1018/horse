@@ -271,8 +271,8 @@ export const McpClientConsent: Story = {
         McpClientCandidatesQuery: () => ({
           mcpClientCandidates: [{ clientId: connectedClientId, lastSeenAt: recordedAt }],
         }),
-        SetMcpGrantMutation: ({ input }) => {
-          expect(input).toEqual({
+        SetMcpGrantMutation: async ({ input }) => {
+          await expect(input).toEqual({
             householdId: storyHousehold.id,
             clientId: connectedClientId,
             scopes: ["READ"],

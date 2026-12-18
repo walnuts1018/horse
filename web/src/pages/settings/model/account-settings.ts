@@ -8,6 +8,7 @@ import {
   type SharedPoolSettlementPolicy,
 } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
+import { renameAccount } from "../api/account-name";
 import {
   createAccount,
   createPool,
@@ -199,6 +200,18 @@ export function useAccountSettings({
       .finally(() => setPending(false));
   };
 
+  const saveAccountName = async (accountId: string, expectedName: string, name: string) => {
+    setPending(true);
+    try {
+      await renameAccount({ accountId, expectedName, name });
+      await onRefresh();
+      onFormCleanRef.current(`account-name:${accountId}`);
+      onNoticeRef.current("名前を保存しました", "success");
+    } finally {
+      setPending(false);
+    }
+  };
+
   const saveCardLast4 = async (event: SubmitEvent<HTMLFormElement>, accountId: string) => {
     event.preventDefault();
     const cardLast4 = cardLast4Drafts[accountId]?.trim() ?? "";
@@ -295,6 +308,9 @@ export function useAccountSettings({
     setAccountKind,
     accountCardLast4,
     setAccountCardLast4Draft,
+    saveAccountName,
+    clearAccountNameDraft: (accountId: string) =>
+      onFormCleanRef.current(`account-name:${accountId}`),
     cardLast4Drafts,
     setCardLast4Drafts,
     openingBalanceYen,

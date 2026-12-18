@@ -101,7 +101,9 @@ export function StorySurface({ children }: { children: ReactNode }) {
   );
 }
 
-type GraphqlResolver = (variables: Record<string, unknown>) => Record<string, unknown>;
+type GraphqlResolver = (
+  variables: Record<string, unknown>,
+) => Record<string, unknown> | Promise<Record<string, unknown>>;
 
 const fixtureGraphqlRequest = z.object({
   query: z.string(),
@@ -141,7 +143,7 @@ export function mockStoryApi({
     const resolver = operation ? graphql[operation] : undefined;
     return Response.json(
       resolver
-        ? { data: resolver(variables) }
+        ? { data: await resolver(variables) }
         : {
             errors: [{ message: `Storybook: no fixture for ${operation ?? "unnamed operation"}` }],
           },

@@ -563,8 +563,6 @@
     height: 183px;
     gap: 8px;
     overflow-x: auto;
-    overscroll-behavior-x: contain;
-    touch-action: pan-x pan-y;
   }
 
   .analysis-page .month-column {

@@ -1,8 +1,15 @@
 import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 const sessionToken = "horse-e2e-session-token";
+
+function createSignal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 async function openHouseholdMenu(page: Page, name: string) {
   const mobileMenu = page.getByRole("button", { name: "メニューを開く" });
@@ -55,7 +62,7 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   request,
   baseURL,
 }) => {
-  const suffix = randomUUID().slice(0, 6);
+  const suffix = crypto.randomUUID().slice(0, 6);
   const originalName = `元の家計簿 ${suffix}`;
   const createdName = `別の家計簿 ${suffix}`;
   const id = await seedHousehold(page, request, baseURL!, originalName);
@@ -86,14 +93,14 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(page).toHaveURL(new RegExp(`/households/${id}/settings`));
   await expect(category).toHaveValue("未保存のカテゴリ");
 
-  const delayed = Promise.withResolvers<void>();
-  const createRequested = Promise.withResolvers<void>();
+  const delayed = createSignal();
+  const createRequested = createSignal();
   let createRequests = 0;
   await page.route("**/graphql", async (route) => {
-    const request = route.request();
+    const intercepted = route.request();
     if (
-      request.method() === "POST" &&
-      String(request.postDataJSON()?.query).includes("mutation CreateHouseholdMutation")
+      intercepted.method() === "POST" &&
+      String(intercepted.postDataJSON()?.query).includes("mutation CreateHouseholdMutation")
     ) {
       createRequests++;
       createRequested.resolve();
@@ -129,7 +136,7 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
 });
 
 test("設定で変更した家計簿名がメニューとホームに反映される", async ({ page, request, baseURL }) => {
-  const suffix = randomUUID().slice(0, 6);
+  const suffix = crypto.randomUUID().slice(0, 6);
   const originalName = `変更前の家計簿 ${suffix}`;
   const updatedName = `変更後の家計簿 ${suffix}`;
   const id = await seedHousehold(page, request, baseURL!, originalName);

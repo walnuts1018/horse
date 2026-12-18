@@ -1,4 +1,7 @@
-use bookkeeping_domain::purchase_commands::CreatePurchaseDecision;
+use bookkeeping_domain::{
+    purchase_commands::CreatePurchaseDecision,
+    review::{ReviewOrigin, ReviewStatus},
+};
 use chrono::{Datelike, FixedOffset, NaiveDate};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, result::Error as DieselError};
 use diesel_async::RunQueryDsl;
@@ -6,7 +9,30 @@ use uuid::Uuid;
 
 use crate::{persistence_values, schema::public};
 
-const OPERATION: &str = "createPurchase";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PurchaseCreationMode {
+    Web,
+    McpPending,
+}
+
+impl PurchaseCreationMode {
+    pub const fn operation(self) -> &'static str {
+        match self {
+            Self::Web => "createPurchase",
+            Self::McpPending => "mcp.create_purchase_draft",
+        }
+    }
+
+    const fn review_metadata(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Web => (
+                ReviewStatus::Confirmed.as_str(),
+                ReviewOrigin::Human.as_str(),
+            ),
+            Self::McpPending => (ReviewStatus::Pending.as_str(), ReviewOrigin::Agent.as_str()),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct PersistCreatePurchase {
@@ -118,6 +144,33 @@ pub async fn persist_create_purchase_in_transaction<C: PurchaseCreationCrossCont
     decision: CreatePurchaseDecision,
     cross_context: &mut C,
 ) -> Result<PersistedCreatePurchase, CreatePurchasePersistenceError> {
+    persist_create_purchase_with_mode_in_transaction(
+        conn,
+        input,
+        decision,
+        cross_context,
+        PurchaseCreationMode::Web,
+    )
+    .await
+}
+
+pub async fn persist_create_purchase_with_mode_in_transaction<C: PurchaseCreationCrossContext>(
+    conn: &mut diesel_async::AsyncPgConnection,
+    input: PersistCreatePurchase,
+    decision: CreatePurchaseDecision,
+    cross_context: &mut C,
+    mode: PurchaseCreationMode,
+) -> Result<PersistedCreatePurchase, CreatePurchasePersistenceError> {
+    let operation = mode.operation();
+    let (review_status, created_by_kind) = mode.review_metadata();
+    if mode == PurchaseCreationMode::McpPending
+        && (decision.source_document_id.is_some()
+            || decision.source_reference.is_some()
+            || decision.receipt_candidate_id.is_some()
+            || decision.manual_amount_override_reason.is_some())
+    {
+        return Err(CreatePurchasePersistenceError::InvalidDecision);
+    }
     if input.idempotency_key.is_empty() || input.idempotency_key.len() > 200 {
         return Err(CreatePurchasePersistenceError::InvalidIdempotencyKey);
     }
@@ -161,7 +214,7 @@ pub async fn persist_create_purchase_in_transaction<C: PurchaseCreationCrossCont
         .await?;
     let existing = idem::idempotency_records
         .filter(idem::household_id.eq(household_id))
-        .filter(idem::operation.eq(OPERATION))
+        .filter(idem::operation.eq(operation))
         .filter(idem::key.eq(&input.idempotency_key))
         .select((idem::request_fingerprint, idem::resource_id))
         .first::<(Vec<u8>, Uuid)>(conn)
@@ -203,14 +256,18 @@ pub async fn persist_create_purchase_in_transaction<C: PurchaseCreationCrossCont
     }
 
     let source_document_id = decision.source_document_id.map(|id| id.value().to_string());
-    let confirmed_purchase = cross_context
-        .resolve_source_confirmation(
-            conn,
-            household_id,
-            source_document_id.as_deref(),
-            decision.source_reference.as_deref().unwrap_or(""),
-        )
-        .await?;
+    let confirmed_purchase = if mode == PurchaseCreationMode::Web {
+        cross_context
+            .resolve_source_confirmation(
+                conn,
+                household_id,
+                source_document_id.as_deref(),
+                decision.source_reference.as_deref().unwrap_or(""),
+            )
+            .await?
+    } else {
+        None
+    };
     let effective_purchase_id = confirmed_purchase.unwrap_or(purchase_id);
     if confirmed_purchase.is_none() {
         cross_context
@@ -221,7 +278,7 @@ pub async fn persist_create_purchase_in_transaction<C: PurchaseCreationCrossCont
     let inserted = diesel::insert_into(idem::idempotency_records)
         .values((
             idem::household_id.eq(household_id),
-            idem::operation.eq(OPERATION),
+            idem::operation.eq(operation),
             idem::key.eq(&input.idempotency_key),
             idem::request_fingerprint.eq(input.request_fingerprint.to_vec()),
             idem::resource_kind.eq("purchase"),
@@ -236,7 +293,7 @@ pub async fn persist_create_purchase_in_transaction<C: PurchaseCreationCrossCont
     if inserted.is_none() {
         let (fingerprint, existing_id) = idem::idempotency_records
             .filter(idem::household_id.eq(household_id))
-            .filter(idem::operation.eq(OPERATION))
+            .filter(idem::operation.eq(operation))
             .filter(idem::key.eq(&input.idempotency_key))
             .select((idem::request_fingerprint, idem::resource_id))
             .first::<(Vec<u8>, Uuid)>(conn)
@@ -264,6 +321,8 @@ pub async fn persist_create_purchase_in_transaction<C: PurchaseCreationCrossCont
             public::purchases::occurred_at.eq(occurred_at),
             public::purchases::merchant.eq(&decision.merchant),
             public::purchases::status.eq("DRAFT"),
+            public::purchases::review_status.eq(review_status),
+            public::purchases::created_by_kind.eq(created_by_kind),
             public::purchases::created_by.eq(actor_id),
             public::purchases::allocation_rule_version.eq(allocation_rule_version),
             public::purchases::date_precision
@@ -307,6 +366,8 @@ pub async fn persist_create_purchase_in_transaction<C: PurchaseCreationCrossCont
                 public::purchase_items::purchase_id.eq(purchase_id),
                 public::purchase_items::name.eq(&item.name),
                 public::purchase_items::amount_yen.eq(item.amount_yen.value()),
+                public::purchase_items::review_status.eq(review_status),
+                public::purchase_items::created_by_kind.eq(created_by_kind),
                 public::purchase_items::category_id.eq(category_id),
                 public::purchase_items::product_variant_id.eq(product_variant_id),
                 public::purchase_items::allocation_override.eq(item.allocation_override),

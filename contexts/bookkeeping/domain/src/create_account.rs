@@ -38,6 +38,10 @@ pub enum CreateAccountError {
     InvalidOpeningDate,
 }
 
+pub fn valid_account_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 120
+}
+
 pub fn decide_create_account(
     command: CreateAccountCommand,
 ) -> Result<CreateAccountDecision, CreateAccountError> {
@@ -48,7 +52,7 @@ pub fn decide_create_account(
         return Err(CreateAccountError::InvalidHouseholdId);
     }
     let name = command.name.trim();
-    if name.is_empty() || name.len() > 120 {
+    if !valid_account_name(name) {
         return Err(CreateAccountError::InvalidName);
     }
     if !matches!(command.kind.as_str(), "BANK" | "CASH" | "CARD" | "OTHER") {
