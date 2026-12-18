@@ -40,11 +40,9 @@ export function signedBarScale(amount: number, maxAmount: number) {
 }
 
 export function topPriceItemIDs(rows: Iterable<AnalyticsRow>) {
-  return Array.from(rows)
-    .filter((row) => row.id.includes("\0"))
-    .toSorted((left, right) => right.amount - left.amount)
-    .slice(0, 5)
-    .map((row) => row.id);
+  const items = Array.from(rows).filter((row) => row.id.includes("\0"));
+  items.sort((left, right) => right.amount - left.amount);
+  return items.slice(0, 5).map((row) => row.id);
 }
 
 export function aggregatePurchaseAnalytics(entries: readonly PurchaseAnalyticsEntry[]) {
