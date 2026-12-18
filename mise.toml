@@ -4,7 +4,6 @@ rust = "1.99.1"
 node = "24.22.0"
 pnpm = "12.11.2"
 atlas = "1.3.4"
-uv = "0.13.1"
 python = "3.13.16"
 jactionlint = "2.2.0"
 
@@ -134,18 +133,3 @@ run = "atlas migrate hash --dir file://rust-migrations"
 [tasks."db:migrate"]
 description = "Rust用PostgreSQLマイグレーション"
 run = "atlas migrate apply --config file://atlas-rust.hcl --env rust"
-
-[tasks."ocr:lock"]
-description = "OCRサービスの依存関係固定"
-dir = "services/ocr"
-run = "uv lock"
-
-[tasks."ocr:lint"]
-description = "OCRサービスの静的解析"
-dir = "services/ocr"
-run = "uv run --only-group dev ruff check ."
-
-[tasks."ocr:test"]
-description = "OCRサービスのテスト"
-dir = "services/ocr"
-run = "uv run --only-group test python -m unittest -v"

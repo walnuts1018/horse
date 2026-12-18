@@ -68,8 +68,6 @@ jobs:
           - name: Apply fresh database migrations
             run: mise run db:migrate
 
-          - name: Lint OCR service
-            run: mise run ocr:lint
 
           - name: Install frontend dependencies
             working-directory: web
@@ -79,8 +77,6 @@ jobs:
           - name: Test Rust workspace
             run: mise run rust:test
 
-          - name: Test OCR service
-            run: mise run ocr:test
 
           - name: Validate Relay artifacts
             run: mise run web:relay:validate
@@ -213,51 +209,31 @@ jobs:
               }
             }
 
-      - parallel:
-          - name: Build and publish Node web image
-            id: web-image
-            # jactionlint ignore=cache-poisoning
-            uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-            with:
-              context: .
-              file: Dockerfile
-              target: web-runtime
-              platforms: linux/amd64,linux/arm64
-              push: true
-              provenance: mode=max
-              sbom: true
-              cache-from: type=gha,scope=horse-web
-              cache-to: type=gha,mode=max,scope=horse-web
-              tags: |
-                ghcr.io/${{ github.repository }}-web:latest
-                ghcr.io/${{ github.repository }}-web:v0.0.${{ github.run_number }}
-
-          - name: Build and publish OCR image
-            id: ocr-image
-            # jactionlint ignore=cache-poisoning
-            uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-            with:
-              context: .
-              file: services/ocr/Dockerfile
-              platforms: linux/amd64
-              push: true
-              provenance: mode=max
-              sbom: true
-              cache-from: type=gha,scope=horse-ocr
-              cache-to: type=gha,mode=max,scope=horse-ocr
-              tags: |
-                ghcr.io/${{ github.repository }}-ocr:latest
-                ghcr.io/${{ github.repository }}-ocr:v0.0.${{ github.run_number }}
+      - name: Build and publish Node web image
+        id: web-image
+        # jactionlint ignore=cache-poisoning
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          target: web-runtime
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=horse-web
+          cache-to: type=gha,mode=max,scope=horse-web
+          tags: |
+            ghcr.io/${{ github.repository }}-web:latest
+            ghcr.io/${{ github.repository }}-web:v0.0.${{ github.run_number }}
 
       - name: Report published images
         env:
           WEB_IMAGE_DIGEST: ${{ steps.web-image.outputs.digest }}
-          OCR_IMAGE_DIGEST: ${{ steps.ocr-image.outputs.digest }}
           IMAGE_TAG: v0.0.${{ github.run_number }}
         run: |
           {
             printf 'Published ghcr.io/%s-web:%s@%s (Node web).\n' "$GITHUB_REPOSITORY" "$IMAGE_TAG" "$WEB_IMAGE_DIGEST"
-            printf 'Published ghcr.io/%s-ocr:%s@%s.\n' "$GITHUB_REPOSITORY" "$IMAGE_TAG" "$OCR_IMAGE_DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish-rust-amd64:
