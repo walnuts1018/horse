@@ -53,22 +53,6 @@ pub mod public {
     }
 
     diesel::table! {
-        agent_tokens (id) {
-            id -> Uuid,
-            household_id -> Uuid,
-            name -> Text,
-            token_sha256 -> Bytea,
-            can_read -> Bool,
-            can_write_pending -> Bool,
-            can_write_document -> Bool,
-            issued_by_member_id -> Uuid,
-            created_at -> Timestamptz,
-            revoked_at -> Nullable<Timestamptz>,
-            revoked_by_member_id -> Nullable<Uuid>,
-        }
-    }
-
-    diesel::table! {
         allocation_defaults (household_id, version, pool_id) {
             household_id -> Uuid,
             version -> Int8,
@@ -912,7 +896,6 @@ pub mod public {
     diesel::joinable!(account_movements -> households (household_id));
     diesel::joinable!(accounting_periods -> households (household_id));
     diesel::joinable!(accounts -> households (household_id));
-    diesel::joinable!(agent_tokens -> households (household_id));
     diesel::joinable!(allocation_defaults -> households (household_id));
     diesel::joinable!(allocation_rules -> households (household_id));
     diesel::joinable!(budget_versions -> households (household_id));
@@ -941,7 +924,6 @@ pub mod public {
         account_movements,
         accounting_periods,
         accounts,
-        agent_tokens,
         allocation_defaults,
         allocation_rule_weights,
         allocation_rules,
