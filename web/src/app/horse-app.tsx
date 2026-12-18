@@ -77,6 +77,7 @@ export function App() {
     navigateToHouseholdPage,
     navigateToPage,
     getCurrentPage,
+    getCurrentHouseholdId,
     onNavigateToPurchase,
     onBackFromPurchase,
   } = useHouseholdNavigation(unsavedChangesRegistry);
@@ -113,6 +114,7 @@ export function App() {
   const session = useHouseholdSession({
     householdId,
     page,
+    getCurrentHouseholdId,
     navigateToHouseholdPage,
   });
   const {
@@ -166,8 +168,10 @@ export function App() {
     writeOfflineDraftScope(viewer.id, activeHousehold.id);
   }, [activeHousehold, error, householdLoadError, householdLoading, households, loading, viewer]);
   const outbox = usePurchaseOutbox(viewer?.id);
-  const getCurrentHouseholdId = useCallback(() => household?.id, [household?.id]);
-  const navigateToLedger = useCallback(() => navigateToPage("ledger"), [navigateToPage]);
+  const navigateToLedger = useCallback(
+    (id: string) => navigateToHouseholdPage(id, "ledger"),
+    [navigateToHouseholdPage],
+  );
   const { onQueued: onPurchaseQueued, clearAutoNavigate } = usePurchaseOutboxSender({
     viewerId: viewer?.id,
     households,

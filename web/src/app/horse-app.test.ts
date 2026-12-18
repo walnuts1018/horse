@@ -25,7 +25,22 @@ describe("purchase outbox navigation", () => {
         queuedKey: "purchase-1",
         completedKey: "purchase-1",
         currentPage: "new",
+        currentHouseholdId: "household-1",
+        completedHouseholdId: "household-1",
         hasUnsavedChanges: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("別の家計簿の入力画面は先行送信の完了で閉じない", () => {
+    expect(
+      shouldAutoNavigateAfterPurchase({
+        queuedKey: "purchase-1",
+        completedKey: "purchase-1",
+        currentPage: "new",
+        currentHouseholdId: "household-2",
+        completedHouseholdId: "household-1",
+        hasUnsavedChanges: false,
       }),
     ).toBe(false);
   });
@@ -36,6 +51,8 @@ describe("purchase outbox navigation", () => {
         queuedKey: "purchase-1",
         completedKey: "purchase-1",
         currentPage: "new",
+        currentHouseholdId: "household-1",
+        completedHouseholdId: "household-1",
         hasUnsavedChanges: false,
       }),
     ).toBe(true);

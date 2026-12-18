@@ -329,21 +329,68 @@ export async function loadPurchaseDraft(
   memberId: string,
   householdId: string,
 ): Promise<PurchaseDraft | undefined> {
+  return (await loadPurchaseDraftSnapshot(memberId, householdId)).draft;
+}
+
+type DraftFingerprint = string | null;
+export type PurchaseDraftRecovery = { id: string; draft: PurchaseDraft; savedAt: number };
+
+function draftRecoveryStorageKey(storageKey: string) {
+  return `recovery:${storageKey}`;
+}
+
+function recoveredDrafts(record: unknown): PurchaseDraftRecovery[] {
+  return isRecord(record) && Array.isArray(record.entries) ? record.entries : [];
+}
+
+function draftFingerprint(value: unknown): DraftFingerprint {
+  return value === undefined ? null : JSON.stringify(value);
+}
+
+export async function loadPurchaseDraftSnapshot(memberId: string, householdId: string) {
   const storageKey = draftStorageKey(memberId, householdId);
-  const current = await readValue(draftsStore, storageKey);
-  if (!isPurchaseDraft(current)) return undefined;
-  if (current.cleared) return undefined;
-  return current;
+  return withTransaction(draftsStore, "readonly", async (transaction) => {
+    const store = transaction.objectStore(draftsStore);
+    const [current, recovery] = await Promise.all([
+      store.get(storageKey),
+      store.get(draftRecoveryStorageKey(storageKey)),
+    ]);
+    return {
+      draft: isPurchaseDraft(current) && !current.cleared ? current : undefined,
+      fingerprint: draftFingerprint(current),
+      recoveries: recoveredDrafts(recovery),
+    };
+  });
 }
 
 export function savePurchaseDraft(memberId: string, householdId: string, draft: PurchaseDraft) {
   return writeValue(draftsStore, { ...draft, storageKey: draftStorageKey(memberId, householdId) });
 }
 
-export function deletePurchaseDraft(memberId: string, householdId: string) {
-  return writeValue(draftsStore, {
-    storageKey: draftStorageKey(memberId, householdId),
-    cleared: true,
+export function savePurchaseDraftIfUnchanged(
+  memberId: string,
+  householdId: string,
+  expected: DraftFingerprint,
+  draft: PurchaseDraft,
+  recoveryId: string,
+  keepExistingDraft = false,
+  restoredRecoveryId?: string,
+) {
+  return withTransaction(draftsStore, "readwrite", async (transaction) => {
+    const storageKey = draftStorageKey(memberId, householdId);
+    const store = transaction.objectStore(draftsStore);
+    if (keepExistingDraft || draftFingerprint(await store.get(storageKey)) !== expected) {
+      const key = draftRecoveryStorageKey(storageKey);
+      const entry = { id: recoveryId, draft, savedAt: Date.now() };
+      const entries = recoveredDrafts(await store.get(key)).filter(
+        ({ id }) => id !== recoveryId && id !== restoredRecoveryId,
+      );
+      await store.put({ storageKey: key, entries: [entry, ...entries] });
+      return { saved: false, entry } as const;
+    }
+    const next = { ...draft, storageKey };
+    await store.put(next);
+    return { saved: true, fingerprint: draftFingerprint(next) } as const;
   });
 }
 
@@ -476,41 +523,68 @@ export async function listPurchaseOutbox(memberId: string, householdId?: string)
 export async function enqueuePurchase(
   input: CreatePurchaseInput,
   memberId: string,
-  options: { preserveLocalDraft?: boolean } = {},
+  options: {
+    preserveLocalDraft?: boolean;
+    expectedDraft?: DraftFingerprint;
+    recoveryDraftId?: string;
+  } = {},
 ) {
   input = normalizePurchaseInput(input);
   const now = Date.now();
   const storageKey = outboxStorageKey(memberId, input.householdId, input.idempotencyKey);
-  const stores = options.preserveLocalDraft ? [outboxStore] : [draftsStore, outboxStore];
-  await withTransaction(stores, "readwrite", async (transaction) => {
-    const store = transaction.objectStore(outboxStore);
-    const existing: unknown = await store.get(storageKey);
-    if (isPurchaseOutboxEntry(existing)) {
-      if (JSON.stringify(existing.input) !== JSON.stringify(input)) {
-        throw new Error(
-          "同じ共有下書きから異なる内容を送信待ちにできません。送信待ちの購入を確認してください",
-        );
+  const stores =
+    options.preserveLocalDraft && !options.recoveryDraftId
+      ? [outboxStore]
+      : [draftsStore, outboxStore];
+  const clearedDraftFingerprint = await withTransaction(
+    stores,
+    "readwrite",
+    async (transaction) => {
+      const store = transaction.objectStore(outboxStore);
+      const existing: unknown = await store.get(storageKey);
+      if (isPurchaseOutboxEntry(existing)) {
+        if (JSON.stringify(existing.input) !== JSON.stringify(input)) {
+          throw new Error(
+            "同じ共有下書きから異なる内容を送信待ちにできません。送信待ちの購入を確認してください",
+          );
+        }
+        return;
       }
-      return;
-    }
-    await store.put({
-      storageKey,
-      memberId,
-      householdId: input.householdId,
-      idempotencyKey: input.idempotencyKey,
-      input,
-      status: "PENDING",
-      createdAt: now,
-      updatedAt: now,
-    } satisfies PurchaseOutboxEntry);
-    if (!options.preserveLocalDraft) {
-      await transaction.objectStore(draftsStore).put({
-        storageKey: draftStorageKey(memberId, input.householdId),
-        cleared: true,
-      });
-    }
-  });
+      await store.put({
+        storageKey,
+        memberId,
+        householdId: input.householdId,
+        idempotencyKey: input.idempotencyKey,
+        input,
+        status: "PENDING",
+        createdAt: now,
+        updatedAt: now,
+      } satisfies PurchaseOutboxEntry);
+      if (options.recoveryDraftId) {
+        const key = draftRecoveryStorageKey(draftStorageKey(memberId, input.householdId));
+        const drafts = transaction.objectStore(draftsStore);
+        const entries = recoveredDrafts(await drafts.get(key)).filter(
+          ({ id }) => id !== options.recoveryDraftId,
+        );
+        if (entries.length) await drafts.put({ storageKey: key, entries });
+        else await drafts.delete(key);
+      }
+      if (!options.preserveLocalDraft) {
+        const draftKey = draftStorageKey(memberId, input.householdId);
+        const drafts = transaction.objectStore(draftsStore);
+        if (
+          options.expectedDraft === undefined ||
+          draftFingerprint(await drafts.get(draftKey)) === options.expectedDraft
+        ) {
+          const cleared = { storageKey: draftKey, cleared: true };
+          await drafts.put(cleared);
+          return draftFingerprint(cleared);
+        }
+      }
+    },
+  );
   notifyOutboxChanged();
+  return clearedDraftFingerprint;
 }
 
 export async function claimPurchaseOutbox(

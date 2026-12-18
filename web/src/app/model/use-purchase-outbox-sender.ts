@@ -41,11 +41,14 @@ export function shouldAutoNavigateAfterPurchase(input: {
   queuedKey: string | null;
   completedKey: string;
   currentPage: AppPage;
+  currentHouseholdId: string | undefined;
+  completedHouseholdId: string;
   hasUnsavedChanges: boolean;
 }) {
   return (
     input.queuedKey === input.completedKey &&
     input.currentPage === "new" &&
+    input.currentHouseholdId === input.completedHouseholdId &&
     !input.hasUnsavedChanges
   );
 }
@@ -82,7 +85,7 @@ export function usePurchaseOutboxSender({
   currentHouseholdId: () => string | undefined;
   hasUnsavedChanges: () => boolean;
   refreshHousehold: (id: string) => Promise<void>;
-  navigateToLedger: () => void;
+  navigateToLedger: (householdId: string) => void;
   showNotice: (message: string, kind?: "info" | "error" | "success") => void;
 }) {
   const activeSends = useRef(new Set<string>());
@@ -133,23 +136,28 @@ export function usePurchaseOutboxSender({
               refreshHousehold,
               request.input.householdId,
             );
-            showNotice(
-              refreshed
-                ? "買い物を帳簿に追加しました"
-                : "購入を追加しました。帳簿を再読み込みしてください",
-              refreshed ? "success" : "error",
-            );
+            if (currentHouseholdId() === request.input.householdId) {
+              showNotice(
+                refreshed
+                  ? "買い物を帳簿に追加しました"
+                  : "購入を追加しました。帳簿を再読み込みしてください",
+                refreshed ? "success" : "error",
+              );
+            }
           }
+          const queuedKey = autoNavigateKey.current;
+          if (queuedKey === key) autoNavigateKey.current = null;
           if (
             shouldAutoNavigateAfterPurchase({
-              queuedKey: autoNavigateKey.current,
+              queuedKey,
               completedKey: key,
               currentPage: currentPage(),
+              currentHouseholdId: currentHouseholdId(),
+              completedHouseholdId: request.input.householdId,
               hasUnsavedChanges: hasUnsavedChanges(),
             })
           ) {
-            autoNavigateKey.current = null;
-            navigateToLedger();
+            navigateToLedger(request.input.householdId);
           }
         } catch (reason) {
           if (claimed) {

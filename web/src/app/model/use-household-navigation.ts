@@ -1,5 +1,5 @@
 import { useBlocker, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 import { isAppPage, type AppPage } from "../app-page";
 import { hasSameNavigationTarget, type UnsavedChangesRegistry } from "../household-route-context";
@@ -10,12 +10,12 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
   const householdId = "householdId" in params ? params.householdId : undefined;
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const page = appPageFromPath(pathname);
-  const currentPage = useRef(page);
+  const currentRoute = useRef({ householdId, page });
   const purchaseCreatePreviousPage = useRef<AppPage>("home");
 
-  useEffect(() => {
-    currentPage.current = page;
-  }, [page]);
+  useLayoutEffect(() => {
+    currentRoute.current = { householdId, page };
+  }, [householdId, page]);
 
   useBlocker({
     shouldBlockFn: ({ current, next }) => {
@@ -57,7 +57,8 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
     [page, householdId, navigateToHouseholdPage],
   );
 
-  const getCurrentPage = useCallback(() => currentPage.current, []);
+  const getCurrentPage = useCallback(() => currentRoute.current.page, []);
+  const getCurrentHouseholdId = useCallback(() => currentRoute.current.householdId, []);
   const onNavigateToPurchase = useCallback(() => {
     if (page !== "new") purchaseCreatePreviousPage.current = page;
   }, [page]);
@@ -73,6 +74,7 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
     navigateToHouseholdPage,
     navigateToPage,
     getCurrentPage,
+    getCurrentHouseholdId,
     onNavigateToPurchase,
     onBackFromPurchase,
   };

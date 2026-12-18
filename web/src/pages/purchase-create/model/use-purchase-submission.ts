@@ -26,7 +26,7 @@ export function usePurchaseSubmission({
   paymentAutoTotal,
   paymentAmount,
   paymentDifference,
-  cancelScheduledSave,
+  prepareSubmission,
   onQueued,
   onSaved,
   idempotencyKey: sharedDraftId,
@@ -40,9 +40,9 @@ export function usePurchaseSubmission({
   paymentAutoTotal: boolean;
   paymentAmount: (payment: PaymentDraft) => number;
   paymentDifference: number;
-  cancelScheduledSave: () => void;
+  prepareSubmission: () => Promise<Parameters<typeof enqueuePurchase>[2]>;
   onQueued: (idempotencyKey: string) => void;
-  onSaved: () => void;
+  onSaved: (clearedDraftFingerprint: string | null | undefined) => void;
   idempotencyKey?: string;
 }) {
   const [pending, setPending] = useState(false);
@@ -108,9 +108,9 @@ export function usePurchaseSubmission({
     setPending(true);
     setMessage("");
     try {
-      cancelScheduledSave();
+      const draftOptions = await prepareSubmission();
       const idempotencyKey = sharedDraftId ?? makeIdempotencyKey();
-      await enqueuePurchase(
+      const clearedDraftFingerprint = await enqueuePurchase(
         {
           idempotencyKey,
           householdId: household.id,
@@ -124,9 +124,9 @@ export function usePurchaseSubmission({
           items: convertPurchaseItems(submittedItems),
         },
         memberId,
-        { preserveLocalDraft: Boolean(sharedDraftId) },
+        draftOptions,
       );
-      onSaved();
+      onSaved(clearedDraftFingerprint);
       onQueued(idempotencyKey);
     } catch (reason) {
       setMessage(errorMessage(reason));

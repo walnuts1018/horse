@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  deletePurchaseDraft,
   errorMessage,
-  loadPurchaseDraft,
-  savePurchaseDraft,
+  loadPurchaseDraftSnapshot,
+  savePurchaseDraftIfUnchanged,
   toError,
   type PurchaseDraft,
+  type PurchaseDraftRecovery,
 } from "../../../shared/lib";
 
 export function createPurchaseDraftWriteQueue() {
   let tail = Promise.resolve();
 
-  return (write: () => Promise<void>) => {
+  return <T>(write: () => Promise<T>) => {
     const pending = tail.then(write);
-    tail = pending.catch(() => {});
+    tail = pending.then(
+      () => {},
+      () => {},
+    );
     return pending;
   };
 }
@@ -43,6 +46,8 @@ export function usePurchaseDraft({
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [saveError, setSaveError] = useState("");
+  const [recoveries, setRecoveries] = useState<PurchaseDraftRecovery[]>([]);
+  const [activeRecoveryId, setActiveRecoveryId] = useState<string>();
   const scope = JSON.stringify([memberId, householdId]);
   const draftRef = useRef(draft);
   const restoreRef = useRef(restore);
@@ -50,8 +55,14 @@ export function usePurchaseDraft({
   const onUnsavedChangesRef = useRef(onUnsavedChanges);
   const timer = useRef<number | null>(null);
   const writeDraft = useRef(createPurchaseDraftWriteQueue());
-  const skipNextSave = useRef(false);
-  const hasLocalDraft = useRef(false);
+  const localDraft = useRef<{
+    scope: string;
+    fingerprint: string | null;
+    dirty: boolean;
+    editorId: string;
+    recovery: boolean;
+    restoredRecoveryId?: string;
+  } | null>(null);
   const initializedSharedScope = useRef<string | null>(null);
   const editVersion = useRef(0);
   const mounted = useRef(false);
@@ -75,7 +86,7 @@ export function usePurchaseDraft({
 
   const markUnsaved = useCallback(() => {
     editVersion.current += 1;
-    hasLocalDraft.current = true;
+    if (localDraft.current) localDraft.current.dirty = true;
     onUnsavedChangesRef.current(true);
     setHasUnsavedChanges(true);
   }, []);
@@ -83,22 +94,38 @@ export function usePurchaseDraft({
   const persistDraft = useCallback(
     async (current = draftRef.current) => {
       if (mode === "shared") return;
+      const session = localDraft.current;
+      if (session?.scope !== scope || !session.dirty) return;
       const version = editVersion.current;
-      const hasContent =
-        hasLocalDraft.current ||
-        Boolean(
-          current.merchant.trim() ||
-          current.itemName.trim() ||
-          current.itemAmount ||
-          current.items.length,
-        );
       if (mounted.current && scopeRef.current === scope) setSaveError("");
       try {
-        await writeDraft.current(() =>
-          hasContent
-            ? savePurchaseDraft(memberId, householdId, current)
-            : deletePurchaseDraft(memberId, householdId),
-        );
+        await writeDraft.current(async () => {
+          if (!session.dirty) return;
+          const result = await savePurchaseDraftIfUnchanged(
+            memberId,
+            householdId,
+            session.fingerprint,
+            current,
+            session.editorId,
+            session.recovery,
+            session.restoredRecoveryId,
+          );
+          if (result.saved) {
+            session.fingerprint = result.fingerprint;
+          } else {
+            session.recovery = true;
+            const restoredRecoveryId = session.restoredRecoveryId;
+            session.restoredRecoveryId = undefined;
+            if (mounted.current && scopeRef.current === scope) {
+              setActiveRecoveryId(result.entry.id);
+              setRecoveries((entries) => [
+                result.entry,
+                ...entries.filter(({ id }) => id !== result.entry.id && id !== restoredRecoveryId),
+              ]);
+            }
+          }
+          if (editVersion.current === version) session.dirty = false;
+        });
         if (mounted.current && scopeRef.current === scope && editVersion.current === version) {
           setSavedAt(new Date());
           onUnsavedChangesRef.current(false);
@@ -131,11 +158,19 @@ export function usePurchaseDraft({
       if (!active) return;
       setStorageReady(false);
       setDraftScope(null);
-      void loadPurchaseDraft(memberId, householdId)
-        .then((loaded) => {
+      void loadPurchaseDraftSnapshot(memberId, householdId)
+        .then(({ draft: loaded, fingerprint, recoveries: storedRecoveries }) => {
           if (!active) return;
+          localDraft.current = {
+            scope,
+            fingerprint,
+            dirty: false,
+            editorId: crypto.randomUUID(),
+            recovery: false,
+          };
+          setRecoveries(storedRecoveries);
+          setActiveRecoveryId(undefined);
           if (loaded) {
-            hasLocalDraft.current = true;
             restoreRef.current(loaded);
             setSavedAt(new Date());
           }
@@ -154,10 +189,7 @@ export function usePurchaseDraft({
   useEffect(() => {
     if (mode === "shared") return;
     if (!storageReady || draftScope !== scope) return;
-    if (skipNextSave.current) {
-      skipNextSave.current = false;
-      return;
-    }
+    if (!localDraft.current?.dirty) return;
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
       timer.current = null;
@@ -172,47 +204,67 @@ export function usePurchaseDraft({
     () => () => {
       if (mode === "shared") return;
       if (timer.current !== null) window.clearTimeout(timer.current);
-      if (storageReady && draftScope === scope) {
-        const current = draftRef.current;
-        if (
-          hasLocalDraft.current ||
-          current.merchant.trim() ||
-          current.itemName.trim() ||
-          current.itemAmount ||
-          current.items.length
-        )
-          void writeDraft
-            .current(() => savePurchaseDraft(memberId, householdId, current))
-            .catch(() => {});
-        else
-          void writeDraft.current(() => deletePurchaseDraft(memberId, householdId)).catch(() => {});
-      }
+      if (storageReady && draftScope === scope) void persistDraft();
     },
-    [memberId, householdId, mode, storageReady, draftScope, scope],
+    [mode, storageReady, draftScope, scope, persistDraft],
   );
 
-  const queued = useCallback(() => {
-    if (mode === "shared") return;
-    editVersion.current += 1;
-    skipNextSave.current = true;
-    hasLocalDraft.current = false;
-    void writeDraft
-      .current(() => deletePurchaseDraft(memberId, householdId))
-      .catch((reason) => {
-        if (!mounted.current) return;
-        onUnsavedChangesRef.current(true);
-        setSaveError(errorMessage(reason));
-        setHasUnsavedChanges(true);
-      });
-    setSavedAt(null);
-    onUnsavedChangesRef.current(false);
-    setHasUnsavedChanges(false);
-  }, [memberId, householdId, mode]);
+  const queued = useCallback(
+    (fingerprint: string | null | undefined) => {
+      if (mode === "shared") return;
+      editVersion.current += 1;
+      const session = localDraft.current;
+      if (session?.scope === scope) {
+        session.dirty = false;
+        if (fingerprint !== undefined) session.fingerprint = fingerprint;
+        if (session.recovery) {
+          const submittedRecoveryId = session.restoredRecoveryId ?? session.editorId;
+          setRecoveries((entries) => entries.filter(({ id }) => id !== submittedRecoveryId));
+          setActiveRecoveryId(undefined);
+          session.editorId = crypto.randomUUID();
+          session.recovery = false;
+          session.restoredRecoveryId = undefined;
+        }
+      }
+      setSaveError("");
+      setSavedAt(null);
+      onUnsavedChangesRef.current(false);
+      setHasUnsavedChanges(false);
+    },
+    [scope, mode],
+  );
 
-  const cancelScheduledSave = useCallback(() => {
+  const prepareSubmission = useCallback(() => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
-  }, []);
+    return writeDraft.current(async () => {
+      if (mode === "shared") return { preserveLocalDraft: true };
+      const session = localDraft.current;
+      if (session?.scope !== scope) throw new Error("下書きを読み込めませんでした。");
+      return session.recovery
+        ? {
+            preserveLocalDraft: true,
+            recoveryDraftId: session.restoredRecoveryId ?? session.editorId,
+          }
+        : { expectedDraft: session.fingerprint };
+    });
+  }, [mode, scope]);
+
+  const restoreRecovery = useCallback(
+    (recovery: PurchaseDraftRecovery) => {
+      const session = localDraft.current;
+      if (session?.scope !== scope || session.dirty) return;
+      editVersion.current += 1;
+      session.editorId = crypto.randomUUID();
+      session.recovery = true;
+      session.restoredRecoveryId = recovery.id;
+      setActiveRecoveryId(recovery.id);
+      setSavedAt(new Date(recovery.savedAt));
+      setSaveError("");
+      restoreRef.current(recovery.draft);
+    },
+    [scope],
+  );
 
   return {
     storageReady,
@@ -222,6 +274,9 @@ export function usePurchaseDraft({
     markUnsaved,
     persistDraft,
     queued,
-    cancelScheduledSave,
+    prepareSubmission,
+    recoveries,
+    activeRecoveryId,
+    restoreRecovery,
   };
 }

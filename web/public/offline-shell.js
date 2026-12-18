@@ -190,6 +190,7 @@ async function start() {
 
     let currentDraft = structuredClone(draft);
     let lastSavedDraft = draft;
+    let recoveryId;
     let editVersion = 0;
     let writeQueue = Promise.resolve();
     const itemList = document.querySelector("#draft-items");
@@ -258,9 +259,26 @@ async function start() {
             read.onsuccess = () => {
               // 読み出しと保存を同じtransactionで行い、別のタブが転記済みにした下書きを復活させない。
               if (!active || !scopesMatch(scope, readScope())) return;
-              if (!mayReplaceDraft(lastSavedDraft, read.result, storageKey)) return;
-              store.put(nextDraft);
-              written = true;
+              if (!recoveryId && mayReplaceDraft(lastSavedDraft, read.result, storageKey)) {
+                store.put(nextDraft);
+                written = true;
+                return;
+              }
+              recoveryId ??= crypto.randomUUID();
+              const recoveryKey = `recovery:${storageKey}`;
+              const readRecoveries = store.get(recoveryKey);
+              readRecoveries.onsuccess = () => {
+                if (!active || !scopesMatch(scope, readScope())) return;
+                const previous = readRecoveries.result?.entries ?? [];
+                store.put({
+                  storageKey: recoveryKey,
+                  entries: [
+                    { id: recoveryId, draft: nextDraft, savedAt: Date.now() },
+                    ...previous.filter((entry) => entry.id !== recoveryId),
+                  ],
+                });
+                written = true;
+              };
             };
           });
           if (!written) {
@@ -283,7 +301,7 @@ async function start() {
           if (!saved || !active || editVersion !== version) return;
           currentDraft = nextDraft;
           hasUnsavedChanges = false;
-          status.textContent = "保存しました";
+          status.textContent = recoveryId ? "別の下書きとして保存しました" : "保存しました";
         })
         .catch(() => {
           if (active && editVersion === version) status.textContent = "保存できませんでした";

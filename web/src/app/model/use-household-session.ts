@@ -13,10 +13,12 @@ type HouseholdSummary = { id: string; name: string };
 export function useHouseholdSession({
   householdId,
   page,
+  getCurrentHouseholdId,
   navigateToHouseholdPage,
 }: {
   householdId: string | undefined;
   page: AppPage;
+  getCurrentHouseholdId: () => string | undefined;
   navigateToHouseholdPage: (id: string, page: AppPage, replace?: boolean) => void;
 }) {
   const [viewer, setViewer] = useState<Viewer | null>(null);
@@ -29,6 +31,7 @@ export function useHouseholdSession({
     message: string;
   } | null>(null);
   const householdRequestSequence = useRef(0);
+  const householdRefreshSequence = useRef(0);
   const loadingHouseholdId = useRef<string | undefined>(undefined);
   const hasRequestedHousehold = households.some((item) => item.id === householdId);
   const householdLoading = Boolean(
@@ -112,9 +115,22 @@ export function useHouseholdSession({
     cancelHouseholdRequest,
   ]);
 
-  const refreshHousehold = useCallback(async (id: string) => {
-    setHousehold(await readHousehold(id));
-  }, []);
+  const refreshHousehold = useCallback(
+    async (id: string) => {
+      if (getCurrentHouseholdId() !== id) return;
+      const refreshSequence = ++householdRefreshSequence.current;
+      const loadSequence = householdRequestSequence.current;
+      const data = await readHousehold(id);
+      if (
+        getCurrentHouseholdId() === id &&
+        householdRefreshSequence.current === refreshSequence &&
+        householdRequestSequence.current === loadSequence
+      ) {
+        setHousehold(data);
+      }
+    },
+    [getCurrentHouseholdId],
+  );
 
   const retryHousehold = useCallback(() => {
     if (householdId && hasRequestedHousehold) loadHousehold(householdId);

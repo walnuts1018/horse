@@ -296,7 +296,10 @@ function PurchaseCreatePageContent({
     saveError: draftSaveError,
     persistDraft,
     queued,
-    cancelScheduledSave,
+    prepareSubmission,
+    recoveries,
+    activeRecoveryId,
+    restoreRecovery,
   } = draftPersistence;
   useEffect(() => {
     if (storageReady) onDraftChange?.(draft);
@@ -333,17 +336,17 @@ function PurchaseCreatePageContent({
     paymentAutoTotal,
     paymentAmount,
     paymentDifference,
-    cancelScheduledSave,
+    prepareSubmission,
     onQueued,
     idempotencyKey: sharedDraftId,
-    onSaved: () => {
+    onSaved: (clearedDraftFingerprint) => {
       const paymentAccountId = paymentRows[0].paymentAccountId;
       savePurchaseDefaults(memberId, household.id, {
         merchant: merchant.trim(),
         paymentAccountId,
       });
       if (sharedDraft) return;
-      queued();
+      queued(clearedDraftFingerprint);
       setMerchant(merchant.trim());
       setOccurredAt(localDateTime());
       resetPayments(paymentAccountId);
@@ -702,6 +705,20 @@ function PurchaseCreatePageContent({
           })}
         </section>
       )}
+      {activeRecoveryId && <output>復元用の下書き</output>}
+      {recoveries
+        .filter(({ id }) => id !== activeRecoveryId)
+        .map((recovery) => (
+          <button
+            key={recovery.id}
+            type="button"
+            className="text-button"
+            disabled={hasUnsavedChanges || pending}
+            onClick={() => restoreRecovery(recovery)}
+          >
+            下書きを復元 ({new Date(recovery.savedAt).toLocaleString("ja-JP")})
+          </button>
+        ))}
       {(outbox.storageError || draftSaveError || sharedSync?.recoveryError) && (
         <div className={styles.errors}>
           {outbox.storageError && <InlineError message={outbox.storageError} />}

@@ -10,14 +10,91 @@ const {
   listPurchaseOutbox,
   loadImportReceiptDraft,
   loadPurchaseDraft,
+  loadPurchaseDraftSnapshot,
   markPurchaseOutboxFailed,
   retryPurchaseOutbox,
   schedulePurchaseOutboxRetry,
   savePurchaseDraft,
+  savePurchaseDraftIfUnchanged,
   saveImportReceiptDraft,
 } = await import("./purchase-storage");
 
 const databaseName = "horse-browser-data";
+
+function purchaseDraft(merchant: string) {
+  return {
+    merchant,
+    occurredAt: "2026-12-18T19:00",
+    itemName: "",
+    itemAmount: "",
+    categoryId: "",
+    items: [],
+  };
+}
+
+it("preserves both editors' drafts when a stale write reaches IndexedDB", async () => {
+  const member = "member-a";
+  const household = "household-1";
+  const original = purchaseDraft("元の店舗");
+  await savePurchaseDraft(member, household, original);
+  const opened = await loadPurchaseDraftSnapshot(member, household);
+  const newer = purchaseDraft("オフラインの店舗");
+  const older = purchaseDraft("別タブの店舗");
+  const outcomes = await Promise.all([
+    savePurchaseDraftIfUnchanged(member, household, opened.fingerprint, newer, "offline"),
+    savePurchaseDraftIfUnchanged(member, household, opened.fingerprint, older, "online"),
+  ]);
+
+  expect(outcomes.filter(({ saved }) => saved)).toHaveLength(1);
+  const conflicted = outcomes.find((outcome) => !outcome.saved);
+  const persisted = await loadPurchaseDraftSnapshot(member, household);
+  expect(persisted.recoveries).toEqual([conflicted?.entry]);
+  expect([
+    persisted.draft?.merchant,
+    ...persisted.recoveries.map(({ draft }) => draft.merchant),
+  ]).toEqual(expect.arrayContaining([newer.merchant, older.merchant]));
+});
+
+it("queues a purchase without clearing another editor's draft or reviving a cleared draft", async () => {
+  const member = "member-a";
+  const householdId = "household-conflict";
+  const original = purchaseDraft("送信する店舗");
+  const other = purchaseDraft("他の画面の店舗");
+  const input = {
+    idempotencyKey: "purchase-1",
+    householdId,
+    occurredAt: "2026-12-18T10:00:00Z",
+    merchant: original.merchant,
+    items: [{ name: "牛乳", amountYen: 100 }],
+  };
+  await savePurchaseDraft(member, householdId, original);
+  const opened = await loadPurchaseDraftSnapshot(member, householdId);
+  await savePurchaseDraft(member, householdId, other);
+  await enqueuePurchase(input, member, { expectedDraft: opened.fingerprint });
+  expect(await listPurchaseOutbox(member, householdId)).toHaveLength(1);
+  expect(await loadPurchaseDraft(member, householdId)).toMatchObject(other);
+
+  const current = await loadPurchaseDraftSnapshot(member, householdId);
+  const cleared = await enqueuePurchase({ ...input, idempotencyKey: "purchase-2" }, member, {
+    expectedDraft: current.fingerprint,
+  });
+  expect(cleared).toEqual(expect.any(String));
+  expect(await loadPurchaseDraft(member, householdId)).toBeUndefined();
+  await savePurchaseDraftIfUnchanged(member, householdId, current.fingerprint, other, "stale");
+  expect(await loadPurchaseDraft(member, householdId)).toBeUndefined();
+  const beforeRecoverySend = await loadPurchaseDraftSnapshot(member, householdId);
+  expect(beforeRecoverySend.recoveries).toMatchObject([{ id: "stale", draft: other }]);
+
+  await savePurchaseDraft(member, householdId, original);
+  await enqueuePurchase({ ...input, idempotencyKey: "purchase-3" }, member, {
+    preserveLocalDraft: true,
+    recoveryDraftId: "stale",
+  });
+  expect(await loadPurchaseDraftSnapshot(member, householdId)).toMatchObject({
+    draft: original,
+    recoveries: [],
+  });
+});
 
 function deleteDatabase() {
   return new Promise<void>((resolve, reject) => {
