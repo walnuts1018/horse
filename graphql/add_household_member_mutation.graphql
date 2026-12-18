@@ -1,0 +1,21 @@
+extend type Mutation {
+  addHouseholdMember(input: AddHouseholdMemberInput!): AddHouseholdMemberResult!
+}
+
+input AddHouseholdMemberInput {
+  householdId: ID! @nodeID(of: "Household")
+  displayName: String!
+}
+
+union AddHouseholdMemberResult = AddHouseholdMemberSuccess | AddHouseholdMemberUserError
+
+type AddHouseholdMemberSuccess {
+  householdId: ID! @goField(forceResolver: true)
+  memberId: ID! @goField(forceResolver: true)
+  displayName: String!
+}
+
+type AddHouseholdMemberUserError implements MutationError {
+  code: MutationErrorCode!
+  message: String!
+}

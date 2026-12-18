@@ -193,6 +193,7 @@ export function SettingsPage({
         )}
         <SettingsMembersSection
           householdId={household.id}
+          householdName={household.name}
           members={household.members}
           viewerId={viewerMemberId}
           isOwner={isOwner}

@@ -773,6 +773,22 @@ impl MutationRoot {
         household_membership::transfer_household_owner(ctx, input).await
     }
 
+    async fn add_household_member(
+        &self,
+        ctx: &Context<'_>,
+        input: household_membership::AddHouseholdMemberInput,
+    ) -> Result<household_membership::AddHouseholdMemberResult> {
+        household_membership::add_household_member(ctx, input).await
+    }
+
+    async fn rename_household(
+        &self,
+        ctx: &Context<'_>,
+        input: household_membership::RenameHouseholdInput,
+    ) -> Result<household_membership::RenameHouseholdResult> {
+        household_membership::rename_household(ctx, input).await
+    }
+
     async fn create_tag(
         &self,
         ctx: &Context<'_>,

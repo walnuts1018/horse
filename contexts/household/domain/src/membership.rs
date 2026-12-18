@@ -56,6 +56,7 @@ pub enum MembershipChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MembershipError {
     InvalidIdentifier,
+    InvalidName,
     Forbidden,
     SelfTransfer,
     LastOwner,
@@ -140,5 +141,59 @@ pub fn decide_transfer_owner(
         change: MembershipChange::TransferOwner {
             new_owner_was_owner: new_owner_role == Role::Owner,
         },
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddHouseholdMemberDecision {
+    pub actor_id: ActorId,
+    pub household_id: HouseholdId,
+    pub display_name: String,
+}
+
+pub fn decide_add_household_member(
+    actor_id: ActorId,
+    household_id: HouseholdId,
+    display_name: &str,
+    actor_role: Option<&str>,
+) -> Result<AddHouseholdMemberDecision, MembershipError> {
+    if authorize(actor_role, Operation::ManageMembers).is_err() {
+        return Err(MembershipError::Forbidden);
+    }
+    let display_name = display_name.trim();
+    if display_name.is_empty() || display_name.len() > 120 {
+        return Err(MembershipError::InvalidName);
+    }
+    Ok(AddHouseholdMemberDecision {
+        actor_id,
+        household_id,
+        display_name: display_name.to_owned(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameHouseholdDecision {
+    pub actor_id: ActorId,
+    pub household_id: HouseholdId,
+    pub name: String,
+}
+
+pub fn decide_rename_household(
+    actor_id: ActorId,
+    household_id: HouseholdId,
+    name: &str,
+    actor_role: Option<&str>,
+) -> Result<RenameHouseholdDecision, MembershipError> {
+    if authorize(actor_role, Operation::ManageMembers).is_err() {
+        return Err(MembershipError::Forbidden);
+    }
+    let name = name.trim();
+    if name.is_empty() || name.len() > 120 {
+        return Err(MembershipError::InvalidName);
+    }
+    Ok(RenameHouseholdDecision {
+        actor_id,
+        household_id,
+        name: name.to_owned(),
     })
 }

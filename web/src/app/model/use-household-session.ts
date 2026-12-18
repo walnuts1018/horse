@@ -127,6 +127,9 @@ export function useHouseholdSession({
         householdRequestSequence.current === loadSequence
       ) {
         setHousehold(data);
+        setHouseholds((current) =>
+          current.map((item) => (item.id === data.id ? { ...item, name: data.name } : item)),
+        );
       }
     },
     [getCurrentHouseholdId],

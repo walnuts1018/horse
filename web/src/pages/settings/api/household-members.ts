@@ -3,8 +3,10 @@ import { graphql } from "react-relay";
 import {
   assertGraphQLMutationSuccess,
   commitGraphQLMutation,
+  type AddHouseholdMemberMutation$data,
   type LeaveHouseholdMutation$data,
   type RemoveHouseholdMemberMutation$data,
+  type RenameHouseholdMutation$data,
   type TransferHouseholdOwnerMutation$data,
 } from "../../../shared/api";
 
@@ -21,6 +23,16 @@ type LeaveHouseholdOperation = {
 type TransferHouseholdOwnerOperation = {
   response: TransferHouseholdOwnerMutation$data;
   variables: { input: { householdId: string; newOwnerId: string } };
+};
+
+type AddHouseholdMemberOperation = {
+  response: AddHouseholdMemberMutation$data;
+  variables: { input: { householdId: string; displayName: string } };
+};
+
+type RenameHouseholdOperation = {
+  response: RenameHouseholdMutation$data;
+  variables: { input: { householdId: string; name: string } };
 };
 
 export function removeHouseholdMember(input: {
@@ -74,6 +86,53 @@ export function transferHouseholdOwner(input: {
   );
 }
 
+export function addHouseholdMember(input: {
+  householdId: string;
+  displayName: string;
+}): Promise<{ memberId: string; displayName: string }> {
+  return commitGraphQLMutation<AddHouseholdMemberOperation, { memberId: string; displayName: string }>(
+    addHouseholdMemberMutation,
+    { input },
+    (response) => {
+      assertGraphQLMutationSuccess(
+        response.addHouseholdMember,
+        "AddHouseholdMemberSuccess",
+        "メンバーを追加できませんでした",
+        "未対応のメンバー追加結果です",
+      );
+      if (response.addHouseholdMember?.__typename !== "AddHouseholdMemberSuccess") {
+        throw new Error("メンバーを追加できませんでした");
+      }
+      return {
+        memberId: response.addHouseholdMember.memberId,
+        displayName: response.addHouseholdMember.displayName,
+      };
+    },
+  );
+}
+
+export function renameHousehold(input: {
+  householdId: string;
+  name: string;
+}): Promise<{ name: string }> {
+  return commitGraphQLMutation<RenameHouseholdOperation, { name: string }>(
+    renameHouseholdMutation,
+    { input },
+    (response) => {
+      assertGraphQLMutationSuccess(
+        response.renameHousehold,
+        "RenameHouseholdSuccess",
+        "家計簿名を変更できませんでした",
+        "未対応の家計簿名変更結果です",
+      );
+      if (response.renameHousehold?.__typename !== "RenameHouseholdSuccess") {
+        throw new Error("家計簿名を変更できませんでした");
+      }
+      return { name: response.renameHousehold.name };
+    },
+  );
+}
+
 export const removeHouseholdMemberMutation = graphql`
   mutation RemoveHouseholdMemberMutation($input: RemoveHouseholdMemberInput!) {
     removeHouseholdMember(input: $input) {
@@ -110,6 +169,39 @@ export const transferHouseholdOwnerMutation = graphql`
       __typename
       ... on TransferHouseholdOwnerSuccess {
         householdId
+      }
+      ... on MutationError {
+        code
+        message
+      }
+    }
+  }
+`;
+
+export const addHouseholdMemberMutation = graphql`
+  mutation AddHouseholdMemberMutation($input: AddHouseholdMemberInput!) {
+    addHouseholdMember(input: $input) {
+      __typename
+      ... on AddHouseholdMemberSuccess {
+        householdId
+        memberId
+        displayName
+      }
+      ... on MutationError {
+        code
+        message
+      }
+    }
+  }
+`;
+
+export const renameHouseholdMutation = graphql`
+  mutation RenameHouseholdMutation($input: RenameHouseholdInput!) {
+    renameHousehold(input: $input) {
+      __typename
+      ... on RenameHouseholdSuccess {
+        householdId
+        name
       }
       ... on MutationError {
         code

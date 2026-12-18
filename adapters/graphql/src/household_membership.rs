@@ -1,8 +1,9 @@
 use async_graphql::{Context, ID, InputObject, Result, SimpleObject, Union};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use household_application::membership::{
-    HouseholdMembershipHandler, LeaveHouseholdCommand, MembershipHandlerError,
-    RemoveHouseholdMemberCommand, TransferOwnerCommand,
+    AddHouseholdMemberCommand, HouseholdMembershipHandler, LeaveHouseholdCommand,
+    MembershipHandlerError, RemoveHouseholdMemberCommand, RenameHouseholdCommand,
+    TransferOwnerCommand,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -24,6 +25,18 @@ pub struct TransferHouseholdOwnerInput {
     new_owner_id: ID,
 }
 
+#[derive(Clone, Debug, InputObject)]
+pub struct AddHouseholdMemberInput {
+    household_id: ID,
+    display_name: String,
+}
+
+#[derive(Clone, Debug, InputObject)]
+pub struct RenameHouseholdInput {
+    household_id: ID,
+    name: String,
+}
+
 #[derive(Clone, Debug, SimpleObject)]
 pub struct LeaveHouseholdSuccess {
     household_id: ID,
@@ -37,6 +50,19 @@ pub struct RemoveHouseholdMemberSuccess {
 #[derive(Clone, Debug, SimpleObject)]
 pub struct TransferHouseholdOwnerSuccess {
     household_id: ID,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct AddHouseholdMemberSuccess {
+    household_id: ID,
+    member_id: ID,
+    display_name: String,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct RenameHouseholdSuccess {
+    household_id: ID,
+    name: String,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -57,6 +83,18 @@ pub struct TransferHouseholdOwnerUserError {
     pub message: String,
 }
 
+#[derive(Clone, Debug, SimpleObject)]
+pub struct AddHouseholdMemberUserError {
+    pub code: crate::MutationErrorCode,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct RenameHouseholdUserError {
+    pub code: crate::MutationErrorCode,
+    pub message: String,
+}
+
 #[derive(Union)]
 pub enum LeaveHouseholdResult {
     Success(LeaveHouseholdSuccess),
@@ -73,6 +111,18 @@ pub enum RemoveHouseholdMemberResult {
 pub enum TransferHouseholdOwnerResult {
     Success(TransferHouseholdOwnerSuccess),
     UserError(TransferHouseholdOwnerUserError),
+}
+
+#[derive(Union)]
+pub enum AddHouseholdMemberResult {
+    Success(AddHouseholdMemberSuccess),
+    UserError(AddHouseholdMemberUserError),
+}
+
+#[derive(Union)]
+pub enum RenameHouseholdResult {
+    Success(RenameHouseholdSuccess),
+    UserError(RenameHouseholdUserError),
 }
 
 pub async fn leave_household(
@@ -169,6 +219,67 @@ pub async fn transfer_household_owner(
     }
 }
 
+pub async fn add_household_member(
+    ctx: &Context<'_>,
+    input: AddHouseholdMemberInput,
+) -> Result<AddHouseholdMemberResult> {
+    let actor = crate::actor(ctx)?;
+    let household_id = match crate::decode_household_id(&input.household_id) {
+        Ok(id) => id,
+        Err(_) => return Ok(add_member_error(crate::MutationErrorCode::BadInput).into()),
+    };
+    match ctx
+        .data::<Arc<dyn HouseholdMembershipHandler>>()?
+        .add_member(AddHouseholdMemberCommand {
+            actor_id: actor.0.to_string(),
+            household_id: household_id.to_string(),
+            display_name: input.display_name,
+        })
+        .await
+    {
+        Ok(added) => Ok(AddHouseholdMemberSuccess {
+            household_id: encode_node_id("Household", &added.household_id)?.into(),
+            member_id: encode_node_id("Member", &added.member_id)?.into(),
+            display_name: added.display_name,
+        }
+        .into()),
+        Err(error) => match user_error_code(&error) {
+            Some(code) => Ok(add_member_error(code).into()),
+            None => Err(crate::internal_error(error)),
+        },
+    }
+}
+
+pub async fn rename_household(
+    ctx: &Context<'_>,
+    input: RenameHouseholdInput,
+) -> Result<RenameHouseholdResult> {
+    let actor = crate::actor(ctx)?;
+    let household_id = match crate::decode_household_id(&input.household_id) {
+        Ok(id) => id,
+        Err(_) => return Ok(rename_error(crate::MutationErrorCode::BadInput).into()),
+    };
+    match ctx
+        .data::<Arc<dyn HouseholdMembershipHandler>>()?
+        .rename_household(RenameHouseholdCommand {
+            actor_id: actor.0.to_string(),
+            household_id: household_id.to_string(),
+            name: input.name,
+        })
+        .await
+    {
+        Ok(renamed) => Ok(RenameHouseholdSuccess {
+            household_id: encode_node_id("Household", &renamed.household_id)?.into(),
+            name: renamed.name,
+        }
+        .into()),
+        Err(error) => match user_error_code(&error) {
+            Some(code) => Ok(rename_error(code).into()),
+            None => Err(crate::internal_error(error)),
+        },
+    }
+}
+
 fn decode_node_id(value: &ID, expected_kind: &str) -> std::result::Result<Uuid, ()> {
     let bytes = URL_SAFE_NO_PAD.decode(value.as_str()).map_err(|_| ())?;
     let separator = bytes.iter().position(|byte| *byte == b':').ok_or(())?;
@@ -229,6 +340,20 @@ fn remove_error(code: crate::MutationErrorCode) -> RemoveHouseholdMemberUserErro
 
 fn transfer_error(code: crate::MutationErrorCode) -> TransferHouseholdOwnerUserError {
     TransferHouseholdOwnerUserError {
+        code,
+        message: error_message(code),
+    }
+}
+
+fn add_member_error(code: crate::MutationErrorCode) -> AddHouseholdMemberUserError {
+    AddHouseholdMemberUserError {
+        code,
+        message: error_message(code),
+    }
+}
+
+fn rename_error(code: crate::MutationErrorCode) -> RenameHouseholdUserError {
+    RenameHouseholdUserError {
         code,
         message: error_message(code),
     }

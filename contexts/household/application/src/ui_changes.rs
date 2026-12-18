@@ -26,3 +26,11 @@ pub fn membership_changed(
         ),
     }
 }
+
+pub fn member_added() -> UiChangeDescriptor {
+    UiChangeDescriptor::new("household.member.added", "member", ["members"])
+}
+
+pub fn household_renamed() -> UiChangeDescriptor {
+    UiChangeDescriptor::new("household.renamed", "household", ["name"])
+}

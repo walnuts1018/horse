@@ -11,6 +11,7 @@
   margin-bottom: 16px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
   padding-bottom: 4px;
 }
 
@@ -132,10 +133,35 @@
 
 .settingRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   min-height: 49px;
-  border-bottom: 1px solid #f0f3f0;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.householdRenameBlock {
+  margin-bottom: 18px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.memberIdentity {
+  flex: 1;
+  min-width: 120px;
+}
+
+.memberIdentity b,
+.memberIdentity small {
+  display: block;
+}
+
+.memberActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .matchControls {
