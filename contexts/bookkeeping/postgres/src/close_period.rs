@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bookkeeping_application::close_period::{
     ClosePeriodOperations, close_period as close_period_workflow,
@@ -344,6 +344,19 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
                 },
             )
             .collect::<Result<Vec<_>, ClosePeriodPersistenceError>>()?;
+        let period_start_at = period_start_utc(self.period_start)?;
+        let participants = self
+            .policy
+            .household_members_for_settlement(&mut *self.conn, self.household_id)
+            .await?
+            .into_iter()
+            .filter(|(_, _, left_at)| left_at.is_none_or(|left| left > period_start_at))
+            .map(|(member_id, _, _)| {
+                bookkeeping_application::MemberId::new(member_id.to_string()).map_err(|_| {
+                    ClosePeriodPersistenceError::CorruptPersistedData("participant id")
+                })
+            })
+            .collect::<Result<BTreeSet<_>, _>>()?;
         Ok(ClosePeriodCommand {
             period: period_model(self.period_start, &status, revision)?,
             expected_revision: self.expected_revision,
@@ -360,6 +373,7 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
             settlements,
             purchases: posted_purchases,
             funding_schedules,
+            participants,
         })
     }
 
@@ -511,6 +525,13 @@ async fn persist_close_period_in_transaction(
             .await?;
     }
 
+    let period_start_at = period_start_utc(period_start)?;
+    let household_members = policy
+        .household_members_for_settlement(&mut *conn, household_id)
+        .await?
+        .into_iter()
+        .map(|(member_id, name, left_at)| (member_id, (name, left_at)))
+        .collect::<BTreeMap<_, _>>();
     let obligations = public::funding_obligations::table
         .filter(public::funding_obligations::household_id.eq(household_id))
         .filter(public::funding_obligations::period_start.eq(period_start))
@@ -523,13 +544,26 @@ async fn persist_close_period_in_transaction(
         .await?;
     let mut funding_totals = BTreeMap::<Uuid, (i64, i64)>::new();
     for (member_id, scheduled_yen, paid_yen) in obligations {
+        // 期間開始前に退会したメンバーの残存義務は精算プレビューが 0 として扱うため、照合でも同じ扱いにしないと締めが失敗し続ける。
+        let participates = household_members
+            .get(&member_id)
+            .is_some_and(|(_, left_at)| left_at.is_none_or(|left| left > period_start_at));
         let totals = funding_totals.entry(member_id).or_default();
-        totals.0 = totals.0.checked_add(scheduled_yen).ok_or(
-            ClosePeriodPersistenceError::CorruptPersistedData("funding obligation amount"),
-        )?;
-        totals.1 = totals.1.checked_add(paid_yen).ok_or(
-            ClosePeriodPersistenceError::CorruptPersistedData("funding payment amount"),
-        )?;
+        totals.0 = totals
+            .0
+            .checked_add(if participates { scheduled_yen } else { 0 })
+            .ok_or(ClosePeriodPersistenceError::CorruptPersistedData(
+                "funding obligation amount",
+            ))?;
+        totals.1 = totals
+            .1
+            .checked_add(paid_yen)
+            .ok_or(ClosePeriodPersistenceError::CorruptPersistedData(
+                "funding payment amount",
+            ))?;
+        if *totals == (0, 0) {
+            funding_totals.remove(&member_id);
+        }
     }
     for line in &decision.settlements {
         let member_id = parse_decision_uuid(line.member_id.as_str())?;
@@ -542,13 +576,6 @@ async fn persist_close_period_in_transaction(
         return Err(ClosePeriodPersistenceError::InvalidDecision);
     }
 
-    let period_start_at = period_start_utc(period_start)?;
-    let household_members = policy
-        .household_members_for_settlement(&mut *conn, household_id)
-        .await?
-        .into_iter()
-        .map(|(member_id, name, left_at)| (member_id, (name, left_at)))
-        .collect::<BTreeMap<_, _>>();
     let mut seen_members = std::collections::BTreeSet::new();
     for line in &decision.settlements {
         let Ok(member_id) = parse_decision_uuid(line.member_id.as_str()) else {

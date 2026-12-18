@@ -60,6 +60,8 @@ pub struct ClosePeriodCommand {
     pub settlements: Vec<SettlementInput>,
     pub purchases: Vec<PurchaseSnapshot>,
     pub funding_schedules: Vec<FundingScheduleInput>,
+    /// 対象期間の開始時点で在籍しているメンバー。すでに退会したメンバーの残存スケジュールを除外し、精算プレビューの対象者と一致させるために使う。
+    pub participants: std::collections::BTreeSet<MemberId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,14 +113,12 @@ pub enum ClosePeriodError {
 pub fn decide_funding_obligations(
     period_start_day: i32,
     period_end_day: i32,
+    participants: &std::collections::BTreeSet<MemberId>,
     schedules: Vec<FundingScheduleInput>,
 ) -> Result<Vec<FundingObligationDecision>, ClosePeriodError> {
     if period_start_day >= period_end_day {
         return Err(ClosePeriodError::InvalidPeriod);
     }
-    let month_end_day = period_end_day
-        .checked_sub(1)
-        .ok_or(ClosePeriodError::InvalidPeriod)?;
 
     let mut newest_by_member_pool = BTreeMap::<(MemberId, String), FundingScheduleInput>::new();
     for schedule in schedules {
@@ -133,11 +133,14 @@ pub fn decide_funding_obligations(
         {
             return Err(ClosePeriodError::InvalidFundingSchedule);
         }
-        if (!schedule.active && schedule.ends_on_day.is_none())
+        // 期間開始前に退会したメンバーのスケジュールは精算対象外なので、精算プレビューと同じ基準で除外する。
+        if !participants.contains(&schedule.member_id)
+            || (!schedule.active && schedule.ends_on_day.is_none())
             || schedule.starts_on_day >= period_end_day
+            // 月途中で終了するスケジュールも、期間内に発生した分は拠出義務に含める。
             || schedule
                 .ends_on_day
-                .is_some_and(|ends_on| ends_on < month_end_day)
+                .is_some_and(|ends_on| ends_on < period_start_day)
         {
             continue;
         }
@@ -265,6 +268,7 @@ pub fn decide_close_period(
     let funding_obligations = decide_funding_obligations(
         period_start.num_days_from_ce(),
         period_end.num_days_from_ce(),
+        &command.participants,
         command.funding_schedules,
     )?;
 
@@ -373,6 +377,7 @@ mod tests {
                 revision: 8,
             }],
             funding_schedules: Vec::new(),
+            participants: std::collections::BTreeSet::from([member("member-b")]),
         }
     }
 
@@ -445,6 +450,7 @@ mod tests {
             decide_funding_obligations(
                 100,
                 131,
+                &std::collections::BTreeSet::from([member("member")]),
                 vec![FundingScheduleInput {
                     id: "schedule".into(),
                     member_id: member("member"),
@@ -467,6 +473,7 @@ mod tests {
         let decisions = decide_funding_obligations(
             100,
             131,
+            &std::collections::BTreeSet::from([member_id.clone()]),
             vec![
                 FundingScheduleInput {
                     id: "old".into(),
@@ -500,41 +507,63 @@ mod tests {
     }
 
     #[test]
-    fn funding_obligations_ignore_schedules_ending_before_month_end() {
+    fn funding_obligations_include_schedules_ending_mid_month_and_exclude_previous_month() {
         let member_id = member("11111111-1111-4111-8111-111111111111");
+        let day = |month, day| {
+            chrono::NaiveDate::from_ymd_opt(2026, month, day)
+                .unwrap()
+                .num_days_from_ce()
+        };
+        let participants = std::collections::BTreeSet::from([member_id.clone()]);
         let decisions = decide_funding_obligations(
-            100,
-            131,
+            day(3, 1),
+            day(4, 1),
+            &participants,
             vec![
                 FundingScheduleInput {
-                    id: "month-end".into(),
+                    id: "weekly-ending-mid-month".into(),
                     member_id: member_id.clone(),
                     pool_id: "pool".into(),
-                    amount_yen: 30,
-                    cadence: FundingCadence::Monthly,
-                    starts_on_day: 90,
-                    ends_on_day: Some(130),
-                    active: false,
+                    amount_yen: 100,
+                    cadence: FundingCadence::Weekly,
+                    starts_on_day: day(3, 1),
+                    ends_on_day: Some(day(3, 15)),
+                    active: true,
                     created_at_micros: 1,
                 },
                 FundingScheduleInput {
-                    id: "ended-mid-month".into(),
+                    id: "custom-mid-month".into(),
+                    member_id: member_id.clone(),
+                    pool_id: "pool-2".into(),
+                    amount_yen: 500,
+                    cadence: FundingCadence::Custom,
+                    starts_on_day: day(3, 10),
+                    ends_on_day: Some(day(3, 10)),
+                    active: true,
+                    created_at_micros: 1,
+                },
+                FundingScheduleInput {
+                    id: "ended-last-month".into(),
                     member_id,
-                    pool_id: "pool".into(),
-                    amount_yen: 100,
+                    pool_id: "pool-3".into(),
+                    amount_yen: 999,
                     cadence: FundingCadence::Monthly,
-                    starts_on_day: 120,
-                    ends_on_day: Some(125),
+                    starts_on_day: day(2, 1),
+                    ends_on_day: Some(day(2, 28)),
                     active: false,
-                    created_at_micros: 2,
+                    created_at_micros: 1,
                 },
             ],
         )
         .unwrap();
 
-        assert_eq!(decisions.len(), 1);
-        assert_eq!(decisions[0].schedule_id, "month-end");
-        assert_eq!(decisions[0].amount_yen, 30);
+        let by_id = decisions
+            .into_iter()
+            .map(|decision| (decision.schedule_id, decision.amount_yen))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(by_id.get("weekly-ending-mid-month"), Some(&300));
+        assert_eq!(by_id.get("custom-mid-month"), Some(&500));
+        assert!(!by_id.contains_key("ended-last-month"));
     }
 
     #[test]
@@ -543,6 +572,7 @@ mod tests {
         let error = decide_funding_obligations(
             1,
             32,
+            &std::collections::BTreeSet::from([member_id.clone()]),
             vec![FundingScheduleInput {
                 id: "weekly-overflow".into(),
                 member_id,

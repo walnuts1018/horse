@@ -119,7 +119,7 @@ pub enum SettlementPreviewError {
 }
 
 pub fn calculate_settlement_preview(
-    mut input: PreviewInput,
+    input: PreviewInput,
     previous_due_by_member: &BTreeMap<String, i64>,
 ) -> Result<Vec<PreviewAmount>, SettlementPreviewError> {
     let (year, month) = parse_period(&input.period).ok_or(SettlementPreviewError::InvalidPeriod)?;
@@ -159,50 +159,68 @@ pub fn calculate_settlement_preview(
         );
     }
 
-    input.schedules.sort_by(|left, right| {
-        (
-            left.member_id,
-            &left.pool_id,
-            left.starts_on_day,
-            left.created_at_micros,
-            &left.id,
-        )
-            .cmp(&(
-                right.member_id,
-                &right.pool_id,
-                right.starts_on_day,
-                right.created_at_micros,
-                &right.id,
-            ))
-    });
-    let mut latest = BTreeMap::<(usize, String), PreviewSchedule>::new();
-    for schedule in input.schedules {
-        if schedule.member_id >= input.members.len()
-            || schedule.amount_yen < 0
-            || schedule
-                .ends_on_day
-                .is_some_and(|end| end < schedule.starts_on_day)
-        {
-            return Err(SettlementPreviewError::InvalidSchedule);
+    let participants = participants_in_period
+        .iter()
+        .map(|index| {
+            bookkeeping_domain::MemberId::new(index.to_string())
+                .map_err(|_| SettlementPreviewError::InvalidMemberIndex)
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    let schedules = input
+        .schedules
+        .into_iter()
+        .map(|schedule| {
+            if schedule.member_id >= input.members.len() {
+                return Err(SettlementPreviewError::InvalidMemberIndex);
+            }
+            Ok(bookkeeping_domain::close_period::FundingScheduleInput {
+                id: schedule.id,
+                member_id: bookkeeping_domain::MemberId::new(schedule.member_id.to_string())
+                    .map_err(|_| SettlementPreviewError::InvalidMemberIndex)?,
+                pool_id: schedule.pool_id,
+                amount_yen: schedule.amount_yen,
+                cadence: match schedule.cadence {
+                    PreviewScheduleCadence::Monthly => {
+                        bookkeeping_domain::close_period::FundingCadence::Monthly
+                    }
+                    PreviewScheduleCadence::Weekly => {
+                        bookkeeping_domain::close_period::FundingCadence::Weekly
+                    }
+                    PreviewScheduleCadence::Custom => {
+                        bookkeeping_domain::close_period::FundingCadence::Custom
+                    }
+                },
+                starts_on_day: schedule.starts_on_day,
+                ends_on_day: schedule.ends_on_day,
+                active: schedule.active,
+                created_at_micros: schedule.created_at_micros,
+            })
+        })
+        .collect::<Result<Vec<_>, SettlementPreviewError>>()?;
+    // 月締めと精算プレビューで拠出義務の計算が乖離しないよう、ドメインの同一関数を共有する。
+    let decisions = bookkeeping_domain::close_period::decide_funding_obligations(
+        period_start,
+        period_end,
+        &participants,
+        schedules,
+    )
+    .map_err(|error| match error {
+        bookkeeping_domain::close_period::ClosePeriodError::InvalidPeriod => {
+            SettlementPreviewError::InvalidPeriod
         }
-        let ends_on = schedule.ends_on_day;
-        if (!schedule.active && ends_on.is_none())
-            || !participants_in_period.contains(&schedule.member_id)
-            || schedule.starts_on_day >= period_end
-            || ends_on.is_some_and(|end| end < period_end - 1)
-        {
-            continue;
+        bookkeeping_domain::close_period::ClosePeriodError::FundingAmountOverflow => {
+            SettlementPreviewError::AmountOverflow
         }
-        let key = (schedule.member_id, schedule.pool_id.clone());
-        latest.insert(key, schedule);
-    }
-    for (key, schedule) in latest {
-        if !participants_in_period.contains(&key.0) {
-            return Err(SettlementPreviewError::InvalidMemberIndex);
-        }
-        let scheduled = schedule_amount(period_start, period_end, &schedule)?;
-        let entry = funding.entry(key).or_default();
-        entry.scheduled = entry.scheduled.max(scheduled);
+        _ => SettlementPreviewError::InvalidSchedule,
+    })?;
+    for decision in decisions {
+        let member_id = decision
+            .member_id
+            .as_str()
+            .parse::<usize>()
+            .map_err(|_| SettlementPreviewError::InvalidMemberIndex)?;
+        let entry = funding.entry((member_id, decision.pool_id)).or_default();
+        entry.scheduled = entry.scheduled.max(decision.amount_yen);
     }
     for ((member_id, _), value) in funding {
         let total = &mut totals[member_id];
@@ -767,47 +785,6 @@ struct Totals {
 
 const MICROS_PER_DAY: i64 = 86_400_000_000;
 const JST_OFFSET_MICROS: i64 = 9 * 60 * 60 * 1_000_000;
-
-fn schedule_amount(
-    start: i32,
-    end: i32,
-    schedule: &PreviewSchedule,
-) -> Result<i64, SettlementPreviewError> {
-    let schedule_start = schedule.starts_on_day;
-    let schedule_end = schedule.ends_on_day.unwrap_or(i32::MAX);
-    match schedule.cadence {
-        PreviewScheduleCadence::Monthly => {
-            if schedule_start < end && schedule_end >= start {
-                Ok(schedule.amount_yen)
-            } else {
-                Ok(0)
-            }
-        }
-        PreviewScheduleCadence::Custom => {
-            if schedule_start >= start && schedule_start < end && schedule_end >= schedule_start {
-                Ok(schedule.amount_yen)
-            } else {
-                Ok(0)
-            }
-        }
-        PreviewScheduleCadence::Weekly => {
-            let days = (start - schedule_start).max(0);
-            let mut occurrence = schedule_start
-                .checked_add((days / 7 + i32::from(days % 7 != 0)) * 7)
-                .ok_or(SettlementPreviewError::AmountOverflow)?;
-            let mut total = 0_i64;
-            while occurrence < end && occurrence <= schedule_end {
-                total = total
-                    .checked_add(schedule.amount_yen)
-                    .ok_or(SettlementPreviewError::AmountOverflow)?;
-                occurrence = occurrence
-                    .checked_add(7)
-                    .ok_or(SettlementPreviewError::AmountOverflow)?;
-            }
-            Ok(total)
-        }
-    }
-}
 
 fn parse_period(value: &str) -> Option<(i32, u32)> {
     let (year, month) = value.split_once('-')?;
