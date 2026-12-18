@@ -74,16 +74,3 @@
     overflow: auto;
   }
 }
-
-.evidence-library-pdf {
-  display: block;
-  width: 100%;
-  min-block-size: 30rem;
-  border: 0;
-}
-
-@media (width <= 52rem) {
-  .evidence-library-pdf {
-    display: none;
-  }
-}

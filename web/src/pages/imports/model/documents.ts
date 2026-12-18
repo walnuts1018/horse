@@ -1,16 +1,13 @@
-const documentSourceLabels = {
-  receipt: "レシート",
-  order: "注文履歴",
-  email: "メール",
-  card: "カード明細",
-  bank: "銀行明細",
-} as const;
+const documentSourceLabels = new Map([
+  ["receipt", "レシート"],
+  ["order", "注文履歴"],
+  ["email", "メール"],
+  ["card", "カード明細"],
+  ["bank", "銀行明細"],
+]);
 
-export const documentSourceKinds = Object.keys(documentSourceLabels);
-export const sourceKindLabel = (kind: string) =>
-  Object.hasOwn(documentSourceLabels, kind)
-    ? documentSourceLabels[kind as keyof typeof documentSourceLabels]
-    : "証憑";
+export const documentSourceKinds = [...documentSourceLabels.keys()];
+export const sourceKindLabel = (kind: string) => documentSourceLabels.get(kind) ?? "証憑";
 
 export function defaultUploadSourceKind(file: File): "card" | "email" | "receipt" {
   if (file.type === "text/csv" || /\.csv$/i.test(file.name)) return "card";
@@ -33,7 +30,7 @@ export function parseDocumentFilters(search: Record<string, unknown>): DocumentF
     store: typeof search.store === "string" ? search.store : "",
     from: typeof search.from === "string" ? search.from : "",
     to: typeof search.to === "string" ? search.to : "",
-    sourceKind: Object.hasOwn(documentSourceLabels, sourceKind) ? sourceKind : "",
+    sourceKind: documentSourceLabels.has(sourceKind) ? sourceKind : "",
     confirmed: confirmed === "true" || confirmed === "false" ? confirmed : "",
   };
 }

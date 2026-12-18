@@ -123,7 +123,10 @@ export function EvidenceLibrary({
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const value = (key: keyof DocumentFilters) => String(fields.get(key) ?? "");
+    const value = (key: keyof DocumentFilters) => {
+      const input = fields.get(key);
+      return typeof input === "string" ? input : "";
+    };
     onApplyDocumentFilters({
       store: value("store"),
       from: value("from"),
@@ -197,7 +200,7 @@ export function EvidenceLibrary({
         />
       </header>
       {error && <InlineError message={error} />}
-      {(notice || pending) && <p role="status">{pending ? "処理中…" : notice}</p>}
+      {(notice || pending) && <output>{pending ? "処理中…" : notice}</output>}
       <form
         className="evidence-library-filters"
         key={JSON.stringify(documentFilters)}
@@ -243,7 +246,7 @@ export function EvidenceLibrary({
           {records.error ? (
             <InlineError message={errorMessage(records.error)} />
           ) : records.isPending ? (
-            <p role="status">読み込み中…</p>
+            <output>読み込み中…</output>
           ) : documents.length ? (
             <ul className="evidence-library-list">
               {documents.map((document) => (
@@ -281,7 +284,7 @@ export function EvidenceLibrary({
         </section>
         <section aria-label="証憑の詳細" className="evidence-library-detail">
           {selected.error && <InlineError message={errorMessage(selected.error)} />}
-          {selectedId && selected.isPending && <p role="status">証憑を開いています…</p>}
+          {selectedId && selected.isPending && <output>証憑を開いています…</output>}
           {active && (
             <>
               <h2>{active.name}</h2>
@@ -333,19 +336,11 @@ export function EvidenceLibrary({
                 </p>
               ))}
               {active.mimeType === "application/pdf" && (
-                <>
-                  <p>
-                    <a href={storedDocumentContentUrl(active.id)} target="_blank" rel="noreferrer">
-                      PDFを別のタブで開く
-                    </a>
-                  </p>
-                  <iframe
-                    className="evidence-library-pdf"
-                    src={storedDocumentContentUrl(active.id)}
-                    title={active.name}
-                    loading="lazy"
-                  />
-                </>
+                <p>
+                  <a href={storedDocumentContentUrl(active.id)} target="_blank" rel="noreferrer">
+                    PDFを別のタブで開く
+                  </a>
+                </p>
               )}
               {active.mimeType.startsWith("image/") && (
                 <img src={storedDocumentContentUrl(active.id)} alt={active.name} />
