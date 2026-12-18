@@ -1,4 +1,5 @@
 export * from "./household";
+export type { ReviewPurchaseMutation } from "./__generated__/ReviewPurchaseMutation.graphql";
 export * from "./monthly-spending";
 export {
   assertGraphQLMutationSuccess,

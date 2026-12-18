@@ -115,6 +115,7 @@ pub struct PurchaseObject {
     pub currency: String,
     pub revision: i32,
     pub status: PurchaseStatus,
+    pub review_status: ReviewPurchaseStatus,
     pub created_at: DateTime,
     pub updated_at: DateTime,
     #[graphql(skip)]
@@ -315,6 +316,174 @@ pub enum PostPurchaseResult {
 pub struct PostPurchaseUserError {
     pub code: MutationErrorCode,
     pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
+pub enum ReviewPurchaseDecision {
+    Confirm,
+    Reject,
+}
+
+#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
+pub enum ReviewPurchaseStatus {
+    Pending,
+    Confirmed,
+    Rejected,
+}
+
+impl From<bookkeeping_domain::review::ReviewStatus> for ReviewPurchaseStatus {
+    fn from(status: bookkeeping_domain::review::ReviewStatus) -> Self {
+        match status {
+            bookkeeping_domain::review::ReviewStatus::Pending => Self::Pending,
+            bookkeeping_domain::review::ReviewStatus::Confirmed => Self::Confirmed,
+            bookkeeping_domain::review::ReviewStatus::Rejected => Self::Rejected,
+        }
+    }
+}
+
+impl From<ReviewPurchaseStatus> for bookkeeping_domain::review::ReviewStatus {
+    fn from(status: ReviewPurchaseStatus) -> Self {
+        match status {
+            ReviewPurchaseStatus::Pending => Self::Pending,
+            ReviewPurchaseStatus::Confirmed => Self::Confirmed,
+            ReviewPurchaseStatus::Rejected => Self::Rejected,
+        }
+    }
+}
+
+#[derive(Clone, Debug, InputObject)]
+pub struct ReviewPurchaseInput {
+    purchase_id: ID,
+    expected_revision: i32,
+    idempotency_key: String,
+    decision: ReviewPurchaseDecision,
+    #[graphql(default)]
+    confirm_unknown_payment: bool,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct ReviewPurchaseSuccess {
+    purchase_id: ID,
+    revision: i32,
+    review_status: ReviewPurchaseStatus,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct ReviewPurchaseUserError {
+    code: MutationErrorCode,
+    message: String,
+}
+
+#[derive(Union)]
+pub enum ReviewPurchaseResult {
+    Success(ReviewPurchaseSuccess),
+    UserError(ReviewPurchaseUserError),
+}
+
+pub async fn review_purchase(
+    ctx: &Context<'_>,
+    input: ReviewPurchaseInput,
+) -> Result<ReviewPurchaseResult> {
+    use bookkeeping_application::purchase_mutations::{
+        PurchaseMutationHandler, ReviewPurchaseCommand, ReviewPurchaseDecision as Decision,
+        ReviewPurchaseRejection as Rejection,
+    };
+    use bookkeeping_application::workflow_failure::WorkflowFailure;
+    use bookkeeping_domain::review::ReviewStatus;
+
+    let actor = crate::actor(ctx)?;
+    let purchase_id = match decode_node_id(&input.purchase_id, "Purchase") {
+        Ok(id) => id,
+        Err(_) => {
+            return Ok(review_error(
+                MutationErrorCode::BadInput,
+                "会計IDを確認してください。",
+            ));
+        }
+    };
+    if !(1..i32::MAX).contains(&input.expected_revision) {
+        return Ok(review_error(
+            MutationErrorCode::BadInput,
+            "会計の版番号を確認してください。",
+        ));
+    }
+    let (decision, decision_tag) = match input.decision {
+        ReviewPurchaseDecision::Confirm => (
+            Decision::Confirm {
+                confirm_unknown_payment: input.confirm_unknown_payment,
+            },
+            0,
+        ),
+        ReviewPurchaseDecision::Reject if !input.confirm_unknown_payment => (Decision::Reject, 1),
+        ReviewPurchaseDecision::Reject => {
+            return Ok(review_error(
+                MutationErrorCode::BadInput,
+                "却下時に決済の確認は指定できません。",
+            ));
+        }
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(actor.0.as_bytes());
+    hasher.update(purchase_id.as_bytes());
+    hasher.update(input.expected_revision.to_be_bytes());
+    hasher.update([decision_tag, u8::from(input.confirm_unknown_payment)]);
+    let handler = ctx.data::<std::sync::Arc<dyn PurchaseMutationHandler>>()?;
+    let result = handler
+        .review_purchase(ReviewPurchaseCommand {
+            actor_id: actor.0,
+            purchase_id,
+            expected_revision: i64::from(input.expected_revision),
+            decision,
+            idempotency_key: input.idempotency_key,
+            request_fingerprint: hasher.finalize().into(),
+        })
+        .await;
+    match result {
+        Ok(outcome) => Ok(ReviewPurchaseResult::Success(ReviewPurchaseSuccess {
+            purchase_id: encode_node_id("Purchase", outcome.purchase_id),
+            revision: i32::try_from(outcome.revision).map_err(crate::internal_error)?,
+            review_status: match outcome.status {
+                ReviewStatus::Confirmed => ReviewPurchaseStatus::Confirmed,
+                ReviewStatus::Rejected => ReviewPurchaseStatus::Rejected,
+                ReviewStatus::Pending => {
+                    return Err(crate::internal_error("review remained pending"));
+                }
+            },
+        })),
+        Err(WorkflowFailure::NotFound) => Ok(review_error(
+            MutationErrorCode::NotFound,
+            "対象の会計が見つかりません。",
+        )),
+        Err(WorkflowFailure::Conflict) => Ok(review_error(
+            MutationErrorCode::Conflict,
+            "最新の会計を読み込んでから再試行してください。",
+        )),
+        Err(WorkflowFailure::Decision(Rejection::ClosedPeriod)) => Ok(review_error(
+            MutationErrorCode::Conflict,
+            "締め済み期間の会計は訂正仕訳で変更してください。",
+        )),
+        Err(WorkflowFailure::Decision(rejection)) => Ok(review_error(
+            MutationErrorCode::BadInput,
+            match rejection {
+                Rejection::InvalidInput => "入力を確認してください。",
+                Rejection::MissingItems => "会計に品目を追加してください。",
+                Rejection::AllocationMismatch => "品目の負担配分と金額を一致させてください。",
+                Rejection::PaymentMismatch => "決済の合計と品目の合計を一致させてください。",
+                Rejection::UnknownPayment => {
+                    "決済を入力するか、支払い方法が未確認であることを明示してください。"
+                }
+                Rejection::ClosedPeriod => unreachable!(),
+            },
+        )),
+        Err(WorkflowFailure::Infrastructure(error)) => Err(crate::internal_error(error)),
+    }
+}
+
+fn review_error(code: MutationErrorCode, message: &str) -> ReviewPurchaseResult {
+    ReviewPurchaseResult::UserError(ReviewPurchaseUserError {
+        code,
+        message: message.to_owned(),
+    })
 }
 
 pub async fn create_purchase(
@@ -1026,6 +1195,7 @@ impl TryFrom<bookkeeping_application::purchase_search_query::PurchaseProjection>
             revision: i32::try_from(value.revision)
                 .map_err(|_| "purchase revision out of range")?,
             status,
+            review_status: value.review_status.into(),
             created_at: value.created_at.into(),
             updated_at: value.updated_at.into(),
             purchase_uuid: value.id,
@@ -1044,6 +1214,7 @@ pub(crate) fn purchase_projection(
         merchant: value.merchant,
         origin: value.origin,
         status: value.status,
+        review_status: value.review_status,
         revision: value.revision,
         created_at: value.created_at,
         updated_at: value.updated_at,

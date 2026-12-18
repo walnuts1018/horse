@@ -333,19 +333,20 @@ impl<E: EvidenceOperations, P: super::settlement_preview::PolicySettlementData>
             .ok_or(CorrectPurchasePersistenceError::InvalidPeriod)?
             .into_open()
             .map_err(|_| CorrectPurchasePersistenceError::AccountingPeriodClosed)?;
-        let (occurred_at, status, legacy_payment_account_id) = purchases::table
-            .filter(purchases::household_id.eq(household_id))
-            .filter(purchases::id.eq(purchase_id))
-            .for_update()
-            .select((
-                purchases::occurred_at,
-                purchases::status,
-                purchases::payment_account_id,
-            ))
-            .first::<(DateTime<Utc>, String, Option<Uuid>)>(conn)
-            .await
-            .optional()?
-            .ok_or(CorrectPurchasePersistenceError::PurchaseNotFound)?;
+        let (occurred_at, status, legacy_payment_account_id) =
+            crate::purchase_edit_gate::correctable_purchases()
+                .filter(purchases::household_id.eq(household_id))
+                .filter(purchases::id.eq(purchase_id))
+                .for_update()
+                .select((
+                    purchases::occurred_at,
+                    purchases::status,
+                    purchases::payment_account_id,
+                ))
+                .first::<(DateTime<Utc>, String, Option<Uuid>)>(conn)
+                .await
+                .optional()?
+                .ok_or(CorrectPurchasePersistenceError::PurchaseNotFound)?;
         if occurred_at != occurred_at_hint || status != status_hint {
             return Err(CorrectPurchasePersistenceError::InvalidDecision);
         }
@@ -991,7 +992,7 @@ async fn persist_correct_purchase_in_transaction(
     {
         return Err(CorrectPurchasePersistenceError::AccountingPeriodClosed);
     }
-    let purchase = purchases::purchases
+    let purchase = crate::purchase_edit_gate::correctable_purchases()
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::id.eq(purchase_id))
         .for_update()
@@ -1001,7 +1002,9 @@ async fn persist_correct_purchase_in_transaction(
             purchases::revision,
         ))
         .first::<(DateTime<Utc>, String, i64)>(&mut *conn)
-        .await?;
+        .await
+        .optional()?
+        .ok_or(CorrectPurchasePersistenceError::PurchaseNotFound)?;
     let japan_offset =
         FixedOffset::east_opt(9 * 60 * 60).ok_or(CorrectPurchasePersistenceError::InvalidPeriod)?;
     let purchase_period = purchase

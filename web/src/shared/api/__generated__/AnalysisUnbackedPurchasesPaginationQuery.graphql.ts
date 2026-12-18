@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5c5a99530883bcccf96556200a7d3555>>
+ * @generated SignedSource<<6436dc2ddffc578d96fa2a1f6c4a2758>>
  * @lightSyntaxTransform
  */
 
@@ -12,6 +12,7 @@ import type { FragmentRefs } from "relay-runtime";
 export type PurchaseAmountTarget = "ITEM" | "PURCHASE" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
+export type ReviewPurchaseStatus = "CONFIRMED" | "PENDING" | "REJECTED" | "%future added value";
 export type PurchaseFilter = {
   amountTarget?: PurchaseAmountTarget | null | undefined;
   categoryId?: string | null | undefined;
@@ -23,6 +24,7 @@ export type PurchaseFilter = {
   origin?: PurchaseOrigin | null | undefined;
   paymentAccountId?: string | null | undefined;
   poolId?: string | null | undefined;
+  reviewStatus?: ReviewPurchaseStatus | null | undefined;
   search?: string | null | undefined;
   status?: PurchaseStatus | null | undefined;
   tagId?: string | null | undefined;

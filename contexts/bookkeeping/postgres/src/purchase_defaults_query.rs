@@ -1,3 +1,4 @@
+use bookkeeping_domain::review::ReviewStatus;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
@@ -86,6 +87,7 @@ pub async fn purchase_defaults(
         .inner_join(purchases::table.on(purchases::id.eq(purchase_payments::purchase_id)))
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select((
             purchases::id,
             purchases::merchant,

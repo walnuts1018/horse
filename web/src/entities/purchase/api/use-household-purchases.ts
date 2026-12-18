@@ -13,7 +13,12 @@ import type {
   PurchaseAmountTarget,
   PurchasesQuery,
 } from "..";
-import type { Purchase, PurchaseCorrection, PurchaseOrigin } from "../../../shared/api";
+import type {
+  Purchase,
+  PurchaseCorrection,
+  PurchaseOrigin,
+  PurchaseReviewStatus,
+} from "../../../shared/api";
 
 import { getRelayEnvironment } from "../../../shared/api";
 import { isOneOf } from "../../../shared/lib";
@@ -30,6 +35,7 @@ type Options = {
   from?: string;
   to?: string;
   origin?: PurchaseOrigin;
+  reviewStatus?: PurchaseReviewStatus;
   hasEvidence?: boolean;
   search?: string;
   categoryId?: string;
@@ -82,6 +88,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         from: options.from,
         to: options.to,
         origin: options.origin,
+        reviewStatus: options.reviewStatus,
         hasEvidence: options.hasEvidence,
         search: options.search,
         categoryId: options.categoryId,
@@ -101,6 +108,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       options.from,
       options.to,
       options.origin,
+      options.reviewStatus,
       options.hasEvidence,
       options.search,
       options.categoryId,

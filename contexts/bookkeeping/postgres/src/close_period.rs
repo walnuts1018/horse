@@ -8,10 +8,11 @@ use bookkeeping_domain::close_period::{
     ClosePeriodCommand, ClosePeriodDecision, FundingCadence, FundingScheduleInput,
     PurchaseSnapshot, SettlementInput, SettlementLine,
 };
-use bookkeeping_domain::{AccountingPeriod, OpenAccountingPeriod, YearMonth};
+use bookkeeping_domain::{AccountingPeriod, OpenAccountingPeriod, YearMonth, review::ReviewStatus};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
 use diesel::{
-    ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
+    BoolExpressionMethods, ExpressionMethods, OptionalExtension, QueryDsl, dsl::now,
+    result::Error as DieselError,
 };
 use diesel_async::RunQueryDsl;
 use horse_authorization::{Operation, authorize};
@@ -205,7 +206,14 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
         };
         let draft_purchases = purchases::table
             .filter(purchases::household_id.eq(self.household_id))
-            .filter(purchases::status.eq("DRAFT"))
+            .filter(
+                purchases::status
+                    .eq("DRAFT")
+                    .and(purchases::review_status.ne(ReviewStatus::Rejected.as_str()))
+                    .or(purchases::status
+                        .eq("POSTED")
+                        .and(purchases::review_status.eq(ReviewStatus::Pending.as_str()))),
+            )
             .filter(purchases::occurred_at.ge(period_start_utc(self.period_start)?))
             .filter(purchases::occurred_at.lt(period_start_utc(self.period_end)?))
             .select(purchases::id)
@@ -214,6 +222,7 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
         let posted_purchases = purchases::table
             .filter(purchases::household_id.eq(self.household_id))
             .filter(purchases::status.eq("POSTED"))
+            .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
             .filter(purchases::occurred_at.ge(period_start_utc(self.period_start)?))
             .filter(purchases::occurred_at.lt(period_start_utc(self.period_end)?))
             .order(purchases::id.asc())
@@ -426,7 +435,14 @@ async fn persist_close_period_in_transaction(
 
     let draft_exists = purchases::purchases
         .filter(purchases::household_id.eq(household_id))
-        .filter(purchases::status.eq("DRAFT"))
+        .filter(
+            purchases::status
+                .eq("DRAFT")
+                .and(purchases::review_status.ne(ReviewStatus::Rejected.as_str()))
+                .or(purchases::status
+                    .eq("POSTED")
+                    .and(purchases::review_status.eq(ReviewStatus::Pending.as_str()))),
+        )
         .filter(purchases::occurred_at.ge(period_start_utc(period_start)?))
         .filter(purchases::occurred_at.lt(period_start_utc(period_end)?))
         .select(purchases::id)
@@ -542,6 +558,7 @@ async fn persist_close_period_in_transaction(
     let posted_purchases = purchases::purchases
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .filter(purchases::occurred_at.ge(period_start_utc(period_start)?))
         .filter(purchases::occurred_at.lt(period_start_utc(period_end)?))
         .for_update()

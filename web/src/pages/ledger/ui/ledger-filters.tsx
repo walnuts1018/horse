@@ -23,6 +23,7 @@ const selectionFilterKeys = [
   "accountFilter",
   "tagFilter",
   "originFilter",
+  "reviewStatusFilter",
   "evidenceFilter",
   "observationSourceFilter",
   "observationStateFilter",
@@ -66,6 +67,7 @@ export function LedgerFilters({
     accountFilter,
     tagFilter,
     originFilter,
+    reviewStatusFilter,
     evidenceFilter,
     observationSourceFilter,
     observationStateFilter,
@@ -109,7 +111,15 @@ export function LedgerFilters({
 
   const activeDetailCount = (
     recordMode === "purchases"
-      ? [accountFilter, tagFilter, originFilter, evidenceFilter, minimumAmount, maximumAmount]
+      ? [
+          accountFilter,
+          tagFilter,
+          originFilter,
+          reviewStatusFilter,
+          evidenceFilter,
+          minimumAmount,
+          maximumAmount,
+        ]
       : [observationSourceFilter]
   ).filter(Boolean).length;
   const monthPresets: { key: LedgerMonthPreset; label: string }[] = [
@@ -153,6 +163,12 @@ export function LedgerFilters({
     if (originFilter) {
       const originName = { AI: "AI入力", MANUAL: "手入力", UNKNOWN: "不明" }[originFilter];
       addActiveFilter(`入力元: ${originName}`, () => updateFilters({ originFilter: "" }));
+    }
+    if (reviewStatusFilter) {
+      const statusName = { PENDING: "未確認", CONFIRMED: "確認済み", REJECTED: "却下済み" }[
+        reviewStatusFilter
+      ];
+      addActiveFilter(`確認: ${statusName}`, () => updateFilters({ reviewStatusFilter: "" }));
     }
     if (evidenceFilter) {
       addActiveFilter(`原本: ${evidenceFilter === "true" ? "あり" : "なし"}`, () =>
@@ -205,6 +221,25 @@ export function LedgerFilters({
               placeholder="店名、品名で検索"
               aria-label="店名、品名で検索"
             />
+          </label>
+        )}
+        {recordMode === "purchases" && (
+          <label className="select-filter">
+            <span>確認状態</span>
+            <select
+              value={reviewStatusFilter}
+              onChange={(event) => {
+                const status = event.target.value;
+                if (status === "" || isOneOf(status, ["PENDING", "CONFIRMED", "REJECTED"])) {
+                  updateFilters({ reviewStatusFilter: status, purchaseId: "" });
+                }
+              }}
+            >
+              <option value="">通常の一覧</option>
+              <option value="PENDING">未確認</option>
+              <option value="CONFIRMED">確認済み</option>
+              <option value="REJECTED">却下済み</option>
+            </select>
           </label>
         )}
         <div className={styles.dateFilters}>
@@ -476,6 +511,7 @@ export function LedgerFilters({
                 accountFilter: "",
                 tagFilter: "",
                 originFilter: "",
+                reviewStatusFilter: "",
                 evidenceFilter: "",
                 minimumAmount: "",
                 maximumAmount: "",

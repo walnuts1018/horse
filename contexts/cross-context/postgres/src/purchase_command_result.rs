@@ -1,3 +1,4 @@
+use bookkeeping_domain::review::ReviewStatus;
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl,
@@ -17,6 +18,7 @@ pub struct PurchaseCommandResult {
     pub merchant: String,
     pub origin: String,
     pub status: String,
+    pub review_status: ReviewStatus,
     pub revision: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -125,6 +127,7 @@ pub async fn load_purchase_command_result(
             purchases::created_at,
             purchases::updated_at,
             purchases::payment_account_id,
+            purchases::review_status,
         ))
         .first::<(
             DateTime<Utc>,
@@ -136,6 +139,7 @@ pub async fn load_purchase_command_result(
             DateTime<Utc>,
             DateTime<Utc>,
             Option<Uuid>,
+            String,
         )>(&mut *conn)
         .await
         .optional()?
@@ -375,6 +379,7 @@ pub async fn load_purchase_command_result(
         merchant: base.2,
         origin: base.3,
         status,
+        review_status: parse_review_status(&base.9)?,
         revision: base.5,
         created_at: base.6,
         updated_at: base.7,
@@ -388,6 +393,15 @@ pub async fn load_purchase_command_result(
         items: item_results,
         payments: payment_results,
     })
+}
+
+fn parse_review_status(value: &str) -> Result<ReviewStatus, PurchaseCommandResultError> {
+    match value {
+        "pending" => Ok(ReviewStatus::Pending),
+        "confirmed" => Ok(ReviewStatus::Confirmed),
+        "rejected" => Ok(ReviewStatus::Rejected),
+        _ => Err(PurchaseCommandResultError::InvalidPurchaseStatus),
+    }
 }
 
 pub async fn load_purchase_command_results(
@@ -427,6 +441,7 @@ pub async fn load_purchase_command_results(
             purchases::created_at,
             purchases::updated_at,
             purchases::payment_account_id,
+            purchases::review_status,
         ))
         .load::<(
             Uuid,
@@ -440,6 +455,7 @@ pub async fn load_purchase_command_results(
             DateTime<Utc>,
             DateTime<Utc>,
             Option<Uuid>,
+            String,
         )>(&mut *conn)
         .await?;
     if bases.is_empty() {
@@ -841,6 +857,7 @@ pub async fn load_purchase_command_results(
             merchant: base.4,
             origin: base.5,
             status,
+            review_status: parse_review_status(&base.11)?,
             revision: base.7,
             created_at: base.8,
             updated_at: base.9,

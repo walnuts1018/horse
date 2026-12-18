@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use bookkeeping_domain::review::ReviewStatus;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -25,6 +26,7 @@ pub struct PurchaseSnapshot {
     pub merchant: String,
     pub origin: String,
     pub status: String,
+    pub review_status: ReviewStatus,
     pub revision: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

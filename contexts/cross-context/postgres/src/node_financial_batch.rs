@@ -1,3 +1,4 @@
+use bookkeeping_domain::review::ReviewStatus;
 use std::collections::HashMap;
 
 use async_trait::async_trait;
@@ -97,7 +98,8 @@ impl NodeFinancialBatchQuery for PostgresNodeFinancialBatchQuery {
                 .filter(public::purchases::household_id.eq_any(&input.household_ids))
                 .filter(public::purchases::occurred_at.ge(input.period_start))
                 .filter(public::purchases::occurred_at.lt(input.period_end))
-                .filter(public::purchases::status.eq_any(["POSTED", "CLOSED"]))
+                .filter(public::purchases::status.eq("POSTED"))
+                .filter(public::purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
                 .select((public::purchases::id, public::purchases::household_id))
                 .load::<(Uuid, Uuid)>(&mut conn)
                 .await

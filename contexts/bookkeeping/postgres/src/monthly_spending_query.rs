@@ -1,3 +1,4 @@
+use bookkeeping_domain::review::ReviewStatus;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
@@ -90,6 +91,7 @@ pub async fn monthly_category_spending(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select((
             purchases::occurred_at,
             purchase_items::category_id,
@@ -104,6 +106,7 @@ pub async fn monthly_category_spending(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select((
             purchases::occurred_at,
             purchase_corrections::item_id,
@@ -199,6 +202,7 @@ pub async fn monthly_member_spending(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .filter(purchase_member_burdens::household_id.eq(household_id))
         .select((
             purchases::occurred_at,
@@ -218,6 +222,7 @@ pub async fn monthly_member_spending(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .filter(correction_member_burdens::household_id.eq(household_id))
         .select((
             purchases::occurred_at,
@@ -290,6 +295,7 @@ async fn unattributed_purchases(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select((
             purchase_allocations::purchase_id,
             purchase_allocations::item_id,
@@ -305,6 +311,7 @@ async fn unattributed_purchases(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .filter(purchase_member_burdens::household_id.eq(household_id))
         .select((
             purchase_member_burdens::purchase_id,
@@ -335,6 +342,7 @@ async fn unattributed_purchases(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select((
             purchase_corrections::id,
             purchase_corrections::amount_delta_yen,

@@ -171,7 +171,7 @@ pub async fn persist_bulk_update_purchase_items<
                 .ok_or(BulkUpdatePurchaseItemsPersistenceError::HouseholdMismatch)?;
                 let mut locked_purchases = BTreeMap::new();
                 for (id, _, occurred_at, _, _, merchant) in &observed_purchases {
-                    let row = purchases::purchases
+                    let row = crate::purchase_edit_gate::editable_purchases()
                         .filter(purchases::id.eq(id))
                         .for_update()
                         .select((

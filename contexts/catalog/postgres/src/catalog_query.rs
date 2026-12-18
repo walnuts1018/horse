@@ -309,6 +309,7 @@ async fn load_purchase_stats(
             .filter(purchases::household_id.eq(household_id))
             .filter(purchases::id.eq_any(ids))
             .filter(purchases::status.eq("POSTED"))
+            .filter(purchases::review_status.eq("confirmed"))
             .select((
                 purchases::id,
                 purchases::created_by,

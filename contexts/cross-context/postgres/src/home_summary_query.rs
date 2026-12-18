@@ -1,3 +1,4 @@
+use bookkeeping_domain::review::ReviewStatus;
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
@@ -109,6 +110,7 @@ async fn home_summary(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select((purchases::occurred_at, purchase_items::amount_yen))
         .load::<(DateTime<Utc>, i64)>(&mut conn)
         .await?;
@@ -118,6 +120,7 @@ async fn home_summary(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select((
             purchases::occurred_at,
             purchase_corrections::amount_delta_yen,
@@ -147,6 +150,7 @@ async fn home_summary(
         .filter(purchases::occurred_at.ge(month_start))
         .filter(purchases::occurred_at.lt(month_end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select(count(purchase_items::id))
         .first::<i64>(&mut conn)
         .await?;

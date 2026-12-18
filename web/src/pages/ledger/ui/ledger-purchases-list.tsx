@@ -15,6 +15,7 @@ import { PurchaseCorrection } from "./purchase-correction";
 import { PurchaseEditForm } from "./purchase-edit-form";
 import { PurchaseEvidence } from "./purchase-evidence";
 import { PurchaseItemEditor } from "./purchase-item-editor";
+import { PurchaseReviewActions } from "./purchase-review-actions";
 
 import styles from "./ledger-search.module.css";
 
@@ -123,7 +124,11 @@ export function LedgerPurchasesList({
                   type="checkbox"
                   aria-label={`${purchase.merchant || "店舗未入力"}の購入を選択`}
                   checked={purchaseBulkEdit.selectedPurchases.has(purchase.id)}
-                  disabled={purchaseBulkEdit.pending || purchase.status === "CLOSED"}
+                  disabled={
+                    purchaseBulkEdit.pending ||
+                    purchase.status === "CLOSED" ||
+                    purchase.reviewStatus === "REJECTED"
+                  }
                   onChange={(event) =>
                     purchaseBulkEdit.selectPurchase(
                       purchases.map((visiblePurchase) => visiblePurchase.id),
@@ -185,29 +190,45 @@ export function LedgerPurchasesList({
                         ? "手入力"
                         : "入力元不明"}
                     {purchase.hasEvidence ? " · 原本あり" : " · 原本なし"}
+                    {purchase.reviewStatus === "PENDING" && " · 未確認"}
+                    {purchase.reviewStatus === "REJECTED" && " · 却下済み"}
                   </span>
                 </div>
                 {expanded === purchase.id ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
               </button>
               {expanded === purchase.id && (
                 <div className="expanded-items">
-                  {purchase.status === "DRAFT" && (
-                    <section className="panel ledger-evidence-panel">
-                      <div className="panel-heading">
-                        <div>
-                          <span className="eyebrow">下書き</span>
-                        </div>
-                        <button
-                          className="button button-primary"
-                          type="button"
-                          disabled={postingPurchase === purchase.id}
-                          onClick={() => void postDraftPurchase(purchase)}
-                        >
-                          {postingPurchase === purchase.id ? "記録しています" : "支出に記録"}
-                        </button>
-                      </div>
-                    </section>
+                  {purchase.reviewStatus === "PENDING" && purchase.status !== "CLOSED" && (
+                    <PurchaseReviewActions
+                      purchase={purchase}
+                      disabled={
+                        editing === purchase.id ||
+                        postingPurchase === purchase.id ||
+                        purchaseBulkEdit.pending ||
+                        bulkPending
+                      }
+                      onReviewed={refresh}
+                    />
                   )}
+                  {purchase.status === "DRAFT" &&
+                    purchase.reviewStatus !== "PENDING" &&
+                    purchase.reviewStatus !== "REJECTED" && (
+                      <section className="panel ledger-evidence-panel">
+                        <div className="panel-heading">
+                          <div>
+                            <span className="eyebrow">下書き</span>
+                          </div>
+                          <button
+                            className="button button-primary"
+                            type="button"
+                            disabled={postingPurchase === purchase.id}
+                            onClick={() => void postDraftPurchase(purchase)}
+                          >
+                            {postingPurchase === purchase.id ? "記録しています" : "支出に記録"}
+                          </button>
+                        </div>
+                      </section>
+                    )}
                   <PurchaseEvidence
                     purchase={purchase}
                     evidence={purchaseEvidence}
@@ -226,7 +247,7 @@ export function LedgerPurchasesList({
                       onCancel={cancelEditing}
                       onSave={savePurchase}
                     />
-                  ) : (
+                  ) : purchase.reviewStatus !== "REJECTED" ? (
                     <button
                       className="text-button"
                       type="button"
@@ -234,7 +255,7 @@ export function LedgerPurchasesList({
                     >
                       買い物を編集
                     </button>
-                  )}
+                  ) : null}
                   {(purchase.corrections ?? []).map((correction) => (
                     <div className="purchase-correction-entry" key={correction.id}>
                       <span>
@@ -302,7 +323,10 @@ export function LedgerPurchasesList({
                           )
                         }
                         disabled={
-                          editing === purchase.id || bulkPending || purchase.status === "CLOSED"
+                          editing === purchase.id ||
+                          bulkPending ||
+                          purchase.status === "CLOSED" ||
+                          purchase.reviewStatus === "REJECTED"
                         }
                       />
                       {editing === purchase.id ? (
@@ -341,6 +365,7 @@ export function LedgerPurchasesList({
                         </>
                       )}
                       {editing !== purchase.id &&
+                        purchase.reviewStatus !== "REJECTED" &&
                         (correctionTarget?.purchaseId === purchase.id &&
                         correctionTarget.itemId === item.id ? (
                           <PurchaseCorrection

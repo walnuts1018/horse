@@ -1,3 +1,4 @@
+use bookkeeping_domain::review::ReviewStatus;
 use chrono::{DateTime, Utc};
 use diesel::pg::Pg;
 use diesel::{
@@ -28,6 +29,7 @@ pub struct PurchaseSearchFilter {
     pub to: Option<DateTime<Utc>>,
     pub origin: Option<String>,
     pub status: Option<String>,
+    pub review_status: Option<ReviewStatus>,
     pub has_evidence: Option<bool>,
     pub search: Option<String>,
     pub category_id: Option<Uuid>,
@@ -114,6 +116,7 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
                     to: filter.to,
                     origin: filter.origin,
                     status: filter.status,
+                    review_status: filter.review_status,
                     has_evidence: filter.has_evidence,
                     search: filter.search,
                     category_id: filter.category_id,
@@ -210,6 +213,7 @@ fn to_projection(result: PurchaseCommandResult) -> PurchaseProjection {
         merchant: result.merchant,
         origin: result.origin,
         status: result.status,
+        review_status: result.review_status,
         revision: result.revision,
         created_at: result.created_at,
         updated_at: result.updated_at,
@@ -327,6 +331,10 @@ pub async fn purchases(
     if let Some(status) = &filter.status {
         query = query.filter(purchases::status.eq(status));
     }
+    query = match filter.review_status {
+        Some(status) => query.filter(purchases::review_status.eq(status.as_str())),
+        None => query.filter(purchases::review_status.ne(ReviewStatus::Rejected.as_str())),
+    };
     if let Some(from) = filter.from {
         query = query.filter(purchases::occurred_at.ge(from));
     }

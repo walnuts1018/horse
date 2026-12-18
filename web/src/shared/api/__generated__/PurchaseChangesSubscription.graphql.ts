@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ce5b4f2de35652ddd32e84aabe7c1e1f>>
+ * @generated SignedSource<<0d220d496555fff0b5349ea088ded88b>>
  * @lightSyntaxTransform
  */
 
@@ -9,11 +9,12 @@
 
 import type { ConcreteRequest } from 'relay-runtime';
 export type PurchaseChangeEntity = "PURCHASE" | "PURCHASE_ITEM" | "%future added value";
-export type PurchaseChangeField = "ALLOCATIONS" | "AMOUNT_YEN" | "CATEGORY_ID" | "CORRECTION" | "DELETED" | "MERCHANT" | "NAME" | "OCCURRED_AT" | "PAYMENT_ALLOCATIONS" | "PRINTED_UNIT_PRICE" | "PRODUCT_VARIANT_ID" | "QUANTITY" | "STATUS" | "TAGS" | "%future added value";
+export type PurchaseChangeField = "ALLOCATIONS" | "AMOUNT_YEN" | "CATEGORY_ID" | "CORRECTION" | "DELETED" | "MERCHANT" | "NAME" | "OCCURRED_AT" | "PAYMENT_ALLOCATIONS" | "PRINTED_UNIT_PRICE" | "PRODUCT_VARIANT_ID" | "QUANTITY" | "REVIEW_STATUS" | "STATUS" | "TAGS" | "%future added value";
 export type PurchaseChangeKind = "CORRECTED" | "CREATED" | "ITEM_DELETED" | "ITEM_UPDATED" | "POSTED" | "UPDATED" | "%future added value";
 export type PurchaseDatePrecision = "DATE_ONLY" | "DATE_TIME" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
+export type ReviewPurchaseStatus = "CONFIRMED" | "PENDING" | "REJECTED" | "%future added value";
 export type SourceKind = "BANK" | "CARD" | "EMAIL" | "ORDER" | "RECEIPT" | "%future added value";
 export type PurchaseChangesSubscription$variables = {
   after?: string | null | undefined;
@@ -86,6 +87,7 @@ export type PurchaseChangesSubscription$data = {
         readonly paymentAccountId: string;
       }>;
       readonly remainingRefundableAmountYen: any;
+      readonly reviewStatus: ReviewPurchaseStatus;
       readonly revision: number;
       readonly sourceKinds: ReadonlyArray<SourceKind>;
       readonly status: PurchaseStatus;
@@ -497,6 +499,13 @@ v9 = [
             "alias": null,
             "args": null,
             "kind": "ScalarField",
+            "name": "reviewStatus",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
             "name": "createdAt",
             "storageKey": null
           },
@@ -538,16 +547,16 @@ return {
     "selections": (v9/*:: as any*/)
   },
   "params": {
-    "cacheID": "0bd03eb9e293dc446fd85c9d648d2358",
+    "cacheID": "3a8026be7cda959568b4941c14dc6bcf",
     "id": null,
     "metadata": {},
     "name": "PurchaseChangesSubscription",
     "operationKind": "subscription",
-    "text": "subscription PurchaseChangesSubscription(\n  $householdId: ID!\n  $after: String\n) {\n  purchaseChanges(householdId: $householdId, after: $after) {\n    cursor\n    entityId\n    entityKind\n    kind\n    changedFields\n    purchase {\n      id\n      householdId\n      occurredAt\n      datePrecision\n      merchant\n      origin\n      hasEvidence\n      sourceKinds\n      paymentAllocations {\n        paymentAccountId\n        amountYen\n        account {\n          id\n          name\n        }\n      }\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n      totalYen\n      correctionAmountYen\n      correctionCount\n      remainingRefundableAmountYen\n      revision\n      status\n      createdAt\n      updatedAt\n    }\n  }\n}\n"
+    "text": "subscription PurchaseChangesSubscription(\n  $householdId: ID!\n  $after: String\n) {\n  purchaseChanges(householdId: $householdId, after: $after) {\n    cursor\n    entityId\n    entityKind\n    kind\n    changedFields\n    purchase {\n      id\n      householdId\n      occurredAt\n      datePrecision\n      merchant\n      origin\n      hasEvidence\n      sourceKinds\n      paymentAllocations {\n        paymentAccountId\n        amountYen\n        account {\n          id\n          name\n        }\n      }\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n      totalYen\n      correctionAmountYen\n      correctionCount\n      remainingRefundableAmountYen\n      revision\n      status\n      reviewStatus\n      createdAt\n      updatedAt\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "336f38a15a50b8c5a17b6ce8b93ede7d";
+(node as any).hash = "068d9687c1b02ffb43d28ca7e890c320";
 
 export default node;

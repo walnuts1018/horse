@@ -84,7 +84,7 @@ pub async fn persist_save_purchase_item_edits<
             use public::purchase_payments::dsl as payments;
             use public::purchases::dsl as purchases;
 
-            let (purchase_owner, initial_status) = purchases::purchases
+            let (purchase_owner, initial_status) = crate::purchase_edit_gate::editable_purchases()
                 .filter(purchases::id.eq(purchase_id))
                 .for_update()
                 .select((purchases::household_id, purchases::status))

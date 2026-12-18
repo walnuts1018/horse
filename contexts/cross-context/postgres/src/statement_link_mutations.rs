@@ -209,6 +209,7 @@ impl StatementLinkMutationsHandler for PostgresStatementLinkMutations {
             merchant: result.merchant,
             origin: result.origin,
             status: result.status,
+            review_status: result.review_status,
             revision: result.revision,
             created_at: result.created_at,
             updated_at: result.updated_at,

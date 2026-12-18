@@ -26,6 +26,7 @@ export function purchaseChangeAffectsMembership(
   if (change.kind === "CREATED") return true;
   if (change.kind === "UPDATED") {
     return (
+      hasField("REVIEW_STATUS") ||
       hasField("OCCURRED_AT") ||
       (hasSearch && hasField("MERCHANT")) ||
       (Boolean(filters.paymentAccountId) && hasField("PAYMENT_ALLOCATIONS"))

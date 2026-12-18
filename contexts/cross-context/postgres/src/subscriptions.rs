@@ -316,6 +316,7 @@ fn purchase_snapshot(value: PurchaseCommandResult) -> PurchaseSnapshot {
         merchant: value.merchant,
         origin: value.origin,
         status: value.status,
+        review_status: value.review_status,
         revision: value.revision,
         created_at: value.created_at,
         updated_at: value.updated_at,

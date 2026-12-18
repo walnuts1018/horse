@@ -1,5 +1,6 @@
 use std::{future::Future, pin::Pin};
 
+use bookkeeping_domain::review::ReviewStatus;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -10,6 +11,7 @@ pub struct PurchaseSearchFilter {
     pub to: Option<DateTime<Utc>>,
     pub origin: Option<String>,
     pub status: Option<String>,
+    pub review_status: Option<ReviewStatus>,
     pub has_evidence: Option<bool>,
     pub search: Option<String>,
     pub category_id: Option<Uuid>,
@@ -50,6 +52,7 @@ pub struct PurchaseProjection {
     pub merchant: String,
     pub origin: String,
     pub status: String,
+    pub review_status: ReviewStatus,
     pub revision: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

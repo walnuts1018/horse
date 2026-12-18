@@ -143,7 +143,7 @@ pub async fn persist_bulk_update_purchases<
                 return Err(BulkUpdatePurchasesPersistenceError::HouseholdMismatch);
             }
 
-            let locked = purchases::purchases
+            let locked = crate::purchase_edit_gate::editable_purchases()
                 .filter(purchases::id.eq_any(&ids))
                 .order(purchases::id.asc())
                 .for_update()
@@ -168,6 +168,9 @@ pub async fn persist_bulk_update_purchases<
                     serde_json::Value,
                 )>(&mut *conn)
                 .await?;
+            if locked.len() != ids.len() {
+                return Err(BulkUpdatePurchasesPersistenceError::PurchaseNotFound);
+            }
             let observed_by_id = observed
                 .into_iter()
                 .map(|(id, owner, occurred_at)| (id, (owner, occurred_at)))

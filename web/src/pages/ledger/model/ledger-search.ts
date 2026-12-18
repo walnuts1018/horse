@@ -1,5 +1,10 @@
 import type { PurchaseAmountTarget, PurchasesQuery } from "../../../entities/purchase";
-import type { Purchase, SourceKind, UnmatchedObservationState } from "../../../shared/api";
+import type {
+  Purchase,
+  PurchaseReviewStatus,
+  SourceKind,
+  UnmatchedObservationState,
+} from "../../../shared/api";
 
 export type LedgerSearch = {
   purchaseId: string;
@@ -13,6 +18,7 @@ export type LedgerSearch = {
   accountFilter: string;
   tagFilter: string;
   originFilter: Purchase["origin"] | "";
+  reviewStatusFilter: PurchaseReviewStatus | "";
   evidenceFilter: "true" | "false" | "";
   observationSourceFilter: SourceKind | "";
   observationStateFilter: UnmatchedObservationState | "";
@@ -62,6 +68,7 @@ export const defaultLedgerSearch: LedgerSearch = {
   accountFilter: "",
   tagFilter: "",
   originFilter: "",
+  reviewStatusFilter: "",
   evidenceFilter: "",
   observationSourceFilter: "",
   observationStateFilter: "UNMATCHED",
@@ -121,6 +128,12 @@ export function parseLedgerSearch(search: Record<string, unknown>): LedgerSearch
       search.originFilter === "UNKNOWN"
         ? search.originFilter
         : "",
+    reviewStatusFilter:
+      search.reviewStatusFilter === "PENDING" ||
+      search.reviewStatusFilter === "CONFIRMED" ||
+      search.reviewStatusFilter === "REJECTED"
+        ? search.reviewStatusFilter
+        : "",
     evidenceFilter:
       search.evidenceFilter === "true" || search.evidenceFilter === "false"
         ? search.evidenceFilter
@@ -167,6 +180,8 @@ export function serializeLedgerSearch(filters: LedgerSearch): Omit<
   if (filters.tagFilter !== defaultLedgerSearch.tagFilter) result.tagFilter = filters.tagFilter;
   if (filters.originFilter !== defaultLedgerSearch.originFilter)
     result.originFilter = filters.originFilter;
+  if (filters.reviewStatusFilter !== defaultLedgerSearch.reviewStatusFilter)
+    result.reviewStatusFilter = filters.reviewStatusFilter;
   if (filters.evidenceFilter !== defaultLedgerSearch.evidenceFilter)
     result.evidenceFilter = filters.evidenceFilter;
   if (filters.observationSourceFilter !== defaultLedgerSearch.observationSourceFilter)

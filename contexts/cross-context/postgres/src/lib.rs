@@ -29,6 +29,7 @@ pub mod purchase_creation_context;
 pub mod purchase_edit_mutations;
 pub mod purchase_history;
 pub mod purchase_mutations;
+pub mod purchase_review;
 pub mod purchase_search_query;
 pub mod reference_data;
 pub mod settlement_workflow;

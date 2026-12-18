@@ -110,7 +110,11 @@ export function LedgerItemsList({
                     event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey,
                   )
                 }
-                disabled={bulkPending || purchase.status === "CLOSED"}
+                disabled={
+                  bulkPending ||
+                  purchase.status === "CLOSED" ||
+                  purchase.reviewStatus === "REJECTED"
+                }
               />
               {editing === purchase.id && inlineEditingItem === item.id && itemDrafts[item.id] ? (
                 <div className="ledger-item-inline-editor">
@@ -178,6 +182,8 @@ export function LedgerItemsList({
                         ` · ${item.allocations.map((allocation) => allocation.poolName).join("・")}`}
                       {item.tags.length > 0 && ` · ${item.tags.map((tag) => tag.name).join("・")}`}
                       {purchase.status === "CLOSED" && " · 締め済み"}
+                      {purchase.reviewStatus === "PENDING" && " · 未確認"}
+                      {purchase.reviewStatus === "REJECTED" && " · 却下済み"}
                     </span>
                   </div>
                   <div className="purchase-meta">
@@ -191,7 +197,8 @@ export function LedgerItemsList({
                       disabled={
                         editing !== null ||
                         correctionTarget !== null ||
-                        purchase.status === "CLOSED"
+                        purchase.status === "CLOSED" ||
+                        purchase.reviewStatus === "REJECTED"
                       }
                       onClick={() => {
                         setInlineEditingItem(item.id);

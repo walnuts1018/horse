@@ -40,6 +40,10 @@ const arbitrarySearch = fc.record({
   accountFilter: arbitraryUnknown,
   tagFilter: arbitraryUnknown,
   originFilter: fc.oneof(fc.constantFrom("AI", "MANUAL", "UNKNOWN"), arbitraryUnknown),
+  reviewStatusFilter: fc.oneof(
+    fc.constantFrom("PENDING", "CONFIRMED", "REJECTED"),
+    arbitraryUnknown,
+  ),
   evidenceFilter: fc.oneof(fc.constantFrom("true", "false"), arbitraryUnknown),
   observationSourceFilter: fc.oneof(
     fc.constantFrom("RECEIPT", "ORDER", "EMAIL", "CARD", "BANK"),

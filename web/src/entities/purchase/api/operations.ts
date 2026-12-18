@@ -37,6 +37,7 @@ export const purchaseHistoryQuery = graphql`
           remainingRefundableAmountYen
           revision
           status
+          reviewStatus
           createdAt
           updatedAt
         }
@@ -124,6 +125,7 @@ export const purchaseListFragment = graphql`
           remainingRefundableAmountYen
           revision
           status
+          reviewStatus
           createdAt
           updatedAt
         }
@@ -174,6 +176,7 @@ export const purchaseChangesSubscription = graphql`
         remainingRefundableAmountYen
         revision
         status
+        reviewStatus
         createdAt
         updatedAt
       }

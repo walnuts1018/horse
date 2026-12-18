@@ -1,6 +1,7 @@
 pub use horse_postgres_common::{AsyncPgConnection, PgPool, schema};
 
 mod persistence_values;
+mod purchase_edit_gate;
 
 pub mod account_balance_analysis;
 pub mod account_balances;

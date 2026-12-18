@@ -225,7 +225,7 @@ pub async fn persist_update_purchase_item_in_transaction<C: UpdatePurchaseItemRe
         )
         .await?
         .ok_or(UpdatePurchaseItemPersistenceError::HouseholdMismatch)?;
-    let purchase = purchases::purchases
+    let purchase = crate::purchase_edit_gate::editable_purchases()
         .filter(purchases::id.eq(observed.1))
         .for_update()
         .select((

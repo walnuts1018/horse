@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f6ddbfb24d9510b65523a0089d29a094>>
+ * @generated SignedSource<<ec133f9eb7d512ecc79af24fb31a5608>>
  * @lightSyntaxTransform
  */
 
@@ -11,6 +11,7 @@ import type { ReaderFragment } from 'relay-runtime';
 export type PurchaseDatePrecision = "DATE_ONLY" | "DATE_TIME" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
+export type ReviewPurchaseStatus = "CONFIRMED" | "PENDING" | "REJECTED" | "%future added value";
 export type SourceKind = "BANK" | "CARD" | "EMAIL" | "ORDER" | "RECEIPT" | "%future added value";
 import type { FragmentRefs } from "relay-runtime";
 export type PurchaseListFragment$data = {
@@ -77,6 +78,7 @@ export type PurchaseListFragment$data = {
           readonly paymentAccountId: string;
         }>;
         readonly remainingRefundableAmountYen: any;
+        readonly reviewStatus: ReviewPurchaseStatus;
         readonly revision: number;
         readonly sourceKinds: ReadonlyArray<SourceKind>;
         readonly status: PurchaseStatus;
@@ -510,6 +512,13 @@ return {
                   "alias": null,
                   "args": null,
                   "kind": "ScalarField",
+                  "name": "reviewStatus",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
                   "name": "createdAt",
                   "storageKey": null
                 },
@@ -595,6 +604,6 @@ return {
 };
 })();
 
-(node as any).hash = "3240bb6cc1c153f7f3495187c59f4baf";
+(node as any).hash = "ce60a29fb772787136489710e60a668c";
 
 export default node;

@@ -201,7 +201,7 @@ pub async fn persist_bulk_delete_purchase_items<
 
                 let mut locked_purchases = BTreeMap::new();
                 for (id, _, occurred_at, _, _, _, _) in &observed_purchases {
-                    let locked = purchases::purchases
+                    let locked = crate::purchase_edit_gate::editable_purchases()
                         .filter(purchases::id.eq(id))
                         .for_update()
                         .select((purchases::household_id, purchases::occurred_at, purchases::status, purchases::revision, purchases::merchant, purchases::payment_account_id))

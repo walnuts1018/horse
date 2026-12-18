@@ -1,6 +1,6 @@
+use bookkeeping_domain::review::ReviewStatus;
 use diesel::{
-    BoolExpressionMethods, ExpressionMethods, JoinOnDsl, NullableExpressionMethods, QueryDsl,
-    result::Error as DieselError,
+    ExpressionMethods, JoinOnDsl, NullableExpressionMethods, QueryDsl, result::Error as DieselError,
 };
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -43,11 +43,8 @@ pub async fn recent_purchase_items(
         .map_err(|error| PurchaseHistoryError::Pool(error.to_string()))?;
     let recent_purchase_ids = purchases::table
         .filter(purchases::household_id.eq(household_id))
-        .filter(
-            purchases::status
-                .eq("POSTED")
-                .or(purchases::status.eq("CLOSED")),
-        )
+        .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .order((purchases::occurred_at.desc(), purchases::id.desc()))
         .select(purchases::id)
         .limit(20)

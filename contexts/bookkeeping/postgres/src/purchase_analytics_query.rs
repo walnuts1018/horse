@@ -1,3 +1,4 @@
+use bookkeeping_domain::review::ReviewStatus;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
@@ -174,6 +175,7 @@ pub async fn purchase_analytics(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select((
             purchases::id,
             purchases::occurred_at,
@@ -546,6 +548,7 @@ pub async fn purchase_price_observations(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
         .select((
             purchase_items::id,
             purchase_items::purchase_id,
@@ -595,6 +598,7 @@ pub async fn purchase_price_observations(
             .filter(purchases::occurred_at.ge(start))
             .filter(purchases::occurred_at.lt(end))
             .filter(purchases::status.eq("POSTED"))
+            .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
             .filter(purchase_corrections::item_id.eq_any(matched_ids))
             .select((
                 purchase_corrections::item_id,

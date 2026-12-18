@@ -669,3 +669,25 @@
 .app-shell .page-content :is(.record-count, .ledger-item-row) {
   font-size: max(12px, 1em);
 }
+
+.purchase-review-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.purchase-review-buttons > span {
+  margin-inline-end: auto;
+}
+
+.purchase-review-buttons button,
+.purchase-review-reload {
+  min-block-size: 44px;
+}
+
+.purchase-review-feedback {
+  display: block;
+  min-block-size: 2.8em;
+  padding-block-start: 4px;
+}

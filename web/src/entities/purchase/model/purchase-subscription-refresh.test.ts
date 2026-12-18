@@ -13,6 +13,7 @@ const itemUpdated = (changedFields: PurchaseChange["changedFields"]) =>
 describe("purchaseChangeAffectsMembership", () => {
   it("refetches only when changed fields can affect the active purchase list", () => {
     expect(purchaseChangeAffectsMembership(updated(["STATUS"]), {})).toBe(false);
+    expect(purchaseChangeAffectsMembership(updated(["REVIEW_STATUS"]), {})).toBe(true);
     expect(purchaseChangeAffectsMembership(updated(["OCCURRED_AT"]), {})).toBe(true);
     expect(purchaseChangeAffectsMembership(updated(["MERCHANT"]), {})).toBe(false);
     expect(purchaseChangeAffectsMembership(updated(["MERCHANT"]), { search: "coffee" })).toBe(true);
@@ -72,6 +73,7 @@ function purchaseChange(
       origin: "MANUAL",
       paymentAllocations: [],
       remainingRefundableAmountYen: 0,
+      reviewStatus: "CONFIRMED",
       revision: 1,
       sourceKinds: [],
       status: "POSTED",

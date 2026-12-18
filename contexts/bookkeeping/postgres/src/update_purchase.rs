@@ -176,7 +176,7 @@ pub async fn persist_update_purchase_in_transaction<
         }
     }
 
-    let locked = purchases::purchases
+    let locked = crate::purchase_edit_gate::editable_purchases()
         .filter(purchases::id.eq(purchase_id))
         .for_update()
         .select((

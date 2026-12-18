@@ -929,6 +929,14 @@ impl MutationRoot {
         purchase_mutations::post_purchase(ctx, input).await
     }
 
+    async fn review_purchase(
+        &self,
+        ctx: &Context<'_>,
+        input: purchase_mutations::ReviewPurchaseInput,
+    ) -> Result<purchase_mutations::ReviewPurchaseResult> {
+        purchase_mutations::review_purchase(ctx, input).await
+    }
+
     async fn update_purchase(
         &self,
         ctx: &Context<'_>,

@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use bookkeeping_domain::review::ReviewStatus;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -21,6 +22,39 @@ pub enum CreatePurchaseRejection {
 pub struct PostPurchaseEntryOutput {
     pub household_id: Option<Uuid>,
     pub result: PostPurchaseEntryResult,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewPurchaseDecision {
+    Confirm { confirm_unknown_payment: bool },
+    Reject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewPurchaseCommand {
+    pub actor_id: Uuid,
+    pub purchase_id: Uuid,
+    pub expected_revision: i64,
+    pub decision: ReviewPurchaseDecision,
+    pub idempotency_key: String,
+    pub request_fingerprint: [u8; 32],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewPurchaseOutcome {
+    pub purchase_id: Uuid,
+    pub revision: i64,
+    pub status: ReviewStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewPurchaseRejection {
+    InvalidInput,
+    MissingItems,
+    AllocationMismatch,
+    PaymentMismatch,
+    UnknownPayment,
+    ClosedPeriod,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +112,11 @@ pub trait PurchaseMutationHandler: Send + Sync {
         &self,
         command: PostPurchaseEntryCommand,
     ) -> Result<PostPurchaseEntryOutput, WorkflowFailure<WorkflowRejection, String>>;
+
+    async fn review_purchase(
+        &self,
+        command: ReviewPurchaseCommand,
+    ) -> Result<ReviewPurchaseOutcome, WorkflowFailure<ReviewPurchaseRejection, String>>;
 
     async fn correct_purchase(
         &self,

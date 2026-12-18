@@ -5,7 +5,8 @@ use bookkeeping_application::{
     post_purchase_entry::PostPurchaseEntryCommand,
     purchase_mutations::{
         CorrectPurchaseCommand, CreatePurchaseRejection, PostPurchaseEntryOutput,
-        PurchaseMutationHandler, SharedPurchaseDraft as ApplicationSharedPurchaseDraft,
+        PurchaseMutationHandler, ReviewPurchaseCommand, ReviewPurchaseOutcome,
+        ReviewPurchaseRejection, SharedPurchaseDraft as ApplicationSharedPurchaseDraft,
         SharedPurchaseDraftError, SharedPurchaseDraftUpdate,
     },
     workflow_failure::{WorkflowFailure, WorkflowRejection},
@@ -60,6 +61,13 @@ impl PurchaseMutationHandler for PostgresPurchaseMutationHandler {
                 result: output.result,
             })
             .map_err(map_failure)
+    }
+
+    async fn review_purchase(
+        &self,
+        command: ReviewPurchaseCommand,
+    ) -> Result<ReviewPurchaseOutcome, WorkflowFailure<ReviewPurchaseRejection, String>> {
+        crate::purchase_review::review(&self.pool, command).await
     }
 
     async fn correct_purchase(

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6b1519f4d155831463881a2cdd6dd02f>>
+ * @generated SignedSource<<b0067d3fc79b9dad6e95005aa6280c46>>
  * @lightSyntaxTransform
  */
 
@@ -11,6 +11,7 @@ import type { ConcreteRequest } from 'relay-runtime';
 export type PurchaseAmountTarget = "ITEM" | "PURCHASE" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
+export type ReviewPurchaseStatus = "CONFIRMED" | "PENDING" | "REJECTED" | "%future added value";
 export type PurchaseFilter = {
   amountTarget?: PurchaseAmountTarget | null | undefined;
   categoryId?: string | null | undefined;
@@ -22,6 +23,7 @@ export type PurchaseFilter = {
   origin?: PurchaseOrigin | null | undefined;
   paymentAccountId?: string | null | undefined;
   poolId?: string | null | undefined;
+  reviewStatus?: ReviewPurchaseStatus | null | undefined;
   search?: string | null | undefined;
   status?: PurchaseStatus | null | undefined;
   tagId?: string | null | undefined;

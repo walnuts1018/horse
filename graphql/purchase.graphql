@@ -31,6 +31,7 @@ type Purchase implements Node {
   currency: String!
   revision: Int!
   status: PurchaseStatus!
+  reviewStatus: ReviewPurchaseStatus!
   createdAt: DateTime!
   updatedAt: DateTime!
 }
@@ -58,6 +59,7 @@ input PurchaseFilter {
   to: DateTime
   origin: PurchaseOrigin
   status: PurchaseStatus
+  reviewStatus: ReviewPurchaseStatus
   hasEvidence: Boolean
   search: String
   categoryId: ID @nodeID(of: "Category")

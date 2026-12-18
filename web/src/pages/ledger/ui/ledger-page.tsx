@@ -74,6 +74,7 @@ export function LedgerPage({
     accountFilter: rawAccountFilter,
     tagFilter: rawTagFilter,
     originFilter,
+    reviewStatusFilter,
     evidenceFilter,
     observationSourceFilter,
     observationStateFilter,
@@ -125,6 +126,7 @@ export function LedgerPage({
     accountFilter ||
     tagFilter ||
     originFilter ||
+    reviewStatusFilter ||
     evidenceFilter ||
     minimumAmount ||
     maximumAmount,
@@ -143,6 +145,7 @@ export function LedgerPage({
     from: fromMonth ? `${fromMonth}-01T00:00:00+09:00` : undefined,
     to: toMonth ? `${nextMonth(toMonth)}-01T00:00:00+09:00` : undefined,
     origin: recordMode === "purchases" ? originFilter || undefined : undefined,
+    reviewStatus: recordMode === "purchases" ? reviewStatusFilter || undefined : undefined,
     hasEvidence:
       recordMode === "purchases" && evidenceFilter !== "" ? evidenceFilter === "true" : undefined,
     search: recordMode === "purchases" ? search || undefined : undefined,
@@ -175,6 +178,7 @@ export function LedgerPage({
       accountFilter,
       tagFilter,
       originFilter,
+      reviewStatusFilter,
       evidenceFilter,
       observationSourceFilter,
       observationStateFilter,
@@ -200,6 +204,7 @@ export function LedgerPage({
       accountFilter,
       tagFilter,
       originFilter,
+      reviewStatusFilter,
       evidenceFilter,
       observationSourceFilter,
       observationStateFilter,

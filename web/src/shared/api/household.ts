@@ -219,11 +219,13 @@ export type PurchaseItem = {
 };
 export type PurchaseDatePrecision = "DATE_TIME" | "DATE_ONLY";
 export type PurchaseDatePrecisionValue = PurchaseDatePrecision | "%future added value";
+export type PurchaseReviewStatus = "PENDING" | "CONFIRMED" | "REJECTED";
 export type Purchase = {
   id: string;
   householdId: string;
   occurredAt: string;
   datePrecision: PurchaseDatePrecisionValue;
+  reviewStatus?: PurchaseReviewStatus | "%future added value";
   merchant: string;
   origin: "AI" | "MANUAL" | "UNKNOWN";
   hasEvidence: boolean;

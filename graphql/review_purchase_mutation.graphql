@@ -1,0 +1,35 @@
+extend type Mutation {
+  reviewPurchase(input: ReviewPurchaseInput!): ReviewPurchaseResult!
+}
+
+input ReviewPurchaseInput {
+  purchaseId: ID! @nodeID(of: "Purchase")
+  expectedRevision: Int!
+  idempotencyKey: String!
+  decision: ReviewPurchaseDecision!
+  confirmUnknownPayment: Boolean! = false
+}
+
+enum ReviewPurchaseDecision {
+  CONFIRM
+  REJECT
+}
+
+enum ReviewPurchaseStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+}
+
+union ReviewPurchaseResult = ReviewPurchaseSuccess | ReviewPurchaseUserError
+
+type ReviewPurchaseSuccess {
+  purchaseId: ID!
+  revision: Int!
+  reviewStatus: ReviewPurchaseStatus!
+}
+
+type ReviewPurchaseUserError implements MutationError {
+  code: MutationErrorCode!
+  message: String!
+}
