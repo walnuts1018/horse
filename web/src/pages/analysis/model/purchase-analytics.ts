@@ -40,18 +40,11 @@ export function signedBarScale(amount: number, maxAmount: number) {
 }
 
 export function topPriceItemIDs(rows: Iterable<AnalyticsRow>) {
-  const topRows: AnalyticsRow[] = [];
-  for (const row of rows) {
-    if (!row.id.includes("\0")) continue;
-    const index = topRows.findIndex((candidate) => row.amount > candidate.amount);
-    if (index === -1) {
-      if (topRows.length < 5) topRows.push(row);
-      continue;
-    }
-    topRows.splice(index, 0, row);
-    topRows.pop();
-  }
-  return topRows.map((row) => row.id);
+  return Array.from(rows)
+    .filter((row) => row.id.includes("\0"))
+    .sort((left, right) => right.amount - left.amount)
+    .slice(0, 5)
+    .map((row) => row.id);
 }
 
 export function aggregatePurchaseAnalytics(entries: readonly PurchaseAnalyticsEntry[]) {

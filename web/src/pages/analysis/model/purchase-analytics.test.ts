@@ -109,6 +109,35 @@ describe("topPriceItemIDs", () => {
 
     expect(ids).toEqual(["item-0\0個", "item-1\0個", "item-2\0個", "item-3\0個", "item-4\0個"]);
   });
+
+  it("keeps every item when fewer than five exist in ascending order", () => {
+    const ids = topPriceItemIDs([
+      { id: "cheap\0個", name: "cheap", amount: 100, count: 1 },
+      { id: "middle\0個", name: "middle", amount: 200, count: 1 },
+      { id: "expensive\0個", name: "expensive", amount: 300, count: 1 },
+    ]);
+
+    expect(ids).toEqual(["expensive\0個", "middle\0個", "cheap\0個"]);
+  });
+
+  it("returns the five most expensive items from unordered input", () => {
+    const ids = topPriceItemIDs(
+      [30, 500, 10, 400, 20, 300, 200, 100].map((amount) => ({
+        id: `item-${amount}\0個`,
+        name: `item ${amount}`,
+        amount,
+        count: 1,
+      })),
+    );
+
+    expect(ids).toEqual([
+      "item-500\0個",
+      "item-400\0個",
+      "item-300\0個",
+      "item-200\0個",
+      "item-100\0個",
+    ]);
+  });
 });
 
 describe("signedBarScale", () => {
