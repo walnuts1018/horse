@@ -14,8 +14,9 @@ use household_postgres::mcp_grants::{self, McpScope, OAuthIdentity};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
-        CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, MetaObject,
-        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+        CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
+        MetaObject, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+        ToolAnnotations,
     },
     service::RequestContext,
     transport::streamable_http_server::{
@@ -26,6 +27,8 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
+#[path = "mcp_gateway.rs"]
+pub(crate) mod gateway;
 #[path = "mcp_oauth.rs"]
 pub(crate) mod oauth;
 #[path = "mcp_read_tools.rs"]
@@ -36,6 +39,8 @@ use oauth::{OAuthError, READ_SCOPE};
 #[cfg(feature = "mcp-pending-write")]
 #[path = "mcp_pending_purchase_tool.rs"]
 mod pending_purchase_tool;
+
+const PAIR_TOOL: &str = "pair_horse_account";
 
 struct Horse {
     schema: horse_graphql_api::Schema,
@@ -72,6 +77,14 @@ impl ServerHandler for Horse {
         _: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        if _context.extensions.get::<Parts>().is_some_and(|parts| {
+            parts
+                .extensions
+                .get::<gateway::GatewayOnboarding>()
+                .is_some()
+        }) {
+            return Ok(ListToolsResult::with_all_items(vec![pairing_tool()]));
+        }
         let tools = read_tools::READ_TOOLS
             .iter()
             .map(mcp_tool)
@@ -91,6 +104,9 @@ impl ServerHandler for Horse {
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
+        if name == PAIR_TOOL {
+            return Some(pairing_tool());
+        }
         #[cfg(feature = "mcp-pending-write")]
         if self.pending_write && name == pending_purchase_tool::NAME {
             return Some(pending_purchase_tool::tool());
@@ -114,6 +130,39 @@ impl ServerHandler for Horse {
             .extensions
             .get::<AuthorizedHouseholds>()
             .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
+
+        if request.name == PAIR_TOOL {
+            let identity = parts
+                .extensions
+                .get::<gateway::GatewayIdentity>()
+                .ok_or_else(|| ErrorData::invalid_params("Gateway identity required", None))?;
+            let onboarding = parts
+                .extensions
+                .get::<gateway::GatewayOnboarding>()
+                .ok_or_else(|| {
+                    ErrorData::invalid_params("The client is already connected", None)
+                })?;
+            if onboarding.linked {
+                return Ok(CallToolResult::structured(json!({
+                    "status": "household_access_required",
+                    "horseUrl": onboarding.app_url.as_str(),
+                }))
+                .into());
+            }
+            return request_pairing(
+                &self.pool,
+                identity,
+                onboarding.app_url.as_str(),
+                request.arguments,
+            )
+            .await;
+        }
+        if households.0.is_empty() {
+            return Err(ErrorData::invalid_params(
+                "Approve the connection and grant household access in Horse",
+                None,
+            ));
+        }
 
         #[cfg(feature = "mcp-pending-write")]
         if self.pending_write && request.name == pending_purchase_tool::NAME {
@@ -147,6 +196,70 @@ impl ServerHandler for Horse {
     }
 }
 
+fn pairing_tool() -> Tool {
+    let schema = serde_json::Map::from_iter([
+        ("type".to_owned(), json!("object")),
+        (
+            "properties".to_owned(),
+            json!({"code": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}),
+        ),
+        ("additionalProperties".to_owned(), json!(false)),
+    ]);
+    Tool::new(
+        PAIR_TOOL,
+        "Connect an unlinked account with a code from Horse. Omit the code for setup instructions.",
+        Arc::new(schema),
+    )
+    .with_annotations(
+        ToolAnnotations::new()
+            .read_only(false)
+            .destructive(false)
+            .open_world(false),
+    )
+    .with_meta(MetaObject(serde_json::Map::from_iter([(
+        "securitySchemes".into(),
+        json!([{ "type": "oauth2", "scopes": [READ_SCOPE] }]),
+    )])))
+}
+
+async fn request_pairing(
+    pool: &PgPool,
+    identity: &gateway::GatewayIdentity,
+    app_url: &str,
+    arguments: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<CallToolResponse, ErrorData> {
+    let invalid = || ErrorData::invalid_params("Invalid or expired connection code", None);
+    if arguments.as_ref().is_none_or(serde_json::Map::is_empty) {
+        return Ok(CallToolResult::structured(json!({
+            "status": "connection_code_required",
+            "horseUrl": app_url,
+        }))
+        .into());
+    }
+    let arguments = arguments.filter(|a| a.len() == 1).ok_or_else(invalid)?;
+    let code = arguments
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(invalid)?;
+    let identity = identity.oauth_identity();
+    let pairing =
+        household_postgres::mcp_pairing::McpPairing::new(pool.clone(), identity.issuer.to_owned())
+            .map_err(|_| ErrorData::internal_error("Connection unavailable", None))?;
+    pairing.submit(code, identity).await.map_err(|error| {
+        use household_postgres::mcp_pairing::PairingError;
+        match error {
+            PairingError::Pool(_) | PairingError::Database(_) => {
+                ErrorData::internal_error("Connection unavailable", None)
+            }
+            _ => invalid(),
+        }
+    })?;
+    Ok(
+        CallToolResult::structured(json!({"status": "approval_required", "horseUrl": app_url}))
+            .into(),
+    )
+}
+
 fn mcp_tool(tool: &read_tools::ReadTool) -> Tool {
     Tool::new(
         tool.name,
@@ -160,11 +273,7 @@ fn mcp_tool(tool: &read_tools::ReadTool) -> Tool {
     )])))
 }
 
-pub(crate) fn router(
-    pool: PgPool,
-    oauth: Option<McpOAuth>,
-    schema: horse_graphql_api::Schema,
-) -> Router {
+pub fn router(pool: PgPool, oauth: Option<McpOAuth>, schema: horse_graphql_api::Schema) -> Router {
     let pending_write =
         pending_write_enabled(std::env::var("HORSE_MCP_PENDING_WRITE").ok().as_deref());
     router_with_pending_write(pool, oauth, schema, pending_write)
@@ -187,21 +296,49 @@ fn router_with_pending_write(
         .resource()
         .host_str()
         .expect("MCP resource has a host");
-    // Agent Routerは転送時にHostを内部接続先に書き換えるため、既知の内部名も許可する。
-    let allowed_hosts =
-        [host, oauth.backend_host()].map(|host| host.trim_start_matches('[').trim_end_matches(']'));
+    tool_service_router(
+        pool.clone(),
+        schema,
+        [host, oauth.backend_host()],
+        pending_write,
+    )
+    .route_layer(middleware::from_fn_with_state(
+        McpState {
+            oauth: oauth.clone(),
+            pool,
+        },
+        authenticate,
+    ))
+    .merge(
+        Router::new()
+            .route(
+                "/.well-known/oauth-protected-resource/mcp",
+                get(protected_resource_metadata),
+            )
+            .with_state((oauth, pending_write)),
+    )
+}
+
+fn tool_service_router(
+    pool: PgPool,
+    schema: horse_graphql_api::Schema,
+    hosts: [&str; 2],
+    pending_write: bool,
+) -> Router {
+    let allowed_hosts = hosts.map(|host| host.trim_start_matches('[').trim_end_matches(']'));
     let config = StreamableHttpServerConfig::default()
         .with_allowed_hosts(allowed_hosts)
         .enforce_origin_validation()
         .with_legacy_session_mode(false)
         .with_json_response(true)
         .with_max_request_body_bytes(64 * 1024);
-    let handler_pool = pool.clone();
+    #[cfg(not(feature = "mcp-pending-write"))]
+    let _ = pending_write;
     let service = StreamableHttpService::new(
         move || {
             Ok(Horse {
                 schema: schema.clone(),
-                pool: handler_pool.clone(),
+                pool: pool.clone(),
                 #[cfg(feature = "mcp-pending-write")]
                 pending_write,
             })
@@ -209,23 +346,7 @@ fn router_with_pending_write(
         Arc::new(NeverSessionManager::default()),
         config,
     );
-    Router::new()
-        .route_service("/mcp", service)
-        .route_layer(middleware::from_fn_with_state(
-            McpState {
-                oauth: oauth.clone(),
-                pool,
-            },
-            authenticate,
-        ))
-        .merge(
-            Router::new()
-                .route(
-                    "/.well-known/oauth-protected-resource/mcp",
-                    get(protected_resource_metadata),
-                )
-                .with_state((oauth, pending_write)),
-        )
+    Router::new().route_service("/mcp", service)
 }
 
 async fn protected_resource_metadata(
@@ -264,33 +385,46 @@ async fn authenticate(State(state): State<McpState>, mut request: Request, next:
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
-    let households = match granted_households(&state.pool, &identity).await {
-        Ok(households) if !households.is_empty() => households,
+    let caller = OAuthIdentity {
+        issuer: &identity.issuer,
+        subject: &identity.subject,
+        client_id: &identity.client_id,
+    };
+    let households = match authorize_households(&state.pool, &caller).await {
+        Ok(households) => households,
+        Err(status) => return status.into_response(),
+    };
+    request.extensions_mut().insert(identity);
+    run_authorized(request, next, households).await
+}
+
+async fn authorize_households(
+    pool: &PgPool,
+    identity: &OAuthIdentity<'_>,
+) -> Result<AuthorizedHouseholds, StatusCode> {
+    match granted_households(pool, identity).await {
+        Ok(households) if !households.is_empty() => Ok(AuthorizedHouseholds(households)),
         Ok(_) => {
-            let identity = OAuthIdentity {
-                issuer: &identity.issuer,
-                subject: &identity.subject,
-                client_id: &identity.client_id,
-            };
-            if mcp_grants::observe_client(&state.pool, &identity)
-                .await
-                .is_err()
-            {
+            if mcp_grants::observe_client(pool, identity).await.is_err() {
                 tracing::warn!("MCP client observation unavailable");
             }
-            return StatusCode::FORBIDDEN.into_response();
+            Err(StatusCode::FORBIDDEN)
         }
         Err(_) => {
             tracing::warn!("MCP household authorization unavailable");
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            Err(StatusCode::SERVICE_UNAVAILABLE)
         }
-    };
+    }
+}
+
+async fn run_authorized(
+    mut request: Request,
+    next: Next,
+    households: AuthorizedHouseholds,
+) -> Response {
     request.headers_mut().remove(header::AUTHORIZATION);
     request.headers_mut().remove(header::COOKIE);
-    request
-        .extensions_mut()
-        .insert(AuthorizedHouseholds(households));
-    request.extensions_mut().insert(identity);
+    request.extensions_mut().insert(households);
     let mut response = next.run(request).await;
     response
         .headers_mut()
@@ -300,17 +434,12 @@ async fn authenticate(State(state): State<McpState>, mut request: Request, next:
 
 async fn granted_households(
     pool: &PgPool,
-    identity: &oauth::VerifiedOAuthIdentity,
+    identity: &OAuthIdentity<'_>,
 ) -> Result<Vec<HouseholdContext>, ()> {
     let mut conn = pool.get().await.map_err(|_| ())?;
-    let identity = OAuthIdentity {
-        issuer: &identity.issuer,
-        subject: &identity.subject,
-        client_id: &identity.client_id,
-    };
     let households = (*conn)
         .transaction::<_, diesel::result::Error, _>(async |conn| {
-            mcp_grants::list_authorized(conn, &identity, McpScope::Read).await
+            mcp_grants::list_authorized(conn, identity, McpScope::Read).await
         })
         .await
         .map_err(|_| ())?;

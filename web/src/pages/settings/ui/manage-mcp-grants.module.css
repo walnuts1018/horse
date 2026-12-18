@@ -145,4 +145,45 @@
   color: var(--danger);
 }
 
+.pairing .actions {
+  align-items: stretch;
+}
 
+.pairingCode {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.25rem 0.5rem;
+  min-block-size: 4.5rem;
+  margin-block-start: 0.75rem;
+}
+
+.pairingCode label {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.pairingCode input {
+  min-inline-size: 0;
+  min-block-size: 44px;
+  font-family: ui-monospace, monospace;
+  font-size: 1rem;
+}
+
+.pairingDetails {
+  min-block-size: 2.75rem;
+  padding-block-start: 0.5rem;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.pairingFeedback {
+  display: block;
+  min-block-size: 2.75rem;
+  color: var(--muted);
+}
+
+.pairingFeedback[data-error] {
+  color: var(--danger);
+}

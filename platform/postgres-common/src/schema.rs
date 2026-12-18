@@ -360,6 +360,36 @@ pub mod public {
     }
 
     diesel::table! {
+        mcp_oauth_observed_clients (issuer, subject, client_id) {
+            issuer -> Text,
+            subject -> Text,
+            client_id -> Text,
+            last_seen_at -> Timestamptz,
+        }
+    }
+
+    diesel::table! {
+        mcp_oauth_pairing_owners (issuer, subject) {
+            issuer -> Text,
+            subject -> Text,
+            member_id -> Nullable<Uuid>,
+        }
+    }
+
+    diesel::table! {
+        mcp_oauth_pairings (issuer, member_id) {
+            issuer -> Text,
+            member_id -> Uuid,
+            session_hash -> Bytea,
+            id -> Uuid,
+            code_hash -> Nullable<Bytea>,
+            expires_at -> Timestamptz,
+            subject -> Nullable<Text>,
+            client_id -> Nullable<Text>,
+        }
+    }
+
+    diesel::table! {
         mcp_oauth_subject_links (issuer, subject) {
             issuer -> Text,
             subject -> Text,
@@ -865,6 +895,8 @@ pub mod public {
     diesel::joinable!(journals -> households (household_id));
     diesel::joinable!(ledger_entries -> households (household_id));
     diesel::joinable!(mcp_oauth_link_attempts -> members (member_id));
+    diesel::joinable!(mcp_oauth_pairing_owners -> members (member_id));
+    diesel::joinable!(mcp_oauth_pairings -> members (member_id));
     diesel::joinable!(mcp_oauth_subject_links -> members (member_id));
     diesel::joinable!(oidc_sessions -> members (member_id));
     diesel::joinable!(pools -> households (household_id));
@@ -902,6 +934,9 @@ pub mod public {
         ledger_entries,
         mcp_oauth_grants,
         mcp_oauth_link_attempts,
+        mcp_oauth_observed_clients,
+        mcp_oauth_pairing_owners,
+        mcp_oauth_pairings,
         mcp_oauth_subject_links,
         members,
         oidc_sessions,
