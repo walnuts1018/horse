@@ -650,16 +650,29 @@ pub async fn match_recurring_expense(
     }
 }
 
+pub struct BudgetQueryParams {
+    pub household_id: ID,
+    pub period: YearMonth,
+    pub include_archived: bool,
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub first: Option<i32>,
+    pub last: Option<i32>,
+}
+
 pub async fn graphql_budgets(
     ctx: &Context<'_>,
-    household_id: ID,
-    period: YearMonth,
-    include_archived: bool,
-    after: Option<String>,
-    before: Option<String>,
-    first: Option<i32>,
-    last: Option<i32>,
+    params: BudgetQueryParams,
 ) -> Result<BudgetConnection> {
+    let BudgetQueryParams {
+        household_id,
+        period,
+        include_archived,
+        after,
+        before,
+        first,
+        last,
+    } = params;
     let actor = crate::actor(ctx)?;
     let household_id = decode_node_id(&household_id, "Household")
         .map_err(|_| async_graphql::Error::new("invalid household ID"))?;

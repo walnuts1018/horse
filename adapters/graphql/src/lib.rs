@@ -475,13 +475,15 @@ impl QueryRoot {
     ) -> Result<policy_mutations::BudgetConnection> {
         policy_mutations::graphql_budgets(
             ctx,
-            household_id,
-            period,
-            include_archived,
-            after,
-            before,
-            first,
-            last,
+            policy_mutations::BudgetQueryParams {
+                household_id,
+                period,
+                include_archived,
+                after,
+                before,
+                first,
+                last,
+            },
         )
         .await
     }
