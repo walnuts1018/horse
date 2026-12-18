@@ -6,9 +6,12 @@
 
 .settingsTabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-bottom: 4px;
 }
 
 .settingsSection {
@@ -282,6 +285,8 @@
 .settingsTabs button {
   min-inline-size: 44px;
   min-block-size: 44px;
+  flex: none;
+  white-space: nowrap;
 }
 
 .accountForm {
@@ -305,10 +310,10 @@
   min-inline-size: 0;
   min-block-size: 44px;
   padding: 0.375rem 0.625rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--surface, #fff);
-  color: var(--text, #314138);
+  color: var(--ink);
   font-size: 1rem;
 }
 

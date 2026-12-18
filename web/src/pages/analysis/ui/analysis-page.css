@@ -507,11 +507,16 @@
 
 @media (width <= 760px) {
   .analysis-page .analysis-summary {
-    gap: 7px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .analysis-page .summary-card:last-child {
+    grid-column: 1 / -1;
   }
 
   .analysis-page .summary-card {
-    padding: 12px 10px;
+    padding: 14px;
   }
 
   .analysis-page .summary-card .eyebrow {
@@ -558,6 +563,7 @@
     height: 183px;
     gap: 8px;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
   }
 
   .analysis-page .month-column {
@@ -593,27 +599,48 @@
   gap: 8px;
 }
 
+.analysis-controls .select-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--paper);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.analysis-controls .select-filter > span {
+  white-space: nowrap;
+  flex: none;
+}
+
 .analysis-controls .select-filter select {
   border: 0;
   background: transparent;
-  color: #5f6d65;
-  font-size: 12px;
-}
-
-.analysis-controls .select-filter {
-  font-size: 11px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 38px;
+  padding: 0 4px 0 0;
 }
 
 @media (width <= 760px) {
   .analysis-controls {
     justify-content: flex-start;
     width: 100%;
-    margin-top: 10px;
+    margin-top: 4px;
   }
 
   .analysis-controls .select-filter {
-    flex: 1;
+    flex: 1 1 140px;
     justify-content: space-between;
+  }
+
+  .analysis-controls .select-filter select {
+    font-size: 15px;
   }
 }
 

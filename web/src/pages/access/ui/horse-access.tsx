@@ -15,10 +15,13 @@ export function HorseSignIn({
   return (
     <main className="auth-screen">
       <div className="auth-card">
-        <div className="brand-mark">h</div>
-        <h1>家計簿</h1>
+        <div className="brand-mark" aria-hidden="true">
+          h
+        </div>
+        <h1>Horse</h1>
+        <p className="auth-copy">共有する家計簿</p>
         <a className="button button-primary button-wide" href={loginHref}>
-          ログイン <ChevronRight size={18} />
+          ログイン <ChevronRight size={18} aria-hidden="true" />
         </a>
         {pendingInvitation && <p>ログイン後に招待を確認できます</p>}
         {error && (

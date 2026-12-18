@@ -162,22 +162,22 @@ export function HomePage({
       </section>
       <nav className="home-document-actions" aria-label="証憑">
         <Link
-          className="button"
+          className="button button-soft"
           to="/households/$householdId/imports"
           params={{ householdId: household.id }}
           search={{ capture: "1" }}
         >
-          <Camera size={18} aria-hidden="true" /> 撮影
+          <Camera size={18} aria-hidden="true" /> レシート撮影
         </Link>
         <Link
-          className="button"
+          className="button button-soft"
           to="/households/$householdId/imports"
           params={{ householdId: household.id }}
         >
           <Upload size={18} aria-hidden="true" /> 証憑を登録
         </Link>
       </nav>
-      {purchases.length > 0 && (
+      {purchases.length > 0 ? (
         <section aria-labelledby="recent-purchases">
           <div className="section-heading">
             <h2 id="recent-purchases">最近の買い物</h2>
@@ -186,7 +186,7 @@ export function HomePage({
               to="/households/$householdId/ledger"
               params={{ householdId: household.id }}
             >
-              帳簿 <ChevronRight size={15} />
+              すべて見る <ChevronRight size={15} aria-hidden="true" />
             </Link>
           </div>
           <div className="panel recent-panel">
@@ -194,6 +194,18 @@ export function HomePage({
               <PurchaseRow key={purchase.id} householdId={household.id} purchase={purchase} />
             ))}
           </div>
+        </section>
+      ) : (
+        <section className="panel empty-state" aria-label="最近の買い物">
+          <p style={{ margin: 0 }}>まだ買い物の記録がありません</p>
+          <Link
+            className="button button-primary"
+            to="/households/$householdId/new"
+            params={{ householdId: household.id }}
+            onClick={onNavigateToPurchase}
+          >
+            <Plus size={17} aria-hidden="true" /> 最初の買い物を追加
+          </Link>
         </section>
       )}
       <SetupGuidance household={household} />

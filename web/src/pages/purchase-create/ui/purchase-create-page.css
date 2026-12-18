@@ -169,14 +169,19 @@
 .yen-input input,
 .item-edit-row select {
   width: 100%;
-  height: 32px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: #56655c;
-  font-size: 12px;
+  min-height: 36px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
   border-radius: 6px;
-  padding: 0 7px;
+  padding: 0 8px;
   min-width: 0;
+}
+
+.yen-input > input {
+  border: 0;
+  background: transparent;
 }
 
 .item-edit-row > input:focus,
@@ -191,8 +196,9 @@
   display: flex;
   align-items: center;
   border-radius: 6px;
-  padding: 0 3px;
-  border: 1px solid transparent;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
   box-sizing: border-box;
 }
 
@@ -244,39 +250,42 @@
 .entry-form {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(140px, 2fr) minmax(90px, 0.8fr) minmax(6rem, 8rem) auto;
+  grid-template-columns: minmax(140px, 2fr) minmax(105px, 0.9fr) minmax(6.5rem, 8.5rem) auto;
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 7px;
-  background: #f7faf6;
-  border: 1px solid #edf2ec;
+  padding: 10px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
   border-radius: 10px;
 }
 
 .entry-input-wrap {
   position: relative;
-  height: 34px;
+  min-height: 44px;
   display: flex;
   align-items: center;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
 }
 
 .entry-input-wrap input {
   min-width: 0;
   width: 100%;
-  height: 100%;
+  min-height: 42px;
   border: 0;
   background: transparent;
-  padding: 0 7px;
-  color: #43554a;
+  padding: 0 10px;
+  color: var(--ink);
   font-size: 16px;
   outline: none;
 }
 
 .entry-input-wrap:focus-within {
-  outline: 2px solid #286d58;
-  outline-offset: 2px;
-  border-radius: 5px;
+  border-color: var(--green);
+  outline: 3px solid rgb(36 106 85 / 0.22);
+  outline-offset: 1px;
 }
 
 .item-edit-row > input:focus-visible,
@@ -388,29 +397,36 @@
 }
 
 .entry-category select {
-  height: 34px;
+  min-height: 44px;
   width: 100%;
   min-width: 0;
-  border: 0;
-  background: transparent;
-  color: #5f6d65;
-  font-size: 12px;
-  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  padding: 0 8px;
 }
 
 .entry-category-uncategorized select {
-  color: #8a6742;
-  background: #fff7e9;
+  color: var(--amber);
+  background: var(--warning-bg);
+  border-color: #ebd6b7;
 }
 
 .button-add {
-  height: 34px;
-  border: 1px solid #dcebe0;
-  background: #eaf4ed;
-  color: #3b8068;
-  padding: 0 11px;
-  font-size: 12px;
+  min-height: 44px;
+  border: 1px solid #b8d8c8;
+  background: var(--green-wash);
+  color: var(--green-dark);
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 600;
   white-space: nowrap;
+}
+
+.button-add:hover {
+  background: #dcebe2;
 }
 
 .product-suggestions .product-candidate-option__description {
@@ -458,9 +474,9 @@
 
 .total-label strong {
   font:
-    700 19px "Noto Sans JP Variable",
-    sans-serif;
-  color: #34473c;
+    700 20px var(--font-body);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
   margin-inline-start: 0.25rem;
 }
 
@@ -581,23 +597,23 @@
   }
 
   .entry-form {
-    grid-template-columns: minmax(0, 1fr) minmax(6rem, 35%);
-    gap: 4px;
-    padding: 6px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px;
   }
 
   .entry-input-wrap {
-    height: 44px;
+    min-height: 44px;
   }
 
   .name-wrap {
-    grid-column: 1;
+    grid-column: 1 / -1;
     grid-row: 1;
   }
 
   .amount-entry {
-    grid-column: 2;
-    grid-row: 1;
+    grid-column: 1;
+    grid-row: 2;
   }
 
   .recent-price-action button {
@@ -607,26 +623,30 @@
   }
 
   .entry-category {
-    grid-column: 1;
+    grid-column: 2;
     grid-row: 2;
   }
 
   .entry-category select {
-    height: 44px;
+    min-height: 44px;
     font-size: 16px;
   }
 
   .button-add {
-    grid-column: 2;
-    grid-row: 2;
-    height: 44px;
-    justify-self: stretch;
+    grid-column: 1 / -1;
+    grid-row: 3;
+    min-height: 44px;
+    width: 100%;
     justify-content: center;
+  }
+
+  .entry-form:not(:has(.entry-category)) .amount-entry {
+    grid-column: 1 / -1;
   }
 
   .entry-form:not(:has(.entry-category)) .button-add {
     grid-column: 1 / -1;
-    justify-self: end;
+    justify-self: stretch;
   }
 
   .button-add span {

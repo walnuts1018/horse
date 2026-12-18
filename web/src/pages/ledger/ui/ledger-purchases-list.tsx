@@ -67,6 +67,7 @@ export function LedgerPurchasesList({
   moreError,
   hasNextPage,
   loadMore,
+  onAdd,
 }: {
   household: Household;
   purchases: Purchase[];
@@ -87,6 +88,7 @@ export function LedgerPurchasesList({
   moreError: string;
   hasNextPage: boolean;
   loadMore: () => void;
+  onAdd?: () => void;
 }) {
   const expandedToggle = useRef<HTMLButtonElement>(null);
   const expanded = filters.purchaseId || null;
@@ -130,7 +132,41 @@ export function LedgerPurchasesList({
             <i />
           </div>
         ) : purchases.length === 0 ? (
-          <p className="ledger-empty">買い物が見つかりません</p>
+          <div className="panel empty-state">
+            <p style={{ margin: 0 }}>
+              {filtersActive
+                ? "条件に一致する買い物がありません"
+                : "まだ買い物が記録されていません"}
+            </p>
+            {filtersActive ? (
+              <button
+                className="button button-soft"
+                type="button"
+                onClick={() =>
+                  onFiltersChange({
+                    search: "",
+                    fromMonth: "",
+                    toMonth: "",
+                    categoryFilter: "",
+                    poolFilter: "",
+                    accountFilter: "",
+                    tagFilter: "",
+                    originFilter: "",
+                    reviewStatusFilter: "",
+                    evidenceFilter: "",
+                    minimumAmount: "",
+                    maximumAmount: "",
+                  })
+                }
+              >
+                絞り込みを解除
+              </button>
+            ) : onAdd ? (
+              <button className="button button-primary" type="button" onClick={onAdd}>
+                買い物を追加
+              </button>
+            ) : null}
+          </div>
         ) : (
           purchases.map((purchase) => (
             <div
@@ -349,9 +385,11 @@ export function LedgerPurchasesList({
                           </span>
                           <b>{yen(item.amountYen)}</b>
                           <span>
-                            {item.allocations
-                              .map((allocation) => `${allocation.poolName} ${allocation.weight}`)
-                              .join(" / ")}
+                            {item.allocations.length === 1
+                              ? item.allocations[0].poolName
+                              : item.allocations
+                                  .map((allocation) => `${allocation.poolName} ${allocation.weight}`)
+                                  .join(" / ")}
                           </span>
                           {item.tags.length > 0 && (
                             <span className="item-tag-list">
@@ -381,10 +419,11 @@ export function LedgerPurchasesList({
                           <button
                             className="text-button correction-trigger"
                             type="button"
+                            aria-label={`${item.name}の返品を記録`}
                             disabled={getRemainingRefundAmount(item) <= 0}
                             onClick={() => startCorrection(purchase, item)}
                           >
-                            返品を記録
+                            返品
                           </button>
                         ))}
                     </div>

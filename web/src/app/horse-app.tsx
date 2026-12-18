@@ -3,6 +3,7 @@ import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
   AlertCircle,
+  BarChart3,
   BookOpen,
   CloudUpload,
   ChevronDown,
@@ -344,30 +345,47 @@ export function App() {
                 ))}
               </div>
             )}
+            {activeHousehold && (
+              <Link
+                className="button button-primary sidebar-cta"
+                to="/households/$householdId/new"
+                params={{ householdId: activeHousehold.id }}
+                onClick={onNavigateToPurchase}
+              >
+                <Plus size={17} aria-hidden="true" /> 買い物を追加
+              </Link>
+            )}
             <nav className="main-nav" aria-label="メニュー">
               <NavItem
-                icon={<Home />}
+                icon={<Home aria-hidden="true" />}
                 label="ホーム"
                 active={page === "home"}
                 to="/households/$householdId"
                 householdId={householdId ?? ""}
               />
               <NavItem
-                icon={<BookOpen />}
+                icon={<BookOpen aria-hidden="true" />}
                 label="帳簿"
                 active={page === "ledger"}
                 to="/households/$householdId/ledger"
                 householdId={householdId ?? ""}
               />
               <NavItem
-                icon={<ArrowLeftRight />}
+                icon={<BarChart3 aria-hidden="true" />}
+                label="支出内訳"
+                active={page === "analysis"}
+                to="/households/$householdId/analysis"
+                householdId={householdId ?? ""}
+              />
+              <NavItem
+                icon={<ArrowLeftRight aria-hidden="true" />}
                 label="精算"
                 active={page === "settlement"}
                 to="/households/$householdId/settlement"
                 householdId={householdId ?? ""}
               />
               <NavItem
-                icon={<FileImage />}
+                icon={<FileImage aria-hidden="true" />}
                 label="証憑"
                 active={page === "imports"}
                 to="/households/$householdId/imports"
@@ -376,7 +394,7 @@ export function App() {
             </nav>
             <div className="sidebar-bottom">
               <NavItem
-                icon={<Settings2 />}
+                icon={<Settings2 aria-hidden="true" />}
                 label="設定"
                 active={page === "settings"}
                 to="/households/$householdId/settings"
@@ -513,7 +531,7 @@ export function App() {
             to="/households/$householdId"
             params={{ householdId: householdId ?? "" }}
           >
-            <Home />
+            <Home aria-hidden="true" />
             <span>ホーム</span>
           </Link>
           <Link
@@ -522,7 +540,7 @@ export function App() {
             to="/households/$householdId/ledger"
             params={{ householdId: householdId ?? "" }}
           >
-            <BookOpen />
+            <BookOpen aria-hidden="true" />
             <span>帳簿</span>
           </Link>
           <Link
@@ -534,7 +552,7 @@ export function App() {
               onNavigateToPurchase();
             }}
           >
-            <Plus />
+            <Plus aria-hidden="true" />
             <span>追加</span>
           </Link>
           <Link
@@ -543,7 +561,7 @@ export function App() {
             to="/households/$householdId/settlement"
             params={{ householdId: householdId ?? "" }}
           >
-            <ArrowLeftRight />
+            <ArrowLeftRight aria-hidden="true" />
             <span>精算</span>
           </Link>
           <Link
@@ -552,7 +570,7 @@ export function App() {
             to="/households/$householdId/settings"
             params={{ householdId: householdId ?? "" }}
           >
-            <Settings2 />
+            <Settings2 aria-hidden="true" />
             <span>設定</span>
           </Link>
         </nav>
@@ -574,6 +592,7 @@ function NavItem({
   to:
     | "/households/$householdId"
     | "/households/$householdId/ledger"
+    | "/households/$householdId/analysis"
     | "/households/$householdId/settlement"
     | "/households/$householdId/imports"
     | "/households/$householdId/settings";
@@ -588,7 +607,6 @@ function NavItem({
     >
       {icon}
       <span>{label}</span>
-      {active && <i />}
     </Link>
   );
 }

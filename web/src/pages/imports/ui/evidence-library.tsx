@@ -137,13 +137,20 @@ export function EvidenceLibrary({
   }
 
   const documents = records.data?.pages.flatMap((page) => page.documents) ?? [];
+  const hasActiveFilters = Boolean(
+    documentFilters.store ||
+      documentFilters.from ||
+      documentFilters.to ||
+      documentFilters.sourceKind ||
+      documentFilters.confirmed,
+  );
   return (
     <section className="evidence-library">
       <header className="page-heading">
         <h1>証憑</h1>
         <div className="evidence-library-actions">
           <label>
-            登録時の種別
+            <span>登録時の種別</span>
             <select
               value={sourceKind}
               disabled={pending}
@@ -163,15 +170,15 @@ export function EvidenceLibrary({
             disabled={pending}
             onClick={() => camera.current?.click()}
           >
-            <Camera size={16} /> 撮影
+            <Camera size={16} aria-hidden="true" /> 撮影
           </button>
           <button
-            className="button"
+            className="button button-primary"
             type="button"
             disabled={pending}
             onClick={() => files.current?.click()}
           >
-            <Upload size={16} /> 証憑を登録
+            <Upload size={16} aria-hidden="true" /> 証憑を登録
           </button>
         </div>
         <input
@@ -201,46 +208,49 @@ export function EvidenceLibrary({
       </header>
       {error && <InlineError message={error} />}
       {(notice || pending) && <output>{pending ? "処理中…" : notice}</output>}
-      <form
-        className="evidence-library-filters"
-        key={JSON.stringify(documentFilters)}
-        onSubmit={applyFilters}
-      >
-        <label>
-          ファイル名
-          <input type="search" name="store" defaultValue={documentFilters.store} />
-        </label>
-        <label>
-          登録日(開始)
-          <input type="date" name="from" defaultValue={documentFilters.from} />
-        </label>
-        <label>
-          登録日(終了)
-          <input type="date" name="to" defaultValue={documentFilters.to} />
-        </label>
-        <label>
-          種別
-          <select name="sourceKind" defaultValue={documentFilters.sourceKind}>
-            <option value="">すべて</option>
-            {documentSourceKinds.map((kind) => (
-              <option key={kind} value={kind}>
-                {sourceKindLabel(kind)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          確認
-          <select name="confirmed" defaultValue={documentFilters.confirmed}>
-            <option value="">すべて</option>
-            <option value="true">確認済み</option>
-            <option value="false">未確認</option>
-          </select>
-        </label>
-        <button className="button button-soft" type="submit">
-          絞り込む
-        </button>
-      </form>
+      <details className="panel evidence-filters-panel" open={hasActiveFilters}>
+        <summary>絞り込み</summary>
+        <form
+          className="evidence-library-filters"
+          key={JSON.stringify(documentFilters)}
+          onSubmit={applyFilters}
+        >
+          <label>
+            ファイル名
+            <input type="search" name="store" defaultValue={documentFilters.store} />
+          </label>
+          <label>
+            登録日(開始)
+            <input type="date" name="from" defaultValue={documentFilters.from} />
+          </label>
+          <label>
+            登録日(終了)
+            <input type="date" name="to" defaultValue={documentFilters.to} />
+          </label>
+          <label>
+            種別
+            <select name="sourceKind" defaultValue={documentFilters.sourceKind}>
+              <option value="">すべて</option>
+              {documentSourceKinds.map((kind) => (
+                <option key={kind} value={kind}>
+                  {sourceKindLabel(kind)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            確認
+            <select name="confirmed" defaultValue={documentFilters.confirmed}>
+              <option value="">すべて</option>
+              <option value="true">確認済み</option>
+              <option value="false">未確認</option>
+            </select>
+          </label>
+          <button className="button button-soft" type="submit">
+            絞り込む
+          </button>
+        </form>
+      </details>
       <div className="evidence-library-grid">
         <section aria-label="証憑一覧">
           {records.error ? (
@@ -269,7 +279,17 @@ export function EvidenceLibrary({
               ))}
             </ul>
           ) : (
-            <p>証憑はありません。</p>
+            <div className="panel empty-state">
+              <p style={{ margin: 0 }}>登録された証憑はありません</p>
+              <button
+                className="button button-primary"
+                type="button"
+                disabled={pending}
+                onClick={() => files.current?.click()}
+              >
+                <Upload size={16} aria-hidden="true" /> 証憑を登録
+              </button>
+            </div>
           )}
           {records.hasNextPage && (
             <button

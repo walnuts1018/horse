@@ -368,6 +368,7 @@ export function LedgerPage({
           moreError={moreError ?? ""}
           hasNextPage={hasNextPage}
           loadMore={() => loadMore()}
+          onAdd={onAdd}
         />
       )}
     </>

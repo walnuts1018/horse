@@ -9,6 +9,9 @@ export function AnalysisBudgetPanel({
   budgetPeriods: Array<{ period: string; budgets: Budget[] }>;
   household: Household;
 }) {
+  const configuredPeriods = budgetPeriods.filter(({ budgets }) => budgets.length > 0);
+  if (configuredPeriods.length === 0) return null;
+
   return (
     <section className="panel analysis-budget-panel">
       <div className="panel-heading">
@@ -17,13 +20,10 @@ export function AnalysisBudgetPanel({
           <h2>月別の予算と実績</h2>
         </div>
       </div>
-      {budgetPeriods.map(({ period, budgets }) => (
+      {configuredPeriods.map(({ period, budgets }) => (
         <div key={period}>
           <h3>{period}</h3>
-          {budgets.length === 0 ? (
-            <p className="analysis-ledger-empty">予算履歴なし</p>
-          ) : (
-            budgets.map((budget) => {
+          {budgets.map((budget) => {
               const ratio =
                 budget.amountYen > 0
                   ? Math.min(100, Math.max(0, (budget.actualYen / budget.amountYen) * 100))
@@ -47,8 +47,7 @@ export function AnalysisBudgetPanel({
                   </strong>
                 </div>
               );
-            })
-          )}
+            })}
         </div>
       ))}
     </section>
