@@ -118,6 +118,8 @@ where
                 if attempt + 1 < MAX_ATTEMPTS && is_retryable_serialization_or_deadlock(err) =>
             {
                 attempt += 1;
+                // 待機中にコネクションを保持したままだと、競合が続く間プールが枯渇する。
+                drop(pooled);
                 sleep_retry_backoff(attempt).await;
             }
             other => return other,

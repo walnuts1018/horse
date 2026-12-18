@@ -11,7 +11,8 @@ pub async fn trace_request(request: Request, next: Next) -> Response {
         .extensions()
         .get::<axum::extract::MatchedPath>()
         .map(axum::extract::MatchedPath::as_str)
-        .unwrap_or_else(|| request.uri().path());
+        // 未一致のパスをそのまま記録するとIDを含む生パスでカーディナリティが膨らむ。
+        .unwrap_or("UNMATCHED");
     let span = tracing::info_span!(
         "http.server.request",
         otel.kind = "server",

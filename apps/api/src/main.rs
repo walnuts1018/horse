@@ -297,7 +297,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Some((
             listener,
             mcp_gateway_router(pool.clone(), gateway_config, graphql_schema.clone())
-                .layer(middleware::from_fn(telemetry::trace_request)),
+                .route_layer(middleware::from_fn(telemetry::trace_request)),
         ))
     } else {
         None
@@ -316,7 +316,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             },
             graphql_schema,
         )
-        .layer(middleware::from_fn(telemetry::trace_request)),
+        .route_layer(middleware::from_fn(telemetry::trace_request)),
     )
     .with_graceful_shutdown(wait_for_shutdown(signal.clone()));
     let mcp = async {
