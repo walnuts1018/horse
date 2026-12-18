@@ -95,9 +95,9 @@ pub async fn create_shared_purchase_draft(
     input: CreateSharedPurchaseDraftInput,
 ) -> Result<CreateSharedPurchaseDraftResult> {
     let actor = crate::actor(ctx)?;
-    let household_id = match Uuid::parse_str(input.household_id.as_str()) {
-        Ok(id) if !id.is_nil() => id,
-        _ => return Ok(shared_draft_error(MutationErrorCode::BadInput).into()),
+    let household_id = match crate::decode_household_id(&input.household_id) {
+        Ok(id) => id,
+        Err(_) => return Ok(shared_draft_error(MutationErrorCode::BadInput).into()),
     };
     match ctx
         .data::<Arc<dyn bookkeeping_application::purchase_mutations::PurchaseMutationHandler>>()?
@@ -155,7 +155,7 @@ fn graphql_draft(value: ApplicationSharedPurchaseDraft) -> Result<SharedPurchase
     let revision = i32::try_from(value.revision).map_err(internal_error)?;
     Ok(SharedPurchaseDraft {
         id: ID(value.id.to_string()),
-        household_id: ID(value.household_id.to_string()),
+        household_id: crate::encode_household_id(value.household_id),
         revision,
         payload: value.payload,
         created_at: value.created_at.into(),
