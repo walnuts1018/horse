@@ -196,6 +196,10 @@ pub async fn persist_update_purchase_item_in_transaction<C: UpdatePurchaseItemRe
         .ok_or(UpdatePurchaseItemPersistenceError::PurchaseNotFound)?;
     require_member(&mut *conn, household_id, actor_id).await?;
     let old_period = accounting_period(purchase_observed.0)?;
+    crate::period_lock::lock_period_writes(conn, household_id).await?;
+    if crate::period_lock::is_period_frozen(conn, household_id, old_period).await? {
+        return Err(UpdatePurchaseItemPersistenceError::AccountingPeriodClosed);
+    }
     diesel::insert_into(periods::accounting_periods)
         .values((
             periods::household_id.eq(household_id),

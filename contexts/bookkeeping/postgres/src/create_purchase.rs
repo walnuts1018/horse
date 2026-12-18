@@ -233,6 +233,10 @@ pub async fn persist_create_purchase_with_mode_in_transaction<C: PurchaseCreatio
         return Err(CreatePurchasePersistenceError::AllocationRuleMismatch);
     }
 
+    crate::period_lock::lock_period_writes(conn, household_id).await?;
+    if crate::period_lock::is_period_frozen(conn, household_id, period_start).await? {
+        return Err(CreatePurchasePersistenceError::AccountingPeriodClosed);
+    }
     diesel::insert_into(periods::accounting_periods)
         .values((
             periods::household_id.eq(household_id),

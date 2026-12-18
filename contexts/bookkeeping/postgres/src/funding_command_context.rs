@@ -50,6 +50,10 @@ pub(crate) async fn load_funding_command_context_in_transaction(
     if !household_postgres::household_access::household_exists(&mut *conn, household_id).await? {
         return Err(FundingCommandContextError::HouseholdNotFound);
     }
+    crate::period_lock::lock_period_writes(conn, household_id).await?;
+    if crate::period_lock::is_period_frozen(conn, household_id, period_start).await? {
+        return Err(FundingCommandContextError::AccountingPeriodClosed);
+    }
 
     diesel::insert_into(periods::accounting_periods)
         .values((

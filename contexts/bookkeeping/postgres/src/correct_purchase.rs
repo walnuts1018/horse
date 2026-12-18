@@ -214,6 +214,10 @@ impl<E: EvidenceOperations, P: super::settlement_preview::PolicySettlementData>
             accounting_periods, purchase_allocations, purchase_corrections, purchase_items,
             purchases,
         };
+        household_postgres::household_access::lock_household_for_update(conn, household_id)
+            .await?
+            .then_some(())
+            .ok_or(CorrectPurchasePersistenceError::PurchaseNotFound)?;
 
         let (occurred_at_hint, status_hint) = purchases::table
             .filter(purchases::household_id.eq(household_id))
@@ -237,7 +241,10 @@ impl<E: EvidenceOperations, P: super::settlement_preview::PolicySettlementData>
             .first::<String>(conn)
             .await
             .optional()?;
+        let original_frozen =
+            crate::period_lock::is_period_frozen(conn, household_id, original_period).await?;
         let original_status_hint = match original_status_hint.as_deref() {
+            None | Some("OPEN") if original_frozen => AccountingPeriodStatus::Closed,
             None | Some("OPEN") => AccountingPeriodStatus::Open,
             Some("CLOSED") => AccountingPeriodStatus::Closed,
             _ => return Err(CorrectPurchasePersistenceError::InvalidDecision),
@@ -251,9 +258,15 @@ impl<E: EvidenceOperations, P: super::settlement_preview::PolicySettlementData>
         } else {
             original_period
         };
+        if crate::period_lock::is_period_frozen(conn, household_id, effective_period).await? {
+            return Err(CorrectPurchasePersistenceError::AccountingPeriodClosed);
+        }
         let period_dates = std::collections::BTreeSet::from([original_period, effective_period]);
-        let locked_periods =
+        let mut locked_periods =
             crate::period_lock::ensure_and_lock_periods(conn, household_id, &period_dates).await?;
+        if original_frozen && let Some(row) = locked_periods.get_mut(&original_period) {
+            row.0 = "CLOSED".to_owned();
+        }
         if locked_periods.len() != period_dates.len() {
             return Err(CorrectPurchasePersistenceError::AccountingPeriodClosed);
         }
@@ -910,9 +923,17 @@ async fn persist_correct_purchase_in_transaction(
         .then_some(())
         .ok_or(DieselError::NotFound)?;
     let period_dates = std::collections::BTreeSet::from([original_period, effective_period]);
-    let locked_periods =
+    if crate::period_lock::is_period_frozen(conn, household_id, effective_period).await? {
+        return Err(CorrectPurchasePersistenceError::AccountingPeriodClosed);
+    }
+    let mut locked_periods =
         crate::period_lock::ensure_and_lock_periods(&mut *conn, household_id, &period_dates)
             .await?;
+    if crate::period_lock::is_period_frozen(conn, household_id, original_period).await?
+        && let Some(row) = locked_periods.get_mut(&original_period)
+    {
+        row.0 = "CLOSED".to_owned();
+    }
     if locked_periods.len() != period_dates.len() {
         return Err(CorrectPurchasePersistenceError::AccountingPeriodClosed);
     }

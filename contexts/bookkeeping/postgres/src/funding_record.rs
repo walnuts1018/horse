@@ -53,6 +53,7 @@ async fn replay_record_funding_in_transaction(
         .date_naive()
         .with_day(1)
         .ok_or(RecordFundingPersistenceError::InvalidOccurredAt)?;
+    crate::period_lock::lock_period_writes(conn, household_id).await?;
     lock_accounting_period(conn, household_id, period_start).await?;
     use public::idempotency_records::dsl as idem;
 
@@ -377,6 +378,10 @@ async fn persist_record_funding_in_transaction(
     use public::idempotency_records::dsl as idem;
     use public::journals::dsl as journals;
 
+    crate::period_lock::lock_period_writes(conn, household_id).await?;
+    if crate::period_lock::is_period_frozen(conn, household_id, period_start).await? {
+        return Err(RecordFundingPersistenceError::AccountingPeriodClosed);
+    }
     let (status, revision) = lock_accounting_period(conn, household_id, period_start).await?;
     let expected_revision = i64::try_from(decision.accounting_period.revision())
         .map_err(|_| RecordFundingPersistenceError::InvalidDecision)?;

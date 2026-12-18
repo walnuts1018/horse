@@ -241,6 +241,9 @@ async fn load_period_with_conn(
     if !household_postgres::household_access::household_exists(conn, household_id).await? {
         return Err(FinancialCommandContextError::HouseholdNotFound);
     }
+    if crate::period_lock::is_period_frozen(conn, household_id, period_start).await? {
+        return Err(FinancialCommandContextError::AccountingPeriodClosed);
+    }
     let persisted_period = public::accounting_periods::table
         .filter(public::accounting_periods::household_id.eq(household_id))
         .filter(public::accounting_periods::period_start.eq(period_start))

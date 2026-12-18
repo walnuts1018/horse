@@ -193,7 +193,8 @@ pub fn decide_set_funding_schedule(
                     .map_or(day_before, |end| end.min(day_before)),
             )
         } else {
-            schedule.ends_on
+            // 非アクティブでも終了日がある予定は集計対象になるため、有効な期間がない予定は終了日を消して取り消す。
+            None
         };
         prior_updates.push(FundingScheduleUpdate {
             id: schedule.id,
@@ -255,19 +256,21 @@ mod tests {
     }
 
     #[test]
-    fn deactivates_future_active_schedule_without_changing_its_range() {
-        let decision = decide_set_funding_schedule(
-            command("2024-02-01"),
-            vec![ActiveFundingSchedule {
-                id: Uuid::nil().into(),
-                starts_on: date("2024-03-01"),
-                ends_on: Some(date("2024-04-30")),
-            }],
-        )
-        .expect("valid schedule");
+    fn cancels_schedule_that_has_no_dates_before_its_replacement() {
+        for replacement_start in ["2024-02-01", "2024-03-01"] {
+            let decision = decide_set_funding_schedule(
+                command(replacement_start),
+                vec![ActiveFundingSchedule {
+                    id: Uuid::nil().into(),
+                    starts_on: date("2024-03-01"),
+                    ends_on: Some(date("2024-04-30")),
+                }],
+            )
+            .expect("valid schedule");
 
-        assert_eq!(decision.prior_updates[0].ends_on, Some(date("2024-04-30")));
-        assert!(!decision.prior_updates[0].active);
+            assert_eq!(decision.prior_updates[0].ends_on, None);
+            assert!(!decision.prior_updates[0].active);
+        }
     }
 
     #[test]

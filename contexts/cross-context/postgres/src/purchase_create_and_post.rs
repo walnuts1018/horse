@@ -172,6 +172,9 @@ impl application::CreateAndPostPurchaseOperations for PurchaseCreateAndPostOpera
             .ok_or(CreateAndPostPurchaseError::Post(
                 PostPurchasePersistenceError::InvalidDecision,
             ))?;
+        bookkeeping_postgres::period_lock::lock_period_writes(self.conn, household_id)
+            .await
+            .map_err(CreateAndPostPurchaseError::Database)?;
         diesel::insert_into(periods::accounting_periods)
             .values((
                 periods::household_id.eq(household_id),

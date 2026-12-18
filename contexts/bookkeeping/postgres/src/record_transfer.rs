@@ -746,6 +746,9 @@ async fn ensure_open_period(
     household_id: Uuid,
     period_start: NaiveDate,
 ) -> Result<(), RecordTransferPersistenceError> {
+    if crate::period_lock::is_period_frozen(conn, household_id, period_start).await? {
+        return Err(RecordTransferPersistenceError::AccountingPeriodClosed);
+    }
     diesel::insert_into(public::accounting_periods::table)
         .values((
             public::accounting_periods::household_id.eq(household_id),

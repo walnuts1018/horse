@@ -62,6 +62,7 @@ pub trait PolicySettlementData: Send {
         end: NaiveDate,
     ) -> Result<Vec<FundingScheduleRow>, DieselError>;
 
+    /// 開始日が同じ入金予定は作成日時、IDの昇順で返す。
     async fn schedules_overlapping(
         &mut self,
         conn: &mut diesel_async::AsyncPgConnection,

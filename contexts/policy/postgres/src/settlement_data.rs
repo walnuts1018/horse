@@ -136,6 +136,14 @@ impl SettlementDataRead<AsyncPgConnection> for PostgresSettlementDataRead {
                     .eq(true)
                     .or(schedules::ends_on.is_not_null()),
             )
+            .order((
+                schedules::household_id,
+                schedules::member_id,
+                schedules::pool_id,
+                schedules::starts_on,
+                schedules::created_at,
+                schedules::id,
+            ))
             .select((
                 schedules::household_id,
                 schedules::id,
@@ -162,6 +170,11 @@ impl SettlementDataRead<AsyncPgConnection> for PostgresSettlementDataRead {
         use public::funding_schedules as schedules;
         schedules::table
             .filter(schedules::household_id.eq(household_id))
+            .filter(
+                schedules::active
+                    .eq(true)
+                    .or(schedules::ends_on.is_not_null()),
+            )
             .select(min(schedules::starts_on))
             .first(&mut *conn)
             .await

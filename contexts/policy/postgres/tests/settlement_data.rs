@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use chrono::{Duration, NaiveDate, Utc};
 use diesel::{ExpressionMethods, insert_into};
 use diesel_async::RunQueryDsl;
 use horse_postgres_common::connect;
@@ -167,6 +167,47 @@ async fn settlement_data_reads_policy_owned_schedules_and_funding_rules() {
         .await
         .unwrap();
     assert_eq!(overlap[0].household_id, household_id);
+    {
+        use horse_postgres_common::schema::public::funding_schedules as schedules;
+        let earlier_id = Uuid::now_v7();
+        let cancelled_id = Uuid::now_v7();
+        for (id, schedule_start, schedule_end) in [
+            (earlier_id, start, Some(end)),
+            (cancelled_id, start.pred_opt().unwrap(), None),
+        ] {
+            insert_into(schedules::table)
+                .values((
+                    schedules::id.eq(id),
+                    schedules::household_id.eq(household_id),
+                    schedules::member_id.eq(member_id),
+                    schedules::pool_id.eq(pool_id),
+                    schedules::amount_yen.eq(9_000_i64),
+                    schedules::cadence.eq("MONTHLY"),
+                    schedules::starts_on.eq(schedule_start),
+                    schedules::ends_on.eq(schedule_end),
+                    schedules::active.eq(false),
+                    schedules::created_at.eq(Utc::now() - Duration::days(1)),
+                ))
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+        }
+        let overlaps = reader
+            .schedules_overlapping(&mut *conn, &household_ids, start, end)
+            .await
+            .unwrap();
+        assert_eq!(
+            overlaps.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+            [earlier_id, schedule_id]
+        );
+        assert_eq!(
+            reader
+                .earliest_schedule_start(&mut *conn, household_id)
+                .await
+                .unwrap(),
+            Some(start)
+        );
+    }
     assert_eq!(
         reader
             .historical_rules(&mut *conn, household_id, &[pool_id], &[1, 2])

@@ -1,4 +1,5 @@
 use bookkeeping_application::funding_record::{RecordFundingCommand, RecordFundingWorkflowCommand};
+use bookkeeping_application::settlement_query::GetSettlementQuery;
 use bookkeeping_domain::{AccountingPeriod, YearMonth};
 use bookkeeping_postgres::{
     close_period, funding_record,
@@ -8,6 +9,7 @@ use bookkeeping_postgres::{
         FundingRuleRow, FundingScheduleRow, FundingShareRow, HouseholdFundingScheduleRow,
         PolicySettlementData,
     },
+    settlement_query,
 };
 use chrono::{NaiveDate, TimeZone, Utc};
 use diesel::{ExpressionMethods, QueryDsl, insert_into};
@@ -92,11 +94,35 @@ impl PolicySettlementData for FundingPolicy {
     async fn schedules_overlapping(
         &mut self,
         _: &mut AsyncPgConnection,
-        _: &[Uuid],
+        households: &[Uuid],
         _: NaiveDate,
         _: NaiveDate,
     ) -> Result<Vec<HouseholdFundingScheduleRow>, diesel::result::Error> {
-        Ok(Vec::new())
+        let household = households[0];
+        Ok(vec![
+            (
+                household,
+                self.schedule_id,
+                self.member_id,
+                self.pool_id,
+                10_000,
+                "MONTHLY".to_owned(),
+                NaiveDate::from_ymd_opt(2026, 9, 1).unwrap(),
+                None,
+                true,
+            ),
+            (
+                household,
+                Uuid::nil(),
+                self.member_id,
+                self.pool_id,
+                9_000,
+                "MONTHLY".to_owned(),
+                NaiveDate::from_ymd_opt(2026, 8, 1).unwrap(),
+                Some(NaiveDate::from_ymd_opt(2026, 9, 30).unwrap()),
+                false,
+            ),
+        ])
     }
 
     async fn earliest_schedule_start(
@@ -211,6 +237,22 @@ async fn closed_periods_persist_unpaid_partial_and_split_funding() {
         schedule_id,
         pool_id,
     };
+    let preview = settlement_query::get_many(
+        &pool,
+        &[GetSettlementQuery {
+            household_id: household_id.to_string(),
+            period: "2026-09".to_owned(),
+        }],
+        &mut policy,
+    )
+    .await
+    .unwrap();
+    let evidence = &preview[0].evidence;
+    assert_eq!(preview[0].lines[0].scheduled_yen, 10_000);
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(evidence[0].source_id, schedule_id.to_string());
+    assert_eq!(evidence[0].amount_yen, 10_000);
+
     let monthly_payments: [(u32, &[i64]); 3] = [(9, &[]), (10, &[4_000]), (11, &[2_000, 3_000])];
     let expected_paid = [0, 4_000, 5_000];
 

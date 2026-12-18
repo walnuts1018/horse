@@ -603,6 +603,10 @@ pub(crate) async fn ensure_period_open(
     expected_revision: u64,
 ) -> Result<(), PostPurchasePersistenceError> {
     use public::accounting_periods::dsl as periods;
+    crate::period_lock::lock_period_writes(conn, household_id).await?;
+    if crate::period_lock::is_period_frozen(conn, household_id, period_start).await? {
+        return Err(PostPurchasePersistenceError::AccountingPeriodClosed);
+    }
     diesel::insert_into(periods::accounting_periods)
         .values((
             periods::household_id.eq(household_id),

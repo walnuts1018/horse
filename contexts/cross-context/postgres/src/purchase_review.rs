@@ -90,11 +90,16 @@ async fn review_in_transaction(
         return Ok(outcome);
     }
 
-    // 締め処理と同じ期間行を先にロックする。先に購入をロックすると、同時に締める処理と互いのロックを待つ。
     let tokyo = FixedOffset::east_opt(9 * 3600).expect("JST offset is valid");
     let local = occurred_at.with_timezone(&tokyo);
     let period_start = NaiveDate::from_ymd_opt(local.year(), local.month(), 1)
         .ok_or_else(|| decision(ReviewPurchaseRejection::InvalidInput))?;
+    // 月締めが家計、期間、購入の順にロックするため、レビューも同じ順序で取得する。
+    bookkeeping_postgres::period_lock::lock_period_writes(conn, household_id).await?;
+    if bookkeeping_postgres::period_lock::is_period_frozen(conn, household_id, period_start).await?
+    {
+        return Err(decision(ReviewPurchaseRejection::ClosedPeriod));
+    }
     insert_into(accounting_periods::table)
         .values((
             accounting_periods::household_id.eq(household_id),

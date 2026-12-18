@@ -359,16 +359,23 @@ async fn load_evidence(
             {
                 continue;
             }
-            latest_schedules.insert(
-                (*member, *pool),
-                (
-                    *id,
-                    *amount,
-                    cadence.as_str(),
-                    *schedule_start,
-                    *schedule_end,
-                ),
-            );
+            let key = (*member, *pool);
+            // 同じ開始日の入金予定は作成日時とIDの昇順で届くため、後続の候補を採用する。
+            if latest_schedules
+                .get(&key)
+                .is_none_or(|(_, _, _, selected_start, _)| schedule_start >= selected_start)
+            {
+                latest_schedules.insert(
+                    key,
+                    (
+                        *id,
+                        *amount,
+                        cadence.as_str(),
+                        *schedule_start,
+                        *schedule_end,
+                    ),
+                );
+            }
         }
         for ((member, pool), (id, amount, cadence, schedule_start, schedule_end)) in
             latest_schedules

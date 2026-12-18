@@ -129,6 +129,7 @@ pub async fn persist_update_purchase_in_transaction<
         return Err(UpdatePurchasePersistenceError::HouseholdMismatch);
     }
     require_member(&mut *conn, household_id, actor_id).await?;
+    crate::period_lock::lock_period_writes(conn, household_id).await?;
 
     let target_occurred_at = occurred_at.unwrap_or(observed.1);
     let old_period = period_start(observed.1)?;
@@ -138,6 +139,9 @@ pub async fn persist_update_purchase_in_transaction<
     lock_periods.dedup();
     let mut original_accounting_period = None;
     for period_start in lock_periods {
+        if crate::period_lock::is_period_frozen(conn, household_id, period_start).await? {
+            return Err(UpdatePurchasePersistenceError::AccountingPeriodClosed);
+        }
         diesel::insert_into(periods::accounting_periods)
             .values((
                 periods::household_id.eq(household_id),

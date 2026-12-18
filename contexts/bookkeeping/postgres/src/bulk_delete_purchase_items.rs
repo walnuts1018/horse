@@ -180,6 +180,9 @@ pub async fn persist_bulk_delete_purchase_items<
                 }
                 let period_dates = periods_to_lock.iter().copied().collect::<Vec<_>>();
                 for period in &period_dates {
+                    if crate::period_lock::is_period_frozen(conn, household_id, *period).await? {
+                        return Err(BulkDeletePurchaseItemsPersistenceError::AccountingPeriodClosed);
+                    }
                     diesel::insert_into(periods::accounting_periods)
                         .values((periods::household_id.eq(household_id), periods::period_start.eq(period), periods::status.eq("OPEN"), periods::revision.eq(1_i64)))
                         .on_conflict((periods::household_id, periods::period_start))

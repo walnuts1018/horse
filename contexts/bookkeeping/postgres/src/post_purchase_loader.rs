@@ -87,6 +87,7 @@ pub async fn load_post_purchase_command<C: PostPurchaseReferenceData>(
 
     let household_id = parse_uuid(household_id, "household_id")?;
     let purchase_id = parse_uuid(purchase_id, "purchase_id")?;
+    crate::period_lock::lock_period_writes(conn, household_id).await?;
 
     let period_hint = purchases::purchases
         .filter(purchases::id.eq(purchase_id))
@@ -110,6 +111,9 @@ pub async fn load_post_purchase_command<C: PostPurchaseReferenceData>(
             value: occurred_at.to_string(),
         },
     )?;
+    if crate::period_lock::is_period_frozen(conn, household_id, period_start).await? {
+        return Err(PostPurchaseLoadError::AccountingPeriodClosed);
+    }
     diesel::insert_into(periods::accounting_periods)
         .values((
             periods::household_id.eq(household_id),

@@ -197,6 +197,9 @@ async fn persist_create_account_inner(
             }
 
             if let Some((_, _, period_start)) = opening {
+                if crate::period_lock::is_period_frozen(conn, household_id, period_start).await? {
+                    return Err(CreateAccountPersistenceError::AccountingPeriodClosed);
+                }
                 diesel::insert_into(periods::accounting_periods)
                     .values((
                         periods::household_id.eq(household_id),

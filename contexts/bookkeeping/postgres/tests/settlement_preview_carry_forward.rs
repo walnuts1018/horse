@@ -1,4 +1,8 @@
+use bookkeeping_application::workflow_failure::WorkflowFailure;
+use bookkeeping_domain::create_account::{CreateAccountCommand, OpeningBalance};
 use bookkeeping_postgres::{
+    close_period::close_period,
+    create_account::persist_create_account,
     schema::public,
     settlement_preview::{
         FundingRuleRow, FundingScheduleRow, HouseholdFundingScheduleRow, PolicySettlementData,
@@ -99,7 +103,7 @@ impl PolicySettlementData for OneMemberPolicy {
 }
 
 #[tokio::test]
-async fn preview_carries_forward_only_the_latest_closed_balance() {
+async fn latest_closed_balance_is_carried_forward_and_freezes_earlier_months() {
     let postgres = TestPostgres::start().await.unwrap();
     apply_migrations(postgres.connection_url()).unwrap();
     let pool = connect(postgres.connection_url()).await.unwrap();
@@ -198,4 +202,66 @@ async fn preview_carries_forward_only_the_latest_closed_balance() {
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].carry_yen, 2_500);
     assert_eq!(result[0].amount_due_yen, 2_500);
+
+    let close_result = close_period(
+        &pool,
+        &household_id.to_string(),
+        &member_id.to_string(),
+        "2026-08",
+        1,
+        &mut policy,
+    )
+    .await;
+    assert!(matches!(close_result, Err(WorkflowFailure::Conflict)));
+
+    let create_account = |date: &str| CreateAccountCommand {
+        actor_id: member_id.to_string(),
+        household_id: household_id.to_string(),
+        name: "Checking account".to_owned(),
+        kind: "BANK".to_owned(),
+        card_last4: None,
+        pool_id: None,
+        opening_balance: Some(OpeningBalance {
+            amount_yen: 500,
+            at: date.to_owned(),
+        }),
+    };
+    assert!(matches!(
+        persist_create_account(&pool, create_account("2026-08-31T23:59:59+09:00")).await,
+        Err(WorkflowFailure::Conflict)
+    ));
+    persist_create_account(&pool, create_account("2026-11-01T00:00:00+09:00"))
+        .await
+        .unwrap();
+
+    {
+        use public::purchases;
+        let mut conn = pool.get().await.unwrap();
+        insert_into(purchases::table)
+            .values((
+                purchases::id.eq(Uuid::now_v7()),
+                purchases::household_id.eq(household_id),
+                purchases::occurred_at.eq(now),
+                purchases::created_by.eq(member_id),
+                purchases::allocation_rule_version.eq(1_i64),
+            ))
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
+    let close_result = close_period(
+        &pool,
+        &household_id.to_string(),
+        &member_id.to_string(),
+        "2026-12",
+        1,
+        &mut policy,
+    )
+    .await;
+    assert!(matches!(
+        close_result,
+        Err(WorkflowFailure::Decision(
+            bookkeeping_domain::close_period::ClosePeriodError::DraftPurchasesExist
+        ))
+    ));
 }

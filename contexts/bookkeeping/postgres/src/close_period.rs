@@ -11,7 +11,8 @@ use bookkeeping_domain::close_period::{
 use bookkeeping_domain::{AccountingPeriod, OpenAccountingPeriod, YearMonth, review::ReviewStatus};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
 use diesel::{
-    BoolExpressionMethods, ExpressionMethods, OptionalExtension, QueryDsl, dsl::now,
+    BoolExpressionMethods, ExpressionMethods, OptionalExtension, QueryDsl,
+    dsl::{max, now},
     result::Error as DieselError,
 };
 use diesel_async::RunQueryDsl;
@@ -42,7 +43,6 @@ pub enum ClosePeriodPersistenceError {
     PeriodNotFound,
     PeriodAlreadyClosed,
     StalePeriod,
-    DraftPurchasesExist,
     StalePurchase,
 }
 
@@ -83,9 +83,10 @@ pub async fn close_period(
         })?;
         let period_arg = period.clone();
         let policy_ref = &mut *policy;
+        // 家計ロックを待つ間に完了した記帳や月締めを集計に含めるため、ロック取得後の各クエリで最新のコミットを参照する。
         let result = pooled
             .build_transaction()
-            .serializable()
+            .read_committed()
             .run(async |conn| {
                 let mut operations = PgClosePeriodOperations {
                     conn,
@@ -138,9 +139,6 @@ fn classify_persistence_error(
         ClosePeriodPersistenceError::InvalidPeriod => {
             WorkflowFailure::Decision(ClosePeriodError::InvalidPeriod)
         }
-        ClosePeriodPersistenceError::DraftPurchasesExist => {
-            WorkflowFailure::Decision(ClosePeriodError::DraftPurchasesExist)
-        }
         ClosePeriodPersistenceError::HouseholdNotFound
         | ClosePeriodPersistenceError::PeriodNotFound => WorkflowFailure::NotFound,
         ClosePeriodPersistenceError::PeriodAlreadyClosed
@@ -170,7 +168,7 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
     async fn load(&mut self) -> Result<ClosePeriodCommand, Self::Error> {
         use public::{accounting_periods, purchases};
 
-        let household_exists = household_postgres::household_access::household_exists(
+        let household_exists = household_postgres::household_access::lock_household_for_update(
             &mut *self.conn,
             self.household_id,
         )
@@ -187,6 +185,13 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
         if authorize(actor_role.as_deref(), Operation::FinancialData).is_err() {
             return Err(ClosePeriodPersistenceError::HouseholdNotFound);
         }
+        if crate::period_lock::is_period_frozen(self.conn, self.household_id, self.period_start)
+            .await?
+        {
+            return Err(ClosePeriodPersistenceError::PeriodAlreadyClosed);
+        }
+        // 最新の締め月から対象月までの未締め月は残高を繰り越すため、対象月より前の会計も確定している必要がある。
+        let draft_start = draft_search_start(self.conn, self.household_id).await?;
         diesel::insert_into(accounting_periods::table)
             .values((
                 accounting_periods::household_id.eq(self.household_id),
@@ -220,7 +225,7 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
             }
             None => ("OPEN".to_owned(), 1),
         };
-        let draft_purchases = purchases::table
+        let mut draft_query = purchases::table
             .filter(purchases::household_id.eq(self.household_id))
             .filter(
                 purchases::status
@@ -230,11 +235,13 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
                         .eq("POSTED")
                         .and(purchases::review_status.eq(ReviewStatus::Pending.as_str()))),
             )
-            .filter(purchases::occurred_at.ge(period_start_utc(self.period_start)?))
             .filter(purchases::occurred_at.lt(period_start_utc(self.period_end)?))
             .select(purchases::id)
-            .load::<Uuid>(&mut *self.conn)
-            .await?;
+            .into_boxed();
+        if let Some(start) = draft_start {
+            draft_query = draft_query.filter(purchases::occurred_at.ge(start));
+        }
+        let draft_purchases = draft_query.load::<Uuid>(&mut *self.conn).await?;
         let posted_purchases = purchases::table
             .filter(purchases::household_id.eq(self.household_id))
             .filter(purchases::status.eq("POSTED"))
@@ -447,27 +454,6 @@ async fn persist_close_period_in_transaction(
     }
     if status != "OPEN" || current_revision != expected_revision {
         return Err(ClosePeriodPersistenceError::StalePeriod);
-    }
-
-    let draft_exists = purchases::purchases
-        .filter(purchases::household_id.eq(household_id))
-        .filter(
-            purchases::status
-                .eq("DRAFT")
-                .and(purchases::review_status.ne(ReviewStatus::Rejected.as_str()))
-                .or(purchases::status
-                    .eq("POSTED")
-                    .and(purchases::review_status.eq(ReviewStatus::Pending.as_str()))),
-        )
-        .filter(purchases::occurred_at.ge(period_start_utc(period_start)?))
-        .filter(purchases::occurred_at.lt(period_start_utc(period_end)?))
-        .select(purchases::id)
-        .first::<Uuid>(&mut *conn)
-        .await
-        .optional()?
-        .is_some();
-    if draft_exists {
-        return Err(ClosePeriodPersistenceError::DraftPurchasesExist);
     }
 
     let existing_obligations = public::funding_obligations::table
@@ -879,6 +865,25 @@ fn year_month(date: NaiveDate) -> Result<YearMonth, ClosePeriodPersistenceError>
         u8::try_from(date.month()).map_err(|_| ClosePeriodPersistenceError::InvalidPeriod)?,
     )
     .map_err(|_| ClosePeriodPersistenceError::InvalidPeriod)
+}
+
+async fn draft_search_start(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_id: Uuid,
+) -> Result<Option<DateTime<Utc>>, ClosePeriodPersistenceError> {
+    use public::accounting_periods as periods;
+    let closed_through = periods::table
+        .filter(periods::household_id.eq(household_id))
+        .filter(periods::status.eq("CLOSED"))
+        .select(max(periods::period_start))
+        .first::<Option<NaiveDate>>(conn)
+        .await?;
+    closed_through
+        .map(|date| {
+            let (_, end) = period_bounds(year_month(date)?)?;
+            period_start_utc(end)
+        })
+        .transpose()
 }
 
 fn period_model(

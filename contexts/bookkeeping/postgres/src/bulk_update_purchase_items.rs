@@ -137,7 +137,11 @@ pub async fn persist_bulk_update_purchase_items<
                     .collect::<Result<BTreeSet<_>, _>>()?
                     .into_iter()
                     .collect::<Vec<_>>();
+                crate::period_lock::lock_period_writes(conn, household_id).await?;
                 for period in &period_dates {
+                    if crate::period_lock::is_period_frozen(conn, household_id, *period).await? {
+                        return Err(BulkUpdatePurchaseItemsPersistenceError::AccountingPeriodClosed);
+                    }
                     diesel::insert_into(periods::accounting_periods)
                         .values((
                             periods::household_id.eq(household_id),
