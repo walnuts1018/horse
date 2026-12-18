@@ -6,6 +6,8 @@ use horse_postgres_common::schema::public::{household_members, households, membe
 use serde_json::Value;
 use tower::ServiceExt;
 
+const CONTEXT_TOOL: &str = "get_household_context";
+
 #[tokio::test]
 async fn mcp_enforces_oauth_and_existing_active_household_membership() {
     let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
@@ -79,7 +81,13 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
         serde_json::from_value(fixtures["jwks"].clone()).unwrap(),
     )
     .await;
-    let app = router(pool.clone(), Some(oauth));
+    let graphql = async_graphql::Schema::build(
+        horse_graphql_api::QueryRoot,
+        horse_graphql_api::MutationRoot,
+        horse_graphql_api::subscriptions::SubscriptionRoot,
+    )
+    .finish();
+    let app = router(pool.clone(), Some(oauth), graphql);
 
     let metadata = app
         .clone()
@@ -236,6 +244,21 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
             result["result"]["tools"][0]["_meta"]["securitySchemes"],
             json!([{"type":"oauth2","scopes":[READ_SCOPE]}])
         );
+        assert_eq!(
+            result["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "get_household_context",
+                "search_purchases",
+                "get_purchase",
+                "list_unmatched_observations",
+                "get_settlement"
+            ]
+        );
 
         for (token, name) in [
             ("valid", "First household"),
@@ -262,6 +285,24 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
             assert_eq!(result[0]["name"], name);
         }
     }
+    let unavailable = read_response(
+        call(
+            "tools/call",
+            json!({"name": "search_purchases", "arguments": {"household_id": Uuid::now_v7()}}),
+            fixtures["valid"].as_str(),
+            Some("2025-06-18"),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(unavailable["error"]["code"], -32602);
+    assert!(
+        unavailable["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not available")
+    );
     let result = read_response(
         call_context(
             fixtures["valid"].as_str(),

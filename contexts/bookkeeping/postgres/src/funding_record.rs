@@ -703,13 +703,13 @@ fn validate_decision(
         || decision
             .journal_lines
             .get(2)
-            .map(|line| line.account_id.as_deref())
-            != decision.destination_account_id.as_deref().map(Some)
+            .and_then(|line| line.account_id.as_deref())
+            != decision.destination_account_id.as_deref()
         || decision
             .journal_lines
             .get(3)
-            .map(|line| line.account_id.as_deref())
-            != decision.source_account_id.as_deref().map(Some)
+            .and_then(|line| line.account_id.as_deref())
+            != decision.source_account_id.as_deref()
     {
         return Err(RecordFundingPersistenceError::InvalidDecision);
     }
@@ -722,4 +722,61 @@ fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, RecordFundingPer
 
 fn parse_decision_uuid(value: &str) -> Result<Uuid, RecordFundingPersistenceError> {
     Uuid::parse_str(value).map_err(|_| RecordFundingPersistenceError::InvalidDecision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bookkeeping_domain::funding_record::{
+        FundingAccount, FundingAccountKind, FundingPoolKind, RecordFundingCommand,
+        decide_record_funding,
+    };
+    use bookkeeping_domain::{OpenAccountingPeriod, YearMonth};
+
+    #[test]
+    fn validates_funding_journal_with_optional_accounts() {
+        let source = FundingAccount {
+            id: "source".into(),
+            pool_id: None,
+            kind: FundingAccountKind::Bank,
+            pool_kind: None,
+            personal_owner_id: None,
+        };
+        let destination = FundingAccount {
+            id: "destination".into(),
+            pool_id: Some("shared".into()),
+            kind: FundingAccountKind::Bank,
+            pool_kind: Some(FundingPoolKind::Shared),
+            personal_owner_id: None,
+        };
+        let accounting_period =
+            OpenAccountingPeriod::new(YearMonth::new(2026, 12).unwrap(), 1).unwrap();
+        for (source_account, destination_account, line_count) in [
+            (None, None, 2),
+            (None, Some(destination.clone()), 4),
+            (Some(source.clone()), None, 4),
+            (Some(source), Some(destination), 4),
+        ] {
+            let mut decision = decide_record_funding(RecordFundingCommand {
+                actor_id: "actor".into(),
+                member_id: "member".into(),
+                pool_id: "shared".into(),
+                amount_yen: 480,
+                accounting_period: accounting_period.clone(),
+                source_account,
+                destination_account,
+            })
+            .unwrap();
+            assert_eq!(decision.journal_lines.len(), line_count);
+            assert!(validate_decision(&decision).is_ok());
+
+            if let Some(account_line) = decision.journal_lines.get_mut(2) {
+                account_line.account_id = Some("other-account".into());
+                assert!(matches!(
+                    validate_decision(&decision),
+                    Err(RecordFundingPersistenceError::InvalidDecision)
+                ));
+            }
+        }
+    }
 }
