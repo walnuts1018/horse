@@ -101,8 +101,8 @@ async fn mcp_permissions_follow_client_scope_household_and_current_ownership() {
         .await
         .unwrap();
     assert_eq!(
-        admin.list_grants(owner, first_id).await.unwrap(),
-        [grant.clone()]
+        admin.list_grants(owner, first_id).await.unwrap().as_slice(),
+        std::slice::from_ref(&grant)
     );
     assert_eq!(
         list_authorized(&mut conn, &identity, McpScope::Read)
