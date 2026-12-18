@@ -663,6 +663,10 @@ pub mod public {
             printed_unit_price_quantity_denominator -> Nullable<Int8>,
             printed_unit_price_unit -> Nullable<Text>,
             product_variant_id -> Nullable<Uuid>,
+            review_status -> Text,
+            created_by_kind -> Text,
+            confirmed_by_member_id -> Nullable<Uuid>,
+            confirmed_at -> Nullable<Timestamptz>,
         }
     }
 
@@ -722,6 +726,10 @@ pub mod public {
             field_revisions -> Jsonb,
             date_precision -> Text,
             origin -> Text,
+            review_status -> Text,
+            created_by_kind -> Text,
+            confirmed_by_member_id -> Nullable<Uuid>,
+            confirmed_at -> Nullable<Timestamptz>,
         }
     }
 
@@ -944,6 +952,11 @@ pub mod public {
             loan_id -> Nullable<Uuid>,
             created_by -> Uuid,
             created_at -> Timestamptz,
+            settlement_treatment -> Text,
+            review_status -> Text,
+            created_by_kind -> Text,
+            confirmed_by_member_id -> Nullable<Uuid>,
+            confirmed_at -> Nullable<Timestamptz>,
         }
     }
 

@@ -13,6 +13,7 @@ mod purchase;
 pub mod purchase_commands;
 pub mod record_repayment;
 pub mod record_transfer;
+pub mod review;
 mod settlement;
 pub mod statement_refund_correction;
 pub mod statement_transfer;
