@@ -1,0 +1,230 @@
+use std::{
+    io::{Error, ErrorKind},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use jsonwebtoken::{
+    Algorithm, DecodingKey, Validation, decode, decode_header,
+    jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
+};
+use serde::Deserialize;
+use tokio::sync::Mutex;
+use url::Url;
+
+const JWKS_CACHE_AGE: Duration = Duration::from_secs(300);
+const MAX_JWKS_BYTES: usize = 128 * 1024;
+pub(crate) const READ_SCOPE: &str = "horse:read";
+
+#[derive(Clone)]
+pub struct McpOAuth(Arc<Config>);
+
+struct Config {
+    pub issuer: String,
+    pub resource: Url,
+    pub metadata: Url,
+    jwks_url: Url,
+    client: reqwest::Client,
+    cache: Mutex<Option<(Instant, JwkSet)>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum OAuthError {
+    InvalidToken,
+    InsufficientScope,
+    Unavailable,
+}
+
+#[derive(Deserialize)]
+struct AccessTokenClaims {
+    sub: String,
+    aud: Audience,
+    scope: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Audience {
+    Single(String),
+    Multiple(Vec<String>),
+}
+
+impl Audience {
+    fn matches_exactly(&self, expected: &str) -> bool {
+        match self {
+            Self::Single(value) => value == expected,
+            Self::Multiple(values) => values.len() == 1 && values[0] == expected,
+        }
+    }
+}
+
+impl McpOAuth {
+    pub fn new(public_origin: &str, issuer: &str, jwks_url: &str) -> Result<Self, Error> {
+        let parse = |value| {
+            parse_https(value)
+                .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Invalid MCP OAuth HTTPS URL"))
+        };
+        let mut resource = parse(public_origin)?;
+        if resource.path() != "/" {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "MCP public origin cannot have a path",
+            ));
+        }
+        let issuer_url = parse(issuer)?;
+        let jwks_url = parse(jwks_url)?;
+        if jwks_url.origin() != issuer_url.origin() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "MCP JWKS must be hosted by the Horse OIDC issuer",
+            ));
+        }
+        resource.set_path("/mcp");
+        let mut metadata = resource.clone();
+        metadata.set_path("/.well-known/oauth-protected-resource/mcp");
+        let client = reqwest::Client::builder()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(Error::other)?;
+        Ok(Self(Arc::new(Config {
+            issuer: issuer.to_owned(),
+            resource,
+            metadata,
+            jwks_url,
+            client,
+            cache: Mutex::new(None),
+        })))
+    }
+
+    pub(crate) fn issuer(&self) -> &str {
+        &self.0.issuer
+    }
+    pub(crate) fn resource(&self) -> &Url {
+        &self.0.resource
+    }
+    pub(crate) fn metadata(&self) -> &Url {
+        &self.0.metadata
+    }
+
+    pub(crate) async fn verify_read_token(&self, token: &str) -> Result<String, OAuthError> {
+        let header = decode_header(token).map_err(|_| OAuthError::InvalidToken)?;
+        let kid = header.kid.as_deref().ok_or(OAuthError::InvalidToken)?;
+        if kid.is_empty()
+            || header.alg != Algorithm::RS256
+            || header.crit.is_some()
+            || !header.typ.as_deref().is_some_and(|value| {
+                value.eq_ignore_ascii_case("at+jwt")
+                    || value.eq_ignore_ascii_case("application/at+jwt")
+            })
+        {
+            return Err(OAuthError::InvalidToken);
+        }
+
+        // 未確認のkidを受け取るたびに外部フェッチすると過負荷になるため、鍵は一定時間再利用する。
+        let key = {
+            let mut cache = self.0.cache.lock().await;
+            if cache
+                .as_ref()
+                .is_none_or(|(fetched_at, _)| fetched_at.elapsed() >= JWKS_CACHE_AGE)
+            {
+                let jwks = self.fetch_jwks().await?;
+                *cache = Some((Instant::now(), jwks));
+            }
+            let mut keys = cache
+                .as_ref()
+                .unwrap()
+                .1
+                .keys
+                .iter()
+                .filter(|key| key.common.key_id.as_deref() == Some(kid));
+            let key = keys.next().ok_or(OAuthError::InvalidToken)?;
+            if keys.next().is_some()
+                || !matches!(key.algorithm, AlgorithmParameters::RSA(_))
+                || key
+                    .common
+                    .key_algorithm
+                    .is_some_and(|value| value != KeyAlgorithm::RS256)
+                || key
+                    .common
+                    .public_key_use
+                    .as_ref()
+                    .is_some_and(|usage| usage != &PublicKeyUse::Signature)
+                || key
+                    .common
+                    .key_operations
+                    .as_ref()
+                    .is_some_and(|operations| !operations.contains(&KeyOperations::Verify))
+            {
+                return Err(OAuthError::InvalidToken);
+            }
+            DecodingKey::from_jwk(key).map_err(|_| OAuthError::InvalidToken)?
+        };
+        verify_claims(token, &key, self.issuer(), self.resource().as_str())
+    }
+
+    async fn fetch_jwks(&self) -> Result<JwkSet, OAuthError> {
+        let offline = |_| OAuthError::Unavailable;
+        let mut response = self
+            .0
+            .client
+            .get(self.0.jwks_url.clone())
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(offline)?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(offline)? {
+            if chunk.len() > MAX_JWKS_BYTES - bytes.len() {
+                return Err(OAuthError::Unavailable);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| OAuthError::Unavailable)
+    }
+}
+
+fn verify_claims(
+    token: &str,
+    key: &DecodingKey,
+    issuer: &str,
+    resource: &str,
+) -> Result<String, OAuthError> {
+    let mut validation = Validation::new(Algorithm::RS256);
+    validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+    validation.set_issuer(&[issuer]);
+    validation.set_audience(&[resource]);
+    validation.validate_nbf = true;
+    validation.leeway = 5;
+    let claims = decode::<AccessTokenClaims>(token, key, &validation)
+        .map_err(|_| OAuthError::InvalidToken)?
+        .claims;
+    if !claims.aud.matches_exactly(resource) || claims.sub.is_empty() {
+        return Err(OAuthError::InvalidToken);
+    }
+    if !claims.scope.is_some_and(|value| {
+        value
+            .split_ascii_whitespace()
+            .any(|scope| scope == READ_SCOPE)
+    }) {
+        return Err(OAuthError::InsufficientScope);
+    }
+    Ok(claims.sub)
+}
+
+fn parse_https(value: &str) -> Option<Url> {
+    let url = Url::parse(value).ok()?;
+    (url.scheme() == "https"
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then_some(url)
+}
+
+#[cfg(test)]
+pub(super) async fn with_test_keys(oauth: &McpOAuth, jwks: JwkSet) {
+    *oauth.0.cache.lock().await = Some((Instant::now(), jwks));
+}

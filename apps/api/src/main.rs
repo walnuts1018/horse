@@ -25,10 +25,11 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let pool = connect(database_url).await?;
     let public_origin = env::var("PUBLIC_ORIGIN").unwrap_or_default();
     let frontend_origin = env::var("FRONTEND_ORIGIN").unwrap_or_default();
+    let oidc_issuer = env::var("OIDC_ISSUER_URL").unwrap_or_default();
     let auth = AuthService::new(
         pool.clone(),
         AuthConfig {
-            issuer_url: env::var("OIDC_ISSUER_URL").unwrap_or_default(),
+            issuer_url: oidc_issuer.clone(),
             client_id: env::var("OIDC_CLIENT_ID").unwrap_or_default(),
             client_secret: env::var("OIDC_CLIENT_SECRET").unwrap_or_default(),
             redirect_url: env::var("OIDC_REDIRECT_URL").unwrap_or_default(),
@@ -37,6 +38,16 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         },
     )
     .await?;
+    let mcp_oauth = match env::var("MCP_OAUTH_JWKS_URL") {
+        Ok(jwks) if auth.is_some() => Some(horse_http_api::McpOAuth::new(
+            &public_origin,
+            &oidc_issuer,
+            &jwks,
+        )?),
+        Ok(_) => return Err("MCP OAuth requires the configured Horse OIDC issuer".into()),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
     let graphql_schema = schema(
         horse_graphql_api::Ports {
             account_history_query: Arc::new(
@@ -288,6 +299,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 frontend_origin,
                 auth,
                 object_store,
+                mcp_oauth,
             },
             graphql_schema,
         )

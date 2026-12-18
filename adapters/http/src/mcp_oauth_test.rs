@@ -1,0 +1,195 @@
+use super::*;
+use axum::body::{Body, to_bytes};
+use diesel::{insert_into, update};
+use serde_json::Value;
+use tower::ServiceExt;
+
+#[tokio::test]
+async fn mcp_enforces_oauth_and_existing_active_household_membership() {
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    let mut conn = pool.get().await.unwrap();
+    for (subject, name) in [
+        ("first-subject", "First household"),
+        ("second-subject", "Second household"),
+    ] {
+        let (member_id, household_id) = (Uuid::now_v7(), Uuid::now_v7());
+        insert_into(members::table)
+            .values((
+                members::id.eq(member_id),
+                members::oidc_subject.eq(subject),
+                members::display_name.eq(subject),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        insert_into(households::table)
+            .values((households::id.eq(household_id), households::name.eq(name)))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        insert_into(household_members::table)
+            .values((
+                household_members::household_id.eq(household_id),
+                household_members::member_id.eq(member_id),
+                household_members::role.eq("OWNER"),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+
+    // 公開テスト鍵とサンプルトークンのみを使い、署名の検証はモックしない。
+    let fixtures: Value =
+        serde_json::from_str(include_str!("fixtures/mcp_oauth_tokens.json")).unwrap();
+    let oauth = McpOAuth::new(
+        "https://horse.example",
+        "https://id.example/realms/households",
+        "https://id.example/realms/households/certs",
+    )
+    .unwrap();
+    oauth::with_test_keys(
+        &oauth,
+        serde_json::from_value(fixtures["jwks"].clone()).unwrap(),
+    )
+    .await;
+    let app = router(pool.clone(), Some(oauth));
+
+    let metadata = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/.well-known/oauth-protected-resource/mcp")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(metadata.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let metadata = read_response(metadata).await;
+    assert_eq!(metadata["resource"], "https://horse.example/mcp");
+    assert_eq!(
+        metadata["authorization_servers"],
+        json!(["https://id.example/realms/households"])
+    );
+    assert_eq!(metadata["scopes_supported"], json!([READ_SCOPE]));
+
+    let call = |method: &str, params: Value, bearer: Option<&str>| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header(header::HOST, "horse.example")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2025-06-18");
+        if let Some(bearer) = bearer {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
+        }
+        app.clone().oneshot(
+            request
+                .body(Body::from(
+                    json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string(),
+                ))
+                .unwrap(),
+        )
+    };
+    let call_context = |token, arguments| {
+        call(
+            "tools/call",
+            json!({"name": CONTEXT_TOOL, "arguments":arguments}),
+            token,
+        )
+    };
+    let absent = call_context(None, json!({})).await.unwrap();
+    assert_eq!(absent.status(), StatusCode::UNAUTHORIZED);
+    let challenge = absent.headers()[header::WWW_AUTHENTICATE].to_str().unwrap();
+    assert!(challenge.contains(
+        r#"resource_metadata="https://horse.example/.well-known/oauth-protected-resource/mcp""#
+    ));
+    assert!(challenge.contains(r#"scope="horse:read""#));
+
+    let malformed = call_context(Some("horse_agent_not_oauth"), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(malformed.status(), StatusCode::UNAUTHORIZED);
+
+    for token in [
+        "id_token",
+        "wrong_issuer",
+        "wrong_audience",
+        "extra_audience",
+        "expired",
+        "invalid_signature",
+    ] {
+        let response = call_context(fixtures[token].as_str(), json!({}))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{token}");
+    }
+    for token in ["no_read", "no_member"] {
+        let response = call_context(fixtures[token].as_str(), json!({}))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{token}");
+    }
+    let result = read_response(call("initialize", json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}), fixtures["valid"].as_str()).await.unwrap()).await;
+    assert_eq!(result["result"]["serverInfo"]["name"], "horse");
+    let result = read_response(
+        call("tools/list", json!({}), fixtures["valid"].as_str())
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        result["result"]["tools"][0]["_meta"]["securitySchemes"],
+        json!([{"type":"oauth2","scopes":[READ_SCOPE]}])
+    );
+    for (token, name) in [
+        ("valid", "First household"),
+        ("valid_second", "Second household"),
+    ] {
+        let result = read_response(
+            call_context(fixtures[token].as_str(), json!({}))
+                .await
+                .unwrap(),
+        )
+        .await;
+        let result = result["result"]["structuredContent"]["households"]
+            .as_array()
+            .unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0]["name"], name);
+    }
+    let result = read_response(
+        call_context(
+            fixtures["valid"].as_str(),
+            json!({"household_id":Uuid::now_v7()}),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(result["error"]["code"], -32602);
+
+    update(household_members::table)
+        .set(household_members::left_at.eq(diesel::dsl::now))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let former_member = call_context(fixtures["valid"].as_str(), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(former_member.status(), StatusCode::FORBIDDEN);
+
+    drop(app);
+    drop(conn);
+    postgres.terminate().await.unwrap();
+}
+
+async fn read_response(response: Response) -> Value {
+    assert_eq!(response.status(), StatusCode::OK);
+    serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
+}

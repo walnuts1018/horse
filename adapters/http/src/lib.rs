@@ -1,3 +1,6 @@
+mod mcp;
+pub use mcp::McpOAuth;
+
 use async_graphql::{Data, http::ALL_WEBSOCKET_PROTOCOLS};
 use async_graphql_axum::{GraphQLProtocol, GraphQLWebSocket};
 use axum::response::sse::{Event, Sse};
@@ -33,6 +36,7 @@ pub struct Config {
     pub frontend_origin: String,
     pub auth: Option<AuthService>,
     pub object_store: Option<Arc<ObjectStore>>,
+    pub mcp_oauth: Option<McpOAuth>,
 }
 
 #[derive(Clone)]
@@ -43,6 +47,7 @@ struct ApiState {
 }
 
 pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Router {
+    let mcp = mcp::router(pool.clone(), config.mcp_oauth.clone());
     Router::new()
         .route("/graphql", get(graphql_ws).post(graphql))
         .route("/healthz", get(health))
@@ -74,6 +79,7 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             config,
             graphql_schema,
         })
+        .merge(mcp)
 }
 
 async fn graphql_ws(
