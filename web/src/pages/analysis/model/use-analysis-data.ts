@@ -3,26 +3,23 @@ import { useLazyLoadQuery, usePaginationFragment } from "react-relay";
 
 import type {
   AnalysisDashboardQuery,
-  AnalysisPurchasePriceObservationsQuery,
   AnalysisRecurringExpensesFragment$key,
   Budget,
   RecurringExpense,
 } from "../../../shared/api";
-import type { Dimension, ItemMetric } from "./purchase-analytics";
+import type { Dimension } from "./purchase-analytics";
 
 import {
-  analysisPurchasePriceObservationsQuery,
   analysisDashboardQuery,
   analysisRecurringExpensesFragment,
 } from "../api/operations";
-import { aggregatePurchaseAnalytics, topPriceItemIDs } from "./purchase-analytics";
+import { aggregatePurchaseAnalytics } from "./purchase-analytics";
 
 export function useAnalysisData(
   householdId: string,
   fromMonth: string,
   toMonth: string,
   dimension: Dimension,
-  itemMetric: ItemMetric,
 ) {
   const variables = useMemo(
     () => ({ householdId, from: fromMonth, to: toMonth }),
@@ -37,15 +34,6 @@ export function useAnalysisData(
         dashboard.purchaseAnalytics.map((entry) => ({ ...entry, id: entry.dimensionId })),
       ),
     [dashboard.purchaseAnalytics],
-  );
-  const priceItemIds = useMemo(
-    () => (itemMetric === "amount" ? [] : topPriceItemIDs(purchaseAnalytics.rows.item.values())),
-    [itemMetric, purchaseAnalytics.rows.item],
-  );
-  const priceObservations = useLazyLoadQuery<AnalysisPurchasePriceObservationsQuery>(
-    analysisPurchasePriceObservationsQuery,
-    { ...variables, itemIds: priceItemIds },
-    { fetchPolicy: "network-only" },
   );
   const {
     data: recurringData,
@@ -137,7 +125,6 @@ export function useAnalysisData(
 
   return {
     purchaseAnalytics,
-    itemPriceObservations: priceObservations.purchasePriceObservations,
     spending,
     memberSpending,
     hasUnattributedPurchases,

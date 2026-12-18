@@ -6,6 +6,7 @@ import { mockStoryApi, storyHousehold, storyViewerId, StorySurface } from "./fix
 type Variables = Record<string, unknown>;
 
 const noNextPage = { endCursor: null, hasNextPage: false };
+const milkItemId = "story-analysis-milk\0本";
 
 function connection<T>(nodes: readonly T[]) {
   return {
@@ -92,7 +93,7 @@ function analysisFixtures(populated: boolean) {
                 },
                 {
                   dimension: "item",
-                  dimensionId: "story-analysis-milk",
+                  dimensionId: milkItemId,
                   name: "牛乳",
                   period: to,
                   amountYen: 1080,
@@ -167,10 +168,10 @@ function analysisFixtures(populated: boolean) {
         purchasePriceObservations:
           populated &&
           Array.isArray(variables.itemIds) &&
-          variables.itemIds.includes("story-analysis-milk")
+          variables.itemIds.includes(milkItemId)
             ? [
                 {
-                  itemId: "story-analysis-milk",
+                  itemId: milkItemId,
                   occurredAt: `${month(variables, "to")}-10T07:00:00Z`,
                   amountYen: 270,
                   remainingRefundableAmountYen: 270,

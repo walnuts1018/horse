@@ -1,108 +1,196 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { fetchQuery, useRelayEnvironment } from "react-relay";
+
+import type { AnalysisPurchasePriceObservationsQuery } from "../../../shared/api";
 
 import { isOneOf } from "../../../shared/lib";
+import { analysisPurchasePriceObservationsQuery } from "../api/operations";
 import { yen } from "../model/format-yen";
 import {
   formatExactYen,
   itemPriceSeries,
+  topPriceItemIDs,
   type AnalyticsRow,
-  type ItemPriceObservation,
   type ItemMetric,
+  type ItemPriceObservation,
 } from "../model/purchase-analytics";
 
-const format = (value: string) => {
+import styles from "./item-price-panel.module.css";
+
+const metrics = ["amount", "effective", "printed"] as const;
+
+function formatPrice(value: string) {
   const [numerator = "0", denominator] = value.split("/");
   return denominator ? formatExactYen(numerator, denominator) : yen(Number(value));
-};
+}
+
+type PriceScope = { householdId: string; from: string; to: string };
+
 export function ItemPricePanel({
+  householdId,
+  from,
+  to,
   rows,
-  observations,
   itemMetric,
   setItemMetric,
-}: {
-  rows: AnalyticsRow[];
-  observations: readonly ItemPriceObservation[];
+}: PriceScope & {
+  rows: ReadonlyMap<string, AnalyticsRow>;
   itemMetric: ItemMetric;
-  setItemMetric: Dispatch<SetStateAction<ItemMetric>>;
+  setItemMetric: (metric: ItemMetric) => void;
 }) {
-  if (rows.length === 0) return null;
+  const headingId = useId();
+  const itemIds = useMemo(() => topPriceItemIDs(rows.values()), [rows]);
+  const items = itemIds.flatMap((id) => {
+    const item = rows.get(id);
+    return item ? [item] : [];
+  });
 
   return (
-    <section className="panel analysis-price-panel">
+    <section className={`panel analysis-price-panel ${styles.panel}`} aria-labelledby={headingId}>
       <div className="panel-heading">
-        <div>
-          <h2>
-            {itemMetric === "amount"
-              ? "購入額"
-              : itemMetric === "effective"
-                ? "実効単価"
-                : "印字単価"}
-          </h2>
-        </div>
-        <label className="select-filter">
-          <span>価格指標</span>
-          <select
-            aria-label="価格指標"
-            value={itemMetric}
-            onChange={(event) => {
-              if (isOneOf(event.target.value, ["amount", "effective", "printed"] as const)) {
-                setItemMetric(event.target.value);
-              }
-            }}
-          >
-            <option value="amount">購入額</option>
-            <option value="effective">実効単価</option>
-            <option value="printed">印字単価</option>
-          </select>
-        </label>
+        <h2 id={headingId}>品目別の価格</h2>
+        {items.length > 0 && (
+          <label className="select-filter">
+            <span>比較する価格</span>
+            <select
+              value={itemMetric}
+              onChange={(event) => {
+                if (isOneOf(event.target.value, metrics)) setItemMetric(event.target.value);
+              }}
+            >
+              <option value="amount">平均購入額</option>
+              <option value="effective">実効単価</option>
+              <option value="printed">印字単価</option>
+            </select>
+          </label>
+        )}
       </div>
-      {rows
-        .filter((row) => row.id.includes("\0"))
-        .slice(0, 5)
-        .map((row) => {
-          const matchingPrices = observations.filter(
-            (observation) => observation.itemId === row.id,
-          );
-          // oxlint-disable-next-line unicorn/no-array-sort
-          const prices = [...matchingPrices].sort(
-            (left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt),
-          );
-          const trend =
-            itemMetric === "amount" ? null : itemPriceSeries(observations, row.id, itemMetric);
-          return (
-            <div className="price-row" key={row.id}>
-              <span>{row.name}</span>
-              {itemMetric === "amount" ? (
-                <>
-                  <strong>{yen(Math.round(row.amount / Math.max(1, row.count)))}</strong>
-                  <small>{row.count}件</small>
-                  {prices.length > 1 && prices[0] && prices[prices.length - 1] && (
-                    <small className="price-change">
-                      初回購入額 {yen(prices[0]!.remainingRefundableAmountYen)}、最新購入額{" "}
-                      {yen(prices[prices.length - 1]!.remainingRefundableAmountYen)}
-                    </small>
-                  )}
-                </>
-              ) : (
-                <>
-                  {trend?.series.map((series) => {
-                    const first = series.points[0];
-                    const last = series.points[series.points.length - 1];
-                    if (!first || !last) return null;
-                    return (
-                      <small className="price-change" key={series.label}>
-                        {series.label}: {format(first.value)} → {format(last.value)} ·{" "}
-                        {series.points.length}件
-                      </small>
-                    );
-                  })}
-                  {trend?.unknownCount ? <small>単価不明 {trend.unknownCount}件</small> : null}
-                  {!trend?.series.length && !trend?.unknownCount && <small>記録なし</small>}
-                </>
-              )}
-            </div>
-          );
-        })}
+      {items.length === 0 ? (
+        <p className={styles.message}>この期間に比較できる品目はありません。</p>
+      ) : itemMetric === "amount" ? (
+        <table className={styles.table} aria-label="支出額上位5品目の平均購入額">
+          <thead>
+            <tr>
+              <th scope="col">品目</th>
+              <th scope="col">平均購入額</th>
+              <th scope="col">記録数</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map(({ id, name, amount, count }) => (
+              <tr key={id}>
+                <th scope="row">{name}</th>
+                <td>{yen(Math.round(amount / Math.max(1, count)))}</td>
+                <td>{count}件</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <UnitPriceResults
+          key={JSON.stringify([householdId, from, to, itemIds])}
+          householdId={householdId}
+          from={from}
+          to={to}
+          itemIds={itemIds}
+          items={items}
+          metric={itemMetric}
+        />
+      )}
     </section>
+  );
+}
+
+function UnitPriceResults({
+  householdId,
+  from,
+  to,
+  itemIds,
+  items,
+  metric,
+}: PriceScope & {
+  itemIds: string[];
+  items: AnalyticsRow[];
+  metric: Exclude<ItemMetric, "amount">;
+}) {
+  const environment = useRelayEnvironment();
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<
+    { kind: "ready"; observations: readonly ItemPriceObservation[] } | { kind: "error" } | null
+  >(null);
+  useEffect(() => {
+    const subscription = fetchQuery<AnalysisPurchasePriceObservationsQuery>(
+      environment,
+      analysisPurchasePriceObservationsQuery,
+      { householdId, from, to, itemIds },
+    ).subscribe({
+      next: (data) => setResult({ kind: "ready", observations: data.purchasePriceObservations }),
+      error: () => setResult({ kind: "error" }),
+    });
+    return () => subscription.unsubscribe();
+  }, [attempt, environment, from, householdId, itemIds, to]);
+
+  if (!result) return <p className={styles.message} role="status">単価を取得中…</p>;
+  if (result.kind === "error") {
+    return (
+      <div>
+        <p className={styles.message} role="alert">単価を取得できませんでした。</p>
+        <button
+          className="button button-outline"
+          type="button"
+          onClick={() => {
+            setResult(null);
+            setAttempt((value) => value + 1);
+          }}
+        >
+          単価を再取得
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <table
+      className={styles.table}
+      aria-label={`支出額上位5品目の${metric === "effective" ? "実効単価" : "印字単価"}`}
+    >
+      <thead>
+        <tr>
+          <th scope="col">品目</th>
+          <th scope="col">初回</th>
+          <th scope="col">最新</th>
+        </tr>
+      </thead>
+      {items.map(({ id, name }) => {
+        const { series, unknownCount } = itemPriceSeries(result.observations, id, metric);
+        return (
+          <tbody key={id}>
+            {series.map(({ label, points }) => {
+              const first = points[0];
+              const latest = points.at(-1);
+              if (!first || !latest) return null;
+              return (
+                <tr key={label}>
+                  <th scope="row">
+                    {name}
+                    <small>{label}・{points.length}件</small>
+                  </th>
+                  <td>{formatPrice(first.value)}</td>
+                  <td>{formatPrice(latest.value)}</td>
+                </tr>
+              );
+            })}
+            {(unknownCount > 0 || series.length === 0) && (
+              <tr>
+                <th scope="row">{name}</th>
+                <td colSpan={2} className={styles.note}>
+                  {unknownCount > 0 ? `単価不明 ${unknownCount}件` : "単価の記録なし"}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        );
+      })}
+    </table>
   );
 }

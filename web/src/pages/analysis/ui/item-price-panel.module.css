@@ -1,0 +1,40 @@
+.panel {
+  min-inline-size: 0;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.table :is(th, td) {
+  padding: 0.625rem 0.375rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  text-align: start;
+  vertical-align: top;
+}
+
+.table :is(th, td):not(:first-child) {
+  text-align: end;
+}
+
+.table thead {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.table small {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--muted);
+  font-weight: normal;
+}
+
+.message,
+.note {
+  color: var(--muted);
+  text-wrap: pretty;
+}

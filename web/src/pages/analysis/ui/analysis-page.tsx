@@ -102,14 +102,13 @@ export function AnalysisPage({ household }: { household: Household }) {
   const finalMonth = months[months.length - 1] ?? startMonth;
   const {
     purchaseAnalytics,
-    itemPriceObservations,
     spending,
     memberSpending,
     hasUnattributedPurchases,
     budgetPeriods,
     recurringExpenses,
     recurringError,
-  } = useAnalysisData(household.id, startMonth, finalMonth, dimension, itemMetric);
+  } = useAnalysisData(household.id, startMonth, finalMonth, dimension);
   const evidence = useAnalysisEvidence(household.id, startMonth, finalMonth);
 
   const categories = sorted(
@@ -242,6 +241,16 @@ export function AnalysisPage({ household }: { household: Household }) {
         dimension={dimension}
         peakRow={peakRow}
       />
+      {dimension === "item" && (
+        <ItemPricePanel
+          householdId={household.id}
+          from={startMonth}
+          to={finalMonth}
+          rows={purchaseAnalytics.rows.item}
+          itemMetric={itemMetric}
+          setItemMetric={setItemMetric}
+        />
+      )}
       <AnalysisBudgetPanel budgetPeriods={budgetPeriods} household={household} />
       <RecurringExpensePanel
         expenses={activeRecurringExpenses}
@@ -269,14 +278,6 @@ export function AnalysisPage({ household }: { household: Household }) {
         rows={rows}
         hasUnattributedPurchases={hasUnattributedPurchases}
       />
-      {dimension === "item" && (
-        <ItemPricePanel
-          rows={rows}
-          observations={itemPriceObservations}
-          itemMetric={itemMetric}
-          setItemMetric={setItemMetric}
-        />
-      )}
     </div>
   );
 }
