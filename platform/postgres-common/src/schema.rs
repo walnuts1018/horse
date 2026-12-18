@@ -241,23 +241,6 @@ pub mod public {
     }
 
     diesel::table! {
-        extraction_job_attempts (job_id, attempt_no) {
-            household_id -> Uuid,
-            source_document_id -> Uuid,
-            job_id -> Uuid,
-            attempt_no -> Int4,
-            provider -> Text,
-            model -> Text,
-            status -> Text,
-            started_at -> Timestamptz,
-            finished_at -> Nullable<Timestamptz>,
-            error_code -> Nullable<Text>,
-            error_message -> Nullable<Text>,
-            response_metadata -> Jsonb,
-        }
-    }
-
-    diesel::table! {
         extraction_jobs (id) {
             id -> Uuid,
             household_id -> Uuid,
@@ -315,35 +298,6 @@ pub mod public {
     }
 
     diesel::table! {
-        gemini_quota_cooldowns (project_route, model) {
-            project_route -> Text,
-            model -> Text,
-            blocked_until -> Timestamptz,
-            updated_at -> Timestamptz,
-        }
-    }
-
-    diesel::table! {
-        gemini_quota_reservation_locks (project_route, model) {
-            project_route -> Text,
-            model -> Text,
-            updated_at -> Timestamptz,
-        }
-    }
-
-    diesel::table! {
-        gemini_quota_reservations (id) {
-            id -> Uuid,
-            project_route -> Text,
-            model -> Text,
-            reserved_at -> Timestamptz,
-            input_tokens -> Int8,
-            actual_input_tokens -> Nullable<Int8>,
-            settled_at -> Nullable<Timestamptz>,
-        }
-    }
-
-    diesel::table! {
         household_event_stream_cursors (household_id) {
             household_id -> Uuid,
             cursor -> Int8,
@@ -378,17 +332,6 @@ pub mod public {
             revoked_at -> Nullable<Timestamptz>,
             accepted_by -> Nullable<Uuid>,
             accepted_at -> Nullable<Timestamptz>,
-        }
-    }
-
-    diesel::table! {
-        household_mail_forwardings (id) {
-            id -> Uuid,
-            household_id -> Uuid,
-            token_hash -> Bytea,
-            created_by -> Uuid,
-            created_at -> Timestamptz,
-            revoked_at -> Nullable<Timestamptz>,
         }
     }
 
@@ -465,17 +408,6 @@ pub mod public {
             created_at -> Timestamptz,
             from_member_id -> Nullable<Uuid>,
             pool_id -> Nullable<Uuid>,
-        }
-    }
-
-    diesel::table! {
-        mailbox_cursors (mailbox) {
-            mailbox -> Text,
-            uid_validity -> Int8,
-            uid -> Int8,
-            lease_token -> Nullable<Uuid>,
-            lease_expires_at -> Nullable<Timestamptz>,
-            updated_at -> Timestamptz,
         }
     }
 
@@ -908,7 +840,7 @@ pub mod public {
             id -> Uuid,
             household_id -> Uuid,
             source_document_id -> Uuid,
-            extraction_job_id -> Uuid,
+            extraction_job_id -> Nullable<Uuid>,
             source_reference -> Text,
             source_hash -> Text,
             source_kind -> Text,
@@ -990,8 +922,6 @@ pub mod public {
     diesel::joinable!(household_event_stream_cursors -> households (household_id));
     diesel::joinable!(household_events -> households (household_id));
     diesel::joinable!(household_invitations -> households (household_id));
-    diesel::joinable!(household_mail_forwardings -> households (household_id));
-    diesel::joinable!(household_mail_forwardings -> members (created_by));
     diesel::joinable!(household_members -> households (household_id));
     diesel::joinable!(household_members -> members (member_id));
     diesel::joinable!(idempotency_records -> households (household_id));
@@ -1023,24 +953,18 @@ pub mod public {
         categories,
         correction_member_burdens,
         evidence_links,
-        extraction_job_attempts,
         extraction_jobs,
         funding_obligations,
         funding_schedules,
-        gemini_quota_cooldowns,
-        gemini_quota_reservation_locks,
-        gemini_quota_reservations,
         household_event_stream_cursors,
         household_events,
         household_invitations,
-        household_mail_forwardings,
         household_members,
         households,
         idempotency_records,
         journal_entries,
         journals,
         ledger_entries,
-        mailbox_cursors,
         members,
         oidc_sessions,
         oidc_states,
