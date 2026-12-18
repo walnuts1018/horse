@@ -178,7 +178,10 @@ pub enum LedgerEntry {
     FundingLedgerEntry(FundingLedgerEntry),
     PurchaseLedgerEntry(PurchaseLedgerEntry),
     CorrectionLedgerEntry(CorrectionLedgerEntry),
-    TransferLedgerEntry(TransferLedgerEntry),
+    AdvanceTransferLedgerEntry(AdvanceTransferLedgerEntry),
+    LoanTransferLedgerEntry(LoanTransferLedgerEntry),
+    RepaymentTransferLedgerEntry(RepaymentTransferLedgerEntry),
+    GiftTransferLedgerEntry(GiftTransferLedgerEntry),
 }
 
 pub(crate) fn purchase_ledger_entry(
@@ -266,8 +269,8 @@ impl TryFrom<TransferLedgerEntryProjection> for LedgerEntry {
                     from_member,
                     to_member,
                 ) = common();
-                Ok(Self::TransferLedgerEntry(
-                    TransferLedgerEntry::AdvanceTransferLedgerEntry(AdvanceTransferLedgerEntry {
+                Ok(Self::AdvanceTransferLedgerEntry(
+                    AdvanceTransferLedgerEntry {
                         id,
                         occurred_at,
                         description,
@@ -276,7 +279,7 @@ impl TryFrom<TransferLedgerEntryProjection> for LedgerEntry {
                         created_at,
                         from_member,
                         to_member,
-                    }),
+                    },
                 ))
             }
             "LOAN" => {
@@ -293,19 +296,17 @@ impl TryFrom<TransferLedgerEntryProjection> for LedgerEntry {
                     from_member,
                     to_member,
                 ) = common();
-                Ok(Self::TransferLedgerEntry(
-                    TransferLedgerEntry::LoanTransferLedgerEntry(LoanTransferLedgerEntry {
-                        id,
-                        occurred_at,
-                        description,
-                        amount_yen,
-                        currency,
-                        created_at,
-                        from_member,
-                        to_member,
-                        loan: loan_balance(loan)?,
-                    }),
-                ))
+                Ok(Self::LoanTransferLedgerEntry(LoanTransferLedgerEntry {
+                    id,
+                    occurred_at,
+                    description,
+                    amount_yen,
+                    currency,
+                    created_at,
+                    from_member,
+                    to_member,
+                    loan: loan_balance(loan)?,
+                }))
             }
             "REPAYMENT" => {
                 let loan = value
@@ -321,20 +322,18 @@ impl TryFrom<TransferLedgerEntryProjection> for LedgerEntry {
                     from_member,
                     to_member,
                 ) = common();
-                Ok(Self::TransferLedgerEntry(
-                    TransferLedgerEntry::RepaymentTransferLedgerEntry(
-                        RepaymentTransferLedgerEntry {
-                            id,
-                            occurred_at,
-                            description,
-                            amount_yen,
-                            currency,
-                            created_at,
-                            from_member,
-                            to_member,
-                            loan: loan_balance(loan)?,
-                        },
-                    ),
+                Ok(Self::RepaymentTransferLedgerEntry(
+                    RepaymentTransferLedgerEntry {
+                        id,
+                        occurred_at,
+                        description,
+                        amount_yen,
+                        currency,
+                        created_at,
+                        from_member,
+                        to_member,
+                        loan: loan_balance(loan)?,
+                    },
                 ))
             }
             "GIFT" => {
@@ -348,18 +347,16 @@ impl TryFrom<TransferLedgerEntryProjection> for LedgerEntry {
                     from_member,
                     to_member,
                 ) = common();
-                Ok(Self::TransferLedgerEntry(
-                    TransferLedgerEntry::GiftTransferLedgerEntry(GiftTransferLedgerEntry {
-                        id,
-                        occurred_at,
-                        description,
-                        amount_yen,
-                        currency,
-                        created_at,
-                        from_member,
-                        to_member,
-                    }),
-                ))
+                Ok(Self::GiftTransferLedgerEntry(GiftTransferLedgerEntry {
+                    id,
+                    occurred_at,
+                    description,
+                    amount_yen,
+                    currency,
+                    created_at,
+                    from_member,
+                    to_member,
+                }))
             }
             _ => Err(FundingLedgerEntryMappingError::InvalidTransferKind),
         }

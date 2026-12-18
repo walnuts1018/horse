@@ -255,22 +255,26 @@ async fn resolve_source(
         {
             Ok(AccountBalanceSource::CorrectionLedgerEntry(value))
         }
-        Node::LedgerEntry(LedgerEntry::TransferLedgerEntry(
-            crate::ledger_entry::TransferLedgerEntry::AdvanceTransferLedgerEntry(value),
-        )) if source_kind == "TRANSFER" => {
+        Node::LedgerEntry(LedgerEntry::AdvanceTransferLedgerEntry(value))
+            if source_kind == "TRANSFER" =>
+        {
             Ok(AccountBalanceSource::AdvanceTransferLedgerEntry(value))
         }
-        Node::LedgerEntry(LedgerEntry::TransferLedgerEntry(
-            crate::ledger_entry::TransferLedgerEntry::LoanTransferLedgerEntry(value),
-        )) if source_kind == "TRANSFER" => Ok(AccountBalanceSource::LoanTransferLedgerEntry(value)),
-        Node::LedgerEntry(LedgerEntry::TransferLedgerEntry(
-            crate::ledger_entry::TransferLedgerEntry::RepaymentTransferLedgerEntry(value),
-        )) if source_kind == "TRANSFER" => {
+        Node::LedgerEntry(LedgerEntry::LoanTransferLedgerEntry(value))
+            if source_kind == "TRANSFER" =>
+        {
+            Ok(AccountBalanceSource::LoanTransferLedgerEntry(value))
+        }
+        Node::LedgerEntry(LedgerEntry::RepaymentTransferLedgerEntry(value))
+            if source_kind == "TRANSFER" =>
+        {
             Ok(AccountBalanceSource::RepaymentTransferLedgerEntry(value))
         }
-        Node::LedgerEntry(LedgerEntry::TransferLedgerEntry(
-            crate::ledger_entry::TransferLedgerEntry::GiftTransferLedgerEntry(value),
-        )) if source_kind == "TRANSFER" => Ok(AccountBalanceSource::GiftTransferLedgerEntry(value)),
+        Node::LedgerEntry(LedgerEntry::GiftTransferLedgerEntry(value))
+            if source_kind == "TRANSFER" =>
+        {
+            Ok(AccountBalanceSource::GiftTransferLedgerEntry(value))
+        }
         _ => Err(crate::internal_error(
             "account balance source resolved to an unexpected node type",
         )),
