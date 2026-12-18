@@ -3,7 +3,7 @@ use diesel::{
     ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl, result::Error as DieselError,
 };
 use diesel_async::RunQueryDsl;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 use bookkeeping_application::account_balance_analysis_query::{
@@ -192,7 +192,7 @@ pub async fn account_balance_analysis_for_period(
 
     let opening_at = grouped_changes
         .values()
-        .filter(|row| row.source_kind == OPENING_BALANCE_SOURCE_KIND && row.source_id == account_id)
+        .filter(|row| row.source_kind.eq_ignore_ascii_case(OPENING_BALANCE_SOURCE_KIND) && row.source_id == account_id)
         .map(|row| row.occurred_at)
         .min();
     let mut changes = Vec::with_capacity(grouped_changes.len());
@@ -226,7 +226,7 @@ pub async fn account_balance_analysis_for_period(
                 occurred_at: row.occurred_at,
                 amount_yen,
                 balance_yen: balance,
-                description: if row.source_kind == OPENING_BALANCE_SOURCE_KIND
+                description: if row.source_kind.eq_ignore_ascii_case(OPENING_BALANCE_SOURCE_KIND)
                     && row.source_id == account_id
                 {
                     format!("期首残高: {}", account.0)
@@ -289,9 +289,11 @@ fn checked_balance_add(balance: i64, amount: i64) -> Result<i64, AccountBalanceA
 }
 
 fn source_description(source_kind: &str) -> String {
-    match source_kind {
+    // 書き込み側は購入・送金を小文字、資金拠出や口座操作を大文字で保存しているため、大文字小文字を無視して照合する。
+    match source_kind.to_ascii_uppercase().as_str() {
         OPENING_BALANCE_SOURCE_KIND => "初期残高",
         "PURCHASE" => "購入",
+        "PURCHASE_REVIEW_REJECTION" => "購入の取消",
         "CORRECTION" => "訂正",
         "FUNDING" => "資金拠出",
         "TRANSFER" => "送金",
@@ -314,7 +316,8 @@ async fn load_descriptions(
     use public::purchases::dsl as purchases;
     use public::transfers::dsl as transfers;
 
-    let purchase_ids = source_ids(changes, "PURCHASE");
+    let mut purchase_ids = source_ids(changes, "PURCHASE");
+    purchase_ids.extend(source_ids(changes, "PURCHASE_REVIEW_REJECTION"));
     if !purchase_ids.is_empty() {
         let rows = purchases::purchases
             .filter(purchases::household_id.eq(household_id))
@@ -322,7 +325,14 @@ async fn load_descriptions(
             .select((purchases::id, purchases::merchant))
             .load::<(Uuid, String)>(conn)
             .await?;
-        apply_descriptions(changes, "PURCHASE", rows);
+        apply_descriptions(changes, "PURCHASE", rows.clone());
+        apply_descriptions(
+            changes,
+            "PURCHASE_REVIEW_REJECTION",
+            rows.into_iter()
+                .map(|(id, merchant)| (id, format!("{merchant}の購入を取り消し")))
+                .collect(),
+        );
     }
 
     let correction_ids = source_ids(changes, "CORRECTION");
@@ -385,7 +395,7 @@ async fn load_descriptions(
 fn source_ids(changes: &[AccountBalanceChange], source_kind: &str) -> Vec<Uuid> {
     changes
         .iter()
-        .filter(|change| change.source_kind == source_kind)
+        .filter(|change| change.source_kind.eq_ignore_ascii_case(source_kind))
         .map(|change| change.source_id)
         .collect()
 }
@@ -395,19 +405,24 @@ fn apply_descriptions(
     source_kind: &str,
     descriptions: Vec<(Uuid, String)>,
 ) {
-    for (id, description) in descriptions {
-        if let Some(change) = changes
-            .iter_mut()
-            .find(|change| change.source_kind == source_kind && change.source_id == id)
+    let descriptions = descriptions.into_iter().collect::<HashMap<_, _>>();
+    for change in changes {
+        if change.source_kind.eq_ignore_ascii_case(source_kind)
+            && let Some(description) = descriptions.get(&change.source_id)
         {
-            change.description = description;
+            change.description = description.clone();
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AccountBalanceAnalysisError, signed_amount};
+    use super::{
+        AccountBalanceAnalysisError, AccountBalanceChange, apply_descriptions, signed_amount,
+        source_description,
+    };
+    use chrono::Utc;
+    use uuid::Uuid;
 
     #[test]
     fn account_balance_sign_follows_account_kind_and_rejects_overflow() {
@@ -417,5 +432,42 @@ mod tests {
             super::checked_balance_add(i64::MAX, 1),
             Err(AccountBalanceAnalysisError::BalanceOverflow)
         ));
+    }
+
+    #[test]
+    fn source_descriptions_are_resolved_regardless_of_case() {
+        assert_eq!(source_description("purchase"), "購入");
+        assert_eq!(source_description("PURCHASE"), "購入");
+        assert_eq!(source_description("transfer"), "送金");
+        assert_eq!(source_description("purchase_review_rejection"), "購入の取消");
+        assert_eq!(source_description("FUNDING"), "資金拠出");
+    }
+
+    #[test]
+    fn descriptions_apply_to_every_change_with_the_same_source() {
+        let source_id = Uuid::now_v7();
+        let change = |journal_id, source_kind: &str| AccountBalanceChange {
+            journal_id,
+            source_kind: source_kind.to_owned(),
+            source_id,
+            occurred_at: Utc::now(),
+            amount_yen: 0,
+            balance_yen: 0,
+            description: "仕訳".to_owned(),
+        };
+        let mut changes = vec![
+            change(Uuid::now_v7(), "transfer"),
+            change(Uuid::now_v7(), "TRANSFER"),
+        ];
+        apply_descriptions(
+            &mut changes,
+            "TRANSFER",
+            vec![(source_id, "共用口座への送金".to_owned())],
+        );
+        assert!(
+            changes
+                .iter()
+                .all(|change| change.description == "共用口座への送金")
+        );
     }
 }
