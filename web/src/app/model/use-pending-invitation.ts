@@ -4,6 +4,7 @@ import type { UnsavedChangesRegistry } from "../household-route-context";
 
 import { acceptHouseholdInvitation } from "../../entities/household";
 import { errorMessage } from "../../shared/lib";
+import { useConfirm } from "../../shared/ui";
 
 const pendingInvitationStorageKey = "horse:pending-household-invitation";
 const pendingInvitationChangeEvent = "horse:pending-household-invitation-change";
@@ -49,6 +50,7 @@ export function usePendingInvitation({
     getServerPendingInvitationSnapshot,
   );
   const [acceptingInvitation, setAcceptingInvitation] = useState(false);
+  const confirm = useConfirm();
 
   useEffect(() => {
     const inviteToken = new URLSearchParams(window.location.hash.slice(1)).get("invite");
@@ -65,7 +67,14 @@ export function usePendingInvitation({
     if (!pendingInvitation || acceptingInvitation) return;
     const dirtyIds = unsavedChangesRegistry.getDirtyIds();
     const hadUnsavedChanges = dirtyIds.length > 0;
-    if (hadUnsavedChanges && !window.confirm("未保存の変更を破棄して招待を受け入れますか？"))
+    if (
+      hadUnsavedChanges &&
+      !(await confirm({
+        title: "未保存の変更を破棄して招待を受け入れますか？",
+        confirmLabel: "受け入れる",
+        tone: "danger",
+      }))
+    )
       return;
     if (hadUnsavedChanges) unsavedChangesRegistry.clearAll();
     setAcceptingInvitation(true);
@@ -79,7 +88,14 @@ export function usePendingInvitation({
     } finally {
       setAcceptingInvitation(false);
     }
-  }, [pendingInvitation, acceptingInvitation, unsavedChangesRegistry, onAccepted, showNotice]);
+  }, [
+    pendingInvitation,
+    acceptingInvitation,
+    unsavedChangesRegistry,
+    onAccepted,
+    showNotice,
+    confirm,
+  ]);
 
   return {
     pendingInvitation,

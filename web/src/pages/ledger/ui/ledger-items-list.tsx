@@ -134,8 +134,8 @@ export function LedgerItemsList({
                       className="button button-soft"
                       type="button"
                       disabled={purchaseSaveState === "saving"}
-                      onClick={() => {
-                        if (cancelEditing()) setInlineEditingItem(null);
+                      onClick={async () => {
+                        if (await cancelEditing()) setInlineEditingItem(null);
                       }}
                     >
                       編集を終了

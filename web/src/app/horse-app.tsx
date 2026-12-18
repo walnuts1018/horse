@@ -1,4 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { useConfirm } from "../shared/ui";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
@@ -238,10 +239,19 @@ export function App() {
       : pendingOutboxCount > 0
         ? `送信待ち ${pendingOutboxCount}件`
         : "";
+  const confirm = useConfirm();
   const logout = async () => {
     const dirtyIds = unsavedChangesRegistry.getDirtyIds();
     const hadUnsavedChanges = dirtyIds.length > 0;
-    if (hadUnsavedChanges && !window.confirm("未保存の変更を破棄してログアウトしますか？")) return;
+    if (
+      hadUnsavedChanges &&
+      !(await confirm({
+        title: "未保存の変更を破棄してログアウトしますか？",
+        confirmLabel: "ログアウト",
+        tone: "danger",
+      }))
+    )
+      return;
     clearOfflineDraftScope();
     if (hadUnsavedChanges) unsavedChangesRegistry.clearAll();
     setLoggingOut(true);
@@ -275,7 +285,14 @@ export function App() {
     const previousHouseholdId = getCurrentHouseholdId();
     const previousPage = getCurrentPage();
     const dirtyIds = new Set(unsavedChangesRegistry.getDirtyIds());
-    if (dirtyIds.size && !window.confirm("未保存の変更を破棄して、新しい家計簿を作成しますか？"))
+    if (
+      dirtyIds.size &&
+      !(await confirm({
+        title: "未保存の変更を破棄して、新しい家計簿を作成しますか？",
+        confirmLabel: "作成する",
+        tone: "danger",
+      }))
+    )
       return;
     createHouseholdInFlight.current = true;
     setCreatingHousehold(true);

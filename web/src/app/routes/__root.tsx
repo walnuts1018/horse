@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { RelayEnvironmentProvider } from "react-relay";
 
 import { getRelayEnvironment } from "../../shared/api";
+import { ConfirmDialogProvider } from "../../shared/ui";
 import { QueryProvider } from "../data/query-provider";
 import { App } from "../horse-app";
 
@@ -45,7 +46,9 @@ function Root() {
     <RootDocument>
       <QueryProvider>
         <RelayEnvironmentProvider environment={relayEnvironment}>
-          <App />
+          <ConfirmDialogProvider>
+            <App />
+          </ConfirmDialogProvider>
         </RelayEnvironmentProvider>
       </QueryProvider>
     </RootDocument>

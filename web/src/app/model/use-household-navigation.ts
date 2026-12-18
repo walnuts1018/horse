@@ -1,6 +1,7 @@
 import { useBlocker, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useCallback, useLayoutEffect, useRef } from "react";
 
+import { useConfirm } from "../../shared/ui";
 import { isAppPage, type AppPage } from "../app-page";
 import { hasSameNavigationTarget, type UnsavedChangesRegistry } from "../household-route-context";
 
@@ -18,13 +19,16 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
     currentRoute.current = { householdId, page };
   }, [householdId, page]);
 
+  const confirm = useConfirm();
   useBlocker({
-    shouldBlockFn: ({ current, next }) => {
+    shouldBlockFn: async ({ current, next }) => {
       if (hasSameNavigationTarget(current, next)) return false;
-      return (
-        unsavedChangesRegistry.hasUnsavedChanges() &&
-        !window.confirm("未保存の変更を破棄しますか？")
-      );
+      if (!unsavedChangesRegistry.hasUnsavedChanges()) return false;
+      return !(await confirm({
+        title: "未保存の変更を破棄しますか？",
+        confirmLabel: "破棄する",
+        tone: "danger",
+      }));
     },
     enableBeforeUnload: false,
   });

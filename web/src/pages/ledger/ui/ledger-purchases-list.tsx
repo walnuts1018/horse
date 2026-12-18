@@ -141,8 +141,8 @@ export function LedgerPurchasesList({
     updatePurchaseDraft,
     cancelEditing,
   } = purchaseEditor;
-  const openPurchase = (purchaseId: string) => {
-    if (editing !== null && editing !== purchaseId && !cancelEditing()) return;
+  const openPurchase = async (purchaseId: string) => {
+    if (editing !== null && editing !== purchaseId && !(await cancelEditing())) return;
     setHighlightedEvidenceItem(null);
     onFiltersChange({ purchaseId });
     if (
@@ -173,7 +173,7 @@ export function LedgerPurchasesList({
               type="button"
               onClick={() => {
                 focusOpenedReview.current = nextPending.id;
-                openPurchase(nextPending.id);
+                void openPurchase(nextPending.id);
               }}
             >
               次の買い物を確認
@@ -253,7 +253,7 @@ export function LedgerPurchasesList({
                     withRange,
                   )
                 }
-                onToggle={() => openPurchase(expanded === purchase.id ? "" : purchase.id)}
+                onToggle={() => void openPurchase(expanded === purchase.id ? "" : purchase.id)}
               />
               {expanded === purchase.id && (
                 <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>

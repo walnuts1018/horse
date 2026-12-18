@@ -24,6 +24,7 @@ import {
   parseQuantity,
   parseTokyoDateTimeLocal,
 } from "../../../shared/lib";
+import { useConfirm } from "../../../shared/ui";
 import { readLedgerPurchase } from "../api/read-ledger-purchase";
 import {
   createLedgerItemDraft,
@@ -71,6 +72,7 @@ export function useLedgerPurchaseEditor({
 }) {
   const { mutate: mutatePostPurchase } = usePostPurchaseMutation();
   const mutateSavePurchaseItemEdits = useSavePurchaseItemEdits();
+  const confirm = useConfirm();
   const [editing, setEditing] = useState<string | null>(null);
   const [purchaseDraft, setPurchaseDraft] = useState<PurchaseDraft | null>(null);
   const [itemDrafts, setItemDrafts] = useState<Record<string, LedgerItemDraft | undefined>>({});
@@ -407,14 +409,22 @@ export function useLedgerPurchaseEditor({
     }
   };
 
-  const cancelEditing = () => {
+  const cancelEditing = async () => {
     if (savingPurchaseRef.current) return false;
     const hasUnsavedChanges = isLedgerPurchaseEditorDirty(
       initialDraftSnapshot.current,
       latestPurchaseDraft.current,
       latestItemDrafts.current,
     );
-    if (hasUnsavedChanges && !window.confirm("未保存の変更を破棄しますか？")) return false;
+    if (
+      hasUnsavedChanges &&
+      !(await confirm({
+        title: "未保存の変更を破棄しますか？",
+        confirmLabel: "破棄する",
+        tone: "danger",
+      }))
+    )
+      return false;
     clearAutoSaveTimer();
     inlineItemIdRef.current = null;
     setEditing(null);

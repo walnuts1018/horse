@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 
 import type { PurchaseDraftItem } from "../../../shared/lib";
+import { useConfirm } from "../../../shared/ui";
 
 export function usePurchaseItemBulkEdit({
   items,
@@ -26,6 +27,7 @@ export function usePurchaseItemBulkEdit({
     null,
   );
   const selectionAnchorKey = useRef<string | null>(null);
+  const confirm = useConfirm();
   const selectedItems = items.filter((item) => selectedItemKeys.has(item.key));
 
   const clearSelection = () => {
@@ -91,10 +93,14 @@ export function usePurchaseItemBulkEdit({
     applyBulkPatch(() => ({ allocations }), "bulk-allocation");
   };
 
-  const removeSelectedItems = () => {
+  const removeSelectedItems = async () => {
+    if (!selectedItems.length) return;
     if (
-      !selectedItems.length ||
-      !window.confirm(`選択した${selectedItems.length}品目を削除しますか？`)
+      !(await confirm({
+        title: `選択した${selectedItems.length}品目を削除しますか？`,
+        confirmLabel: "削除する",
+        tone: "danger",
+      }))
     )
       return;
     markDirty();
