@@ -7,22 +7,17 @@ import { isOneOf } from "../../../shared/lib/guard";
 
 import styles from "./settings-page.module.css";
 
-export function ManageAllocationCatalog({
+export function ManageAllocationRules({
   household,
-  allocationHidden,
-  catalogHidden,
   model,
 }: {
   household: Household;
-  allocationHidden: boolean;
-  catalogHidden: boolean;
   model: ReturnType<typeof useAllocationCatalog>;
 }) {
   const editingRule = model.allocationRules.find((rule) => rule.id === model.editingRuleId);
 
   return (
-    <>
-      <section className={`panel ${styles.settingsSection}`} hidden={allocationHidden}>
+      <section className={`panel ${styles.settingsSection}`}>
         <div className={`panel-heading ${styles.panelHeading}`}>
           <div>
             <h2>優先ルール</h2>
@@ -214,7 +209,18 @@ export function ManageAllocationCatalog({
           )}
         </form>
       </section>
-      <section className={`panel ${styles.settingsSection}`} hidden={catalogHidden}>
+  );
+}
+
+export function ManageProductCatalog({
+  household,
+  model,
+}: {
+  household: Household;
+  model: ReturnType<typeof useAllocationCatalog>;
+}) {
+  return (
+      <section className={`panel ${styles.settingsSection}`}>
         <div className={`panel-heading ${styles.panelHeading}`}>
           <div>
             <h2>商品とバリエーション</h2>
@@ -366,6 +372,5 @@ export function ManageAllocationCatalog({
           </button>
         </form>
       </section>
-    </>
   );
 }

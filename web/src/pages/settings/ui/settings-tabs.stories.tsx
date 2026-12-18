@@ -1,13 +1,17 @@
+import { Tabs } from "@base-ui/react/tabs";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-
-import { fn } from "storybook/test";
 
 import { SettingsTabs } from "./settings-tabs";
 
 const meta = {
   title: "Pages/Settings/Tabs",
   component: SettingsTabs,
-  args: { activeTab: "accounts", onSelect: fn() },
+  args: { activeTab: "accounts" },
+  render: (args) => (
+    <Tabs.Root value={args.activeTab}>
+      <SettingsTabs activeTab={args.activeTab} />
+    </Tabs.Root>
+  ),
   parameters: { layout: "padded" },
 } satisfies Meta<typeof SettingsTabs>;
 

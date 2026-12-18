@@ -1,3 +1,4 @@
+import { Tabs } from "@base-ui/react/tabs";
 import { useEffect } from "react";
 
 import { householdMemberId, type Household } from "../../../shared/api";
@@ -6,10 +7,14 @@ import { useAccountSettings } from "../model/account-settings";
 import { useAllocationCatalog } from "../model/allocation-catalog";
 import { useSettingsChangeTracking } from "../model/settings-change-tracking";
 import { useSettingsMutations } from "../model/settings-mutations";
-import { useSettingsNavigation, type SettingsTab } from "../model/settings-navigation";
+import {
+  settingsTabs,
+  useSettingsNavigation,
+  type SettingsTab,
+} from "../model/settings-navigation";
 import { ManageAccountActivity } from "./manage-account-activity";
 import { ManageAccountSettings } from "./manage-account-settings";
-import { ManageAllocationCatalog } from "./manage-allocation-catalog";
+import { ManageAllocationRules, ManageProductCatalog } from "./manage-allocation-catalog";
 import { ManageBudgets } from "./manage-budgets";
 import { ManageCategoriesSection } from "./manage-categories-section";
 import { ManageDefaultAllocationSection } from "./manage-default-allocation-section";
@@ -87,12 +92,21 @@ export function SettingsPage({
   }, [hasUnsavedChanges, onUnsavedChanges]);
 
   return (
-    <>
+    <Tabs.Root
+      value={activeTab}
+      onValueChange={(value) => {
+        const nextTab = settingsTabs.find((tab) => tab.id === value);
+        if (nextTab) {
+          navigation.selectTab(nextTab.id);
+        }
+      }}
+      onChangeCapture={changes.trackFormChange}
+    >
       <div className="page-heading">
         <h1>設定</h1>
       </div>
-      <SettingsTabs activeTab={activeTab} onSelect={navigation.selectTab} />
-      <div className={styles.settingsLayout} onChangeCapture={changes.trackFormChange}>
+      <SettingsTabs activeTab={activeTab} />
+      <Tabs.Panel value="accounts" keepMounted className={styles.settingsLayout}>
         <ManageAccountSettings
           household={household}
           balances={balances.balances}
@@ -107,6 +121,31 @@ export function SettingsPage({
             refreshRevision={balances.historyRevision}
           />
         )}
+        {household.accounts.some(({ kind }) => kind !== "CARD") && (
+          <ManageAccountActivity
+            household={household}
+            hidden={activeTab !== "accounts"}
+            onNotice={onNotice}
+            onFormClean={changes.markFormClean}
+            onPendingChange={(pending) => changes.setPending("account-activity", pending)}
+            onRecorded={balances.refreshAfterActivity}
+          />
+        )}
+      </Tabs.Panel>
+      <Tabs.Panel value="allocation" keepMounted className={styles.settingsLayout}>
+        <ManageDefaultAllocationSection
+          pools={household.pools}
+          shareWeights={mutations.shareWeights}
+          disabled={isPending("settings")}
+          hidden={activeTab !== "allocation"}
+          onShareWeightChange={(poolId, weight) =>
+            mutations.setShareWeights((current) => ({ ...current, [poolId]: weight }))
+          }
+          onSave={mutations.saveAllocation}
+        />
+        <ManageAllocationRules household={household} model={allocationCatalog} />
+      </Tabs.Panel>
+      <Tabs.Panel value="catalog" keepMounted className={styles.settingsLayout}>
         <ManageCategoriesSection
           categories={household.categories}
           categoryName={mutations.categoryName}
@@ -119,32 +158,7 @@ export function SettingsPage({
           onFormDirty={changes.markFormDirty}
           onFormClean={changes.markFormClean}
         />
-        <ManageDefaultAllocationSection
-          pools={household.pools}
-          shareWeights={mutations.shareWeights}
-          disabled={isPending("settings")}
-          hidden={activeTab !== "allocation"}
-          onShareWeightChange={(poolId, weight) =>
-            mutations.setShareWeights((current) => ({ ...current, [poolId]: weight }))
-          }
-          onSave={mutations.saveAllocation}
-        />
-        <ManageAllocationCatalog
-          household={household}
-          allocationHidden={activeTab !== "allocation"}
-          catalogHidden={activeTab !== "catalog"}
-          model={allocationCatalog}
-        />
-        {isOwner && (
-          <ManageHouseholdInvitations
-            householdId={household.id}
-            hidden={activeTab !== "members"}
-            disabled={isPending("settings") || isPending("invitations")}
-            onNotice={onNotice}
-            onPendingChange={(pending) => changes.setPending("invitations", pending)}
-            onInvitationFormSaved={() => changes.markFormClean("create-invitation")}
-          />
-        )}
+        <ManageProductCatalog household={household} model={allocationCatalog} />
         <ManageTags
           householdId={household.id}
           hidden={activeTab !== "catalog"}
@@ -153,6 +167,8 @@ export function SettingsPage({
           onFormClean={changes.markFormClean}
           onPendingChange={(pending) => changes.setPending("tags", pending)}
         />
+      </Tabs.Panel>
+      <Tabs.Panel value="planning" keepMounted className={styles.settingsLayout}>
         <ManageBudgets
           householdId={household.id}
           categories={household.categories}
@@ -180,14 +196,16 @@ export function SettingsPage({
           onFormClean={changes.markFormClean}
           onPendingChange={(pending) => changes.setPending("funding-schedule", pending)}
         />
-        {household.accounts.some(({ kind }) => kind !== "CARD") && (
-          <ManageAccountActivity
-            household={household}
-            hidden={activeTab !== "accounts"}
+      </Tabs.Panel>
+      <Tabs.Panel value="members" keepMounted className={styles.settingsLayout}>
+        {isOwner && (
+          <ManageHouseholdInvitations
+            householdId={household.id}
+            hidden={activeTab !== "members"}
+            disabled={isPending("settings") || isPending("invitations")}
             onNotice={onNotice}
-            onFormClean={changes.markFormClean}
-            onPendingChange={(pending) => changes.setPending("account-activity", pending)}
-            onRecorded={balances.refreshAfterActivity}
+            onPendingChange={(pending) => changes.setPending("invitations", pending)}
+            onInvitationFormSaved={() => changes.markFormClean("create-invitation")}
           />
         )}
         <SettingsMembersSection
@@ -205,7 +223,7 @@ export function SettingsPage({
           onLeave={onLeave}
           onNotice={onNotice}
         />
-      </div>
-    </>
+      </Tabs.Panel>
+    </Tabs.Root>
   );
 }
