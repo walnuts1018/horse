@@ -198,6 +198,7 @@
 }
 
 .recordCount {
+  display: block;
   margin-block: 8px;
   color: var(--muted);
   font-size: 13px;
@@ -208,7 +209,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-inline-size: 0;
   margin-block: 8px 12px;
+  margin-inline: 0;
+  padding: 0;
+  border: 0;
 }
 
 .activeFilters button {

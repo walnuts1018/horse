@@ -16,8 +16,6 @@ const currentMonth = () =>
     month: "2-digit",
   }).format(new Date());
 
-
-
 export function ManageBudgets({
   householdId,
   categories,

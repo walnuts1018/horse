@@ -2,14 +2,12 @@ import { Check, Plus } from "lucide-react";
 
 import type { Household } from "../../../shared/api";
 
+import { formatYen } from "../../../shared/lib";
 import { isOneOf } from "../../../shared/lib/guard";
 import { InlineError } from "../../../shared/ui";
 import { useAccountActivity } from "../model/account-activity";
 
 import styles from "./settings-page.module.css";
-import { formatYen } from "../../../shared/lib";
-
-
 
 export function ManageAccountActivity({
   household,

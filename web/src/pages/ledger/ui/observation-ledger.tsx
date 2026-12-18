@@ -3,14 +3,12 @@ import { BookOpen } from "lucide-react";
 import type { Household } from "../../../shared/api";
 import type { useUnmatchedObservations } from "../api/observation/use-unmatched-observations";
 
+import { formatYen } from "../../../shared/lib";
 import { EmptyState, InlineError } from "../../../shared/ui";
 import { useObservationDirtyState } from "../model/observation-dirty";
 import { ObservationLinker } from "./observation-linker";
 
 import styles from "./ledger-search.module.css";
-import { formatYen } from "../../../shared/lib";
-
-
 
 export function ObservationLedger({
   household,

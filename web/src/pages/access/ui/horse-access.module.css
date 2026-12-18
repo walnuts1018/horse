@@ -3,7 +3,7 @@
 }
 
 .options {
-  list-style: none;
+  list-style-type: "\200b";
   margin: 0;
   padding: 0;
 }

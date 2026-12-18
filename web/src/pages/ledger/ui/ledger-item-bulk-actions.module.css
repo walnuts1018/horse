@@ -189,8 +189,6 @@
   color: var(--danger);
 }
 
-
-
 .clearButton {
   grid-area: clear;
   justify-self: end;

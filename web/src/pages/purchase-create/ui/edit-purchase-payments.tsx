@@ -4,14 +4,12 @@ import { useId, useLayoutEffect, useRef } from "react";
 import type { Household, Purchase } from "../../../shared/api";
 import type { PaymentDraft } from "../model/purchase-payments";
 
+import { formatYen } from "../../../shared/lib";
 import { orderPaymentAccountsByUsage } from "../model/purchase-defaults";
 import { normalizeYenDigits } from "../model/purchase-item-input";
 import { RegisterPurchasePaymentAccount } from "./register-purchase-payment-account";
 
 import styles from "./edit-purchase-payments.module.css";
-import { formatYen } from "../../../shared/lib";
-
-
 
 export function EditPurchasePayments({
   household,

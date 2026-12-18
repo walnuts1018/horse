@@ -88,7 +88,8 @@ export function AnalysisBreakdown({
             </span>
           )}
         </div>
-        <div className="monthly-chart" role="region" aria-label="月別の支出グラフ" tabIndex={0}>
+        {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- ブラウザーがスクロール領域を自動でフォーカス対象にしない場合も、キーボードで全月を閲覧できるようにする。 */}
+        <section className="monthly-chart" aria-label="月別の支出グラフ" tabIndex={0}>
           {monthly.map((row) => {
             const label = formatMonth(row.month);
             const accessibleLabel = `${Number(row.month.slice(0, 4))}年${Number(row.month.slice(5))}月、支出${yen(row.amount)}`;
@@ -179,7 +180,7 @@ export function AnalysisBreakdown({
               </figure>
             );
           })}
-        </div>
+        </section>
       </section>
       <section className="panel category-panel">
         <div className="panel-heading">

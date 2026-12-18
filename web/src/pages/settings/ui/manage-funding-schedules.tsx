@@ -21,8 +21,6 @@ const localDate = () =>
     day: "2-digit",
   }).format(new Date());
 
-
-
 const cadenceLabel = (value: FundingSchedule["cadence"]) =>
   value === "MONTHLY" ? "毎月" : value === "WEEKLY" ? "毎週" : "指定日";
 
@@ -227,7 +225,8 @@ export function ManageFundingSchedules({
                 · {household.pools.find((pool) => pool.id === schedule.poolId)?.name ?? "プール"}
               </b>
               <small>
-                {formatYen(schedule.amountYen)} · {cadenceLabel(schedule.cadence)} · {schedule.startsOn}
+                {formatYen(schedule.amountYen)} · {cadenceLabel(schedule.cadence)} ·{" "}
+                {schedule.startsOn}
                 {schedule.endsOn ? `〜${schedule.endsOn}` : ""} ·{" "}
                 {schedule.active ? "有効" : "終了"}
               </small>

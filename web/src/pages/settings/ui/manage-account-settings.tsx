@@ -8,14 +8,12 @@ import {
   type AccountBalance,
   type Household,
 } from "../../../shared/api";
+import { formatYen } from "../../../shared/lib";
 import { isOneOf } from "../../../shared/lib/guard";
 import { maximumOpeningBalanceYen } from "../model/account-settings";
 import { EditAccountName } from "./edit-account-name";
 
 import styles from "./settings-page.module.css";
-import { formatYen } from "../../../shared/lib";
-
-
 
 export function ManageAccountSettings({
   household,
