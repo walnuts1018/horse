@@ -6,7 +6,7 @@ import type { AnalyticsRow } from "../model/purchase-analytics";
 
 import { useHouseholdLedger } from "../../../entities/ledger";
 import { japanMonth } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
+import { InlineError, LoadingState } from "../../../shared/ui";
 import { useAnalysisData } from "../model/use-analysis-data";
 import { useAnalysisEvidence } from "../model/use-analysis-evidence";
 import { useAnalysisPeriod } from "../model/use-analysis-period";
@@ -53,7 +53,7 @@ export function AnalysisPage({
   return (
     <div className="analysis-page">
       <AnalysisControls {...period} />
-      <Suspense fallback={<output>支出を集計中…</output>}>
+      <Suspense fallback={<LoadingState label="支出を集計しています" compact />}>
         <AnalysisResults
           key={household.id}
           household={household}

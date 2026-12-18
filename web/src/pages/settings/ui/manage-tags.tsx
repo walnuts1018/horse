@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "reac
 import { readTags } from "../../../entities/tag";
 import { type Tag } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
+import { InlineError, LoadingState } from "../../../shared/ui";
 import { archiveTag, createTag, updateTag } from "../api/tag-management";
 
 import styles from "./settings-page.module.css";
@@ -28,6 +28,7 @@ export function ManageTags({
   const [tagName, setTagName] = useState("");
   const [tagDrafts, setTagDrafts] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const refreshSequence = useRef(0);
 
@@ -51,6 +52,8 @@ export function ManageTags({
         if (refreshSequence.current !== requestId) return;
         setLoadError(errorMessage(reason));
         throw reason;
+      } finally {
+        if (refreshSequence.current === requestId) setLoading(false);
       }
     },
     [householdId],
@@ -124,7 +127,23 @@ export function ManageTags({
         </div>
         <span className="count-badge">{tags.filter((tag) => !tag.archived).length}</span>
       </div>
-      {loadError && <InlineError message={loadError} />}
+      {loading && !tags.length && <LoadingState label="タグを読み込んでいます" compact />}
+      {loadError && (
+        <div className="settlement-load-error">
+          <InlineError message={loadError} />
+          <button
+            className="text-button"
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setLoading(true);
+              void refresh().catch(() => undefined);
+            }}
+          >
+            再試行
+          </button>
+        </div>
+      )}
       <div className={styles.settingsRows}>
         {tags.map((tag) => (
           <div className={styles.settingRow} key={tag.id}>

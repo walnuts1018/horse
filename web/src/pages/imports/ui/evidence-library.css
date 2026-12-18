@@ -13,6 +13,12 @@
   gap: 0.75rem;
 }
 
+.evidence-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .evidence-library-actions label,
 .evidence-library-filters label {
   display: grid;

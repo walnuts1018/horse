@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { useConfirm } from "../shared/ui";
+import { LoadingState, useConfirm } from "../shared/ui";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
@@ -602,9 +602,7 @@ export function App() {
           <div className="page-content" key={householdId ?? "no-household"}>
             <householdRouteContext.Provider value={routeContext}>
               <GraphQLErrorBoundary key={pathname}>
-                <Suspense
-                  fallback={<div className="loading-screen">購入履歴を読み込んでいます</div>}
-                >
+                <Suspense fallback={<LoadingState label={`${pageTitle(page)}を読み込んでいます`} />}>
                   {householdLoading ? (
                     <div className="loading-screen">
                       <span className="loading-dot" /> 家計簿を開いています

@@ -60,6 +60,8 @@ export function EvidenceLibrary({
     enabled: selectedId !== null,
   });
   const active = selected.data?.householdId === householdId ? selected.data : undefined;
+  const resetFilters = () =>
+    onApplyDocumentFilters({ store: "", from: "", to: "", sourceKind: "", confirmed: "" });
 
   useEffect(() => {
     if (!captureRequested) return;
@@ -253,15 +255,32 @@ export function EvidenceLibrary({
               <option value="false">未確認</option>
             </select>
           </label>
-          <button className="button button-soft" type="submit">
-            絞り込む
-          </button>
+          <div className="evidence-filter-actions">
+            <button className="button button-soft" type="submit">
+              絞り込む
+            </button>
+            {hasActiveFilters && (
+              <button className="text-button" type="button" onClick={resetFilters}>
+                条件を解除
+              </button>
+            )}
+          </div>
         </form>
       </details>
       <div className="evidence-library-grid">
         <section aria-label="証憑一覧">
           {records.error ? (
-            <InlineError message={errorMessage(records.error)} />
+            <div className="settlement-load-error">
+              <InlineError message={errorMessage(records.error)} />
+              <button
+                className="text-button"
+                type="button"
+                disabled={records.isFetching}
+                onClick={() => void records.refetch()}
+              >
+                再試行
+              </button>
+            </div>
           ) : records.isPending ? (
             <output>読み込み中…</output>
           ) : documents.length ? (
@@ -287,15 +306,23 @@ export function EvidenceLibrary({
             </ul>
           ) : (
             <div className="panel empty-state">
-              <p style={{ margin: 0 }}>登録された証憑はありません</p>
-              <button
-                className="button button-soft"
-                type="button"
-                disabled={pending}
-                onClick={() => files.current?.click()}
-              >
-                <Upload size={16} aria-hidden="true" /> ファイルを選ぶ
-              </button>
+              <p style={{ margin: 0 }}>
+                {hasActiveFilters ? "条件に一致する証憑はありません" : "登録された証憑はありません"}
+              </p>
+              {hasActiveFilters ? (
+                <button className="button button-soft" type="button" onClick={resetFilters}>
+                  条件を解除
+                </button>
+              ) : (
+                <button
+                  className="button button-soft"
+                  type="button"
+                  disabled={pending}
+                  onClick={() => files.current?.click()}
+                >
+                  <Upload size={16} aria-hidden="true" /> ファイルを選ぶ
+                </button>
+              )}
             </div>
           )}
           {records.hasNextPage && (
@@ -305,11 +332,16 @@ export function EvidenceLibrary({
               disabled={records.isFetchingNextPage}
               onClick={() => void records.fetchNextPage()}
             >
-              さらに表示
+              {records.isFetchingNextPage ? "読み込み中…" : "さらに表示"}
             </button>
           )}
         </section>
         <section aria-label="証憑の詳細" className="evidence-library-detail">
+          {!selectedId && (
+            <div className="panel empty-state">
+              <p style={{ margin: 0 }}>証憑を選択すると詳細が表示されます</p>
+            </div>
+          )}
           {selected.error && <InlineError message={errorMessage(selected.error)} />}
           {selectedId && selected.isPending && <output>証憑を開いています…</output>}
           {active && (
