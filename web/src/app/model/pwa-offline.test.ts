@@ -41,6 +41,34 @@ it("does not overwrite another tab's edited, cleared or missing draft", () => {
   expect(compare(original, undefined, "key")).toBe(false);
 });
 
+it("waits for the offline cache before activating a new service worker", async () => {
+  const handlers: Record<string, (event: unknown) => void> = {};
+  const order: string[] = [];
+  runInNewContext(asset("service-worker.js"), {
+    URL,
+    Response,
+    fetch: vi.fn(),
+    caches: {
+      open: vi.fn().mockResolvedValue({
+        addAll: vi.fn(async () => {
+          order.push("cached");
+        }),
+      }),
+    },
+    self: {
+      location: { origin: "https://horse.sample.walnuts.dev" },
+      skipWaiting: vi.fn(() => order.push("activated")),
+      addEventListener(event: string, cb: (event: unknown) => void) {
+        handlers[event] = cb;
+      },
+    },
+  });
+  let waited: Promise<unknown> | undefined;
+  handlers.install?.({ waitUntil: (promise: Promise<unknown>) => (waited = promise) });
+  await waited;
+  expect(order).toEqual(["cached", "activated"]);
+});
+
 it("builds a scoped outbox purchase using both saved and currently entered items", () => {
   const makeInput = runInNewContext(
     asset("offline-shell.js").replace("void start();", "purchaseInput;"),

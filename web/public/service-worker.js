@@ -5,12 +5,13 @@ const API_PATHS = ["/graphql", "/auth/", "/events", "/documents", "/purchases/"]
 const STATIC_DESTINATIONS = new Set(["script", "style", "font", "image"]);
 
 self.addEventListener("install", (event) => {
+  // キャッシュが揃う前に新しいWorkerへ切り替えると、オフライン時に欠けたキャッシュを使ってしまう。
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll([OFFLINE_URL, OFFLINE_SCRIPT, "/icons/horse-192.png"])),
+      .then((cache) => cache.addAll([OFFLINE_URL, OFFLINE_SCRIPT, "/icons/horse-192.png"]))
+      .then(() => self.skipWaiting()),
   );
-  self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {

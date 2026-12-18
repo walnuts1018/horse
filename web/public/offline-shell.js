@@ -446,13 +446,15 @@ async function start() {
       writeQueue = write.catch(() => {});
       return write
         .then((saved) => {
-          if (!saved || !active || editVersion !== version) return;
+          if (!saved || !active || editVersion !== version) return false;
           currentDraft = nextDraft;
           hasUnsavedChanges = false;
           status.textContent = recoveryId ? "別の下書きとして保存しました" : "保存しました";
+          return true;
         })
         .catch(() => {
           if (active && editVersion === version) status.textContent = "保存できませんでした";
+          return false;
         });
     };
     const scheduleSave = () => {
@@ -522,10 +524,14 @@ async function start() {
             };
           });
           if (!saved) {
-            await persistCurrentDraft();
-            if (active) {
-              queueButton.hidden = true;
-              status.textContent = "別の下書きとして保存しました。確定はオンラインで行えます。";
+            // 保存に失敗したのに成功表示へ進むと、下書きが失われたことを利用者が気付けない。
+            if (await persistCurrentDraft()) {
+              if (active) {
+                queueButton.hidden = true;
+                status.textContent = "別の下書きとして保存しました。確定はオンラインで行えます。";
+              }
+            } else if (active) {
+              status.textContent = "下書きを保存できませんでした。通信状態を確認して再試行してください。";
             }
             return;
           }
