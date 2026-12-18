@@ -16,8 +16,7 @@ use diesel::{BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtens
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use futures_util::{Stream, StreamExt, stream};
 use horse_auth::{
-    AuthService, Cookie, OidcError, SESSION_COOKIE_NAME, origins_match, resolve_cookie,
-    revoke_cookie,
+    AuthService, Cookie, OidcError, origins_match, resolve_cookie, revoke_cookie,
 };
 use horse_graphql_api::{
     Actor, Schema as GraphqlSchema, subscriptions::SessionTokenHash, viewer_query::ViewerIdentity,
@@ -25,7 +24,6 @@ use horse_graphql_api::{
 use horse_object_storage::ObjectStore;
 use horse_postgres_common::{PgPool, schema::public::households};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::convert::Infallible;
 use std::sync::Arc;
 use url::Url;
@@ -93,11 +91,8 @@ async fn graphql_ws(
     if state.config.auth.is_none() {
         return unauthenticated_graphql();
     }
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
+    let cookie = cookie_header(&headers);
+    let principal = match resolve_cookie(&state.pool, &cookie).await {
         Ok(Some(principal)) => principal,
         Ok(None) => return unauthenticated_graphql(),
         Err(error) => {
@@ -109,10 +104,7 @@ async fn graphql_ws(
                 .into_response();
         }
     };
-    let Some(session_token) = cookie_value(cookie, SESSION_COOKIE_NAME) else {
-        return unauthenticated_graphql();
-    };
-    let session_token_hash = SessionTokenHash(Sha256::digest(session_token.as_bytes()).into());
+    let session_token_hash = SessionTokenHash(principal.session_token_hash);
 
     let mut data = Data::default();
     data.insert(Actor(principal.member_id));
@@ -140,12 +132,8 @@ async fn graphql(State(state): State<ApiState>, request: Request<Body>) -> Respo
     if state.config.auth.is_none() {
         return unauthenticated_graphql();
     }
-    let cookie = request
-        .headers()
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
+    let cookie = cookie_header(request.headers());
+    let principal = match resolve_cookie(&state.pool, &cookie).await {
         Ok(Some(principal)) => principal,
         Ok(None) => return unauthenticated_graphql(),
         Err(error) => {
@@ -162,10 +150,7 @@ async fn graphql(State(state): State<ApiState>, request: Request<Body>) -> Respo
                 .into_response();
         }
     };
-    let Some(session_token) = cookie_value(cookie, SESSION_COOKIE_NAME) else {
-        return unauthenticated_graphql();
-    };
-    let session_token_hash = SessionTokenHash(Sha256::digest(session_token.as_bytes()).into());
+    let session_token_hash = SessionTokenHash(principal.session_token_hash);
 
     let accepts_event_stream = request
         .headers()
@@ -287,10 +272,8 @@ async fn callback(
         .unwrap_or_default();
     let state_value = values.get("state").map(String::as_str).unwrap_or_default();
     let code = values.get("code").map(String::as_str).unwrap_or_default();
-    let state_cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| cookie_value(value, "horse_oidc_state"));
+    let cookie = cookie_header(&headers);
+    let state_cookie = cookie_value(&cookie, "horse_oidc_state");
     let result = auth.callback(state_value, code, state_cookie).await;
     let state_clear = auth.state_cookie_clear();
     match result {
@@ -2846,11 +2829,8 @@ async fn require_session_principal(
     if state.config.auth.is_none() {
         return Err(StatusCode::UNAUTHORIZED.into_response());
     }
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    match resolve_cookie(&state.pool, cookie).await {
+    let cookie = cookie_header(&headers);
+    match resolve_cookie(&state.pool, &cookie).await {
         Ok(Some(principal)) => Ok(principal),
         Ok(None) => Err(StatusCode::UNAUTHORIZED.into_response()),
         Err(error) => {
@@ -2869,11 +2849,8 @@ fn with_no_store(mut response: Response) -> Response {
 
 async fn me(State(state): State<ApiState>, headers: HeaderMap) -> Response {
     let principal = if state.config.auth.is_some() {
-        let cookie = headers
-            .get(header::COOKIE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default();
-        resolve_cookie(&state.pool, cookie).await
+        let cookie = cookie_header(&headers);
+        resolve_cookie(&state.pool, &cookie).await
     } else {
         Ok(None)
     };
@@ -2909,11 +2886,8 @@ async fn logout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
         return with_no_store(StatusCode::FORBIDDEN.into_response());
     }
 
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if let Err(error) = revoke_cookie(&state.pool, cookie).await {
+    let cookie = cookie_header(&headers);
+    if let Err(error) = revoke_cookie(&state.pool, &cookie).await {
         tracing::error!(error = ?error, "OIDC session revocation failed");
         return with_no_store(StatusCode::SERVICE_UNAVAILABLE.into_response());
     }
@@ -2934,6 +2908,16 @@ async fn logout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
             .insert(header::SET_COOKIE, HeaderValue::from_static(clear));
     }
     with_no_store(response)
+}
+
+/// HTTP/2ではCookieヘッダが複数行に分割され得るため、全行を1つのCookie文字列にまとめる。
+fn cookie_header(headers: &HeaderMap) -> String {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn cookie_value<'a>(header: &'a str, name: &str) -> Option<&'a str> {
@@ -3355,3 +3339,28 @@ mod document_access_test;
 #[cfg(test)]
 #[path = "event_access_test.rs"]
 mod event_access_test;
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::{cookie_header, cookie_value};
+    use axum::http::{HeaderMap, HeaderValue, header};
+
+    #[test]
+    fn cookies_split_across_headers_are_joined() {
+        // HTTP/2では1つのCookieが複数ヘッダ行に分割されるため、2行目以降の値も参照できる必要がある。
+        let mut headers = HeaderMap::new();
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("horse_oidc_state=state-1"),
+        );
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("horse_session=session-1"),
+        );
+
+        let combined = cookie_header(&headers);
+
+        assert_eq!(cookie_value(&combined, "horse_oidc_state"), Some("state-1"));
+        assert_eq!(cookie_value(&combined, "horse_session"), Some("session-1"));
+    }
+}
