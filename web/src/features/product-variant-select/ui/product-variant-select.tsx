@@ -115,6 +115,20 @@ export function ProductVariantSelect({
                     ),
                   }))}
                 />
+                {suggestions.length > INITIAL_CANDIDATE_COUNT && !expanded && !loading && !error && (
+                  <button
+                    className="product-variant-select__more"
+                    type="button"
+                    // 候補を開いたまま押せるようにし、フォーカスを入力欄へ残す。
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setExpandedForQuery(query);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    もっと見る（残り{suggestions.length - INITIAL_CANDIDATE_COUNT}件）
+                  </button>
+                )}
                 <div
                   className="product-variant-select__status"
                   aria-live="polite"
@@ -129,18 +143,6 @@ export function ProductVariantSelect({
           </Combobox.Portal>
         </div>
       </Combobox.Root>
-      {suggestions.length > INITIAL_CANDIDATE_COUNT && !expanded && !loading && !error && (
-        <button
-          className="product-variant-select__more"
-          type="button"
-          onClick={() => {
-            setExpandedForQuery(query);
-            inputRef.current?.focus();
-          }}
-        >
-          もっと見る（残り{suggestions.length - INITIAL_CANDIDATE_COUNT}件）
-        </button>
-      )}
     </div>
   );
 }

@@ -249,7 +249,7 @@ export function SettlementPreview({
                             type="submit"
                             disabled={pending || !validAmount}
                           >
-                            入金を記録
+                            {pending ? "記録中…" : "入金を記録"}
                           </button>
                         </div>
                       </form>

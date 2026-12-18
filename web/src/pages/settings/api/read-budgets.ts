@@ -17,7 +17,7 @@ export async function readBudgets(householdId: string, period: string): Promise<
     const result: BudgetsQuery$data | undefined = await fetchQuery<BudgetsQuery>(
       getRelayEnvironment(),
       budgetsQuery,
-      { householdId, period, first: 100, after },
+      { householdId, period, includeArchived: true, first: 100, after },
       { fetchPolicy: "network-only" },
     ).toPromise();
     if (!result) throw new Error("予算を取得できませんでした");

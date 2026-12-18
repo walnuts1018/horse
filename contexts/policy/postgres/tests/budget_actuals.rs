@@ -123,6 +123,7 @@ async fn budget_actuals_count_only_confirmed_posted_purchases() {
             actor_id,
             household_id,
             period: "2026-03",
+            include_archived: false,
             after_id: None,
             before_id: None,
             first: None,

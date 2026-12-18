@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d2bf95a3a8fb20230db3262e208497f4>>
+ * @generated SignedSource<<903e175b5f6da49ffd44fde6e6c289e1>>
  * @lightSyntaxTransform
  */
 
@@ -12,6 +12,7 @@ export type BudgetsQuery$variables = {
   after?: string | null | undefined;
   first: number;
   householdId: string;
+  includeArchived: boolean;
   period: string;
 };
 export type BudgetsQuery$data = {
@@ -63,9 +64,14 @@ v2 = {
 v3 = {
   "defaultValue": null,
   "kind": "LocalArgument",
+  "name": "includeArchived"
+},
+v4 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
   "name": "period"
 },
-v4 = [
+v5 = [
   {
     "alias": null,
     "args": [
@@ -83,6 +89,11 @@ v4 = [
         "kind": "Variable",
         "name": "householdId",
         "variableName": "householdId"
+      },
+      {
+        "kind": "Variable",
+        "name": "includeArchived",
+        "variableName": "includeArchived"
       },
       {
         "kind": "Variable",
@@ -243,12 +254,13 @@ return {
       (v0/*:: as any*/),
       (v1/*:: as any*/),
       (v2/*:: as any*/),
-      (v3/*:: as any*/)
+      (v3/*:: as any*/),
+      (v4/*:: as any*/)
     ],
     "kind": "Fragment",
     "metadata": null,
     "name": "BudgetsQuery",
-    "selections": (v4/*:: as any*/),
+    "selections": (v5/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -256,25 +268,26 @@ return {
   "operation": {
     "argumentDefinitions": [
       (v2/*:: as any*/),
+      (v4/*:: as any*/),
       (v3/*:: as any*/),
       (v1/*:: as any*/),
       (v0/*:: as any*/)
     ],
     "kind": "Operation",
     "name": "BudgetsQuery",
-    "selections": (v4/*:: as any*/)
+    "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "89e0ce3d611a6faf4a9b33f0ed7104a2",
+    "cacheID": "82ad47fade4b212eea90d100109045a9",
     "id": null,
     "metadata": {},
     "name": "BudgetsQuery",
     "operationKind": "query",
-    "text": "query BudgetsQuery(\n  $householdId: ID!\n  $period: YearMonth!\n  $first: Int!\n  $after: String\n) {\n  budgets(householdId: $householdId, period: $period, first: $first, after: $after) {\n    edges {\n      cursor\n      node {\n        id\n        householdId\n        categoryId\n        name\n        amountYen\n        actualYen\n        remainingYen\n        startsOn\n        endsOn\n        archived\n        revision\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
+    "text": "query BudgetsQuery(\n  $householdId: ID!\n  $period: YearMonth!\n  $includeArchived: Boolean!\n  $first: Int!\n  $after: String\n) {\n  budgets(householdId: $householdId, period: $period, includeArchived: $includeArchived, first: $first, after: $after) {\n    edges {\n      cursor\n      node {\n        id\n        householdId\n        categoryId\n        name\n        amountYen\n        actualYen\n        remainingYen\n        startsOn\n        endsOn\n        archived\n        revision\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2cdddb281317fdffaf04f2e3d8ff7c63";
+(node as any).hash = "aaca9b47ef977cf308e94e91d1a9a99a";
 
 export default node;

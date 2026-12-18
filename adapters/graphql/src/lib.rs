@@ -468,13 +468,23 @@ impl QueryRoot {
         ctx: &Context<'_>,
         household_id: ID,
         period: policy_mutations::YearMonth,
+        #[graphql(default = false)] include_archived: bool,
         after: Option<String>,
         before: Option<String>,
         first: Option<i32>,
         last: Option<i32>,
     ) -> Result<policy_mutations::BudgetConnection> {
-        policy_mutations::graphql_budgets(ctx, household_id, period, after, before, first, last)
-            .await
+        policy_mutations::graphql_budgets(
+            ctx,
+            household_id,
+            period,
+            include_archived,
+            after,
+            before,
+            first,
+            last,
+        )
+        .await
     }
 
     async fn budget_periods(

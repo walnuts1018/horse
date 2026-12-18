@@ -325,9 +325,8 @@ details[open] > .settlement-disclosure-row > svg {
   font-size: 12px;
 }
 
-.settlement-close-confirmation {
-  margin-top: 14px;
-  padding: 16px 18px;
+.settlement-close-lines {
+  margin-bottom: 16px;
 }
 
 .settlement-close-line {

@@ -27,6 +27,7 @@ pub struct BudgetQueryRequest {
     pub actor_id: BudgetActorId,
     pub household_id: BudgetHouseholdId,
     pub period: String,
+    pub include_archived: bool,
     pub after_id: Option<uuid::Uuid>,
     pub before_id: Option<uuid::Uuid>,
     pub first: Option<i32>,

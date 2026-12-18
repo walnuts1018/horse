@@ -1,8 +1,9 @@
+import { ArrowLeftRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { makeIdempotencyKey, type Household, type LoanBalance } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
+import { EmptyState, InlineError } from "../../../shared/ui";
 import { readLoanBalances } from "../api/read-settlement";
 import { recordSettlementRepayment } from "../api/settlement-mutations";
 import {
@@ -220,7 +221,16 @@ export function SettlementLoans({
   const memberName = (memberId: string, fallback: string) =>
     household.members.find((member) => member.id === memberId)?.displayName ?? fallback;
 
-  if (!loans.length && !hasNextPage && !loadError && !pendingIntent && !error && !success) {
+  // 貸付がなくても、2名以上の世帯なら「貸付を記録」から作成を始められるようにする。
+  if (
+    !loans.length &&
+    !hasNextPage &&
+    !loadError &&
+    !pendingIntent &&
+    !error &&
+    !success &&
+    household.members.length < 2
+  ) {
     return null;
   }
 
@@ -279,6 +289,15 @@ export function SettlementLoans({
             </button>
           </div>
         ))
+      )}
+      {!loading && !loans.length && !loadError && (
+        <EmptyState
+          icon={<ArrowLeftRight aria-hidden="true" />}
+          title="貸付はまだありません"
+          action="貸付を記録"
+          onClick={onRecordLoan}
+          compact
+        />
       )}
       {hasNextPage && (
         <button
@@ -398,8 +417,27 @@ export function SettlementLoans({
               (!pendingIntent && invalidAmount)
             }
           >
-            {pendingIntent ? "再試行" : "返済を記録"}
+            {pending ? "記録中…" : pendingIntent ? "再試行" : "返済を記録"}
           </button>
+          {!pendingIntent && (
+            <button
+              className="button button-soft"
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setSelectedLoanId("");
+                setAmount("");
+                setDescription("");
+                setPaymentAccountId("");
+                setDestinationAccountId("");
+                setError("");
+                setSuccess("");
+                setHasUnsavedForm(false);
+              }}
+            >
+              キャンセル
+            </button>
+          )}
         </form>
       )}
     </section>

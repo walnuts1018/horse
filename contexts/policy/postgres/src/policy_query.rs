@@ -52,6 +52,7 @@ pub struct BudgetsQuery<'a> {
     pub actor_id: Uuid,
     pub household_id: Uuid,
     pub period: &'a str,
+    pub include_archived: bool,
     pub after_id: Option<Uuid>,
     pub before_id: Option<Uuid>,
     pub first: Option<i32>,
@@ -91,6 +92,7 @@ pub async fn budgets(
         actor_id,
         household_id,
         period,
+        include_archived,
         after_id,
         before_id,
         first,
@@ -157,7 +159,11 @@ pub async fn budgets(
     }
     let mut rows = latest_by_budget
         .into_values()
-        .filter(|row| !row.7 && row.5 < period_end && row.6.is_none_or(|date| date >= period_start))
+        .filter(|row| {
+            (include_archived || !row.7)
+                && row.5 < period_end
+                && row.6.is_none_or(|date| date >= period_start)
+        })
         .map(|row| {
             (
                 row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.10,

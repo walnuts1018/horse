@@ -186,7 +186,7 @@ export function ManageBudgets({
               <button
                 type="button"
                 className="text-button"
-                disabled={pending}
+                disabled={pending || budget.archived}
                 onClick={() => editBudget(budget)}
               >
                 編集
@@ -197,7 +197,7 @@ export function ManageBudgets({
                 disabled={pending}
                 onClick={() => void toggleBudgetVisibility(budget)}
               >
-                非表示
+                {budget.archived ? "再表示" : "非表示"}
               </button>
             </div>
           );

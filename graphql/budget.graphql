@@ -58,6 +58,7 @@ extend type Query {
   budgets(
     householdId: ID! @nodeID(of: "Household")
     period: YearMonth!
+    includeArchived: Boolean = false
     after: String
     before: String
     first: Int

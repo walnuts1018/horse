@@ -1,8 +1,20 @@
 import { graphql } from "react-relay";
 
 export const budgetsQuery = graphql`
-  query BudgetsQuery($householdId: ID!, $period: YearMonth!, $first: Int!, $after: String) {
-    budgets(householdId: $householdId, period: $period, first: $first, after: $after) {
+  query BudgetsQuery(
+    $householdId: ID!
+    $period: YearMonth!
+    $includeArchived: Boolean!
+    $first: Int!
+    $after: String
+  ) {
+    budgets(
+      householdId: $householdId
+      period: $period
+      includeArchived: $includeArchived
+      first: $first
+      after: $after
+    ) {
       edges {
         cursor
         node {
