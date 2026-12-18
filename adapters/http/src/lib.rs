@@ -114,10 +114,15 @@ async fn graphql_ws(
     });
     websocket
         .protocols(ALL_WEBSOCKET_PROTOCOLS)
-        .on_upgrade(move |stream| {
-            GraphQLWebSocket::new(stream, state.graphql_schema, protocol)
+        .on_upgrade(move |stream| async move {
+            let serve = GraphQLWebSocket::new(stream, state.graphql_schema, protocol)
                 .with_data(data)
-                .serve()
+                .serve();
+            // WebSocketが残っているとGraceful Shutdownがタイムアウトまで待ってしまうため、終了シグナルで接続を閉じる。
+            tokio::select! {
+                () = serve => {}
+                () = wait_for_shutdown(state.config.shutdown.clone()) => {}
+            }
         })
         .into_response()
 }

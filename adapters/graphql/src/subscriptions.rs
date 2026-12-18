@@ -733,7 +733,8 @@ impl SubscriptionRoot {
         let session_token_hash = ctx.data::<SessionTokenHash>()?.0;
         let hub = ctx.data::<Arc<SubscriptionHub>>()?;
         hub.check_capacity(session_token_hash)?;
-        let draft_id = Uuid::parse_str(id.as_str()).map_err(crate::internal_error)?;
+        let draft_id = Uuid::parse_str(id.as_str())
+            .map_err(|_| Error::new("invalid shared purchase draft ID"))?;
         authorize_session(query.as_ref(), actor, session_token_hash).await?;
         let cursor = query
             .shared_draft_revision(draft_id, -1)
@@ -742,6 +743,7 @@ impl SubscriptionRoot {
             .ok_or_else(|| Error::new("shared purchase draft not found"))?;
         authorize_draft(query.as_ref(), actor, draft_id).await?;
         let cursor = after
+            .filter(|value| !value.trim().is_empty())
             .map(|value| parse_cursor(&value))
             .transpose()?
             .unwrap_or(cursor);

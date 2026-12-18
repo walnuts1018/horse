@@ -700,19 +700,10 @@ pub(crate) async fn resolve_graphql_node(
             .await?
             .remove(&(type_name.to_owned(), id))
             .ok_or_else(|| Error::new("not found")),
-        "LedgerEntry"
-        | "PurchaseLedgerEntry"
-        | "CorrectionLedgerEntry"
-        | "FundingLedgerEntry"
-        | "AdvanceTransferLedgerEntry"
-        | "LoanTransferLedgerEntry"
-        | "RepaymentTransferLedgerEntry"
-        | "GiftTransferLedgerEntry" => {
-            crate::node_ledger_entry_batch::load(ctx, &[household_id], &[id])
-                .await?
-                .remove(&id)
-                .ok_or_else(|| Error::new("not found"))
-        }
+        "LedgerEntry" => crate::node_ledger_entry_batch::load(ctx, &[household_id], &[id])
+            .await?
+            .remove(&id)
+            .ok_or_else(|| Error::new("not found")),
         _ => Err(Error::new(format!("unsupported node type {type_name}"))),
     }
 }
