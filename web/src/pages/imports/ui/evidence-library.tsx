@@ -139,10 +139,10 @@ export function EvidenceLibrary({
   const documents = records.data?.pages.flatMap((page) => page.documents) ?? [];
   const hasActiveFilters = Boolean(
     documentFilters.store ||
-      documentFilters.from ||
-      documentFilters.to ||
-      documentFilters.sourceKind ||
-      documentFilters.confirmed,
+    documentFilters.from ||
+    documentFilters.to ||
+    documentFilters.sourceKind ||
+    documentFilters.confirmed,
   );
   return (
     <section className="evidence-library">
@@ -282,12 +282,12 @@ export function EvidenceLibrary({
             <div className="panel empty-state">
               <p style={{ margin: 0 }}>登録された証憑はありません</p>
               <button
-                className="button button-primary"
+                className="button button-soft"
                 type="button"
                 disabled={pending}
                 onClick={() => files.current?.click()}
               >
-                <Upload size={16} aria-hidden="true" /> 証憑を登録
+                <Upload size={16} aria-hidden="true" /> ファイルを選ぶ
               </button>
             </div>
           )}

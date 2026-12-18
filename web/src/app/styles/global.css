@@ -4,35 +4,29 @@
   --font-body:
     "Noto Sans JP Variable", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
   --font-amount: system-ui, var(--font-body);
-
   --bg: #f6f7f4;
   --paper: #fff;
   --surface: #fff;
   --surface-subtle: #fafbf9;
   --surface-muted: #f0f3ef;
-
   --ink: #1e2d27;
   --muted: #55665e;
   --line: #dce4de;
   --line-strong: #c4d0c8;
-
   --green: #246a55;
   --green-dark: #194d3d;
   --green-wash: #ebf3ee;
   --accent: var(--green-dark);
-
   --amber: #8c540e;
   --color-warning: #8c540e;
   --warning-bg: #fdf6eb;
   --danger: #b43c32;
   --danger-bg: #fdf1ef;
-
   --shadow: 0 1px 2px rgb(20 36 28 / 0.04);
   --shadow-lg: 0 12px 32px rgb(20 36 28 / 0.14);
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
-
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
@@ -422,8 +416,7 @@ a {
   display: flex;
   align-items: center;
   gap: 10px;
-  font:
-    800 18px var(--font-body);
+  font: 800 18px var(--font-body);
   letter-spacing: -0.03em;
   color: var(--green-dark);
 }

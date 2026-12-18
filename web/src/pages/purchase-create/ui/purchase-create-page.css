@@ -473,8 +473,7 @@
 }
 
 .total-label strong {
-  font:
-    700 20px var(--font-body);
+  font: 700 20px var(--font-body);
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   margin-inline-start: 0.25rem;

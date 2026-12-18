@@ -451,11 +451,8 @@
 }
 
 .purchase-correction-form {
-  grid-column: 1 / -1;
-}
-
-.purchase-correction-form {
   display: grid;
+  grid-column: 1 / -1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: 9px;

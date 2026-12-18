@@ -12,7 +12,11 @@ export function SetupGuidance({ household }: { household: Household }) {
     household.defaultAllocation.length > 0 &&
     household.defaultAllocation.every((allocation) => allocation.weight > 0);
   const steps = [
-    !poolsConfigured && { action: "負担グループを設定", tab: "accounts" as const, hash: "pool-settings" },
+    !poolsConfigured && {
+      action: "負担グループを設定",
+      tab: "accounts" as const,
+      hash: "pool-settings",
+    },
     household.accounts.length === 0 && {
       action: "支払い方法を登録",
       tab: "accounts" as const,
