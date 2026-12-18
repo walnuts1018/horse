@@ -1,5 +1,8 @@
 mod mcp;
+mod mcp_account_link;
+mod mcp_link_store;
 pub use mcp::McpOAuth;
+pub use mcp_account_link::McpAccountLink;
 
 use async_graphql::{Data, http::ALL_WEBSOCKET_PROTOCOLS};
 use async_graphql_axum::{GraphQLProtocol, GraphQLWebSocket};
@@ -37,6 +40,7 @@ pub struct Config {
     pub auth: Option<AuthService>,
     pub object_store: Option<Arc<ObjectStore>>,
     pub mcp_oauth: Option<McpOAuth>,
+    pub mcp_account_link: Option<McpAccountLink>,
 }
 
 #[derive(Clone)]
@@ -56,6 +60,13 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route("/auth/callback", get(callback))
         .route("/auth/me", get(me))
         .route("/auth/logout", axum::routing::post(logout))
+        .route(
+            "/auth/mcp-link",
+            get(mcp_account_link::status)
+                .post(mcp_account_link::start)
+                .delete(mcp_account_link::unlink),
+        )
+        .route("/auth/mcp-link/callback", get(mcp_account_link::callback))
         .route(
             "/documents",
             get(list_documents)

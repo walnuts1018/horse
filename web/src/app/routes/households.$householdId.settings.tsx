@@ -11,15 +11,16 @@ import { useHouseholdRouteContext } from "../household-route-context";
 export const Route = createFileRoute("/households/$householdId/settings")({
   validateSearch: (
     search: Record<string, unknown>,
-  ): Record<string, unknown> & { tab?: SettingsTab } => ({
+  ): Record<string, unknown> & { tab?: SettingsTab; mcpLink?: "failed" } => ({
     tab: isSettingsTab(search.tab) ? search.tab : defaultSettingsTab,
+    mcpLink: search.mcpLink === "failed" ? "failed" : undefined,
   }),
   component: HouseholdSettings,
 });
 
 function HouseholdSettings() {
   const navigate = Route.useNavigate();
-  const tab = Route.useSearch().tab ?? defaultSettingsTab;
+  const { tab = defaultSettingsTab, mcpLink } = Route.useSearch();
   const { household, refreshHousehold, reportUnsavedChanges, showNotice, viewerId } =
     useHouseholdRouteContext();
   if (!household) return null;
@@ -29,8 +30,9 @@ function HouseholdSettings() {
       viewerId={viewerId}
       onLeave={() => void navigate({ to: "/", replace: true })}
       activeTab={tab}
+      mcpLinkFailed={mcpLink === "failed"}
       onSelectTab={(nextTab) =>
-        void navigate({ search: (previous) => ({ ...previous, tab: nextTab }) })
+        void navigate({ search: (previous) => ({ ...previous, tab: nextTab, mcpLink: undefined }) })
       }
       isOwner={household.members.some(
         (member) => member.id === viewerId && member.role === "OWNER",

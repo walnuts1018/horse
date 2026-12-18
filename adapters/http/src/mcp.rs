@@ -28,7 +28,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 #[path = "mcp_oauth.rs"]
-mod oauth;
+pub(crate) mod oauth;
 pub use oauth::McpOAuth;
 use oauth::{OAuthError, READ_SCOPE};
 

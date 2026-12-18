@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage } from "../../../shared/lib";
+import { readMcpAccountLink } from "../api/mcp-account-link";
 import {
   readMcpGrants,
   revokeMcpGrant,
@@ -10,6 +11,7 @@ import {
   type McpGrant,
   type McpGrantInput,
 } from "../api/mcp-grants";
+import { McpAccountLink } from "./mcp-account-link";
 
 import styles from "./manage-mcp-grants.module.css";
 import panel from "./settings-page.module.css";
@@ -29,19 +31,27 @@ const newDraft = (): GrantDraft => ({ clientId: "", scopes: ["READ"] });
 export function ManageMcpGrants({
   householdId,
   viewerId,
+  linkFailed,
   setSettingsPending,
   markFormClean,
 }: {
   householdId: string;
   viewerId: string;
+  linkFailed: boolean;
   setSettingsPending: (operation: string, pending: boolean) => void;
   markFormClean: (form: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const account = useQuery({
+    queryKey: ["mcp-account-link", viewerId],
+    queryFn: ({ signal }) => readMcpAccountLink(signal),
+    gcTime: 0,
+  });
   const queryKey = ["mcp-grants", householdId, viewerId] as const;
   const query = useQuery({
     queryKey,
     queryFn: () => readMcpGrants(householdId),
+    enabled: account.data === true,
     gcTime: 0,
   });
   const [draft, setDraft] = useState<GrantDraft>(newDraft);
@@ -62,7 +72,7 @@ export function ManageMcpGrants({
     };
   }, [markFormClean, setSettingsPending]);
 
-  if (query.data === null || (query.data === undefined && !query.isError)) return null;
+  if (account.data === null || (account.data === undefined && !account.isError)) return null;
   const grants = query.data ?? [];
 
   const showEditor = (next: GrantDraft) => {
@@ -151,10 +161,34 @@ export function ManageMcpGrants({
       <div className={`panel-heading ${panel.panelHeading}`}>
         <div>
           <h2>AIアプリ連携</h2>
-          <p>この家計簿へのアクセスをクライアントIDごとに許可します。</p>
+          <p>アカウント連携後、この家計簿へのアクセスをアプリごとに許可できます。</p>
         </div>
       </div>
-      {query.data === undefined ? (
+      {account.data === undefined ? (
+        <div className={styles.actions}>
+          <p>アカウントの連携状況を読み込めませんでした。</p>
+          <button
+            type="button"
+            className="button"
+            disabled={account.isFetching}
+            onClick={() => void account.refetch()}
+          >
+            再読み込み
+          </button>
+        </div>
+      ) : (
+        <McpAccountLink
+          householdId={householdId}
+          viewerId={viewerId}
+          linked={account.data}
+          linkFailed={linkFailed}
+        />
+      )}
+      {account.data !== true ? null : query.isPending ? (
+        <p className={styles.feedback} role="status">
+          許可を読み込み中…
+        </p>
+      ) : query.data == null ? (
         <div className={styles.actions}>
           <p>許可の一覧を読み込めませんでした。</p>
           <button

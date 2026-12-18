@@ -1131,7 +1131,11 @@ pub(crate) fn actor(ctx: &Context<'_>) -> Result<Actor> {
         .map_err(|_| Error::new("authentication required"))
 }
 
-pub(crate) fn decode_household_id(id: &ID) -> Result<Uuid> {
+pub fn encode_household_id(id: Uuid) -> ID {
+    node_query::encode_global_node_id("Household", id)
+}
+
+pub fn decode_household_id(id: &ID) -> Result<Uuid> {
     let bytes = URL_SAFE_NO_PAD
         .decode(id.as_str())
         .map_err(|_| Error::new("invalid Household node ID"))?;

@@ -34,6 +34,7 @@ export function SettingsPage({
   onUnsavedChanges,
   isOwner,
   activeTab,
+  mcpLinkFailed = false,
   onSelectTab,
 }: {
   household: Household;
@@ -44,6 +45,7 @@ export function SettingsPage({
   onUnsavedChanges: (unsaved: boolean) => void;
   isOwner: boolean;
   activeTab: SettingsTab;
+  mcpLinkFailed?: boolean;
   onSelectTab: (tab: SettingsTab) => void;
 }) {
   const navigation = useSettingsNavigation(activeTab, onSelectTab);
@@ -204,6 +206,7 @@ export function SettingsPage({
             key={household.id}
             householdId={household.id}
             viewerId={viewerId}
+            linkFailed={mcpLinkFailed}
             markFormClean={changes.markFormClean}
             setSettingsPending={changes.setPending}
           />

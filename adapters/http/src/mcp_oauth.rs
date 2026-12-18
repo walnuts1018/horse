@@ -15,6 +15,7 @@ use url::{Host, Url};
 const JWKS_CACHE_AGE: Duration = Duration::from_secs(300);
 const MAX_JWKS_BYTES: usize = 128 * 1024;
 pub(crate) const READ_SCOPE: &str = "horse:read";
+pub(crate) const LINK_SCOPE: &str = "horse:link";
 
 #[derive(Clone)]
 pub struct McpOAuth(Arc<Config>);
@@ -146,6 +147,28 @@ impl McpOAuth {
         &self,
         token: &str,
     ) -> Result<VerifiedOAuthIdentity, OAuthError> {
+        let identity = self.verify_access_token(token).await?;
+        if identity.has_scope(READ_SCOPE) && !identity.has_scope(LINK_SCOPE) {
+            Ok(identity)
+        } else {
+            Err(OAuthError::InsufficientScope)
+        }
+    }
+
+    pub(crate) async fn verify_link_token(
+        &self,
+        token: &str,
+        client_id: &str,
+    ) -> Result<VerifiedOAuthIdentity, OAuthError> {
+        let identity = self.verify_access_token(token).await?;
+        if identity.client_id == client_id && identity.scopes == [LINK_SCOPE] {
+            Ok(identity)
+        } else {
+            Err(OAuthError::InvalidToken)
+        }
+    }
+
+    async fn verify_access_token(&self, token: &str) -> Result<VerifiedOAuthIdentity, OAuthError> {
         let header = decode_header(token).map_err(|_| OAuthError::InvalidToken)?;
         let kid = header.kid.as_deref().ok_or(OAuthError::InvalidToken)?;
         if kid.is_empty()
@@ -249,7 +272,7 @@ fn verify_claims(
         }
         _ => return Err(OAuthError::InvalidToken),
     };
-    let identity = VerifiedOAuthIdentity {
+    Ok(VerifiedOAuthIdentity {
         issuer: issuer.to_owned(),
         subject: claims.sub,
         client_id,
@@ -259,11 +282,7 @@ fn verify_claims(
             .split_ascii_whitespace()
             .map(str::to_owned)
             .collect(),
-    };
-    if !identity.has_scope(READ_SCOPE) {
-        return Err(OAuthError::InsufficientScope);
-    }
-    Ok(identity)
+    })
 }
 
 fn parse_https(value: &str) -> Option<Url> {

@@ -46,6 +46,17 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             (None, None)
         }
     };
+    let mcp_account_link = match configured_mcp_link(
+        mcp_oauth.clone(),
+        &public_origin,
+        &frontend_origin,
+    ) {
+        Ok(link) => link,
+        Err(error) => {
+            tracing::warn!(%error, "Invalid MCP account link configuration; linking is disabled");
+            None
+        }
+    };
     let graphql_schema = schema(
         horse_graphql_api::Ports {
             mcp_grant_admin: mcp_issuer.map(|issuer| {
@@ -304,6 +315,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 auth,
                 object_store,
                 mcp_oauth,
+                mcp_account_link,
             },
             graphql_schema,
         )
@@ -361,6 +373,29 @@ fn configured_mcp_oauth(
         _ => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "MCP OAuth requires a separate issuer, its JWKS URL, the MCP public origin, the routed backend hostname, and configured Web login",
+        )),
+    }
+}
+
+fn configured_mcp_link(
+    oauth: Option<horse_http_api::McpOAuth>,
+    public_origin: &str,
+    frontend_origin: &str,
+) -> std::io::Result<Option<horse_http_api::McpAccountLink>> {
+    let read = |name| optional_env(name).map_err(std::io::Error::other);
+    match (
+        oauth,
+        read("MCP_LINK_CLIENT_ID")?,
+        read("MCP_LINK_CLIENT_SECRET")?,
+    ) {
+        (_, None, None) => Ok(None),
+        (Some(oauth), Some(id), Some(secret)) => {
+            horse_http_api::McpAccountLink::new(oauth, public_origin, frontend_origin, id, secret)
+                .map(Some)
+        }
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "MCP account linking requires MCP OAuth and both linking client settings",
         )),
     }
 }
