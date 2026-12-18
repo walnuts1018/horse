@@ -11,6 +11,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
 jobs:
   quality:
     concurrency:
@@ -52,10 +55,14 @@ jobs:
       - name: Lint GitHub Actions
         run: mise run lint:actions
 
-      - parallel:
-          - name: Check Rust workspace
-            run: mise run rust:check
+      - name: Restore shared Rust dependency build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: horse-ci
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
+      - parallel:
           - name: Check Rust formatting
             run: mise run rust:fmt:check
 
@@ -134,8 +141,12 @@ jobs:
       - name: Install tools
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
 
-      - name: Install Rust components
-        run: rustup component add --toolchain 1.99.1 rustfmt clippy
+      - name: Restore shared Rust dependency build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: horse-ci
+          cache-bin: false
+          save-if: false
 
       - name: Install frontend dependencies
         working-directory: web
@@ -144,11 +155,17 @@ jobs:
       - name: Apply fresh database migrations
         run: mise run db:migrate
 
+      - parallel:
+          - name: Build E2E backend and fixture
+            run: mise exec -- cargo build --locked -p horse-api -p horse-e2e-fixture
+
+          - name: Install Chromium
+            run: mise run web:e2e:install
+
       - name: Run browser end-to-end tests
-        run: |
-          mise exec -- cargo build -p horse-api -p horse-e2e-fixture
-          mise run web:e2e:install
-          mise run web:e2e
+        env:
+          HORSE_E2E_BIN_DIR: ${{ github.workspace }}/target/debug
+        run: mise run web:e2e
 
   publish:
     if: github.event_name == 'push'
@@ -179,35 +196,6 @@ jobs:
       - name: Set up Buildx
         id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Restore Cargo cache mounts
-        id: cargo-cache
-        # jactionlint ignore=cache-poisoning
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: cache-mount
-          key: horse-cargo-mounts-${{ runner.os }}-linux-amd64-arm64-${{ hashFiles('Cargo.lock', 'Dockerfile') }}
-          restore-keys: |
-            horse-cargo-mounts-${{ runner.os }}-linux-amd64-arm64-
-
-      - name: Inject Cargo cache mounts
-        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          skip-extraction: ${{ steps.cargo-cache.outputs.cache-hit }}
-          cache-map: |
-            {
-              "cache-mount/horse-cargo-registry": {
-                "id": "horse-cargo-registry",
-                "target": "/usr/local/cargo/registry",
-                "sharing": "locked"
-              },
-              "cache-mount/horse-cargo-git": {
-                "id": "horse-cargo-git",
-                "target": "/usr/local/cargo/git",
-                "sharing": "locked"
-              }
-            }
 
       - name: Build and publish Node web image
         id: web-image
