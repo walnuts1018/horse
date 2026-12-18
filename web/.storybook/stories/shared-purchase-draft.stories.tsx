@@ -76,6 +76,19 @@ function setupDraft(state: State) {
   let failNextSave = state === "saveFailure";
   let notify: ((revision: number) => void) | undefined;
   let finishFirstSave: (() => void) | undefined;
+  let notificationRequested = false;
+  const deliverNotification = () => {
+    if (!notificationRequested || !notify || !finishFirstSave) return;
+    notificationRequested = false;
+    notify(2);
+  };
+  const requestNotification = () => {
+    notificationRequested = true;
+    deliverNotification();
+  };
+  if (state === "notification") {
+    window.addEventListener("story:draft-notification", requestNotification, { once: true });
+  }
   const resetApi = mockStoryApi({
     graphqlEvents:
       state === "notification"
@@ -88,16 +101,17 @@ function setupDraft(state: State) {
                   });
                   controller.enqueue(new TextEncoder().encode(`event: next\ndata: ${payload}\n\n`));
                 };
+                deliverNotification();
               },
             })
         : undefined,
     graphql: {
       SharedPurchaseDraftQuery: () => {
         if (finishFirstSave) {
-          // 再取得した内容をエディターに反映するまで、最初の保存結果を返さない。
+          // 再取得結果を処理するマイクロタスクを、最初の保存応答より先に実行する。
           const finish = finishFirstSave;
           finishFirstSave = undefined;
-          requestAnimationFrame(() => requestAnimationFrame(finish));
+          window.setTimeout(finish, 0);
         }
         return { sharedPurchaseDraft: state === "notFound" ? null : record };
       },
@@ -121,7 +135,7 @@ function setupDraft(state: State) {
         if (state === "notification" && record.revision === 2) {
           await new Promise<void>((resolve) => {
             finishFirstSave = resolve;
-            window.addEventListener("story:draft-notification", () => notify?.(2), { once: true });
+            deliverNotification();
           });
         }
         return {
@@ -134,6 +148,7 @@ function setupDraft(state: State) {
     },
   });
   return () => {
+    window.removeEventListener("story:draft-notification", requestNotification);
     resetApi();
     if (previousRecovery === null) window.localStorage.removeItem(storageKey);
     else window.localStorage.setItem(storageKey, previousRecovery);

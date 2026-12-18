@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { QueryProvider } from "../../src/app/data/query-provider";
 import { getRelayEnvironment, type Household } from "../../src/shared/api";
+import { ConfirmDialogProvider } from "../../src/shared/ui";
 
 export const storyViewerId = "story-hanako";
 export const storyOtherMemberId = "story-taro";
@@ -89,11 +90,13 @@ export function StorySurface({ children }: { children: ReactNode }) {
       <div className="main-area" style={{ marginInlineStart: 0 }}>
         <QueryProvider>
           <RelayEnvironmentProvider environment={getRelayEnvironment()}>
-            <PageContext.Provider value={children}>
-              <Suspense fallback={null}>
-                <RouterProvider router={router} />
-              </Suspense>
-            </PageContext.Provider>
+            <ConfirmDialogProvider>
+              <PageContext.Provider value={children}>
+                <Suspense fallback={null}>
+                  <RouterProvider router={router} />
+                </Suspense>
+              </PageContext.Provider>
+            </ConfirmDialogProvider>
           </RelayEnvironmentProvider>
         </QueryProvider>
       </div>
