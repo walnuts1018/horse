@@ -1,7 +1,11 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use bookkeeping_application::purchase_search_query::{
+    PurchaseAmountTarget, PurchaseSearchFilter, PurchaseSearchQuery,
+};
 use cross_context_application::subscriptions::SubscriptionQuery;
 use cross_context_postgres::{
+    purchase_search_query::PostgresPurchaseSearchQuery,
     schema::public::{household_events, household_members, households, members, purchases},
     subscriptions::PostgresSubscriptionQuery,
 };
@@ -197,6 +201,44 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
         eight_purchase_snapshot_query_count,
         two_purchase_query_count - 1
     );
+
+    let search = PostgresPurchaseSearchQuery::new(pool.clone());
+    let filter = PurchaseSearchFilter {
+        household_id,
+        from: None,
+        to: None,
+        origin: None,
+        status: None,
+        review_status: None,
+        has_evidence: None,
+        search: None,
+        category_id: None,
+        uncategorized: false,
+        tag_id: None,
+        payment_account_id: None,
+        pool_id: None,
+        minimum_amount: None,
+        maximum_amount: None,
+        amount_target: PurchaseAmountTarget::Purchase,
+    };
+    QUERY_COUNT.store(0, Ordering::Relaxed);
+    let first = search
+        .query(member_id, filter.clone(), None, None, Some(2), None)
+        .await
+        .unwrap();
+    let first_query_count = AtomicUsize::load(&QUERY_COUNT, Ordering::Relaxed);
+    QUERY_COUNT.store(0, Ordering::Relaxed);
+    let all = search
+        .query(member_id, filter, None, None, Some(8), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        AtomicUsize::load(&QUERY_COUNT, Ordering::Relaxed),
+        first_query_count
+    );
+    assert_eq!(all.rows.len(), 8);
+    assert_eq!(first.rows, all.rows[..2]);
+    assert_eq!(all.sync_cursor, events.last().unwrap().cursor);
 
     let second_household_id = Uuid::now_v7();
     let second_purchase_id = Uuid::now_v7();

@@ -8,16 +8,17 @@ use diesel::{
     result::Error as DieselError,
 };
 use diesel_async::RunQueryDsl;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::{PgPool, schema::public};
 
 use bookkeeping_application::purchase_search_query::{
-    PurchaseItemAllocationProjection, PurchaseItemProjection, PurchasePaymentProjection,
-    PurchaseProjection, PurchaseSearchCursor as ApplicationCursor,
-    PurchaseSearchFilter as ApplicationFilter, PurchaseSearchPage as ApplicationPage,
-    PurchaseSearchQuery as ApplicationQuery, PurchaseSearchQueryError as ApplicationError,
-    PurchaseSearchRow as ApplicationRow,
+    PurchaseAmountTarget as ApplicationAmountTarget, PurchaseItemAllocationProjection,
+    PurchaseItemProjection, PurchasePaymentProjection, PurchaseProjection,
+    PurchaseSearchCursor as ApplicationCursor, PurchaseSearchFilter as ApplicationFilter,
+    PurchaseSearchPage as ApplicationPage, PurchaseSearchQuery as ApplicationQuery,
+    PurchaseSearchQueryError as ApplicationError, PurchaseSearchRow as ApplicationRow,
 };
 
 use crate::purchase_command_result::{PurchaseCommandResult, PurchaseCommandResultError};
@@ -71,7 +72,7 @@ pub struct PurchaseSearchPage {
 
 #[derive(Debug)]
 pub enum PurchaseSearchQueryError {
-    Pool(String),
+    Projection(PurchaseCommandResultError),
     Database(DieselError),
     HouseholdNotFound,
     InvalidPagination,
@@ -106,66 +107,55 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
         >,
     > {
         Box::pin(async move {
-            let household_id = filter.household_id;
-            let page = purchases(
-                &self.pool,
-                actor_id,
-                PurchaseSearchFilter {
-                    household_id,
-                    from: filter.from,
-                    to: filter.to,
-                    origin: filter.origin,
-                    status: filter.status,
-                    review_status: filter.review_status,
-                    has_evidence: filter.has_evidence,
-                    search: filter.search,
-                    category_id: filter.category_id,
-                    uncategorized: filter.uncategorized,
-                    tag_id: filter.tag_id,
-                    payment_account_id: filter.payment_account_id,
-                    pool_id: filter.pool_id,
-                    minimum_amount: filter.minimum_amount,
-                    maximum_amount: filter.maximum_amount,
-                    amount_target: match filter.amount_target {
-                        bookkeeping_application::purchase_search_query::PurchaseAmountTarget::Purchase => PurchaseAmountTarget::Purchase,
-                        bookkeeping_application::purchase_search_query::PurchaseAmountTarget::Item => PurchaseAmountTarget::Item,
-                    },
+            let filter = PurchaseSearchFilter {
+                household_id: filter.household_id,
+                from: filter.from,
+                to: filter.to,
+                origin: filter.origin,
+                status: filter.status,
+                review_status: filter.review_status,
+                has_evidence: filter.has_evidence,
+                search: filter.search,
+                category_id: filter.category_id,
+                uncategorized: filter.uncategorized,
+                tag_id: filter.tag_id,
+                payment_account_id: filter.payment_account_id,
+                pool_id: filter.pool_id,
+                minimum_amount: filter.minimum_amount,
+                maximum_amount: filter.maximum_amount,
+                amount_target: match filter.amount_target {
+                    ApplicationAmountTarget::Purchase => PurchaseAmountTarget::Purchase,
+                    ApplicationAmountTarget::Item => PurchaseAmountTarget::Item,
                 },
-                after.map(|cursor| PurchaseSearchCursor {
-                    id: cursor.id,
-                    occurred_at: cursor.occurred_at,
-                }),
-                before.map(|cursor| PurchaseSearchCursor {
-                    id: cursor.id,
-                    occurred_at: cursor.occurred_at,
-                }),
-                first,
-                last,
-            )
-            .await
-            .map_err(application_error)?;
-            let mut rows = Vec::with_capacity(page.rows.len());
-            for row in page.rows {
-                let result = crate::purchase_command_result::load_purchase_command_result(
-                    &self.pool,
-                    household_id,
-                    row.id,
-                )
+            };
+            let cursor = |cursor: ApplicationCursor| PurchaseSearchCursor {
+                id: cursor.id,
+                occurred_at: cursor.occurred_at,
+            };
+            let mut conn = self
+                .pool
+                .get()
                 .await
-                .map_err(|error| ApplicationError::Infrastructure(format!("{error:?}")))?;
-                rows.push(ApplicationRow {
-                    id: row.id,
-                    occurred_at: row.occurred_at,
-                    purchase: to_projection(result),
-                });
-            }
-            Ok(ApplicationPage {
-                rows,
-                total_count: page.total_count,
-                sync_cursor: page.sync_cursor,
-                has_extra: page.has_extra,
-                backward: page.backward,
-            })
+                .map_err(|error| ApplicationError::Infrastructure(error.to_string()))?;
+            conn.build_transaction()
+                .repeatable_read()
+                .read_only()
+                .run(async move |conn| {
+                    let household_id = filter.household_id;
+                    let page = purchases(
+                        conn,
+                        actor_id,
+                        filter,
+                        after.map(cursor),
+                        before.map(cursor),
+                        first,
+                        last,
+                    )
+                    .await?;
+                    hydrate_page(conn, household_id, page).await
+                })
+                .await
+                .map_err(application_error)
         })
     }
 
@@ -202,6 +192,41 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
             })
         })
     }
+}
+
+async fn hydrate_page(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_id: Uuid,
+    page: PurchaseSearchPage,
+) -> Result<ApplicationPage, PurchaseSearchQueryError> {
+    let ids = page.rows.iter().map(|row| row.id).collect::<Vec<_>>();
+    let mut projections = crate::purchase_command_result::load_purchase_command_results_on(
+        conn,
+        &[household_id],
+        &ids,
+    )
+    .await
+    .map_err(PurchaseSearchQueryError::Projection)?
+    .into_iter()
+    .map(|result| (result.id, to_projection(result)))
+    .collect::<HashMap<_, _>>();
+    let mut rows = Vec::with_capacity(page.rows.len());
+    for row in page.rows {
+        rows.push(ApplicationRow {
+            id: row.id,
+            occurred_at: row.occurred_at,
+            purchase: projections
+                .remove(&row.id)
+                .ok_or(PurchaseSearchQueryError::PurchaseNotFound)?,
+        });
+    }
+    Ok(ApplicationPage {
+        rows,
+        total_count: page.total_count,
+        sync_cursor: page.sync_cursor,
+        has_extra: page.has_extra,
+        backward: page.backward,
+    })
 }
 
 fn to_projection(result: PurchaseCommandResult) -> PurchaseProjection {
@@ -278,7 +303,9 @@ fn application_error(error: PurchaseSearchQueryError) -> ApplicationError {
         PurchaseSearchQueryError::CursorNotFound => ApplicationError::CursorNotFound,
         PurchaseSearchQueryError::PurchaseNotFound => ApplicationError::PurchaseNotFound,
         PurchaseSearchQueryError::InvalidFilter => ApplicationError::InvalidFilter,
-        PurchaseSearchQueryError::Pool(error) => ApplicationError::Infrastructure(error),
+        PurchaseSearchQueryError::Projection(error) => {
+            ApplicationError::Infrastructure(format!("{error:?}"))
+        }
         PurchaseSearchQueryError::Database(error) => {
             ApplicationError::Infrastructure(error.to_string())
         }
@@ -291,8 +318,8 @@ impl From<DieselError> for PurchaseSearchQueryError {
     }
 }
 
-pub async fn purchases(
-    pool: &PgPool,
+async fn purchases(
+    conn: &mut diesel_async::AsyncPgConnection,
     actor_id: Uuid,
     filter: PurchaseSearchFilter,
     after: Option<PurchaseSearchCursor>,
@@ -311,11 +338,7 @@ pub async fn purchases(
     {
         return Err(PurchaseSearchQueryError::InvalidFilter);
     }
-    let mut conn = pool
-        .get()
-        .await
-        .map_err(|error| PurchaseSearchQueryError::Pool(error.to_string()))?;
-    require_member(&mut conn, actor_id, filter.household_id).await?;
+    require_member(conn, actor_id, filter.household_id).await?;
 
     use public::{
         evidence_links, household_events, purchase_item_tags, purchase_items, purchase_payments,
@@ -419,7 +442,7 @@ pub async fn purchases(
         let purchase_ids = items
             .select(purchase_items::purchase_id)
             .distinct()
-            .load::<Uuid>(&mut conn)
+            .load::<Uuid>(conn)
             .await?;
         query = query.filter(purchases::id.eq_any(purchase_ids));
     }
@@ -439,7 +462,7 @@ pub async fn purchases(
             .inner_join(purchases::table.on(purchases::id.eq(purchase_items::purchase_id)))
             .filter(purchases::household_id.eq(filter.household_id))
             .select((purchase_items::purchase_id, purchase_items::amount_yen))
-            .load::<(Uuid, i64)>(&mut conn)
+            .load::<(Uuid, i64)>(conn)
             .await?;
         let mut totals_by_purchase = std::collections::HashMap::<Uuid, i128>::new();
         for (id, amount) in totals {
@@ -460,7 +483,7 @@ pub async fn purchases(
         query = query.filter(purchases::id.eq_any(matching_ids));
     }
 
-    let matching_purchase_ids = query.select(purchases::id).load::<Uuid>(&mut conn).await?;
+    let matching_purchase_ids = query.select(purchases::id).load::<Uuid>(conn).await?;
     let total_count =
         i64::try_from(matching_purchase_ids.len()).expect("PostgreSQL row count fits in i64");
     let mut query = purchases::table
@@ -470,11 +493,11 @@ pub async fn purchases(
     let sync_cursor = household_events::table
         .filter(household_events::household_id.eq(filter.household_id))
         .select(max(household_events::stream_cursor))
-        .first::<Option<i64>>(&mut conn)
+        .first::<Option<i64>>(conn)
         .await?
         .unwrap_or_default();
     if let Some(after) = after {
-        let (occurred_at, id) = resolve_cursor(&mut conn, filter.household_id, after).await?;
+        let (occurred_at, id) = resolve_cursor(conn, filter.household_id, after).await?;
         query = query.filter(
             purchases::occurred_at
                 .lt(occurred_at)
@@ -484,7 +507,7 @@ pub async fn purchases(
         );
     }
     if let Some(before) = before {
-        let (occurred_at, id) = resolve_cursor(&mut conn, filter.household_id, before).await?;
+        let (occurred_at, id) = resolve_cursor(conn, filter.household_id, before).await?;
         query = query.filter(
             purchases::occurred_at
                 .gt(occurred_at)
@@ -500,7 +523,7 @@ pub async fn purchases(
             .then_order_by(purchases::id.asc())
             .limit(limit)
             .select((purchases::id, purchases::occurred_at))
-            .load::<(Uuid, DateTime<Utc>)>(&mut conn)
+            .load::<(Uuid, DateTime<Utc>)>(conn)
             .await?
     } else {
         query
@@ -508,7 +531,7 @@ pub async fn purchases(
             .then_order_by(purchases::id.desc())
             .limit(limit)
             .select((purchases::id, purchases::occurred_at))
-            .load::<(Uuid, DateTime<Utc>)>(&mut conn)
+            .load::<(Uuid, DateTime<Utc>)>(conn)
             .await?
     };
     let has_extra = rows.len() > page_size;

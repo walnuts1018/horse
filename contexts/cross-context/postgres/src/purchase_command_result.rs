@@ -409,6 +409,21 @@ pub async fn load_purchase_command_results(
     household_ids: &[Uuid],
     purchase_ids: &[Uuid],
 ) -> Result<Vec<PurchaseCommandResult>, PurchaseCommandResultError> {
+    if household_ids.is_empty() || purchase_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| PurchaseCommandResultError::Pool(error.to_string()))?;
+    load_purchase_command_results_on(&mut conn, household_ids, purchase_ids).await
+}
+
+pub(crate) async fn load_purchase_command_results_on(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_ids: &[Uuid],
+    purchase_ids: &[Uuid],
+) -> Result<Vec<PurchaseCommandResult>, PurchaseCommandResultError> {
     use public::{
         accounting_periods::dsl as periods, accounts::dsl as accounts,
         evidence_links::dsl as evidence, pools::dsl as pools,
@@ -422,10 +437,6 @@ pub async fn load_purchase_command_results(
     if household_ids.is_empty() || purchase_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut conn = pool
-        .get()
-        .await
-        .map_err(|error| PurchaseCommandResultError::Pool(error.to_string()))?;
     let bases = purchases::purchases
         .filter(purchases::household_id.eq_any(household_ids))
         .filter(purchases::id.eq_any(purchase_ids))
