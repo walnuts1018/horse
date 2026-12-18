@@ -73,14 +73,14 @@
 }
 
 .evidence-library-list button:hover {
-  border-color: var(--green);
-  background: var(--green-wash);
+  border-color: var(--accent);
+  background: var(--accent-wash);
 }
 
 .evidence-library-list button[aria-pressed="true"] {
-  border-color: var(--green);
-  background: var(--green-wash);
-  color: var(--green-dark);
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-dark);
 }
 
 .evidence-library-list small {

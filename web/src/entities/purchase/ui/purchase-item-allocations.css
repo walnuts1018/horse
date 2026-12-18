@@ -7,16 +7,16 @@
   padding: 4px 8px;
   border: 0;
   border-radius: 7px;
-  background: #f3f7f2;
-  color: #5f6d65;
+  background: var(--surface-subtle);
+  color: var(--muted);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
 }
 
 .allocation-chip:hover {
-  background: #e7f0e9;
-  color: var(--green-dark);
+  background: var(--accent-wash);
+  color: var(--accent-dark);
 }
 
 .allocation-chip:focus-visible {

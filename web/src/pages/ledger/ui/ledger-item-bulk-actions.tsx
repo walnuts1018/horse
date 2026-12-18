@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import type { Household, ProductConcept, Tag } from "../../../shared/api";
 import type { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 
-import { InlineError } from "../../../shared/ui";
+import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import { LedgerProductVariantSelect } from "./ledger-product-variant-select";
 
 import styles from "./ledger-item-bulk-actions.module.css";
@@ -27,14 +27,6 @@ export function LedgerItemBulkActions({
   const { selectedCount, pending } = edit;
   const [activeAction, setActiveAction] = useState<BulkAction | null>(null);
   const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false);
-  const deleteDialogRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = deleteDialogRef.current;
-    if (!dialog) return;
-    if (deleteConfirmationOpen && !dialog.open) dialog.showModal();
-    if (!deleteConfirmationOpen && dialog.open) dialog.close();
-  }, [deleteConfirmationOpen]);
 
   return (
     <>
@@ -280,35 +272,19 @@ export function LedgerItemBulkActions({
           >
             選択解除
           </button>
-          <dialog
-            ref={deleteDialogRef}
-            className={`panel ${styles.deleteDialog}`}
-            aria-labelledby="ledger-item-delete-title"
-            onClose={() => setDeleteConfirmationOpen(false)}
-          >
-            <h2 id="ledger-item-delete-title">品目の削除</h2>
-            <p>選択した{selectedCount}品目を削除します。この操作は取り消せません。</p>
-            <div className={styles.deleteDialogActions}>
-              <button
-                className="button button-soft"
-                type="button"
-                onClick={() => setDeleteConfirmationOpen(false)}
-              >
-                キャンセル
-              </button>
-              <button
-                className={`button ${styles.deleteButton}`}
-                type="button"
-                disabled={pending || disabled || selectedCount === 0 || selectedCount > 100}
-                onClick={() => {
-                  setDeleteConfirmationOpen(false);
-                  void edit.deleteSelected();
-                }}
-              >
-                削除する
-              </button>
-            </div>
-          </dialog>
+          <ConfirmDialog
+            open={deleteConfirmationOpen}
+            onOpenChange={setDeleteConfirmationOpen}
+            title="品目の削除"
+            description={`選択した${selectedCount}品目を削除します。この操作は取り消せません。`}
+            confirmLabel="削除する"
+            tone="danger"
+            confirmDisabled={pending || disabled || selectedCount === 0 || selectedCount > 100}
+            onConfirm={() => {
+              setDeleteConfirmationOpen(false);
+              void edit.deleteSelected();
+            }}
+          />
         </section>
       )}
       {edit.undo && (

@@ -81,6 +81,7 @@ export function ManageAllocationCatalog({
           onSubmit={model.saveRule}
         >
           <select
+            aria-label="ルールの対象種別"
             value={model.ruleScope}
             onChange={(event) => {
               const scope = event.target.value;
@@ -95,6 +96,7 @@ export function ManageAllocationCatalog({
           </select>
           {model.ruleScope === "CATEGORY" ? (
             <select
+              aria-label="対象カテゴリ"
               value={model.ruleCategoryId}
               onChange={(event) => model.setRuleCategoryId(event.target.value)}
               required
@@ -118,6 +120,7 @@ export function ManageAllocationCatalog({
             </select>
           ) : model.ruleScope === "MERCHANT" ? (
             <input
+              aria-label="対象の店名"
               value={model.ruleMerchant}
               onChange={(event) => model.setRuleMerchant(event.target.value)}
               placeholder="店名"
@@ -125,6 +128,7 @@ export function ManageAllocationCatalog({
             />
           ) : model.ruleScope === "PRODUCT" ? (
             <select
+              aria-label="対象商品"
               value={model.ruleProductId}
               onChange={(event) => model.setRuleProductId(event.target.value)}
               required
@@ -148,6 +152,7 @@ export function ManageAllocationCatalog({
             </select>
           ) : (
             <select
+              aria-label="対象バリエーション"
               value={model.ruleVariantId}
               onChange={(event) => model.setRuleVariantId(event.target.value)}
               required
@@ -252,12 +257,14 @@ export function ManageAllocationCatalog({
           onSubmit={model.createConcept}
         >
           <input
+            aria-label="商品名"
             value={model.conceptName}
             onChange={(event) => model.setConceptName(event.target.value)}
             placeholder="商品名"
             required
           />
           <select
+            aria-label="商品のカテゴリ"
             value={model.conceptCategoryId}
             onChange={(event) => model.setConceptCategoryId(event.target.value)}
           >
@@ -281,6 +288,7 @@ export function ManageAllocationCatalog({
           onSubmit={model.createVariant}
         >
           <select
+            aria-label="バリエーションを追加する商品"
             value={model.variantConceptId}
             onChange={(event) => model.setVariantConceptId(event.target.value)}
             required
@@ -295,17 +303,20 @@ export function ManageAllocationCatalog({
               ))}
           </select>
           <input
+            aria-label="バリエーション名"
             value={model.variantName}
             onChange={(event) => model.setVariantName(event.target.value)}
             placeholder="バリエーション名"
             required
           />
           <input
+            aria-label="ブランド"
             value={model.variantBrand}
             onChange={(event) => model.setVariantBrand(event.target.value)}
             placeholder="ブランド"
           />
           <input
+            aria-label="内容量・規格"
             value={model.variantPackageSize}
             onChange={(event) => model.setVariantPackageSize(event.target.value)}
             placeholder="内容量・規格"
@@ -321,6 +332,7 @@ export function ManageAllocationCatalog({
           onSubmit={model.createAlias}
         >
           <select
+            aria-label="別表記を追加するバリエーション"
             value={model.aliasVariantId}
             onChange={(event) => model.setAliasVariantId(event.target.value)}
             required
@@ -337,12 +349,14 @@ export function ManageAllocationCatalog({
             )}
           </select>
           <input
+            aria-label="別表記の店名"
             value={model.aliasMerchant}
             onChange={(event) => model.setAliasMerchant(event.target.value)}
             placeholder="店名"
             required
           />
           <input
+            aria-label="店頭の表記"
             value={model.aliasName}
             onChange={(event) => model.setAliasName(event.target.value)}
             placeholder="店頭の表記"

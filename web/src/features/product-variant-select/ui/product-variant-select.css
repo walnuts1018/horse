@@ -16,9 +16,9 @@
   gap: 7px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--green-wash);
+  background: var(--accent-wash);
   padding: 5px 8px;
-  color: var(--green-dark);
+  color: var(--accent-dark);
   font-size: 12px;
 }
 
@@ -54,7 +54,7 @@
   min-height: 44px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--paper, #fff);
+  background: var(--paper, var(--paper));
   padding: 8px 10px;
   color: inherit;
   font: inherit;
@@ -66,7 +66,7 @@
   border-radius: 6px;
   background: transparent;
   padding: 6px 8px;
-  color: var(--green-dark);
+  color: var(--accent-dark);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -76,7 +76,7 @@
 .product-variant-select__selected button:focus-visible,
 .product-variant-select__more:focus-visible,
 .product-variant-select__popup [role="option"]:focus-visible {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -84,7 +84,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: var(--paper, #fff);
+  background: var(--paper, var(--paper));
   box-shadow: 0 8px 24px rgb(24 37 29 / 0.16);
 }
 
@@ -144,11 +144,11 @@
 }
 
 .product-variant-select__popup [role="option"][data-highlighted] {
-  background: var(--green-wash);
+  background: var(--accent-wash);
 }
 
 .product-variant-select__popup [role="option"][aria-disabled="true"] {
-  color: var(--green-dark);
+  color: var(--accent-dark);
   font-weight: 600;
   cursor: default;
 }

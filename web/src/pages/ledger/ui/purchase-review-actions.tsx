@@ -1,8 +1,8 @@
-import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useRef, useState, useTransition } from "react";
 
 import { MutationUserError, type Purchase } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
+import { ConfirmDialog } from "../../../shared/ui";
 import { reviewPurchase, type ReviewPurchaseCommand } from "../api/review-purchase";
 
 type Decision = "CONFIRM" | "REJECT";
@@ -37,7 +37,6 @@ export function PurchaseReviewActions({
 }) {
   const attempt = useRef<ReviewAttempt | null>(null);
   const busy = useRef(false);
-  const cancel = useRef<HTMLButtonElement>(null);
   const feedback = useRef<HTMLOutputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const [confirmation, setConfirmation] = useState<ReviewConfirmation | null>(null);
@@ -162,49 +161,31 @@ export function PurchaseReviewActions({
           {reloading ? "読み込み中…" : "一覧を再読み込み"}
         </button>
       )}
-      <AlertDialog.Root
+      <ConfirmDialog
         open={confirmation !== null}
         onOpenChange={(open) => {
           if (!open) setConfirmation(null);
         }}
-      >
-        <AlertDialog.Portal>
-          <AlertDialog.Backdrop className="purchase-review-backdrop" />
-          <AlertDialog.Popup
-            className="panel purchase-review-dialog"
-            initialFocus={cancel}
-            finalFocus={() => returnFocus.current}
-          >
-            {confirmation && (
-              <>
-                <AlertDialog.Title>{confirmation.title}</AlertDialog.Title>
-                <AlertDialog.Description>
-                  {confirmationChanged
-                    ? "この会計が更新されました。最新の内容を確認してからもう一度操作してください。"
-                    : confirmation.description}
-                </AlertDialog.Description>
-                <div className="purchase-review-dialog-actions">
-                  <AlertDialog.Close ref={cancel} type="button" className="button button-soft">
-                    戻る
-                  </AlertDialog.Close>
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    disabled={actionsDisabled || confirmationChanged}
-                    onClick={() => {
-                      returnFocus.current = feedback.current;
-                      setConfirmation(null);
-                      void submitDecision(confirmation.command);
-                    }}
-                  >
-                    {confirmation.command.decision === "REJECT" ? "却下する" : "確認済みにする"}
-                  </button>
-                </div>
-              </>
-            )}
-          </AlertDialog.Popup>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
+        title={confirmation?.title ?? ""}
+        description={
+          confirmation
+            ? confirmationChanged
+              ? "この会計が更新されました。最新の内容を確認してからもう一度操作してください。"
+              : confirmation.description
+            : ""
+        }
+        cancelLabel="戻る"
+        confirmLabel={confirmation?.command.decision === "REJECT" ? "却下する" : "確認済みにする"}
+        tone={confirmation?.command.decision === "REJECT" ? "danger" : "primary"}
+        confirmDisabled={actionsDisabled || confirmationChanged}
+        finalFocus={() => returnFocus.current}
+        onConfirm={() => {
+          if (!confirmation) return;
+          returnFocus.current = feedback.current;
+          setConfirmation(null);
+          void submitDecision(confirmation.command);
+        }}
+      />
     </section>
   );
 }

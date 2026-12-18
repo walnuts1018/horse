@@ -3,7 +3,7 @@ import { Camera, FileText, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { errorMessage } from "../../../shared/lib/errors";
-import { InlineError } from "../../../shared/ui";
+import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
   deleteStoredDocument,
   readStoredDocument,
@@ -38,6 +38,7 @@ export function EvidenceLibrary({
   const camera = useRef<HTMLInputElement>(null);
   const client = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -104,7 +105,8 @@ export function EvidenceLibrary({
   }
 
   async function remove(id: string) {
-    if (pending || !window.confirm("この証憑の原本を削除しますか？")) return;
+    if (pending) return;
+    setConfirmDeleteId(null);
     setPending(true);
     setError("");
     setNotice("");
@@ -324,10 +326,10 @@ export function EvidenceLibrary({
                   !active.attachments.length &&
                   !active.attachmentParent && (
                     <button
-                      className="button button-soft"
+                      className="button button-danger-outline"
                       type="button"
                       disabled={pending}
-                      onClick={() => void remove(active.id)}
+                      onClick={() => setConfirmDeleteId(active.id)}
                     >
                       削除
                     </button>
@@ -369,6 +371,21 @@ export function EvidenceLibrary({
           )}
         </section>
       </div>
+      <ConfirmDialog
+        open={confirmDeleteId !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteId(null);
+        }}
+        title="証憑を削除しますか？"
+        description="この証憑の原本を削除します。この操作は取り消せません。"
+        confirmLabel="削除する"
+        tone="danger"
+        confirmDisabled={pending}
+        cancelDisabled={pending}
+        onConfirm={() => {
+          if (confirmDeleteId) void remove(confirmDeleteId);
+        }}
+      />
     </section>
   );
 }

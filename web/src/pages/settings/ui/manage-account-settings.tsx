@@ -356,12 +356,14 @@ export function ManageAccountSettings({
         </div>
         <form className="inline-create" data-unsaved-id="create-pool" onSubmit={model.addPool}>
           <input
+            aria-label="プール名"
             value={model.poolName}
             onChange={(event) => model.setPoolName(event.target.value)}
             placeholder="プール名"
             required
           />
           <select
+            aria-label="プール種別"
             value={model.poolKind}
             onChange={(event) => {
               const kind = event.target.value;

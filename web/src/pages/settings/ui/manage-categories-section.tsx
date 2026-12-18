@@ -105,6 +105,7 @@ export function ManageCategoriesSection({
       </div>
       <form className="inline-create" data-unsaved-id="create-category" onSubmit={onAdd}>
         <input
+          aria-label="カテゴリ名"
           value={categoryName}
           onChange={(event) => onCategoryNameChange(event.target.value)}
           placeholder="カテゴリ名"

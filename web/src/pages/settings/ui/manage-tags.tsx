@@ -178,6 +178,7 @@ export function ManageTags({
         onSubmit={(event) => void saveTag(event)}
       >
         <input
+          aria-label="タグ名"
           value={tagName}
           onChange={(event) => setTagName(event.target.value)}
           placeholder="タグ名"

@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage } from "../../../shared/lib";
+import { ConfirmDialog } from "../../../shared/ui";
 import {
   createHouseholdInvitation,
   readHouseholdInvitations,
@@ -33,6 +34,7 @@ export function ManageHouseholdInvitations({
   const [invitationLink, setInvitationLink] = useState("");
   const [issuedInvitationId, setIssuedInvitationId] = useState("");
   const [expiresInDays, setExpiresInDays] = useState("7");
+  const [revokeTargetId, setRevokeTargetId] = useState<string | null>(null);
   const onNoticeRef = useRef(onNotice);
   const invitationsRequestSequence = useRef(0);
   const pendingInvitationCount = invitations.filter(
@@ -100,6 +102,7 @@ export function ManageHouseholdInvitations({
   };
 
   const revokeInvitation = async (invitationId: string) => {
+    setRevokeTargetId(null);
     onPendingChange(true);
     try {
       await revokeHouseholdInvitation({ householdId, invitationId });
@@ -184,7 +187,7 @@ export function ManageHouseholdInvitations({
                 type="button"
                 className="text-button"
                 disabled={disabled}
-                onClick={() => void revokeInvitation(invitation.id)}
+                onClick={() => setRevokeTargetId(invitation.id)}
               >
                 失効
               </button>
@@ -202,6 +205,21 @@ export function ManageHouseholdInvitations({
           {invitationsPageLoading ? "読み込み中" : "さらに表示"}
         </button>
       )}
+      <ConfirmDialog
+        open={revokeTargetId !== null}
+        onOpenChange={(open) => {
+          if (!open) setRevokeTargetId(null);
+        }}
+        title="招待を失効しますか？"
+        description="この招待リンクは無効になり、使用できなくなります。"
+        confirmLabel="失効する"
+        tone="danger"
+        confirmDisabled={disabled}
+        cancelDisabled={disabled}
+        onConfirm={() => {
+          if (revokeTargetId) void revokeInvitation(revokeTargetId);
+        }}
+      />
     </section>
   );
 }

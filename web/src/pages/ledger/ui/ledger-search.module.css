@@ -120,6 +120,7 @@
 }
 
 .dateFilters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
   padding-block-end: 12px;
   margin-block-end: 12px;
   border-bottom: 1px solid var(--line);
@@ -199,7 +200,8 @@
 .recordCount {
   margin-block: 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .activeFilters {
@@ -224,9 +226,24 @@
   text-align: start;
 }
 
-.filterChip span {
-  font-size: 17px;
-  line-height: 1;
+.filterChip svg {
+  flex: none;
+}
+
+@media (hover: hover) {
+  :is(.disclosure, .monthPresets button, .filterChip):hover {
+    border-color: var(--green);
+  }
+
+  .modes button:not([aria-pressed="true"]):hover {
+    background: var(--surface);
+  }
+}
+
+@media (width > 760px) {
+  .dateFilters {
+    grid-template-columns: repeat(2, minmax(0, 168px));
+  }
 }
 
 .more {
@@ -243,6 +260,10 @@
 
   .controls .search {
     max-width: none;
+  }
+
+  .filters {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
   }
 
   :is(.toolbar, .filterPanel, .activeFilters) :is(button, input, select) {

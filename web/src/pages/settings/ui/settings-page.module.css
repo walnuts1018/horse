@@ -28,7 +28,7 @@
 
 .poolFundingCard {
   padding: 5px 0 12px;
-  border-bottom: 1px solid #eff2ef;
+  border-bottom: 1px solid var(--surface-subtle);
 }
 
 .poolFundingForm {
@@ -40,18 +40,18 @@
 .poolFundingForm > label {
   display: grid;
   gap: 5px;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
 .poolFundingForm select {
   width: 100%;
   min-height: 44px;
-  border: 1px solid #e9ede9;
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 0 9px;
-  color: #53635a;
-  background: #fff;
+  color: var(--muted);
+  background: var(--paper);
   font-size: 14px;
 }
 
@@ -66,7 +66,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -90,7 +90,7 @@
 }
 
 .accountSettingsEntry {
-  border-bottom: 1px solid #f0f3f0;
+  border-bottom: 1px solid var(--surface-subtle);
   padding-bottom: 7px;
 }
 
@@ -193,17 +193,17 @@
 
 .settingRow b {
   font-size: 12px;
-  color: #526259;
+  color: var(--muted);
 }
 
 .settingRow small {
   font-size: 12px;
-  color: #5f6d65;
+  color: var(--muted);
   margin-top: 3px;
 }
 
 .settingRow > svg {
-  color: #aeb7b1;
+  color: var(--muted-subtle);
 }
 
 .settingRow > input {
@@ -220,18 +220,18 @@
   height: 8px;
   border: 0;
   border-radius: 99px;
-  background: #edf1ed;
-  accent-color: #4d8963;
+  background: var(--border-subtle);
+  accent-color: var(--accent);
 }
 
 .settingRow progress::-webkit-progress-bar {
   border-radius: 99px;
-  background: #edf1ed;
+  background: var(--border-subtle);
 }
 
 .settingRow progress::-webkit-progress-value {
   border-radius: 99px;
-  background: #4d8963;
+  background: var(--accent);
 }
 
 .poolAvatar {
@@ -244,8 +244,8 @@
   width: 29px;
   height: 29px;
   border-radius: 9px;
-  background: #f1f1e7;
-  color: #8e8e68;
+  background: var(--surface-subtle);
+  color: var(--muted);
   display: grid;
   place-items: center;
 }
@@ -260,7 +260,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -268,9 +268,9 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-top: 1px solid #eef1ee;
+  border-top: 1px solid var(--surface-subtle);
   padding-top: 12px;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -355,7 +355,7 @@
   padding: 0.375rem 0.625rem;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: var(--surface, #fff);
+  background: var(--surface, var(--paper));
   color: var(--ink);
   font-size: 1rem;
 }
@@ -374,7 +374,7 @@
   box-sizing: border-box;
   min-block-size: 44px;
   padding-block: 0.625rem;
-  color: var(--text, #314138);
+  color: var(--text, var(--text-secondary));
   cursor: pointer;
   font-weight: 650;
 }

@@ -229,11 +229,13 @@ export function ManageBudgets({
           </label>
         )}
         <input
+          aria-label="予算名"
           value={budgetName}
           onChange={(event) => setBudgetName(event.target.value)}
           placeholder="予算名（省略可）"
         />
         <select
+          aria-label="予算のカテゴリ"
           value={budgetCategoryId}
           onChange={(event) => setBudgetCategoryId(event.target.value)}
         >

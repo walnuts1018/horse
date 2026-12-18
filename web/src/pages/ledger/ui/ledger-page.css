@@ -24,13 +24,13 @@
 }
 
 .input-with-icon:focus-within {
-  border-color: var(--green);
+  border-color: var(--accent);
   outline: 3px solid rgb(36 106 85 / 0.22);
   outline-offset: 2px;
 }
 
 .input-with-icon input::placeholder {
-  color: #6b7a72;
+  color: var(--muted);
 }
 
 .ledger-empty {
@@ -51,7 +51,7 @@
 }
 
 .ledger-bulk-actions > span {
-  color: #526258;
+  color: var(--muted);
   font-size: 12px;
   font-weight: 650;
 }
@@ -75,7 +75,7 @@
 
 .ledger-bulk-allocations legend,
 .ledger-bulk-allocations label {
-  color: #526258;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -104,9 +104,9 @@
 
 .item-tag-list i {
   border-radius: 999px;
-  background: var(--green-wash);
+  background: var(--accent-wash);
   padding: 2px 7px;
-  color: var(--green-dark);
+  color: var(--accent-dark);
   font-size: 10px;
   font-style: normal;
 }
@@ -127,7 +127,7 @@
 }
 
 .conflict-panel b {
-  color: var(--green-dark);
+  color: var(--accent-dark);
   font-size: 13px;
 }
 
@@ -145,7 +145,7 @@
 }
 
 .ledger-entry {
-  border-bottom: 1px solid #edf1ed;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .ledger-entry:last-child {
@@ -159,7 +159,7 @@
 }
 
 .purchase-overview[data-selected] {
-  background-color: var(--green-wash);
+  background-color: var(--accent-wash);
 }
 
 .purchase-select-control {
@@ -173,7 +173,7 @@
   inline-size: 17px;
   block-size: 17px;
   margin: 0;
-  accent-color: var(--green);
+  accent-color: var(--accent);
 }
 
 .purchase-overview-toggle {
@@ -193,7 +193,7 @@
 
 .purchase-overview-toggle:focus-visible,
 .purchase-select-control:focus-within {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -278,7 +278,7 @@
   align-items: center;
   min-height: 40px;
   padding-block: 4px;
-  border-top: 1px solid #f2f4f1;
+  border-top: 1px solid var(--surface-subtle);
   color: var(--ink);
   font-size: 13px;
 }
@@ -325,7 +325,7 @@
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #fbfcfa;
+  background: var(--surface-tint);
 }
 
 .expanded-item-editor .item-measure-details summary,
@@ -356,8 +356,8 @@
   gap: 10px;
   align-items: center;
   min-height: 54px;
-  border-bottom: 1px solid #edf1ed;
-  color: #5f6d65;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -365,7 +365,7 @@
   justify-self: start;
   width: 15px;
   height: 15px;
-  accent-color: #4d7358;
+  accent-color: var(--accent);
 }
 
 .ledger-item-row-editing {
@@ -430,9 +430,9 @@
   grid-template-columns: auto auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  border-top: 1px solid #f2f4f1;
+  border-top: 1px solid var(--surface-subtle);
   padding: 8px 0;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -467,13 +467,13 @@
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fbfcfa;
+  background: var(--surface-tint);
 }
 
 .purchase-correction-form > label {
   display: grid;
   gap: 5px;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -487,7 +487,7 @@
 }
 
 .purchase-correction-form > span {
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -500,7 +500,7 @@
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #fff;
+  background: var(--paper);
   padding: 0 8px;
   font-size: 14px;
 }
@@ -546,11 +546,11 @@
 }
 
 .purchase-edit-status-saved {
-  color: var(--green-dark);
+  color: var(--accent-dark);
 }
 
 .purchase-edit-status-conflict {
-  color: #a23b2a;
+  color: var(--danger);
 }
 
 .purchase-edit-form input,
@@ -602,7 +602,7 @@
   min-width: 15px;
   height: 15px;
   padding: 0;
-  accent-color: #4d7358;
+  accent-color: var(--accent);
 }
 
 .ledger-bulk-actions select[multiple] {
@@ -624,7 +624,7 @@
 }
 
 .ledger-evidence-entry > a {
-  color: var(--green-dark);
+  color: var(--accent-dark);
 }
 
 .evidence-image-stage {
@@ -633,7 +633,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #f4f6f4;
+  background: var(--surface-tint);
   line-height: 0;
 }
 
@@ -657,12 +657,12 @@
 
 .evidence-region:hover,
 .evidence-region:focus-visible {
-  border-color: #1d6946;
+  border-color: var(--positive);
   background: rgb(48 124 83 / 0.3);
 }
 
 .evidence-region-selected {
-  border: 2px solid #b66a23;
+  border: 2px solid var(--amber);
   background: rgb(229 138 54 / 0.28);
 }
 
@@ -672,12 +672,12 @@
   min-height: min(72vh, 720px);
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #f4f6f4;
+  background: var(--surface-tint);
 }
 
 .evidence-item-highlighted {
   border-radius: 8px;
-  background: #fff4e8;
+  background: var(--warning-bg);
 }
 
 @media (width <= 760px) {
@@ -837,60 +837,7 @@
   display: block;
 }
 
-.purchase-review-backdrop {
-  position: fixed;
-  z-index: 1100;
-  inset: 0;
-  background-color: rgb(16 23 20 / 0.45);
-  transition: opacity var(--overlay-motion);
-}
 
-.purchase-review-backdrop:is([data-starting-style], [data-ending-style]) {
-  opacity: 0;
-}
-
-.purchase-review-dialog {
-  position: fixed;
-  z-index: 1101;
-  inset: auto;
-  top: var(--safe-dialog-top);
-  left: var(--safe-dialog-left);
-  box-sizing: border-box;
-  inline-size: min(28rem, var(--safe-dialog-width));
-  max-block-size: var(--safe-dialog-height);
-  padding: 1.25rem;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  translate: -50% -50%;
-  transition:
-    opacity var(--overlay-motion),
-    translate var(--overlay-motion);
-}
-
-.purchase-review-dialog:is([data-starting-style], [data-ending-style]) {
-  opacity: 0;
-  translate: -50% calc(-50% + 4px);
-}
-
-.purchase-review-dialog h2 {
-  margin-block: 0 0.5rem;
-  font-size: 1.125rem;
-}
-
-.purchase-review-dialog p {
-  margin-block: 0 1rem;
-}
-
-.purchase-review-dialog-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: end;
-  gap: 0.5rem;
-}
-
-.purchase-review-dialog-actions button {
-  min-block-size: 44px;
-}
 
 .ledger-review-result {
   display: flex;
@@ -902,7 +849,7 @@
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 0.75rem;
-  background: var(--paper, #fff);
+  background: var(--paper, var(--paper));
   scroll-margin-block: 5rem 6rem;
 }
 
@@ -913,7 +860,6 @@
 
 @media (width <= 760px) {
   .purchase-review-buttons button,
-  .purchase-review-dialog-actions > button,
   .purchase-review-reload {
     min-block-size: 48px;
   }

@@ -348,12 +348,14 @@ export function ManageRecurringExpenses({
         onSubmit={(event) => void saveRecurring(event)}
       >
         <input
+          aria-label="支出名"
           value={recurringName}
           onChange={(event) => setRecurringName(event.target.value)}
           placeholder="支出名"
           required
         />
         <input
+          aria-label="店舗"
           value={recurringMerchant}
           onChange={(event) => setRecurringMerchant(event.target.value)}
           placeholder="店舗"

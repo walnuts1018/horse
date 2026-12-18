@@ -1,9 +1,9 @@
-import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage } from "../../../shared/lib";
+import { ConfirmDialog } from "../../../shared/ui";
 import { readMcpAccountLink } from "../api/mcp-account-link";
 import {
   readMcpClientCandidates,
@@ -80,8 +80,6 @@ export function ManageMcpGrants({
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const inFlight = useRef(false);
-  const cancelRevokeRef = useRef<HTMLButtonElement>(null);
-  const cancelApprovalRef = useRef<HTMLButtonElement>(null);
   const approvalActionRef = useRef<HTMLButtonElement>(null);
   const editorRef = useRef<HTMLInputElement>(null);
   const feedbackRef = useRef<HTMLOutputElement>(null);
@@ -410,83 +408,49 @@ export function ManageMcpGrants({
           </output>
         </>
       )}
-      <AlertDialog.Root
+      <ConfirmDialog
         open={approvalTarget !== null}
         onOpenChange={(open) => {
           if (!open && pending !== "save") setApprovalTarget(null);
         }}
+        title="家計簿の読み取りを許可しますか？"
+        description={<code dir="ltr">{approvalTarget?.clientId}</code>}
+        cancelLabel="戻る"
+        confirmLabel="読み取りを許可"
+        cancelDisabled={pending !== null}
+        confirmDisabled={pending !== null || !availableApproval}
+        finalFocus={() =>
+          approvalConfirmed.current ? feedbackRef.current : approvalActionRef.current
+        }
+        onConfirm={() => {
+          if (approvalTarget && availableApproval)
+            void saveGrant(approvalTarget.clientId, ["READ"], false);
+        }}
       >
-        <AlertDialog.Portal>
-          <AlertDialog.Backdrop className={styles.backdrop} />
-          <AlertDialog.Popup
-            className={`panel ${styles.dialog}`}
-            initialFocus={cancelApprovalRef}
-            finalFocus={() =>
-              approvalConfirmed.current ? feedbackRef.current : approvalActionRef.current
-            }
-          >
-            <AlertDialog.Title>家計簿の読み取りを許可しますか？</AlertDialog.Title>
-            <AlertDialog.Description>
-              <code dir="ltr">{approvalTarget?.clientId}</code>
-            </AlertDialog.Description>
-            {(!availableApproval || error) && (
-              <p role="alert">
-                {error || "接続候補が見つかりません。AIアプリからもう一度接続してください。"}
-              </p>
-            )}
-            <div className={styles.actions}>
-              <AlertDialog.Close
-                ref={cancelApprovalRef}
-                type="button"
-                className="button"
-                disabled={pending !== null}
-              >
-                戻る
-              </AlertDialog.Close>
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={pending !== null || !availableApproval}
-                onClick={() => {
-                  if (approvalTarget && availableApproval)
-                    void saveGrant(approvalTarget.clientId, ["READ"], false);
-                }}
-              >
-                読み取りを許可
-              </button>
-            </div>
-          </AlertDialog.Popup>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
-      <AlertDialog.Root
+        {(!availableApproval || error) && (
+          <p role="alert">
+            {error || "接続候補が見つかりません。AIアプリからもう一度接続してください。"}
+          </p>
+        )}
+      </ConfirmDialog>
+      <ConfirmDialog
         open={revokeTarget !== null}
         onOpenChange={(open) => {
           if (!open) setRevokeTarget(null);
         }}
-      >
-        <AlertDialog.Portal>
-          <AlertDialog.Backdrop className={styles.backdrop} />
-          <AlertDialog.Popup
-            className={`panel ${styles.dialog}`}
-            initialFocus={cancelRevokeRef}
-            finalFocus={() => (revokeConfirmed.current ? feedbackRef.current : null)}
-          >
-            <AlertDialog.Title>アプリ連携の許可を取り消しますか？</AlertDialog.Title>
-            <AlertDialog.Description>
-              <code>{revokeTarget?.clientId}</code>
-              はこの家計簿にアクセスできなくなります。
-            </AlertDialog.Description>
-            <div className={styles.actions}>
-              <AlertDialog.Close ref={cancelRevokeRef} type="button" className="button">
-                戻る
-              </AlertDialog.Close>
-              <button type="button" className="button button-primary" onClick={() => void revoke()}>
-                許可を取り消す
-              </button>
-            </div>
-          </AlertDialog.Popup>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
+        title="アプリ連携の許可を取り消しますか？"
+        description={
+          <>
+            <code>{revokeTarget?.clientId}</code>
+            はこの家計簿にアクセスできなくなります。
+          </>
+        }
+        cancelLabel="戻る"
+        confirmLabel="許可を取り消す"
+        tone="danger"
+        finalFocus={() => (revokeConfirmed.current ? feedbackRef.current : null)}
+        onConfirm={() => void revoke()}
+      />
     </section>
   );
 }

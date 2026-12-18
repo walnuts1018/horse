@@ -20,10 +20,10 @@
   width: 100%;
   min-width: 200px;
   padding: 5px;
-  background: #fff;
-  border: 1px solid #e8ede8;
+  background: var(--paper);
+  border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  box-shadow: 0 9px 22px #304c3b18;
+  box-shadow: 0 9px 22px rgb(26 25 23 / 0.09);
 }
 
 .suggestions button,
@@ -36,7 +36,7 @@
   background: transparent;
   border-radius: 6px;
   padding: 8px;
-  color: #596a60;
+  color: var(--muted);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
@@ -44,17 +44,17 @@
 
 .suggestions button:hover,
 .suggestions [role="option"][data-highlighted] {
-  background: #f3f7f3;
+  background: var(--surface-subtle);
 }
 
 .suggestions button svg,
 .suggestions [role="option"] svg {
-  color: #98a69e;
+  color: var(--muted-subtle);
 }
 
 .suggestions button span {
   margin-left: auto;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -75,7 +75,7 @@
 .entry-error {
   display: block;
   margin: 8px 0 0 8px;
-  color: #a43c32;
+  color: var(--danger);
   font-size: 12px;
 }
 
@@ -92,9 +92,9 @@
 
 .item-table-head {
   padding: 0 8px 9px;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
-  border-bottom: 1px solid #edf0ed;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .item-table-head span:first-child {
@@ -104,7 +104,7 @@
 .item-edit-row {
   min-height: 49px;
   padding: 5px 6px;
-  border-bottom: 1px solid #f1f3f0;
+  border-bottom: 1px solid var(--surface-subtle);
 }
 
 .item-entry > .item-measure-details {
@@ -123,17 +123,17 @@
   max-width: 100%;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f7f9f7;
+  background: var(--surface-tint);
   padding: 6px 10px;
-  color: #43564a;
+  color: var(--text-secondary);
   font-size: 12px;
   text-align: left;
   overflow-wrap: anywhere;
 }
 
 .purchase-history-actions .text-button:hover {
-  border-color: #bdcfc2;
-  background: var(--green-wash);
+  border-color: var(--positive-border);
+  background: var(--accent-wash);
 }
 
 .purchase-copy-choice {
@@ -146,8 +146,8 @@
   padding: 10px;
   border: 0;
   border-radius: 8px;
-  background: #f7f9f7;
-  color: #43564a;
+  background: var(--surface-tint);
+  color: var(--text-secondary);
   font-size: 13px;
 }
 
@@ -161,7 +161,7 @@
 }
 
 .item-index {
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -187,8 +187,8 @@
 .item-edit-row > input:focus,
 .yen-input:focus-within,
 .item-edit-row select:focus {
-  background: #fbfcfa;
-  border-color: #e4eae4;
+  background: var(--surface-tint);
+  border-color: var(--border-subtle);
   outline: none;
 }
 
@@ -203,8 +203,8 @@
 }
 
 .yen-input:focus-within {
-  border-color: #286d58;
-  outline: 2px solid #286d58;
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -213,7 +213,7 @@
 }
 
 .yen-input > span {
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -223,7 +223,7 @@
 }
 
 .item-edit-row select {
-  color: #87948c;
+  color: var(--muted-subtle);
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2395a199' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -236,8 +236,8 @@
   padding: 4px 8px;
   border: 0;
   border-radius: 7px;
-  background: #f3f7f2;
-  color: #5f6d65;
+  background: var(--surface-subtle);
+  color: var(--muted);
   font-size: 12px;
   display: flex;
   align-items: center;
@@ -283,19 +283,19 @@
 }
 
 .entry-input-wrap:focus-within {
-  border-color: var(--green);
+  border-color: var(--accent);
   outline: 3px solid rgb(36 106 85 / 0.22);
   outline-offset: 1px;
 }
 
 .item-edit-row > input:focus-visible,
 .item-edit-row select:focus-visible {
-  outline: 2px solid #286d58;
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
 .entry-input-wrap input::placeholder {
-  color: #657368;
+  color: var(--muted);
 }
 
 .name-wrap:has(.clear-selected-product) input {
@@ -331,7 +331,7 @@
 }
 
 .amount-wrap > span {
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
   margin-left: 7px;
 }
@@ -372,7 +372,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 5px;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 10px;
   white-space: nowrap;
 }
@@ -386,7 +386,7 @@
   border: 0;
   padding: 0;
   background: none;
-  color: #286d58;
+  color: var(--accent);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -411,14 +411,14 @@
 .entry-category-uncategorized select {
   color: var(--amber);
   background: var(--warning-bg);
-  border-color: #ebd6b7;
+  border-color: var(--warning-border);
 }
 
 .button-add {
   min-height: 44px;
-  border: 1px solid #b8d8c8;
-  background: var(--green-wash);
-  color: var(--green-dark);
+  border: 1px solid var(--positive-border);
+  background: var(--accent-wash);
+  color: var(--accent-dark);
   padding: 0 14px;
   font-size: 14px;
   font-weight: 600;
@@ -426,12 +426,12 @@
 }
 
 .button-add:hover {
-  background: #dcebe2;
+  background: var(--positive-bg);
 }
 
 .product-suggestions .product-candidate-option__description {
   padding-left: 0;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -446,12 +446,12 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #4b7a58;
+  color: var(--accent);
   cursor: pointer;
 }
 
 .clear-selected-product:focus-visible {
-  outline: 2px solid #286d58;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -461,15 +461,15 @@
   justify-content: space-between;
   align-items: center;
   padding: 14px 17px;
-  background: #fff;
-  border: 1px solid #e9ede9;
+  background: var(--paper);
+  border: 1px solid var(--border-subtle);
   border-radius: 13px;
   box-shadow: var(--shadow);
 }
 
 .total-label {
   font-size: 12px;
-  color: #5f6d65;
+  color: var(--muted);
 }
 
 .total-label strong {
@@ -663,8 +663,8 @@
     padding: 8px 10px;
     border-radius: 8px;
     box-shadow:
-      0 0 0 1px #e9ede9,
-      0 6px 22px #273a2c20;
+      0 0 0 1px var(--border-subtle),
+      0 6px 22px rgb(26 25 23 / 0.12);
   }
 
   html:has(.composer) {

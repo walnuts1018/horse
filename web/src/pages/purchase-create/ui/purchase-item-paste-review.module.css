@@ -3,9 +3,9 @@
   gap: 10px;
   margin: 0 0 12px;
   padding: 12px;
-  border: 1px solid #dfe7df;
+  border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  background: #f8faf7;
+  background: var(--surface-tint);
 }
 
 .heading,
@@ -35,14 +35,14 @@
   min-height: 34px;
   padding: 0 8px;
   border-radius: 6px;
-  background: #edf4ef;
+  background: var(--positive-bg);
   font-size: 13px;
 }
 
 .invalidRow {
   flex-wrap: wrap;
   padding-top: 8px;
-  border-top: 1px solid #e6ece5;
+  border-top: 1px solid var(--border-subtle);
   font-size: 12px;
 }
 
@@ -51,7 +51,7 @@
   display: grid;
   flex: 1 1 160px;
   gap: 4px;
-  color: #5f6d65;
+  color: var(--muted);
 }
 
 .invalidRow input,
@@ -59,21 +59,21 @@
   width: 100%;
   min-height: 40px;
   padding: 8px 10px;
-  border: 1px solid #dfe7df;
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
-  background: #fff;
-  color: #263a32;
+  background: var(--paper);
+  color: var(--ink);
   font: inherit;
 }
 
 .invalidRow label small {
-  color: #a43c32;
+  color: var(--danger);
 }
 
 .syntaxError {
   display: grid;
   gap: 6px;
-  color: #a43c32;
+  color: var(--danger);
   font-size: 12px;
 }
 

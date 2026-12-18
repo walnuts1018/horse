@@ -42,8 +42,8 @@
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: #dcece3;
-  color: #30735e;
+  background: var(--positive-bg);
+  color: var(--accent);
   font-weight: 700;
   font-size: 13px;
   flex: none;
@@ -60,10 +60,10 @@
   min-height: 44px;
   min-width: 0;
   width: 100%;
-  border: 1px solid #e9ede9;
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: #fcfdfb;
-  color: #425249;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
   padding: 0 8px;
   font-size: 14px;
 }
@@ -94,31 +94,31 @@
   padding: 6px 9px;
   border-radius: 7px;
   font-size: 9px;
-  color: #577061;
+  color: var(--muted);
 }
 
 .swatch-bg-0 {
-  background: #e9f4ed;
+  background: var(--positive-bg);
 }
 
 .swatch-bg-1 {
-  background: #fcf1e4;
+  background: var(--warning-bg);
 }
 
 .swatch-bg-2 {
-  background: #edf0f8;
+  background: var(--accent-wash);
 }
 
 .swatch-bg-3 {
-  background: #faecea;
+  background: var(--danger-bg);
 }
 
 .swatch-bg-4 {
-  background: #eaf4f3;
+  background: var(--accent-wash);
 }
 
 .swatch-bg-5 {
-  background: #f2edf7;
+  background: var(--surface-muted);
 }
 
 @media (width <= 760px) {
@@ -138,7 +138,7 @@
 }
 
 .inline-create input::placeholder {
-  color: #b1bbb5;
+  color: var(--muted-subtle);
 }
 
 @media (width <= 520px) {

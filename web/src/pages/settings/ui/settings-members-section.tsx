@@ -4,6 +4,7 @@ import { useRef, useState, type SubmitEvent } from "react";
 import type { Household } from "../../../shared/api";
 
 import { isValidHouseholdName } from "../../../entities/household";
+import { ConfirmDialog } from "../../../shared/ui";
 import {
   addHouseholdMember,
   leaveHousehold,
@@ -48,6 +49,12 @@ export function SettingsMembersSection({
   const [nameDraft, setNameDraft] = useState(householdName);
   const [prevHouseholdName, setPrevHouseholdName] = useState(householdName);
   const [newMemberName, setNewMemberName] = useState("");
+  const [pendingConfirm, setPendingConfirm] = useState<
+    | { kind: "remove"; memberId: string }
+    | { kind: "leave" }
+    | { kind: "transfer"; memberId: string; displayName: string }
+    | null
+  >(null);
 
   if (householdName !== prevHouseholdName) {
     setPrevHouseholdName(householdName);
@@ -112,13 +119,8 @@ export function SettingsMembersSection({
   };
 
   const handleRemove = async (memberId: string) => {
-    if (
-      disabled ||
-      pendingRef.current ||
-      !window.confirm("このメンバーを家計簿から除名しますか？") ||
-      !begin()
-    )
-      return;
+    if (disabled || pendingRef.current || !begin()) return;
+    setPendingConfirm(null);
     try {
       await removeHouseholdMember({ householdId, memberId });
       await onRefresh();
@@ -131,13 +133,8 @@ export function SettingsMembersSection({
   };
 
   const handleLeave = async () => {
-    if (
-      disabled ||
-      pendingRef.current ||
-      !window.confirm("この家計簿から脱退しますか？") ||
-      !begin()
-    )
-      return;
+    if (disabled || pendingRef.current || !begin()) return;
+    setPendingConfirm(null);
     try {
       await leaveHousehold({ householdId });
       onLeave();
@@ -149,13 +146,8 @@ export function SettingsMembersSection({
   };
 
   const handleTransfer = async (memberId: string, displayName: string) => {
-    if (
-      disabled ||
-      pendingRef.current ||
-      !window.confirm(`${displayName}にオーナーを移譲しますか？`) ||
-      !begin()
-    )
-      return;
+    if (disabled || pendingRef.current || !begin()) return;
+    setPendingConfirm(null);
     try {
       await transferHouseholdOwner({ householdId, newOwnerId: memberId });
       await onRefresh();
@@ -271,7 +263,7 @@ export function SettingsMembersSection({
                 className="button button-outline"
                 type="button"
                 disabled={disabled || pending}
-                onClick={() => void handleLeave()}
+                onClick={() => setPendingConfirm({ kind: "leave" })}
               >
                 脱退
               </button>
@@ -281,7 +273,13 @@ export function SettingsMembersSection({
                   className="button button-outline"
                   type="button"
                   disabled={disabled || pending}
-                  onClick={() => void handleTransfer(member.id, member.displayName)}
+                  onClick={() =>
+                    setPendingConfirm({
+                      kind: "transfer",
+                      memberId: member.id,
+                      displayName: member.displayName,
+                    })
+                  }
                 >
                   オーナーを移譲
                 </button>
@@ -289,7 +287,7 @@ export function SettingsMembersSection({
                   className="button button-danger-outline"
                   type="button"
                   disabled={disabled || pending}
-                  onClick={() => void handleRemove(member.id)}
+                  onClick={() => setPendingConfirm({ kind: "remove", memberId: member.id })}
                 >
                   除名
                 </button>
@@ -298,6 +296,46 @@ export function SettingsMembersSection({
           </div>
         </div>
       ))}
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingConfirm(null);
+        }}
+        title={
+          pendingConfirm?.kind === "leave"
+            ? "家計簿から脱退しますか？"
+            : pendingConfirm?.kind === "transfer"
+              ? "オーナーを移譲しますか？"
+              : "メンバーを除名しますか？"
+        }
+        description={
+          pendingConfirm?.kind === "leave"
+            ? "この家計簿から脱退すると、再度招待されるまでアクセスできなくなります。"
+            : pendingConfirm?.kind === "transfer"
+              ? `${pendingConfirm.displayName}にオーナー権限を移譲します。`
+              : "このメンバーを家計簿から除名します。この操作は取り消せません。"
+        }
+        confirmLabel={
+          pendingConfirm?.kind === "leave"
+            ? "脱退する"
+            : pendingConfirm?.kind === "transfer"
+              ? "移譲する"
+              : "除名する"
+        }
+        tone={pendingConfirm?.kind === "transfer" ? "primary" : "danger"}
+        confirmDisabled={disabled || pending}
+        cancelDisabled={disabled || pending}
+        onConfirm={() => {
+          if (!pendingConfirm) return;
+          if (pendingConfirm.kind === "leave") {
+            void handleLeave();
+          } else if (pendingConfirm.kind === "transfer") {
+            void handleTransfer(pendingConfirm.memberId, pendingConfirm.displayName);
+          } else {
+            void handleRemove(pendingConfirm.memberId);
+          }
+        }}
+      />
     </section>
   );
 }

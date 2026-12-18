@@ -1,4 +1,4 @@
-import { Search, SlidersHorizontal } from "lucide-react";
+import { Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { Household, Tag } from "../../../shared/api";
@@ -97,6 +97,13 @@ export function LedgerFilters({
     if (nextSearch !== null && nextSearch !== search) updateFilters({ search: nextSearch });
   };
 
+  const resetSearchDraft = () => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = null;
+    pendingSearch.current = null;
+    setSearchInput({ source: "", value: "" });
+  };
+
   const changeSearch = (value: string) => {
     setSearchInput({ source: search, value });
     pendingSearch.current = value;
@@ -134,7 +141,12 @@ export function LedgerFilters({
   if (fromMonth) addActiveFilter(`開始: ${fromMonth}`, () => updateFilters({ fromMonth: "" }));
   if (toMonth) addActiveFilter(`終了: ${toMonth}`, () => updateFilters({ toMonth: "" }));
   if (recordMode === "purchases") {
-    if (search) addActiveFilter(`検索: ${search}`, () => updateFilters({ search: "" }));
+    if (search) {
+      addActiveFilter(`検索: ${search}`, () => {
+        resetSearchDraft();
+        updateFilters({ search: "" });
+      });
+    }
     if (categoryFilter) {
       const categoryName =
         categoryFilter === "__uncategorized"
@@ -235,8 +247,11 @@ export function LedgerFilters({
                     flushSearch();
                   }
                 }}
-                placeholder="店名、品名で検索"
-                aria-label="店名、品名で検索"
+                type="search"
+                name="search"
+                autoComplete="off"
+                placeholder="店名・品名"
+                aria-label="店名・品名で検索"
               />
             </label>
           )}
@@ -494,25 +509,33 @@ export function LedgerFilters({
           </button>
         </div>
       </div>
-      {recordCount && <p className={styles.recordCount}>{recordCount}</p>}
+      {recordCount && (
+        <p className={styles.recordCount} role="status">
+          {recordCount}
+        </p>
+      )}
       {activeFilters.length > 0 && (
-        <div className={styles.activeFilters} aria-label="適用中の条件">
+        <div className={styles.activeFilters} role="group" aria-label="適用中の条件">
           {activeFilters.map(({ label, clear }) => (
             <button
               key={label}
               className={styles.filterChip}
               type="button"
               aria-label={`${label}を解除`}
-              onClick={clear}
+              onClick={() => {
+                clear();
+                disclosureButton.current?.focus();
+              }}
             >
               {label}
-              <span aria-hidden="true">×</span>
+              <X size={14} aria-hidden="true" />
             </button>
           ))}
           <button
             className="text-button"
             type="button"
-            onClick={() =>
+            onClick={() => {
+              resetSearchDraft();
               updateFilters({
                 search: "",
                 fromMonth: "",
@@ -528,8 +551,9 @@ export function LedgerFilters({
                 maximumAmount: "",
                 observationSourceFilter: "",
                 observationStateFilter: "UNMATCHED",
-              })
-            }
+              });
+              disclosureButton.current?.focus();
+            }}
           >
             条件をすべて解除
           </button>

@@ -23,6 +23,29 @@
   --warning-bg: #fbf3e4;
   --danger: #b5382a;
   --danger-bg: #fbedeb;
+  --danger-border: #d9a09a;
+  --warning-border: #e2c99b;
+  --positive-bg: #e5f0ea;
+  --surface-elevated: #fdfcf9;
+  --surface-tint: #f7f4ed;
+  --border-subtle: #e5dfd5;
+  --text-secondary: #3e3b37;
+  --positive-border: #b6d1c3;
+  --muted-subtle: #9c958a;
+  --notice-error-bg: #8e3e32;
+  --notice-warning-bg: #73500e;
+  --notice-info-bg: #334e63;
+  --chart-0: #4c8c72;
+  --chart-1: #c98f4a;
+  --chart-2: #5b74a8;
+  --chart-3: #b86b52;
+  --chart-4: #5a949a;
+  --chart-5: #8c867c;
+  --z-topbar: 10;
+  --z-sidebar: 20;
+  --z-toast: 50;
+  --z-dialog: 1100;
+  --z-skip-link: 1200;
   --shadow: 0 1px 2px rgb(26 25 23 / 0.04);
   --shadow-lg: 0 14px 36px rgb(26 25 23 / 0.16);
   --radius-sm: 6px;
@@ -231,7 +254,7 @@ a {
 
 .skip-link {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-skip-link);
   top: calc(8px + var(--safe-top));
   left: max(8px, var(--safe-left));
   padding: 10px 14px;
@@ -393,6 +416,17 @@ a {
   color: var(--danger);
 }
 
+.button-danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--paper);
+}
+
+.button-danger:hover:not(:disabled) {
+  background: #982d21;
+  border-color: #982d21;
+}
+
 .button-danger-outline:hover:not(:disabled) {
   background: var(--danger-bg);
 }
@@ -443,7 +477,7 @@ a {
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--z-dialog);
   background: rgb(26 25 23 / 0.42);
   transition: opacity var(--overlay-motion);
 }
@@ -456,7 +490,7 @@ a {
   position: fixed;
   top: var(--safe-dialog-top);
   left: var(--safe-dialog-left);
-  z-index: 61;
+  z-index: calc(var(--z-dialog) + 1);
   width: min(440px, var(--safe-dialog-width));
   max-height: var(--safe-dialog-height);
   overflow-y: auto;
@@ -503,6 +537,21 @@ a {
   margin-top: 4px;
 }
 
+.confirm-dialog-description {
+  margin: 0 0 16px;
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
 /* App Shell */
 .app-shell {
   min-height: 100dvh;
@@ -521,7 +570,7 @@ a {
   gap: 6px;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  z-index: 20;
+  z-index: var(--z-sidebar);
 }
 
 .sidebar-top {
@@ -730,7 +779,7 @@ a {
     max(var(--topbar-gutter), var(--safe-right));
   position: sticky;
   top: 0;
-  z-index: 10;
+  z-index: var(--z-topbar);
 }
 
 .crumb {
@@ -1140,9 +1189,7 @@ a {
   color: var(--danger);
 }
 
-.inline-error,
-.inline-warning,
-.inline-success {
+.inline-error {
   margin-top: 10px;
   display: flex;
   align-items: center;
@@ -1173,7 +1220,7 @@ a {
   position: fixed;
   right: 24px;
   bottom: 24px;
-  z-index: 50;
+  z-index: var(--z-toast);
   display: flex;
   align-items: center;
   gap: 8px;

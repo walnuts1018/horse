@@ -680,22 +680,16 @@ function PurchaseCreatePageContent({
             type="submit"
             className="button button-primary"
             aria-describedby={message ? "purchase-submit-error" : undefined}
-            disabled={
-              pending ||
-              submissionQueued ||
-              !outbox.ready ||
-              Boolean(outbox.storageError) ||
-              (!items.length && !itemName.trim() && !itemAmount.trim())
-            }
+            disabled={pending || submissionQueued || !outbox.ready || Boolean(outbox.storageError)}
           >
             {pending
-              ? "保存中"
+              ? "保存中…"
               : submissionQueued
                 ? "送信待ち"
                 : outbox.online
                   ? "記録する"
                   : "送信待ちにする"}
-            <Check size={16} />
+            <Check size={16} aria-hidden="true" />
           </button>
         )}
       </PurchaseItemsComposer>

@@ -19,14 +19,14 @@
 .selectionCount {
   grid-area: count;
   align-self: center;
-  color: #526258;
+  color: var(--muted);
   font-size: 12px;
   font-weight: 650;
 }
 
 .selectionLimit {
   grid-area: limit;
-  color: #9d352d;
+  color: var(--danger);
   font-size: 12px;
 }
 
@@ -43,7 +43,7 @@
 
 .actionList legend {
   margin-bottom: 8px;
-  color: #526258;
+  color: var(--muted);
   font-size: 12px;
   font-weight: 600;
 }
@@ -54,9 +54,9 @@
 }
 
 .activeAction {
-  border-color: var(--green);
-  background: var(--green-wash);
-  color: var(--green-dark);
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-dark);
 }
 
 .settings {
@@ -93,7 +93,7 @@
   align-items: center;
   gap: 12px;
   min-height: 44px;
-  color: var(--green-dark);
+  color: var(--accent-dark);
   font-weight: 650;
 }
 
@@ -112,7 +112,7 @@
 .tagEditor legend {
   grid-column: 1 / -1;
   margin-bottom: 2px;
-  color: #526258;
+  color: var(--muted);
   font-size: 13px;
   font-weight: 650;
 }
@@ -135,20 +135,20 @@
   padding: 5px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--paper);
 }
 
 .tagChip {
   padding: 3px 9px;
   border-radius: 999px;
-  background: var(--green-wash);
-  color: var(--green-dark);
+  background: var(--accent-wash);
+  color: var(--accent-dark);
   font-size: 12px;
   font-weight: 600;
 }
 
 .emptyTags {
-  color: #66736a;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -170,7 +170,7 @@
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--paper);
 }
 
 .tagChoice input {
@@ -185,34 +185,11 @@
 .deleteButton {
   grid-area: delete;
   justify-self: end;
-  border-color: #c76b63;
-  color: #9d352d;
+  border-color: var(--danger-border);
+  color: var(--danger);
 }
 
-.deleteDialog {
-  width: min(420px, calc(100vw - 32px));
-  padding: 20px;
-  border: 0;
-  color: inherit;
-}
 
-.deleteDialog::backdrop {
-  background: rgb(20 30 24 / 0.68);
-}
-
-.deleteDialog h2 {
-  margin: 0 0 12px;
-}
-
-.deleteDialog p {
-  margin: 0 0 20px;
-}
-
-.deleteDialogActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
 
 .clearButton {
   grid-area: clear;

@@ -33,7 +33,7 @@
   border-radius: 8px;
   padding: 0 9px;
   color: var(--ink);
-  background: #fff;
+  background: var(--paper);
   font-size: 14px;
 }
 
@@ -41,9 +41,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-top: 1px solid #eef1ee;
+  border-top: 1px solid var(--surface-subtle);
   padding-top: 12px;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -61,7 +61,7 @@
   align-items: center;
   gap: 10px;
   min-height: 49px;
-  border-bottom: 1px solid #f0f3f0;
+  border-bottom: 1px solid var(--surface-subtle);
 }
 
 .settingRow:last-child {
@@ -75,12 +75,12 @@
 
 .settingRow b {
   font-size: 12px;
-  color: #526259;
+  color: var(--muted);
 }
 
 .settingRow small {
   margin-top: 3px;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 

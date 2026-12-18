@@ -1,8 +1,8 @@
-import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { errorMessage } from "../../../shared/lib";
+import { ConfirmDialog } from "../../../shared/ui";
 import { removeMcpAccountLink, startMcpAccountLink } from "../api/mcp-account-link";
 
 import styles from "./manage-mcp-grants.module.css";
@@ -20,7 +20,6 @@ export function McpAccountLink({
 }) {
   const queryClient = useQueryClient();
   const [unlinkOpen, setUnlinkOpen] = useState(false);
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const actionRef = useRef<HTMLButtonElement>(null);
   const feedbackRef = useRef<HTMLOutputElement>(null);
   const confirmedUnlink = useRef(false);
@@ -108,29 +107,17 @@ export function McpAccountLink({
       >
         {status}
       </output>
-      <AlertDialog.Root open={unlinkOpen} onOpenChange={setUnlinkOpen}>
-        <AlertDialog.Portal>
-          <AlertDialog.Backdrop className={styles.backdrop} />
-          <AlertDialog.Popup
-            className={`panel ${styles.dialog}`}
-            initialFocus={cancelRef}
-            finalFocus={() => (confirmedUnlink.current ? feedbackRef.current : actionRef.current)}
-          >
-            <AlertDialog.Title>アカウントの連携を解除しますか？</AlertDialog.Title>
-            <AlertDialog.Description>
-              すべての家計簿で、このアカウントからAIアプリに付与した許可が取り消されます。
-            </AlertDialog.Description>
-            <div className={styles.actions}>
-              <AlertDialog.Close ref={cancelRef} type="button" className="button">
-                戻る
-              </AlertDialog.Close>
-              <button type="button" className="button button-primary" onClick={confirmUnlink}>
-                連携を解除
-              </button>
-            </div>
-          </AlertDialog.Popup>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
+      <ConfirmDialog
+        open={unlinkOpen}
+        onOpenChange={setUnlinkOpen}
+        title="アカウントの連携を解除しますか？"
+        description="すべての家計簿で、このアカウントからAIアプリに付与した許可が取り消されます。"
+        cancelLabel="戻る"
+        confirmLabel="連携を解除"
+        tone="danger"
+        finalFocus={() => (confirmedUnlink.current ? feedbackRef.current : actionRef.current)}
+        onConfirm={confirmUnlink}
+      />
     </div>
   );
 }

@@ -7,18 +7,18 @@
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 0.75rem;
-  background: var(--paper, #fff);
+  background: var(--paper, var(--paper));
   color: var(--ink);
   font-weight: 600;
   text-decoration: none;
 }
 
 .home-page .home-review-link:hover {
-  background: var(--green-wash);
+  background: var(--accent-wash);
 }
 
 .home-page .home-review-link:focus-visible {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -68,8 +68,8 @@
   block-size: 3rem;
   place-items: center;
   border-radius: 50%;
-  background: var(--green-wash);
-  color: var(--green);
+  background: var(--accent-wash);
+  color: var(--accent);
 }
 
 .home-page .home-first-purchase h2 {
@@ -87,7 +87,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
   border: 1px solid var(--line);
   border-radius: 0.75rem;
-  background: var(--paper, #fff);
+  background: var(--paper, var(--paper));
   overflow: clip;
 }
 
@@ -110,12 +110,12 @@
 
 .home-page .home-metric:hover,
 .home-page .home-metric:active {
-  background: var(--green-wash);
+  background: var(--accent-wash);
 }
 
 .home-page .home-metric:focus-visible,
 .home-page .purchase-row:focus-visible {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -168,7 +168,7 @@
 
 .home-page .purchase-row:hover,
 .home-page .purchase-row:active {
-  background: var(--green-wash);
+  background: var(--accent-wash);
 }
 
 .home-page .purchase-meta b {
