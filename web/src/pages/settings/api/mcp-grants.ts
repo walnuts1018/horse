@@ -1,10 +1,13 @@
 import { fetchQuery, graphql } from "react-relay";
 
-import type { McpGrantsQuery } from "../../../shared/api/__generated__/McpGrantsQuery.graphql";
-import type { RevokeMcpGrantMutation } from "../../../shared/api/__generated__/RevokeMcpGrantMutation.graphql";
-import type { SetMcpGrantMutation } from "../../../shared/api/__generated__/SetMcpGrantMutation.graphql";
-
-import { commitGraphQLMutation, getRelayEnvironment, MutationUserError } from "../../../shared/api";
+import {
+  commitGraphQLMutation,
+  getRelayEnvironment,
+  type McpGrantsQuery,
+  MutationUserError,
+  type RevokeMcpGrantMutation,
+  type SetMcpGrantMutation,
+} from "../../../shared/api";
 
 const grantsQuery = graphql`
   query McpGrantsQuery($householdId: ID!) {
