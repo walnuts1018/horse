@@ -309,6 +309,9 @@ pub async fn graphql_nodes(
     if global_ids.is_empty() {
         return Ok(Vec::new());
     }
+    if global_ids.len() > 100 {
+        return Err(Error::new("too many node ids (max 100)"));
+    }
     for global_id in &global_ids {
         let decoded = decode_relay_id(global_id)?;
         match decoded.type_name.as_str() {

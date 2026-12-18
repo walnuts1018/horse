@@ -352,10 +352,16 @@ async fn earliest_period(
 ) -> Result<Option<NaiveDate>, SettlementPreviewPersistenceError> {
     use public::funding_obligations::dsl as obligations;
     use public::purchases::dsl as purchases;
+    use public::settlement_adjustments::dsl as adjustments;
 
     let obligation_period = obligations::funding_obligations
         .filter(obligations::household_id.eq(household_id))
         .select(min(obligations::period_start))
+        .first::<Option<NaiveDate>>(conn)
+        .await?;
+    let adjustment_period = adjustments::settlement_adjustments
+        .filter(adjustments::household_id.eq(household_id))
+        .select(min(adjustments::period_start))
         .first::<Option<NaiveDate>>(conn)
         .await?;
     let schedule_start = policy.earliest_schedule_start(conn, household_id).await?;
@@ -367,10 +373,15 @@ async fn earliest_period(
         .first::<Option<DateTime<Utc>>>(conn)
         .await?
         .map(accounting_period_start);
-    Ok([obligation_period, schedule_start, purchase_start]
-        .into_iter()
-        .flatten()
-        .min())
+    Ok([
+        obligation_period,
+        adjustment_period,
+        schedule_start,
+        purchase_start,
+    ]
+    .into_iter()
+    .flatten()
+    .min())
 }
 
 async fn load_month(

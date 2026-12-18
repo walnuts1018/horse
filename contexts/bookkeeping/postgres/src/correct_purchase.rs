@@ -251,51 +251,18 @@ impl<E: EvidenceOperations, P: super::settlement_preview::PolicySettlementData>
         } else {
             original_period
         };
-        let mut period_dates = if original_period <= effective_period {
-            vec![original_period, effective_period]
-        } else {
-            vec![effective_period, original_period]
-        };
-        period_dates.dedup();
-        for period_start in &period_dates {
-            diesel::insert_into(accounting_periods::table)
-                .values((
-                    accounting_periods::household_id.eq(household_id),
-                    accounting_periods::period_start.eq(period_start),
-                    accounting_periods::status.eq("OPEN"),
-                    accounting_periods::revision.eq(1_i64),
-                ))
-                .on_conflict((
-                    accounting_periods::household_id,
-                    accounting_periods::period_start,
-                ))
-                .do_nothing()
-                .execute(&mut *conn)
-                .await?;
-        }
-        let locked_periods = accounting_periods::table
-            .filter(accounting_periods::household_id.eq(household_id))
-            .filter(accounting_periods::period_start.eq_any(&period_dates))
-            .order(accounting_periods::period_start.asc())
-            .for_update()
-            .select((
-                accounting_periods::period_start,
-                accounting_periods::status,
-                accounting_periods::revision,
-            ))
-            .load::<(NaiveDate, String, i64)>(conn)
-            .await?;
+        let period_dates = std::collections::BTreeSet::from([original_period, effective_period]);
+        let locked_periods =
+            crate::period_lock::ensure_and_lock_periods(conn, household_id, &period_dates).await?;
         if locked_periods.len() != period_dates.len() {
             return Err(CorrectPurchasePersistenceError::AccountingPeriodClosed);
         }
         let original_status = locked_periods
-            .iter()
-            .find(|(date, _, _)| *date == original_period)
-            .map(|(_, status, _)| status.as_str());
+            .get(&original_period)
+            .map(|(status, _)| status.as_str());
         let effective_status = locked_periods
-            .iter()
-            .find(|(date, _, _)| *date == effective_period)
-            .map(|(_, status, _)| status.as_str());
+            .get(&effective_period)
+            .map(|(status, _)| status.as_str());
         if original_status
             != Some(match original_status_hint {
                 AccountingPeriodStatus::Open => "OPEN",
@@ -310,22 +277,19 @@ impl<E: EvidenceOperations, P: super::settlement_preview::PolicySettlementData>
             _ => return Err(CorrectPurchasePersistenceError::AccountingPeriodClosed),
         }
         let period_model = |date: NaiveDate| {
-            locked_periods
-                .iter()
-                .find(|(period_start, _, _)| *period_start == date)
-                .and_then(|(_, status, revision)| {
-                    let year_month = YearMonth::new(
-                        u16::try_from(date.year()).ok()?,
-                        u8::try_from(date.month()).ok()?,
-                    )
-                    .ok()?;
-                    let revision = u64::try_from(*revision).ok()?;
-                    match status.as_str() {
-                        "OPEN" => AccountingPeriod::open(year_month, revision).ok(),
-                        "CLOSED" => AccountingPeriod::closed(year_month, revision).ok(),
-                        _ => None,
-                    }
-                })
+            locked_periods.get(&date).and_then(|(status, revision)| {
+                let year_month = YearMonth::new(
+                    u16::try_from(date.year()).ok()?,
+                    u8::try_from(date.month()).ok()?,
+                )
+                .ok()?;
+                let revision = u64::try_from(*revision).ok()?;
+                match status.as_str() {
+                    "OPEN" => AccountingPeriod::open(year_month, revision).ok(),
+                    "CLOSED" => AccountingPeriod::closed(year_month, revision).ok(),
+                    _ => None,
+                }
+            })
         };
         let original_period_model =
             period_model(original_period).ok_or(CorrectPurchasePersistenceError::InvalidPeriod)?;
@@ -936,59 +900,34 @@ async fn persist_correct_purchase_in_transaction(
     let correction_id = Uuid::new_v4();
     let journal_id = Uuid::new_v4();
     let ledger_entry_id = Uuid::new_v4();
-    use public::accounting_periods::dsl as periods;
     use public::idempotency_records::dsl as idem;
     use public::journals::dsl as journals;
     use public::ledger_entries::dsl as ledger;
     use public::purchases::dsl as purchases;
 
-    let period_dates = if original_period <= effective_period {
-        vec![original_period, effective_period]
-    } else {
-        vec![effective_period, original_period]
-    };
-    for period_start in &period_dates {
-        diesel::insert_into(periods::accounting_periods)
-            .values((
-                periods::household_id.eq(household_id),
-                periods::period_start.eq(period_start),
-                periods::status.eq("OPEN"),
-                periods::revision.eq(1_i64),
-            ))
-            .on_conflict((periods::household_id, periods::period_start))
-            .do_nothing()
-            .execute(&mut *conn)
+    let period_dates = std::collections::BTreeSet::from([original_period, effective_period]);
+    let locked_periods =
+        crate::period_lock::ensure_and_lock_periods(&mut *conn, household_id, &period_dates)
             .await?;
-    }
-    let locked_periods = periods::accounting_periods
-        .filter(periods::household_id.eq(household_id))
-        .filter(periods::period_start.eq_any(&period_dates))
-        .order(periods::period_start.asc())
-        .for_update()
-        .select((periods::period_start, periods::status, periods::revision))
-        .load::<(NaiveDate, String, i64)>(&mut *conn)
-        .await?;
     if locked_periods.len() != period_dates.len() {
         return Err(CorrectPurchasePersistenceError::AccountingPeriodClosed);
     }
     let original_row = locked_periods
-        .iter()
-        .find(|(date, _, _)| *date == original_period)
+        .get(&original_period)
         .ok_or(CorrectPurchasePersistenceError::AccountingPeriodClosed)?;
     let effective_row = locked_periods
-        .iter()
-        .find(|(date, _, _)| *date == effective_period)
+        .get(&effective_period)
         .ok_or(CorrectPurchasePersistenceError::AccountingPeriodClosed)?;
     let expected_original_status = match decision.original_period.status() {
         AccountingPeriodStatus::Open => "OPEN",
         AccountingPeriodStatus::Closed => "CLOSED",
     };
     let expected_effective_status = "OPEN";
-    if original_row.1 != expected_original_status
-        || effective_row.1 != expected_effective_status
-        || u64::try_from(original_row.2).ok() != Some(decision.original_period.revision())
-        || u64::try_from(effective_row.2).ok() != Some(decision.effective_period.revision())
-        || effective_row.1 != "OPEN"
+    if original_row.0 != expected_original_status
+        || effective_row.0 != expected_effective_status
+        || u64::try_from(original_row.1).ok() != Some(decision.original_period.revision())
+        || u64::try_from(effective_row.1).ok() != Some(decision.effective_period.revision())
+        || effective_row.0 != "OPEN"
     {
         return Err(CorrectPurchasePersistenceError::AccountingPeriodClosed);
     }

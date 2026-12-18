@@ -67,10 +67,14 @@ pub struct SharedPurchaseDraftChange {
     pub cursor: String,
 }
 
+const MAX_SUBSCRIPTIONS_PER_SESSION: usize = 16;
+const MAX_SUBSCRIPTIONS_GLOBAL: usize = 512;
+
 #[derive(Clone)]
 struct Watch<T> {
     key: Uuid,
     cursor: i64,
+    session_token_hash: [u8; 32],
     tx: mpsc::Sender<T>,
 }
 
@@ -428,8 +432,12 @@ mod tests {
         let hub = SubscriptionHub::default();
         let (tx_a, _rx_a) = mpsc::channel(1);
         let (tx_b, _rx_b) = mpsc::channel(1);
-        let watch_a = hub.register_purchase(household_a, 0, tx_a);
-        let watch_b = hub.register_purchase(household_b, 0, tx_b);
+        let watch_a = hub
+            .register_purchase(household_a, 0, [1_u8; 32], tx_a)
+            .unwrap();
+        let watch_b = hub
+            .register_purchase(household_b, 0, [1_u8; 32], tx_b)
+            .unwrap();
         let query = EventQuery {
             event: PurchaseEvent {
                 cursor: 5,
@@ -449,6 +457,24 @@ mod tests {
         let watches = hub.purchases.lock().unwrap();
         assert_eq!(watches[&watch_a].cursor, 5);
         assert_eq!(watches[&watch_b].cursor, 0);
+    }
+
+    #[test]
+    fn subscription_hub_enforces_per_session_limit() {
+        let hub = SubscriptionHub::default();
+        let session = [9_u8; 32];
+        let mut receivers = Vec::new();
+        for _ in 0..MAX_SUBSCRIPTIONS_PER_SESSION {
+            let (tx, rx) = mpsc::channel(1);
+            receivers.push(rx);
+            hub.register_purchase(Uuid::now_v7(), 0, session, tx)
+                .unwrap();
+        }
+        let (tx, _rx) = mpsc::channel(1);
+        assert!(
+            hub.register_purchase(Uuid::now_v7(), 0, session, tx)
+                .is_err()
+        );
     }
 }
 
@@ -513,6 +539,8 @@ impl SubscriptionRoot {
         let query = Arc::clone(ctx.data::<Arc<dyn SubscriptionQuery>>()?);
         let actor = actor(ctx)?;
         let session_token_hash = ctx.data::<SessionTokenHash>()?.0;
+        let hub = ctx.data::<Arc<SubscriptionHub>>()?;
+        hub.check_capacity(session_token_hash)?;
         let household = decode_household_id(&household_id)?;
         authorize_session(query.as_ref(), actor, session_token_hash).await?;
         authorize_household(query.as_ref(), actor, household).await?;
@@ -524,8 +552,7 @@ impl SubscriptionRoot {
                 .map_err(crate::internal_error)?,
         };
         let (tx, rx) = mpsc::channel(16);
-        let hub = ctx.data::<Arc<SubscriptionHub>>()?;
-        let id = hub.register_purchase(household, cursor, tx);
+        let id = hub.register_purchase(household, cursor, session_token_hash, tx)?;
         hub.start(Arc::clone(&query));
         let mut authorization_interval = tokio::time::interval(Duration::from_secs(30));
         authorization_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -582,6 +609,8 @@ impl SubscriptionRoot {
         let query = Arc::clone(ctx.data::<Arc<dyn SubscriptionQuery>>()?);
         let actor = actor(ctx)?;
         let session_token_hash = ctx.data::<SessionTokenHash>()?.0;
+        let hub = ctx.data::<Arc<SubscriptionHub>>()?;
+        hub.check_capacity(session_token_hash)?;
         let draft_id = Uuid::parse_str(id.as_str()).map_err(crate::internal_error)?;
         authorize_session(query.as_ref(), actor, session_token_hash).await?;
         let cursor = query
@@ -595,8 +624,7 @@ impl SubscriptionRoot {
             .transpose()?
             .unwrap_or(cursor);
         let (tx, rx) = mpsc::channel(1);
-        let hub = ctx.data::<Arc<SubscriptionHub>>()?;
-        let watch_id = hub.register_draft(draft_id, cursor, tx);
+        let watch_id = hub.register_draft(draft_id, cursor, session_token_hash, tx)?;
         hub.start(Arc::clone(&query));
         let mut authorization_interval = tokio::time::interval(Duration::from_secs(30));
         authorization_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -725,30 +753,83 @@ impl SubscriptionHub {
                 .unwrap_or_else(|e| e.into_inner())
                 .is_empty()
     }
-    fn register_purchase(&self, key: Uuid, cursor: i64, tx: mpsc::Sender<PurchaseChange>) -> u64 {
+    fn check_capacity_locked(
+        purchases: &HashMap<u64, Watch<PurchaseChange>>,
+        drafts: &HashMap<u64, Watch<SharedPurchaseDraftChange>>,
+        session_token_hash: [u8; 32],
+    ) -> Result<()> {
+        if purchases.len() + drafts.len() >= MAX_SUBSCRIPTIONS_GLOBAL {
+            return Err(Error::new("too many active subscriptions"));
+        }
+        let session_count = purchases
+            .values()
+            .filter(|watch| watch.session_token_hash == session_token_hash)
+            .count()
+            + drafts
+                .values()
+                .filter(|watch| watch.session_token_hash == session_token_hash)
+                .count();
+        if session_count >= MAX_SUBSCRIPTIONS_PER_SESSION {
+            return Err(Error::new("too many active subscriptions for session"));
+        }
+        Ok(())
+    }
+
+    fn check_capacity(&self, session_token_hash: [u8; 32]) -> Result<()> {
+        self.remove_closed_watches();
+        let purchases = self.purchases.lock().unwrap_or_else(|e| e.into_inner());
+        let drafts = self.drafts.lock().unwrap_or_else(|e| e.into_inner());
+        Self::check_capacity_locked(&purchases, &drafts, session_token_hash)
+    }
+
+    fn register_purchase(
+        &self,
+        key: Uuid,
+        cursor: i64,
+        session_token_hash: [u8; 32],
+        tx: mpsc::Sender<PurchaseChange>,
+    ) -> Result<u64> {
+        let mut purchases = self.purchases.lock().unwrap_or_else(|e| e.into_inner());
+        let drafts = self.drafts.lock().unwrap_or_else(|e| e.into_inner());
+        Self::check_capacity_locked(&purchases, &drafts, session_token_hash)?;
         let mut next = self.next_id.lock().unwrap_or_else(|e| e.into_inner());
         *next += 1;
         let id = *next;
-        self.purchases
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, Watch { key, cursor, tx });
-        id
+        purchases.insert(
+            id,
+            Watch {
+                key,
+                cursor,
+                session_token_hash,
+                tx,
+            },
+        );
+        Ok(id)
     }
+
     fn register_draft(
         &self,
         key: Uuid,
         cursor: i64,
+        session_token_hash: [u8; 32],
         tx: mpsc::Sender<SharedPurchaseDraftChange>,
-    ) -> u64 {
+    ) -> Result<u64> {
+        let purchases = self.purchases.lock().unwrap_or_else(|e| e.into_inner());
+        let mut drafts = self.drafts.lock().unwrap_or_else(|e| e.into_inner());
+        Self::check_capacity_locked(&purchases, &drafts, session_token_hash)?;
         let mut next = self.next_id.lock().unwrap_or_else(|e| e.into_inner());
         *next += 1;
         let id = *next;
-        self.drafts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, Watch { key, cursor, tx });
-        id
+        drafts.insert(
+            id,
+            Watch {
+                key,
+                cursor,
+                session_token_hash,
+                tx,
+            },
+        );
+        Ok(id)
     }
     fn remove_purchase(&self, id: u64) {
         self.purchases

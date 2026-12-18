@@ -128,7 +128,6 @@ pub fn calculate_settlement_preview(
     let period_end = period_start + days_in_month;
 
     let mut totals = vec![Totals::default(); input.members.len()];
-    let mut active = BTreeSet::new();
     let mut participants_in_period = BTreeSet::new();
     for (index, member) in input.members.iter().enumerate() {
         let participates_in_period = member
@@ -136,12 +135,6 @@ pub fn calculate_settlement_preview(
             .is_none_or(|left| left > period_start as i64 * MICROS_PER_DAY - JST_OFFSET_MICROS);
         if participates_in_period {
             participants_in_period.insert(index);
-        }
-        let has_unsettled_balance = previous_due_by_member
-            .get(&member.id)
-            .is_some_and(|amount| *amount != 0);
-        if participates_in_period || has_unsettled_balance {
-            active.insert(index);
         }
     }
     let mut funding = BTreeMap::<(usize, String), Totals>::new();
@@ -151,9 +144,6 @@ pub fn calculate_settlement_preview(
         }
         if obligation.scheduled_yen < 0 || obligation.paid_yen < 0 {
             return Err(SettlementPreviewError::InvalidSettlement);
-        }
-        if obligation.paid_yen != 0 {
-            active.insert(obligation.member_id);
         }
         funding.insert(
             (obligation.member_id, obligation.pool_id),
@@ -207,7 +197,7 @@ pub fn calculate_settlement_preview(
         latest.insert(key, schedule);
     }
     for (key, schedule) in latest {
-        if !active.contains(&key.0) {
+        if !participants_in_period.contains(&key.0) {
             return Err(SettlementPreviewError::InvalidMemberIndex);
         }
         let scheduled = schedule_amount(period_start, period_end, &schedule)?;
@@ -229,9 +219,6 @@ pub fn calculate_settlement_preview(
         if adjustment.member_id >= input.members.len() {
             return Err(SettlementPreviewError::InvalidMemberIndex);
         }
-        if adjustment.amount_yen != 0 {
-            active.insert(adjustment.member_id);
-        }
         totals[adjustment.member_id].monthly = totals[adjustment.member_id]
             .monthly
             .checked_add(adjustment.amount_yen)
@@ -247,9 +234,6 @@ pub fn calculate_settlement_preview(
         if adjustment.member_id >= input.members.len() {
             return Err(SettlementPreviewError::InvalidMemberIndex);
         }
-        if adjustment.monthly_adjustment_yen != 0 || adjustment.advance_credit_yen != 0 {
-            active.insert(adjustment.member_id);
-        }
         let total = &mut totals[adjustment.member_id];
         total.monthly = total
             .monthly
@@ -261,14 +245,22 @@ pub fn calculate_settlement_preview(
             .ok_or(SettlementPreviewError::AmountOverflow)?;
     }
 
-    let mut result = Vec::with_capacity(active.len());
-    for index in active {
-        let member = &input.members[index];
+    let mut result = Vec::new();
+    for (index, member) in input.members.iter().enumerate() {
         let carry = previous_due_by_member
             .get(&member.id)
             .copied()
             .unwrap_or_default();
         let value = &totals[index];
+        if !bookkeeping_domain::is_eligible_settlement_member(
+            participants_in_period.contains(&index),
+            carry,
+            value.paid,
+            value.monthly,
+            value.advance,
+        ) {
+            continue;
+        }
         let amounts = calculate_settlement(DomainSettlementInput {
             scheduled_yen: value.scheduled,
             paid_yen: value.paid,

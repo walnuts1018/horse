@@ -1,5 +1,6 @@
 pub use horse_postgres_common::{AsyncPgConnection, PgPool, schema};
 
+mod period_lock;
 mod persistence_values;
 mod purchase_edit_gate;
 

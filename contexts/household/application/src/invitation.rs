@@ -194,6 +194,7 @@ pub struct MembershipStatus {
 pub trait AcceptInvitationOperations {
     type Error: From<InvitationError>;
 
+    async fn find_invitation_household_id(&mut self) -> Result<HouseholdId, Self::Error>;
     async fn load_invitation(&mut self) -> Result<AcceptInvitationFacts, Self::Error>;
     async fn lock_household(&mut self, household_id: &HouseholdId) -> Result<(), Self::Error>;
     async fn load_membership(
@@ -215,8 +216,7 @@ pub async fn accept_invitation_by_token<O: AcceptInvitationOperations>(
     expected_household_id: Option<HouseholdId>,
     now: DateTime<Utc>,
 ) -> Result<HouseholdId, O::Error> {
-    let facts = operations.load_invitation().await?;
-    let household_id = facts.household_id;
+    let household_id = operations.find_invitation_household_id().await?;
     if expected_household_id
         .as_ref()
         .is_some_and(|id| id != &household_id)
@@ -224,6 +224,10 @@ pub async fn accept_invitation_by_token<O: AcceptInvitationOperations>(
         return Err(InvitationError::NotFound.into());
     }
     operations.lock_household(&household_id).await?;
+    let facts = operations.load_invitation().await?;
+    if facts.household_id != household_id {
+        return Err(InvitationError::NotFound.into());
+    }
     let membership = operations
         .load_membership(&household_id, &member_id)
         .await?;

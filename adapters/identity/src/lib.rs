@@ -41,6 +41,7 @@ pub struct Principal {
     pub member_id: Uuid,
     pub subject: String,
     pub display_name: String,
+    pub session_token_hash: [u8; 32],
 }
 
 #[derive(Debug)]
@@ -66,14 +67,14 @@ pub async fn resolve_session(
     if token.is_empty() {
         return Ok(None);
     }
-    let token_hash = Sha256::digest(token.as_bytes()).to_vec();
+    let token_hash: [u8; 32] = Sha256::digest(token.as_bytes()).into();
     let mut conn = pool
         .get()
         .await
         .map_err(|error| ResolveError::Pool(error.to_string()))?;
     let result = oidc_sessions::table
         .inner_join(members::table.on(members::id.eq(oidc_sessions::member_id)))
-        .filter(oidc_sessions::token_hash.eq(token_hash))
+        .filter(oidc_sessions::token_hash.eq(token_hash.as_slice()))
         .filter(oidc_sessions::expiry.gt(Utc::now()))
         .select((members::id, members::oidc_subject, members::display_name))
         .first::<(Uuid, String, String)>(&mut conn)
@@ -84,7 +85,27 @@ pub async fn resolve_session(
         member_id,
         subject,
         display_name,
+        session_token_hash: token_hash,
     }))
+}
+
+pub async fn is_session_valid(
+    pool: &Pool<AsyncPgConnection>,
+    token_hash: &[u8; 32],
+) -> Result<bool, ResolveError> {
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| ResolveError::Pool(error.to_string()))?;
+    let exists = oidc_sessions::table
+        .filter(oidc_sessions::token_hash.eq(token_hash.as_slice()))
+        .filter(oidc_sessions::expiry.gt(Utc::now()))
+        .select(oidc_sessions::member_id)
+        .first::<Uuid>(&mut conn)
+        .await
+        .optional()
+        .map_err(ResolveError::Database)?;
+    Ok(exists.is_some())
 }
 
 pub async fn revoke_cookie(

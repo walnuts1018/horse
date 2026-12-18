@@ -22,6 +22,22 @@ pub enum SettlementError {
     AmountOverflow,
 }
 
+/// 精算対象メンバーに含めるべきかを判定する。
+/// 期首時点で在籍しているか、繰越残高・入金・月次調整・立替控除のいずれかが非ゼロの場合に対象となる。
+pub fn is_eligible_settlement_member(
+    participates_in_period: bool,
+    previous_due_yen: i64,
+    paid_yen: i64,
+    monthly_adjustment_yen: i64,
+    advance_credit_yen: i64,
+) -> bool {
+    participates_in_period
+        || previous_due_yen != 0
+        || paid_yen != 0
+        || monthly_adjustment_yen != 0
+        || advance_credit_yen != 0
+}
+
 pub fn calculate_settlement(input: SettlementInput) -> Result<SettlementAmounts, SettlementError> {
     if input.scheduled_yen < 0 || input.paid_yen < 0 || input.advance_credit_yen < 0 {
         return Err(SettlementError::NegativeNonnegativeAmount);
@@ -115,5 +131,15 @@ mod tests {
             }),
             Err(super::SettlementError::AmountOutOfRange)
         );
+    }
+
+    #[test]
+    fn eligible_settlement_member_includes_left_member_only_when_amounts_nonzero() {
+        assert!(super::is_eligible_settlement_member(true, 0, 0, 0, 0));
+        assert!(!super::is_eligible_settlement_member(false, 0, 0, 0, 0));
+        assert!(super::is_eligible_settlement_member(false, 500, 0, 0, 0));
+        assert!(super::is_eligible_settlement_member(false, 0, 100, 0, 0));
+        assert!(super::is_eligible_settlement_member(false, 0, 0, -200, 0));
+        assert!(super::is_eligible_settlement_member(false, 0, 0, 0, 300));
     }
 }

@@ -285,7 +285,7 @@ async fn list_invitations_inner(
                         .and(invitations::id.lt(id))),
             );
         }
-        let mut rows = query
+        query
             .order_by((invitations::created_at.asc(), invitations::id.desc()))
             .limit(i64::try_from(page_size + 1).unwrap_or(i64::MAX))
             .select((
@@ -304,9 +304,7 @@ async fn list_invitations_inner(
                 Option<DateTime<Utc>>,
                 Option<DateTime<Utc>>,
             )>(&mut *conn)
-            .await?;
-        rows.reverse();
-        rows
+            .await?
     } else {
         let mut query = invitations::table
             .filter(invitations::household_id.eq(household_id))
@@ -350,10 +348,10 @@ async fn list_invitations_inner(
             )>(&mut *conn)
             .await?
     };
-    let has_extra = rows.len() > page_size;
+    let (rows, has_extra) =
+        horse_postgres_common::truncate_and_orient_page(rows, page_size, backward);
     let rows = rows
         .into_iter()
-        .take(page_size)
         .map(|row| InvitationStateDto {
             id: row.0.to_string(),
             household_id: row.1.to_string(),
@@ -559,6 +557,18 @@ struct PostgresAcceptInvitationOperations<'a> {
 
 impl AcceptInvitationOperations for PostgresAcceptInvitationOperations<'_> {
     type Error = HouseholdInvitationError;
+
+    async fn find_invitation_household_id(&mut self) -> Result<HouseholdId, Self::Error> {
+        use public::household_invitations as invitations;
+        let household_id = invitations::table
+            .filter(invitations::token_hash.eq(self.token_hash.to_vec()))
+            .select(invitations::household_id)
+            .first::<Uuid>(&mut *self.conn)
+            .await
+            .optional()?
+            .ok_or(HouseholdInvitationError::InvitationNotFound)?;
+        Ok(HouseholdId::from(household_id))
+    }
 
     async fn load_invitation(&mut self) -> Result<AcceptInvitationFacts, Self::Error> {
         use public::household_invitations as invitations;

@@ -81,10 +81,7 @@ pub async fn resolve_account_balance_analysis(
     if to_date < from_date || to_date > from_date + chrono::Months::new(120) {
         return Err(Error::new("to must be within ten years after from"));
     }
-    let first = first.unwrap_or(20);
-    if first <= 0 {
-        return Err(Error::new("first must be greater than zero"));
-    }
+    let first = crate::PageLimit::new(first, 20)?;
     let start = from_date.and_hms_opt(0, 0, 0).unwrap().and_utc();
     let end = (to_date + chrono::Months::new(1))
         .and_hms_opt(0, 0, 0)
@@ -113,7 +110,7 @@ pub async fn resolve_account_balance_analysis(
             start,
             end,
             after_id,
-            usize::try_from(first).map_err(crate::internal_error)?,
+            first.as_usize(),
         )
         .await
         .map_err(map_query_error)?;

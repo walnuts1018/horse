@@ -1364,9 +1364,12 @@ fn decode_household_id(value: &str) -> Option<uuid::Uuid> {
 
 fn document_mime(filename: &str, declared: &str, data: &[u8]) -> Option<&'static str> {
     let lower = filename.to_ascii_lowercase();
-    if declared == "message/rfc822" && (lower.ends_with(".eml") || lower.ends_with(".rfc822")) {
+    if declared == "message/rfc822"
+        && (lower.ends_with(".eml") || lower.ends_with(".rfc822"))
+        && !data.contains(&0)
+    {
         Some("message/rfc822")
-    } else if declared == "text/csv" && lower.ends_with(".csv") {
+    } else if declared == "text/csv" && lower.ends_with(".csv") && !data.contains(&0) {
         Some("text/csv")
     } else if data.starts_with(b"%PDF-")
         && (declared == "application/pdf" || lower.ends_with(".pdf"))
@@ -1443,29 +1446,48 @@ async fn document_content(
     };
     drop(pooled);
     match store.get(&object_key, &mime_type).await {
-        Ok(document) => {
-            let mut response = Response::new(axum::body::Body::from(document.data));
-            *response.status_mut() = StatusCode::OK;
-            response.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_str(&document.mime_type)
-                    .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
-            );
-            response.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("private, no-store"),
-            );
-            response.headers_mut().insert(
-                header::CONTENT_DISPOSITION,
-                HeaderValue::from_static("inline"),
-            );
-            response
-        }
+        Ok(document) => build_document_content_response(document.data, &document.mime_type),
         Err(error) => {
             tracing::error!(error = ?error, "Document content storage read failed");
             StatusCode::BAD_GATEWAY.into_response()
         }
     }
+}
+
+fn build_document_content_response(data: Vec<u8>, mime_type: &str) -> Response {
+    let (content_type, disposition) = match mime_type {
+        "image/jpeg" | "image/png" | "image/webp" | "application/pdf" => (mime_type, "inline"),
+        "text/csv" | "message/rfc822" => (mime_type, "attachment"),
+        _ => ("application/octet-stream", "attachment"),
+    };
+    let mut response = Response::new(axum::body::Body::from(data));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(content_type)
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static(disposition),
+    );
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response.headers_mut().insert(
+        header::HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    response.headers_mut().insert(
+        header::HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+    response
 }
 
 async fn read_purchase_evidence(
@@ -2546,94 +2568,118 @@ async fn events(
     }
     drop(pooled);
     use horse_postgres_common::schema::public::household_events;
-    let stream = stream::unfold(
-        (
-            state.pool.clone(),
-            household_id,
-            principal.member_id,
-            cursor,
-        ),
-        |(pool, household_id, member_id, cursor)| async move {
-            let next_pool = pool.clone();
-            let mut connection = match pool.get().await {
-                Ok(connection) => connection,
-                Err(_) => {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    return Some((
-                        Ok(Event::default().comment("keepalive")),
-                        (next_pool, household_id, member_id, cursor),
-                    ));
+    type EventRow = (
+        i64,
+        String,
+        uuid::Uuid,
+        i64,
+        Vec<Option<String>>,
+        chrono::DateTime<chrono::Utc>,
+    );
+    struct EventsStreamState {
+        pool: horse_postgres_common::PgPool,
+        household_id: uuid::Uuid,
+        member_id: uuid::Uuid,
+        session_token_hash: [u8; 32],
+        cursor: i64,
+        pending: std::collections::VecDeque<EventRow>,
+        last_session_check: tokio::time::Instant,
+    }
+    let initial_state = EventsStreamState {
+        pool: state.pool.clone(),
+        household_id,
+        member_id: principal.member_id,
+        session_token_hash: principal.session_token_hash,
+        cursor,
+        pending: std::collections::VecDeque::new(),
+        last_session_check: tokio::time::Instant::now(),
+    };
+    let stream = stream::unfold(initial_state, |mut state| async move {
+        let should_check_session = state.pending.is_empty()
+            || state.last_session_check.elapsed() >= std::time::Duration::from_secs(30);
+        if should_check_session {
+            match horse_auth::is_session_valid(&state.pool, &state.session_token_hash).await {
+                Ok(true) => {
+                    state.last_session_check = tokio::time::Instant::now();
                 }
-            };
-            let events = household_events::table
-                .inner_join(
-                    household_members::table
-                        .on(household_members::household_id.eq(household_events::household_id)),
-                )
-                .filter(household_members::member_id.eq(member_id))
-                .filter(household_members::left_at.is_null())
-                .filter(household_events::household_id.eq(household_id))
-                .filter(household_events::stream_cursor.gt(cursor))
-                .order_by(household_events::stream_cursor.asc())
-                .limit(100)
-                .select((
-                    household_events::stream_cursor,
-                    household_events::event_type,
-                    household_events::entity_id,
-                    household_events::revision,
-                    household_events::changed_fields,
-                    household_events::created_at,
-                ))
-                .load::<(
-                    i64,
-                    String,
-                    uuid::Uuid,
-                    i64,
-                    Vec<Option<String>>,
-                    chrono::DateTime<chrono::Utc>,
-                )>(&mut *connection)
-                .await;
-            drop(connection);
-            let events = match events {
-                Ok(events) => events,
-                Err(error) => {
-                    tracing::error!(error = ?error, "Event stream polling failed");
+                Ok(false) => {
                     return None;
                 }
-            };
-            if let Some((
-                event_cursor,
-                event_type,
-                entity_id,
-                revision,
-                changed_fields,
-                created_at,
-            )) = events.as_slice().first()
-            {
-                let event = json!({
-                    "cursor": event_cursor,
-                    "type": event_type,
-                    "entityId": entity_id,
-                    "revision": revision,
-                    "changedFields": changed_fields.iter().flatten().collect::<Vec<_>>(),
-                    "occurredAt": created_at,
-                });
-                let stream_event = Event::default()
-                    .id(event_cursor.to_string())
-                    .json_data(event)
-                    .unwrap_or_else(|_| Event::default().comment("event encoding failed"));
-                return Some((
-                    Ok(stream_event),
-                    (next_pool, household_id, member_id, *event_cursor),
-                ));
+                Err(error) => {
+                    tracing::warn!(error = ?error, "Event stream session validation failed");
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    return Some((Ok(Event::default().comment("keepalive")), state));
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            Some((
-                Ok(Event::default().comment("keepalive")),
-                (next_pool, household_id, member_id, cursor),
-            ))
-        },
-    );
+        }
+
+        if state.pending.is_empty() {
+            let connection_result = state.pool.get().await;
+            if let Ok(mut connection) = connection_result {
+                let events = household_events::table
+                    .inner_join(
+                        household_members::table
+                            .on(household_members::household_id.eq(household_events::household_id)),
+                    )
+                    .filter(household_members::member_id.eq(state.member_id))
+                    .filter(household_members::left_at.is_null())
+                    .filter(household_events::household_id.eq(state.household_id))
+                    .filter(household_events::stream_cursor.gt(state.cursor))
+                    .order_by(household_events::stream_cursor.asc())
+                    .limit(100)
+                    .select((
+                        household_events::stream_cursor,
+                        household_events::event_type,
+                        household_events::entity_id,
+                        household_events::revision,
+                        household_events::changed_fields,
+                        household_events::created_at,
+                    ))
+                    .load::<EventRow>(&mut *connection)
+                    .await;
+                drop(connection);
+                match events {
+                    Ok(events) => state.pending.extend(events),
+                    Err(error) => {
+                        tracing::error!(error = ?error, "Event stream polling failed");
+                        return None;
+                    }
+                }
+            } else {
+                drop(connection_result);
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                return Some((Ok(Event::default().comment("keepalive")), state));
+            }
+        }
+
+        if let Some((
+            event_cursor,
+            event_type,
+            entity_id,
+            revision,
+            changed_fields,
+            created_at,
+        )) = state.pending.pop_front()
+        {
+            let event = json!({
+                "cursor": event_cursor,
+                "type": event_type,
+                "entityId": entity_id,
+                "revision": revision,
+                "changedFields": changed_fields.iter().flatten().collect::<Vec<_>>(),
+                "occurredAt": created_at,
+            });
+            let stream_event = Event::default()
+                .id(event_cursor.to_string())
+                .json_data(event)
+                .unwrap_or_else(|_| Event::default().comment("event encoding failed"));
+            state.cursor = event_cursor;
+            return Some((Ok(stream_event), state));
+        }
+
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        Some((Ok(Event::default().comment("keepalive")), state))
+    });
     let stream: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> =
         Box::pin(stream);
     let response = Sse::new(stream)
@@ -3079,6 +3125,50 @@ mod reconciliation_tests {
 
         assert_eq!(within_limit.len(), 500);
         assert!(!truncated);
+    }
+
+    #[test]
+    fn document_content_sets_security_headers_and_sanitizes_disposition_and_mime() {
+        use axum::http::header;
+        let pdf = super::build_document_content_response(b"%PDF-1.7".to_vec(), "application/pdf");
+        assert_eq!(pdf.headers().get(header::CONTENT_TYPE).unwrap(), "application/pdf");
+        assert_eq!(pdf.headers().get(header::CONTENT_DISPOSITION).unwrap(), "inline");
+        assert_eq!(pdf.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+        assert_eq!(
+            pdf.headers().get("content-security-policy").unwrap(),
+            "default-src 'none'; sandbox"
+        );
+        assert_eq!(
+            pdf.headers().get("cross-origin-resource-policy").unwrap(),
+            "same-origin"
+        );
+
+        let csv = super::build_document_content_response(b"a,b\n".to_vec(), "text/csv");
+        assert_eq!(csv.headers().get(header::CONTENT_TYPE).unwrap(), "text/csv");
+        assert_eq!(csv.headers().get(header::CONTENT_DISPOSITION).unwrap(), "attachment");
+
+        let html = super::build_document_content_response(b"<script>".to_vec(), "text/html");
+        assert_eq!(
+            html.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/octet-stream"
+        );
+        assert_eq!(html.headers().get(header::CONTENT_DISPOSITION).unwrap(), "attachment");
+
+        let svg = super::build_document_content_response(b"<svg/>".to_vec(), "image/svg+xml");
+        assert_eq!(
+            svg.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/octet-stream"
+        );
+        assert_eq!(svg.headers().get(header::CONTENT_DISPOSITION).unwrap(), "attachment");
+
+        assert_eq!(
+            super::document_mime("statement.csv", "text/csv", b"a,b\n"),
+            Some("text/csv")
+        );
+        assert_eq!(
+            super::document_mime("statement.csv", "text/csv", b"a\x00b"),
+            None
+        );
     }
 }
 

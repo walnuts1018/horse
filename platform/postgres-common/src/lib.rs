@@ -99,3 +99,38 @@ pub async fn insert_evidence_link(
         query.execute(conn).await
     }
 }
+
+/// カーソルページネーションで `page_size + 1` 件取得した結果を切り詰め、逆方向時は元の並び順へ戻す。
+pub fn truncate_and_orient_page<T>(
+    mut rows: Vec<T>,
+    page_size: usize,
+    backward: bool,
+) -> (Vec<T>, bool) {
+    let has_extra = rows.len() > page_size;
+    rows.truncate(page_size);
+    if backward {
+        rows.reverse();
+    }
+    (rows, has_extra)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_and_orient_page;
+
+    #[test]
+    fn backward_pagination_truncates_sentinel_before_reversing() {
+        let rows = vec!["item_3", "item_2", "item_1"];
+        let (page, has_extra) = truncate_and_orient_page(rows, 2, true);
+        assert_eq!(page, vec!["item_2", "item_3"]);
+        assert!(has_extra);
+    }
+
+    #[test]
+    fn forward_pagination_truncates_sentinel_without_reversing() {
+        let rows = vec!["item_1", "item_2", "item_3"];
+        let (page, has_extra) = truncate_and_orient_page(rows, 2, false);
+        assert_eq!(page, vec!["item_1", "item_2"]);
+        assert!(has_extra);
+    }
+}

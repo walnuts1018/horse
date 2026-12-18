@@ -113,6 +113,7 @@ async fn query(
     let confirmation_rows = confirmations::table
         .filter(confirmations::household_id.eq_any(&input.household_ids))
         .filter(confirmations::source_document_id.eq_any(&observed_document_ids))
+        .filter(confirmations::status.eq("confirmed"))
         .select((
             confirmations::household_id,
             confirmations::source_document_id,
@@ -139,7 +140,14 @@ async fn query(
         if let Some(correction_id) = correction_id {
             correction_ids.insert(correction_id);
         }
-        confirmation_by_key.insert(key, (household_id, purchase_id, correction_id));
+        if confirmation_by_key
+            .insert(key, (household_id, purchase_id, correction_id))
+            .is_some()
+        {
+            return Err(infrastructure(std::io::Error::other(
+                "duplicate active source confirmation",
+            )));
+        }
     }
 
     let mut correction_purchase_by_id = HashMap::new();

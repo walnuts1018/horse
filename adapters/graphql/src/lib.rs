@@ -168,8 +168,33 @@ pub struct Ports {
         std::sync::Arc<dyn catalog_application::node_batch_query::CatalogNodeBatchQuery>,
 }
 
+pub(crate) const MAX_PAGE_LIMIT: i32 = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PageLimit(i32);
+
+impl PageLimit {
+    pub(crate) fn new(value: Option<i32>, default: i32) -> Result<Self> {
+        let limit = value.unwrap_or(default);
+        if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
+            return Err(Error::new(format!(
+                "limit must be between 1 and {MAX_PAGE_LIMIT}"
+            )));
+        }
+        Ok(Self(limit))
+    }
+
+    pub(crate) fn as_usize(self) -> usize {
+        self.0 as usize
+    }
+}
+
 pub fn schema(ports: Ports) -> Schema {
     GraphqlSchema::build(QueryRoot, MutationRoot, subscriptions::SubscriptionRoot)
+        .limit_depth(12)
+        .limit_complexity(500)
+        .limit_directives(16)
+        .limit_recursive_depth(4)
         .data(ports.account_balances_query)
         .data(ports.create_account)
         .data(ports.set_card_last4)
@@ -1259,4 +1284,19 @@ pub enum MutationError {
     UpdateSharedPurchaseDraftConflict(shared_purchase_draft::UpdateSharedPurchaseDraftConflict),
     BulkUpdatePurchasesUserError(purchase_bulk_mutations::BulkUpdatePurchasesUserError),
     SavePurchaseItemEditsUserError(purchase_bulk_mutations::SavePurchaseItemEditsUserError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PageLimit;
+
+    #[test]
+    fn page_limit_rejects_out_of_bounds_values() {
+        assert!(PageLimit::new(Some(0), 20).is_err());
+        assert!(PageLimit::new(Some(-1), 20).is_err());
+        assert!(PageLimit::new(Some(101), 20).is_err());
+        assert_eq!(PageLimit::new(None, 20).unwrap().as_usize(), 20);
+        assert_eq!(PageLimit::new(Some(1), 20).unwrap().as_usize(), 1);
+        assert_eq!(PageLimit::new(Some(100), 20).unwrap().as_usize(), 100);
+    }
 }

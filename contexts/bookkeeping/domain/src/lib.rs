@@ -81,7 +81,10 @@ pub use record_transfer::{
     RecordTransferCommand, RecordTransferDecision, RecordTransferError, SettlementAdjustment,
     TransferAccount, TransferBase, TransferKind, TransferRecordedEvent, decide_record_transfer,
 };
-pub use settlement::{SettlementAmounts, SettlementError, SettlementInput, calculate_settlement};
+pub use settlement::{
+    SettlementAmounts, SettlementError, SettlementInput, calculate_settlement,
+    is_eligible_settlement_member,
+};
 pub use statement_transfer::{
     LinkStatementTransferCommand, LinkStatementTransferDecision, StatementTransferError,
     StatementTransferObservation, decide_link_statement_transfer,
