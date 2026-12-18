@@ -4,13 +4,16 @@
   gap: 14px;
 }
 
+.settingsLayout[hidden] {
+  display: none;
+}
+
 .settingsTabs {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
-  overflow-x: auto;
-  padding-bottom: 4px;
+  margin-block-end: 16px;
+  padding: 2px;
 }
 
 .settingsSection {
@@ -284,12 +287,54 @@
   font-size: 14px;
 }
 
-.memberSection {
-  grid-column: 1/-1;
+.membersLayout {
+  align-items: start;
 }
 
-.memberSection .settingRow {
-  max-width: 490px;
+.memberActionForm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.memberActionForm > label,
+.memberActionField {
+  display: grid;
+  flex: 1 1 110px;
+  gap: 4px;
+  min-inline-size: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.memberActionForm :is(input, select) {
+  min-block-size: 44px;
+  min-inline-size: 0;
+  inline-size: 100%;
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.memberActionForm > :is(button, .memberActionButtons) {
+  flex: 0 0 auto;
+  max-inline-size: 100%;
+}
+
+.memberActionButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.memberActionForm > small {
+  flex-basis: 100%;
+  color: var(--notice-error-bg);
 }
 
 @media (width <= 760px) {
@@ -298,16 +343,33 @@
     gap: 10px;
   }
 
-  .memberSection {
-    grid-column: 1;
-  }
-
   .settingsSection {
     padding: 15px 13px;
   }
 
   .poolFundingForm {
     padding-left: 0;
+  }
+}
+
+@media (width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse) {
+  .settingsHeading {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .settingsTabs {
+    gap: 4px;
+  }
+
+  .settingsTabs button {
+    flex: 1 0 auto;
+    padding-inline: 4px;
+    font-size: 0.8125rem;
   }
 }
 
@@ -326,7 +388,6 @@
 .settingsTabs button {
   min-inline-size: 44px;
   min-block-size: 44px;
-  flex: none;
   white-space: nowrap;
 }
 

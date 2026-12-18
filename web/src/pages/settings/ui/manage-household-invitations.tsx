@@ -37,9 +37,6 @@ export function ManageHouseholdInvitations({
   const [revokeTargetId, setRevokeTargetId] = useState<string | null>(null);
   const onNoticeRef = useRef(onNotice);
   const invitationsRequestSequence = useRef(0);
-  const pendingInvitationCount = invitations.filter(
-    (invitation) => invitation.__typename === "PendingHouseholdInvitation",
-  ).length;
 
   useEffect(() => {
     onNoticeRef.current = onNotice;
@@ -122,29 +119,27 @@ export function ManageHouseholdInvitations({
   return (
     <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
       <div className={`panel-heading ${styles.panelHeading}`}>
-        <div>
-          <h2>招待</h2>
-        </div>
-        <span>
-          {"表示中の未使用招待 "}
-          {pendingInvitationCount}件
-        </span>
+        <h2>招待</h2>
       </div>
       <form
-        className="inline-create"
+        className={styles.memberActionForm}
         data-unsaved-id="create-invitation"
         onSubmit={(event) => void issueInvitation(event)}
       >
-        <label>
-          有効期間
-          <select value={expiresInDays} onChange={(event) => setExpiresInDays(event.target.value)}>
+        <div className={styles.memberActionField}>
+          <label htmlFor="household-invitation-expiry">有効期間</label>
+          <select
+            id="household-invitation-expiry"
+            value={expiresInDays}
+            onChange={(event) => setExpiresInDays(event.target.value)}
+          >
             <option value="1">1日</option>
             <option value="7">7日</option>
             <option value="30">30日</option>
           </select>
-        </label>
+        </div>
         <button type="submit" className="button button-primary" disabled={disabled}>
-          <Plus size={15} />
+          <Plus size={15} aria-hidden="true" />
           招待リンクを発行
         </button>
       </form>

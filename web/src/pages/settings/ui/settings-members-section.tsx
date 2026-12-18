@@ -160,14 +160,14 @@ export function SettingsMembersSection({
   };
 
   return (
-    <section className={`panel ${styles.settingsSection} ${styles.memberSection}`} hidden={hidden}>
+    <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
       {isOwner && (
         <div className={styles.householdRenameBlock}>
           <div className={`panel-heading ${styles.panelHeading}`}>
             <h2>家計簿名</h2>
           </div>
           <form
-            className="inline-create"
+            className={styles.memberActionForm}
             data-unsaved-id="rename-household"
             onSubmit={(event) => void handleRename(event)}
           >
@@ -183,34 +183,36 @@ export function SettingsMembersSection({
                 }
                 required
               />
-              {invalidHouseholdName && (
-                <small id="settings-household-name-error">家計簿名が長すぎます</small>
-              )}
             </label>
-            <button
-              type="submit"
-              className="button button-soft"
-              disabled={
-                disabled ||
-                pending ||
-                !isValidHouseholdName(nameDraft) ||
-                nameDraft.trim() === householdName
-              }
-            >
-              名前を変更
-            </button>
-            {nameDraft !== householdName && (
+            <div className={styles.memberActionButtons}>
               <button
-                type="button"
-                className="button button-outline"
-                disabled={pending}
-                onClick={() => {
-                  setNameDraft(householdName);
-                  onFormClean("rename-household");
-                }}
+                type="submit"
+                className="button button-soft"
+                disabled={
+                  disabled ||
+                  pending ||
+                  !isValidHouseholdName(nameDraft) ||
+                  nameDraft.trim() === householdName
+                }
               >
-                取消
+                名前を変更
               </button>
+              {nameDraft !== householdName && (
+                <button
+                  type="button"
+                  className="button button-outline"
+                  disabled={pending}
+                  onClick={() => {
+                    setNameDraft(householdName);
+                    onFormClean("rename-household");
+                  }}
+                >
+                  取消
+                </button>
+              )}
+            </div>
+            {invalidHouseholdName && (
+              <small id="settings-household-name-error">家計簿名が長すぎます</small>
             )}
           </form>
         </div>
@@ -221,7 +223,7 @@ export function SettingsMembersSection({
       </div>
       {isOwner && (
         <form
-          className="inline-create"
+          className={styles.memberActionForm}
           data-unsaved-id="add-household-member"
           onSubmit={(event) => void handleAddMember(event)}
         >
@@ -236,9 +238,6 @@ export function SettingsMembersSection({
               aria-describedby={invalidMemberName ? "settings-member-name-error" : undefined}
               required
             />
-            {invalidMemberName && (
-              <small id="settings-member-name-error">メンバー名が長すぎます</small>
-            )}
           </label>
           <button
             type="submit"
@@ -248,6 +247,9 @@ export function SettingsMembersSection({
             <Plus size={16} aria-hidden="true" />
             メンバーを追加
           </button>
+          {invalidMemberName && (
+            <small id="settings-member-name-error">メンバー名が長すぎます</small>
+          )}
         </form>
       )}
       {members.map((member) => (

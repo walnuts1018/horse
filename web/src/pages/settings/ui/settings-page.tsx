@@ -102,7 +102,7 @@ export function SettingsPage({
       }}
       onChangeCapture={changes.trackFormChange}
     >
-      <div className="page-heading">
+      <div className={`page-heading ${styles.settingsHeading}`}>
         <h1>設定</h1>
       </div>
       <SettingsTabs activeTab={activeTab} />
@@ -197,17 +197,11 @@ export function SettingsPage({
           onPendingChange={(pending) => changes.setPending("funding-schedule", pending)}
         />
       </Tabs.Panel>
-      <Tabs.Panel value="members" keepMounted className={styles.settingsLayout}>
-        {isOwner && (
-          <ManageHouseholdInvitations
-            householdId={household.id}
-            hidden={activeTab !== "members"}
-            disabled={isPending("settings") || isPending("invitations")}
-            onNotice={onNotice}
-            onPendingChange={(pending) => changes.setPending("invitations", pending)}
-            onInvitationFormSaved={() => changes.markFormClean("create-invitation")}
-          />
-        )}
+      <Tabs.Panel
+        value="members"
+        keepMounted
+        className={`${styles.settingsLayout} ${styles.membersLayout}`}
+      >
         <SettingsMembersSection
           householdId={household.id}
           householdName={household.name}
@@ -223,6 +217,16 @@ export function SettingsPage({
           onLeave={onLeave}
           onNotice={onNotice}
         />
+        {isOwner && (
+          <ManageHouseholdInvitations
+            householdId={household.id}
+            hidden={activeTab !== "members"}
+            disabled={isPending("settings") || isPending("invitations")}
+            onNotice={onNotice}
+            onPendingChange={(pending) => changes.setPending("invitations", pending)}
+            onInvitationFormSaved={() => changes.markFormClean("create-invitation")}
+          />
+        )}
       </Tabs.Panel>
     </Tabs.Root>
   );

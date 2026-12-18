@@ -12,8 +12,6 @@ function createSignal() {
 }
 
 async function openHouseholdMenu(page: Page, name: string) {
-  const mobileMenu = page.getByRole("button", { name: "メニューを開く" });
-  if (await mobileMenu.isVisible()) await mobileMenu.click();
   await page.getByRole("button", { name, exact: true }).click();
 }
 
@@ -62,15 +60,30 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   request,
   baseURL,
 }) => {
+  await page.setViewportSize({ width: 320, height: 760 });
   const suffix = crypto.randomUUID().slice(0, 6);
   const originalName = `元の家計簿 ${suffix}`;
   const createdName = `別の家計簿 ${suffix}`;
   const id = await seedHousehold(page, request, baseURL!, originalName);
   await page.goto(`/households/${id}/settings?tab=catalog`);
   const category = page.getByPlaceholder("カテゴリ名", { exact: true });
+  await expect(category).toBeVisible();
+
+  const dock = page.getByRole("navigation", { name: "モバイルメニュー" });
+  await expect(dock.getByRole("link")).toHaveText(["ホーム", "帳簿", "追加", "精算", "設定"]);
+  await page.getByRole("button", { name: "メニューを開く" }).click();
+  const drawer = page.getByRole("dialog", { name: "その他", exact: true });
+  await expect(drawer.getByRole("link")).toHaveText(["支出内訳", "証憑"]);
+  await expect(dock).toBeHidden();
+  await drawer.getByRole("button", { name: "メニューを閉じる" }).click();
+  await expect(dock).toBeVisible();
+  const membersTab = page.getByRole("tab", { name: "メンバー", exact: true });
+  await expect(membersTab).toBeInViewport({ ratio: 1 });
+
   await category.fill("未保存のカテゴリ");
   await openHouseholdMenu(page, originalName);
-  const add = page.getByRole("button", { name: "家計簿を追加", exact: true });
+  const menu = page.getByRole("menu");
+  const add = menu.getByRole("menuitem", { name: "家計簿を追加", exact: true });
   await add.click();
   const dialog = page.getByRole("dialog", { name: "家計簿を追加" });
   const name = dialog.getByLabel("家計簿名");
@@ -87,8 +100,9 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(create).toBeDisabled();
   await expect(dialog.getByText("家計簿名が長すぎます")).toBeVisible();
   await name.fill(`  ${createdName}  `);
-  page.once("dialog", (confirmation) => void confirmation.dismiss());
   await create.click();
+  const discard = page.getByRole("alertdialog", { name: /未保存の変更/ });
+  await discard.getByRole("button", { name: "キャンセル" }).click();
   await expect(create).toBeEnabled();
   await expect(page).toHaveURL(new RegExp(`/households/${id}/settings`));
   await expect(category).toHaveValue("未保存のカテゴリ");
@@ -113,8 +127,8 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
       response.url().endsWith("/graphql") &&
       String(response.request().postDataJSON()?.query).includes("mutation CreateHouseholdMutation"),
   );
-  page.once("dialog", (confirmation) => void confirmation.accept());
   await create.click();
+  await discard.getByRole("button", { name: "作成する" }).click();
   await createRequested.promise;
   await expect(dialog.getByRole("button", { name: "閉じる" })).toBeDisabled();
   await page.keyboard.press("Escape");
@@ -127,7 +141,7 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(dialog).toHaveCount(0);
   await expect(page.locator("#main-content")).toBeFocused();
   await openHouseholdMenu(page, createdName);
-  await page.getByRole("button", { name: originalName, exact: true }).click();
+  await menu.getByRole("menuitem", { name: originalName, exact: true }).click();
   await expect(page.getByRole("heading", { name: originalName })).toBeVisible();
   const width = page.viewportSize()?.width ?? 1280;
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -159,9 +173,8 @@ test("設定で変更した家計簿名がメニューとホームに反映さ�
   expect((await (await saved).json()).data.renameHousehold.name).toBe(updatedName);
   await expect(input).toHaveValue(updatedName);
   await openHouseholdMenu(page, updatedName);
-  await expect(
-    page.locator("#household-menu").getByRole("button", { name: updatedName }),
-  ).toBeVisible();
+  await expect(page.getByRole("menu").getByRole("menuitem", { name: updatedName })).toBeVisible();
+  await page.keyboard.press("Escape");
   await page
     .getByRole("navigation", { name: "メニュー", exact: true })
     .getByRole("link", { name: "ホーム" })

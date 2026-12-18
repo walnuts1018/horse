@@ -30,9 +30,7 @@ pub fn authorize(role: Option<&str>, operation: Operation) -> Result<Role, Autho
     let role = role.and_then(Role::parse).ok_or(AuthorizationError)?;
     let owner_only = matches!(
         operation,
-        Operation::ManageHousehold
-            | Operation::ManageMembers
-            | Operation::ManageInvitations
+        Operation::ManageHousehold | Operation::ManageMembers | Operation::ManageInvitations
     );
     if owner_only && role != Role::Owner {
         return Err(AuthorizationError);
