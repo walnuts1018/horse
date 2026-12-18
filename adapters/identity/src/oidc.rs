@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use std::{error::Error, fmt};
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -7,9 +8,12 @@ use diesel_async::{AsyncPgConnection, RunQueryDsl, pooled_connection::bb8::Pool}
 use horse_postgres_common::schema::public::{members, oidc_sessions, oidc_states};
 use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
-    EndpointSet, IssuerUrl, Nonce, OAuth2TokenResponse, PkceCodeChallenge, RedirectUrl, Scope,
-    TokenResponse, TokenUrl,
-    core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata, CoreRequestTokenError},
+    EndpointSet, IssuerUrl, JsonWebKeySet, Nonce, OAuth2TokenResponse, PkceCodeChallenge,
+    RedirectUrl, Scope, TokenResponse,
+    core::{
+        CoreAuthenticationFlow, CoreClient, CoreJsonWebKey, CoreProviderMetadata,
+        CoreRequestTokenError,
+    },
     reqwest,
 };
 use sha2::{Digest, Sha256};
@@ -22,6 +26,8 @@ use crate::SESSION_COOKIE_NAME;
 const STATE_COOKIE_NAME: &str = "horse_oidc_state";
 const STATE_LIFETIME: ChronoDuration = ChronoDuration::minutes(10);
 const SESSION_LIFETIME: ChronoDuration = ChronoDuration::hours(24);
+const JWKS_TTL: Duration = Duration::from_secs(3600);
+const JWKS_REFRESH_COOLDOWN: Duration = Duration::from_secs(10);
 
 type OidcClient = CoreClient<
     EndpointSet,
@@ -46,9 +52,75 @@ pub struct AuthConfig {
 pub struct AuthService {
     pool: Pool<AsyncPgConnection>,
     client: OidcClient,
+    jwks: Arc<tokio::sync::Mutex<JwksCache>>,
     http_client: reqwest::Client,
     config: AuthConfig,
     secure_cookie: bool,
+}
+
+struct JwksCache {
+    provider: CoreProviderMetadata,
+    client: Arc<OidcClient>,
+    fetched_at: Instant,
+    last_attempt: Option<Instant>,
+}
+
+impl JwksCache {
+    async fn verification_client(
+        &mut self,
+        rejected: Option<&Arc<OidcClient>>,
+        http_client: &reqwest::Client,
+        config: &AuthConfig,
+    ) -> Result<Arc<OidcClient>, OidcError> {
+        let expired = self.fetched_at.elapsed() >= JWKS_TTL;
+        if !expired && rejected.is_none_or(|client| !Arc::ptr_eq(client, &self.client)) {
+            return Ok(self.client.clone());
+        }
+        if self
+            .last_attempt
+            .is_some_and(|at| at.elapsed() < JWKS_REFRESH_COOLDOWN)
+        {
+            return if expired {
+                Err(OidcError::TransientProvider(
+                    "JWKS refresh temporarily unavailable".to_owned(),
+                ))
+            } else {
+                Ok(self.client.clone())
+            };
+        }
+        self.last_attempt = Some(Instant::now());
+        let jwks =
+            JsonWebKeySet::<CoreJsonWebKey>::fetch_async(self.provider.jwks_uri(), http_client)
+                .await;
+        self.last_attempt = Some(Instant::now());
+        let jwks = jwks.map_err(|error| OidcError::TransientProvider(error.to_string()))?;
+        let provider = self.provider.clone().set_jwks(jwks);
+        let client = provider_client(provider.clone(), config)?;
+        self.provider = provider;
+        self.client = Arc::new(client);
+        self.fetched_at = Instant::now();
+        Ok(self.client.clone())
+    }
+}
+
+fn provider_client(
+    provider: CoreProviderMetadata,
+    config: &AuthConfig,
+) -> Result<OidcClient, OidcError> {
+    let token_url = provider
+        .token_endpoint()
+        .cloned()
+        .ok_or_else(|| OidcError::Provider("provider has no token endpoint".to_owned()))?;
+    Ok(CoreClient::from_provider_metadata(
+        provider,
+        ClientId::new(config.client_id.clone()),
+        (!config.client_secret.is_empty()).then(|| ClientSecret::new(config.client_secret.clone())),
+    )
+    .set_token_uri(token_url)
+    .set_redirect_uri(
+        RedirectUrl::new(config.redirect_url.clone())
+            .map_err(|error| OidcError::Provider(error.to_string()))?,
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,30 +201,20 @@ impl AuthService {
         let provider = CoreProviderMetadata::discover_async(issuer, &http_client)
             .await
             .map_err(|error| OidcError::Provider(error.to_string()))?;
-        let token_url = provider
-            .token_endpoint()
-            .cloned()
-            .ok_or_else(|| OidcError::Provider("provider has no token endpoint".to_owned()))?;
-        let client = CoreClient::from_provider_metadata(
+        let client = provider_client(provider.clone(), &config)?;
+        let jwks = Arc::new(tokio::sync::Mutex::new(JwksCache {
             provider,
-            ClientId::new(config.client_id.clone()),
-            (!config.client_secret.is_empty())
-                .then(|| ClientSecret::new(config.client_secret.clone())),
-        )
-        .set_token_uri(
-            TokenUrl::new(token_url.to_string())
-                .map_err(|error| OidcError::Provider(error.to_string()))?,
-        )
-        .set_redirect_uri(
-            RedirectUrl::new(config.redirect_url.clone())
-                .map_err(|error| OidcError::Provider(error.to_string()))?,
-        );
+            client: Arc::new(client.clone()),
+            fetched_at: Instant::now(),
+            last_attempt: None,
+        }));
         let secure_cookie =
             Url::parse(&config.public_origin).is_ok_and(|origin| origin.scheme() == "https");
 
         Ok(Some(Self {
             pool,
             client,
+            jwks,
             http_client,
             config,
             secure_cookie,
@@ -245,7 +307,9 @@ impl AuthService {
         .optional()
         .map_err(OidcError::Database)?
         .ok_or(OidcError::InvalidState)?;
+        drop(conn);
         let (nonce, verifier, redirect_to) = state_record;
+        let redirect_to = safe_redirect(&redirect_to);
 
         let token = self
             .client
@@ -269,20 +333,26 @@ impl AuthService {
             OidcError::AuthenticationFailed
         })?;
         let nonce = Nonce::new(nonce);
-        let verifier = self
-            .client
-            .id_token_verifier()
-            .set_other_audience_verifier_fn(|_| true);
-        let claims = id_token.claims(&verifier, &nonce).map_err(|error| {
-            if is_transient_claims_error(&error) {
-                OidcError::TransientProvider(error.to_string())
-            } else {
-                tracing::warn!(
-                    reason = claims_error_reason(&error),
-                    "OIDC callback rejected"
-                );
-                OidcError::AuthenticationFailed
+        let client = self.verification_client(None).await?;
+        let verify = |client: &OidcClient| {
+            let verifier = client
+                .id_token_verifier()
+                .set_other_audience_verifier_fn(|_| true);
+            id_token.claims(&verifier, &nonce)
+        };
+        let claims = match verify(&client) {
+            Err(error) if should_refresh_for_claims_error(&error) => {
+                let refreshed = self.verification_client(Some(&client)).await?;
+                verify(&refreshed)
             }
+            result => result,
+        }
+        .map_err(|error| {
+            tracing::warn!(
+                reason = claims_error_reason(&error),
+                "OIDC callback rejected"
+            );
+            OidcError::AuthenticationFailed
         })?;
         if !valid_authorized_party(
             claims.audiences(),
@@ -326,6 +396,7 @@ impl AuthService {
             return Err(OidcError::SessionExpired);
         }
 
+        let mut conn = self.connection().await?;
         let member_id = diesel::insert_into(members::table)
             .values((
                 members::id.eq(Uuid::new_v4()),
@@ -402,6 +473,18 @@ impl AuthService {
             .any(|expected| crate::origins_match(origin, expected))
     }
 
+    async fn verification_client(
+        &self,
+        rejected: Option<&Arc<OidcClient>>,
+    ) -> Result<Arc<OidcClient>, OidcError> {
+        // 複数のコールバックが同じ鍵セットで検証に失敗しても、JWKS取得は一度に1件に制限する。
+        self.jwks
+            .lock()
+            .await
+            .verification_client(rejected, &self.http_client, &self.config)
+            .await
+    }
+
     async fn connection(
         &self,
     ) -> Result<
@@ -415,13 +498,13 @@ impl AuthService {
     }
 }
 
-fn is_transient_claims_error(error: &openidconnect::ClaimsVerificationError) -> bool {
+fn should_refresh_for_claims_error(error: &openidconnect::ClaimsVerificationError) -> bool {
     matches!(
         error,
         openidconnect::ClaimsVerificationError::SignatureVerification(
-            openidconnect::SignatureVerificationError::Other(message)
-        ) if message.to_ascii_lowercase().contains("fetch")
-            || message.to_ascii_lowercase().contains("jwks")
+            openidconnect::SignatureVerificationError::NoMatchingKey
+                | openidconnect::SignatureVerificationError::CryptoError(_)
+        )
     )
 }
 
@@ -472,6 +555,10 @@ fn safe_redirect(value: &str) -> String {
         return "/".to_owned();
     }
     let path = parsed.path();
+    // URLの正規化でドットセグメントが除去されると、パスが二重スラッシュから始まる場合がある。
+    if !path.starts_with('/') || path.starts_with("//") {
+        return "/".to_owned();
+    }
     let query = parsed
         .query()
         .map(|query| format!("?{query}"))
@@ -484,6 +571,79 @@ mod tests {
     use super::{safe_redirect, valid_authorized_party};
     use openidconnect::{Audience, ClientId};
 
+    #[tokio::test]
+    async fn rejected_key_set_is_refreshed_and_concurrent_rejections_reuse_it() {
+        use super::*;
+        use openidconnect::{
+            AuthUrl, EmptyAdditionalProviderMetadata, JsonWebKey, JsonWebKeySetUrl, TokenUrl,
+        };
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(connection.read_u8().await.unwrap());
+            }
+            assert!(request.starts_with(b"GET /keys "));
+            let body = r#"{"keys":[{"kty":"RSA","kid":"rotated","n":"AQ","e":"AQAB"}]}"#;
+            connection.write_all(format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len(),
+            ).as_bytes()).await.unwrap();
+        });
+        let provider = CoreProviderMetadata::new(
+            IssuerUrl::new(origin.clone()).unwrap(),
+            AuthUrl::new(format!("{origin}/authorize")).unwrap(),
+            JsonWebKeySetUrl::new(format!("{origin}/keys")).unwrap(),
+            vec![],
+            vec![],
+            vec![],
+            EmptyAdditionalProviderMetadata {},
+        )
+        .set_token_endpoint(Some(TokenUrl::new(format!("{origin}/token")).unwrap()));
+        let config = AuthConfig {
+            issuer_url: origin.clone(),
+            client_id: "horse-client".to_owned(),
+            client_secret: String::new(),
+            redirect_url: format!("{origin}/auth/callback"),
+            public_origin: origin.clone(),
+            frontend_origin: origin,
+        };
+        let http_client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        let old = Arc::new(provider_client(provider.clone(), &config).unwrap());
+        let mut cache = JwksCache {
+            provider,
+            client: old.clone(),
+            fetched_at: Instant::now(),
+            last_attempt: None,
+        };
+        let refreshed = cache
+            .verification_client(Some(&old), &http_client, &config)
+            .await
+            .unwrap();
+        server.await.unwrap();
+        assert!(!Arc::ptr_eq(&old, &refreshed));
+        let keys = cache.provider.jwks().keys();
+        assert_eq!(keys[0].key_id().unwrap().as_str(), "rotated");
+        for rejected in [&old, &refreshed] {
+            let reused = cache
+                .verification_client(Some(rejected), &http_client, &config)
+                .await
+                .unwrap();
+            assert!(Arc::ptr_eq(&refreshed, &reused));
+        }
+    }
+
     #[test]
     fn safe_redirect_preserves_local_paths_and_rejects_external_destinations() {
         assert_eq!(
@@ -494,6 +654,7 @@ mod tests {
             "https://attacker.example",
             "//attacker.example",
             "/\\attacker",
+            "/section/..//",
         ] {
             assert_eq!(safe_redirect(unsafe_redirect), "/");
         }

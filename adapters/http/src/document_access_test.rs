@@ -136,7 +136,7 @@ async fn uploaded_documents_are_deduplicated_within_each_household_without_extra
         household_id,
         created_by,
         source_kind: "receipt".to_owned(),
-        original_filename: "receipt.pdf".to_owned(),
+        original_filename: format!("{}.pdf", key.replace('/', "-")),
         mime_type: "application/pdf".to_owned(),
         sha256: "a".repeat(64),
         object_key: key.to_owned(),
@@ -178,5 +178,13 @@ async fn uploaded_documents_are_deduplicated_within_each_household_without_extra
             .is_none()
     );
     drop(conn);
+    let response = super::document_representation(&pool, member_a, again.document_id, true).await;
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(document["name"], "a-first.pdf");
+    assert_eq!(document["duplicate"], true);
     postgres.terminate().await.unwrap();
 }

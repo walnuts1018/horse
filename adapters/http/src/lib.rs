@@ -36,6 +36,11 @@ pub struct Config {
     pub frontend_origin: String,
     pub auth: Option<AuthService>,
     pub object_store: Option<Arc<ObjectStore>>,
+<<<<<<< HEAD
+=======
+    pub mcp_gateway_issuer: Option<String>,
+    pub shutdown: Option<tokio::sync::watch::Receiver<bool>>,
+>>>>>>> 8e954271 (OIDCとイベント配信を堅牢化し文書の同時登録競合を防止)
 }
 
 #[derive(Clone)]
@@ -218,7 +223,7 @@ async fn graphql(State(state): State<ApiState>, request: Request<Body>) -> Respo
             .chain(stream::once(async {
                 Ok::<_, Infallible>(Event::default().event("complete"))
             }));
-        return Sse::new(events)
+        return Sse::new(events.take_until(wait_for_shutdown(state.config.shutdown)))
             .keep_alive(
                 axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
             )
@@ -518,6 +523,13 @@ async fn upload_document(
         Ok(document) => {
             if document.duplicate {
                 delete_unreferenced_object(&state.pool, store, cleanup_object_key.as_str()).await;
+                return document_representation(
+                    &state.pool,
+                    principal.member_id,
+                    document.document_id,
+                    true,
+                )
+                .await;
             }
             let response = json!({
                 "id": document.document_id,
@@ -526,20 +538,12 @@ async fn upload_document(
                 "sha256": sha256,
                 "mimeType": mime_type,
                 "sourceKind": source_kind,
-                "duplicate": document.duplicate,
+                "duplicate": false,
                 "createdAt": document.created_at,
                 "confirmations": [],
                 "hasEvidence": false
             });
-            (
-                if document.duplicate {
-                    StatusCode::OK
-                } else {
-                    StatusCode::ACCEPTED
-                },
-                Json(response),
-            )
-                .into_response()
+            (StatusCode::ACCEPTED, Json(response)).into_response()
         }
         Err(error) => {
             tracing::error!(error = ?error, "Document registration failed");
@@ -1215,12 +1219,21 @@ async fn read_document(
         Ok(principal) => principal,
         Err(response) => return response,
     };
+    document_representation(&state.pool, principal.member_id, document_id, false).await
+}
+
+async fn document_representation(
+    pool: &PgPool,
+    member_id: uuid::Uuid,
+    document_id: uuid::Uuid,
+    duplicate: bool,
+) -> Response {
     use horse_postgres_common::schema::public::evidence_links;
-    let mut pooled = match state.pool.get().await {
+    let mut pooled = match pool.get().await {
         Ok(pooled) => pooled,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let document = load_document_header(&mut pooled, principal.member_id, document_id).await;
+    let document = load_document_header(&mut pooled, member_id, document_id).await;
     let (household_id, sha256, mime_type, source_kind, name, created_at) = match document {
         Ok(Some(document)) => document,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
@@ -1248,7 +1261,7 @@ async fn read_document(
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
         };
-    Json(json!({
+    let mut document = json!({
         "id": document_id,
         "householdId": household_id,
         "name": name,
@@ -1260,8 +1273,11 @@ async fn read_document(
         "hasEvidence": has_evidence,
         "attachments": attachments,
         "attachmentParent": attachment_parent
-    }))
-    .into_response()
+    });
+    if duplicate {
+        document["duplicate"] = json!(true);
+    }
+    Json(document).into_response()
 }
 
 async fn load_document_header(
@@ -2580,18 +2596,10 @@ async fn events(
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response, Response> {
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return Err(StatusCode::UNAUTHORIZED.into_response()),
-        Err(error) => {
-            tracing::error!(error = ?error, "Event stream session lookup failed");
-            return Err(StatusCode::SERVICE_UNAVAILABLE.into_response());
-        }
-    };
+    if headers.contains_key(header::ORIGIN) && !same_origin(&headers, &state.config) {
+        return Err(StatusCode::FORBIDDEN.into_response());
+    }
+    let principal = require_session_principal(&state, &headers).await?;
     let household_id = query
         .get("householdId")
         .and_then(|value| decode_household_id(value))
@@ -2640,7 +2648,7 @@ async fn events(
         return Err((StatusCode::BAD_REQUEST, "invalid event cursor").into_response());
     }
     drop(pooled);
-    use horse_postgres_common::schema::public::household_events;
+    use horse_postgres_common::schema::public::{household_events, oidc_sessions};
     type EventRow = (
         i64,
         String,
@@ -2656,7 +2664,7 @@ async fn events(
         session_token_hash: [u8; 32],
         cursor: i64,
         pending: std::collections::VecDeque<EventRow>,
-        last_session_check: tokio::time::Instant,
+        last_access_check: tokio::time::Instant,
     }
     let initial_state = EventsStreamState {
         pool: state.pool.clone(),
@@ -2665,23 +2673,29 @@ async fn events(
         session_token_hash: principal.session_token_hash,
         cursor,
         pending: std::collections::VecDeque::new(),
-        last_session_check: tokio::time::Instant::now(),
+        last_access_check: tokio::time::Instant::now(),
     };
     let stream = stream::unfold(initial_state, |mut state| async move {
-        let should_check_session = state.pending.is_empty()
-            || state.last_session_check.elapsed() >= std::time::Duration::from_secs(30);
-        if should_check_session {
-            match horse_auth::is_session_valid(&state.pool, &state.session_token_hash).await {
+        let should_check_access = state.pending.is_empty()
+            || state.last_access_check.elapsed() >= std::time::Duration::from_secs(30);
+        if should_check_access {
+            match event_access_valid(
+                &state.pool,
+                state.household_id,
+                state.member_id,
+                &state.session_token_hash,
+            )
+            .await
+            {
                 Ok(true) => {
-                    state.last_session_check = tokio::time::Instant::now();
+                    state.last_access_check = tokio::time::Instant::now();
                 }
                 Ok(false) => {
                     return None;
                 }
                 Err(error) => {
-                    tracing::warn!(error = ?error, "Event stream session validation failed");
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    return Some((Ok(Event::default().comment("keepalive")), state));
+                    tracing::warn!(error = ?error, "Event stream authorization check failed");
+                    return None;
                 }
             }
         }
@@ -2696,6 +2710,14 @@ async fn events(
                     )
                     .filter(household_members::member_id.eq(state.member_id))
                     .filter(household_members::left_at.is_null())
+                    .filter(diesel::dsl::exists(
+                        oidc_sessions::table
+                            .filter(oidc_sessions::member_id.eq(state.member_id))
+                            .filter(
+                                oidc_sessions::token_hash.eq(state.session_token_hash.as_slice()),
+                            )
+                            .filter(oidc_sessions::expiry.gt(chrono::Utc::now())),
+                    ))
                     .filter(household_events::household_id.eq(state.household_id))
                     .filter(household_events::stream_cursor.gt(state.cursor))
                     .order_by(household_events::stream_cursor.asc())
@@ -2749,7 +2771,7 @@ async fn events(
     });
     let stream: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> =
         Box::pin(stream);
-    let response = Sse::new(stream)
+    let response = Sse::new(stream.take_until(wait_for_shutdown(state.config.shutdown)))
         .keep_alive(
             axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
         )
@@ -2757,10 +2779,45 @@ async fn events(
     Ok(event_stream_response(response))
 }
 
+async fn wait_for_shutdown(shutdown: Option<tokio::sync::watch::Receiver<bool>>) {
+    if let Some(mut signal) = shutdown {
+        let _ = signal.wait_for(|stopping| *stopping).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
+async fn event_access_valid(
+    pool: &PgPool,
+    household_id: uuid::Uuid,
+    member_id: uuid::Uuid,
+    token_hash: &[u8; 32],
+) -> Result<bool, horse_auth::ResolveError> {
+    use horse_postgres_common::schema::public::{household_members, oidc_sessions};
+    let mut connection = pool
+        .get()
+        .await
+        .map_err(|error| horse_auth::ResolveError::Pool(error.to_string()))?;
+    diesel::select(diesel::dsl::exists(
+        household_members::table
+            .inner_join(
+                oidc_sessions::table.on(oidc_sessions::member_id.eq(household_members::member_id)),
+            )
+            .filter(household_members::household_id.eq(household_id))
+            .filter(household_members::member_id.eq(member_id))
+            .filter(household_members::left_at.is_null())
+            .filter(oidc_sessions::token_hash.eq(token_hash.as_slice()))
+            .filter(oidc_sessions::expiry.gt(chrono::Utc::now())),
+    ))
+    .get_result::<bool>(&mut *connection)
+    .await
+    .map_err(horse_auth::ResolveError::Database)
+}
+
 fn event_stream_response(mut response: Response) -> Response {
     response.headers_mut().insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("no-cache, no-transform"),
+        HeaderValue::from_static("no-store, no-transform"),
     );
     response
         .headers_mut()
@@ -2815,11 +2872,16 @@ fn with_no_store(mut response: Response) -> Response {
 }
 
 async fn me(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    let cookie = headers
-        .get(axum::http::header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let response = match resolve_cookie(&state.pool, cookie).await {
+    let principal = if state.config.auth.is_some() {
+        let cookie = headers
+            .get(header::COOKIE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        resolve_cookie(&state.pool, cookie).await
+    } else {
+        Ok(None)
+    };
+    let response = match principal {
         Ok(Some(principal)) => Json(json!({
             "authenticated": true,
             "viewer": {
@@ -3293,3 +3355,7 @@ mod reconciliation_tests {
 #[cfg(test)]
 #[path = "document_access_test.rs"]
 mod document_access_test;
+
+#[cfg(test)]
+#[path = "event_access_test.rs"]
+mod event_access_test;

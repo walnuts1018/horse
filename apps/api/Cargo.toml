@@ -17,6 +17,6 @@ horse-object-storage = { path = "../../adapters/object-storage" }
 horse-postgres-common = { path = "../../platform/postgres-common" }
 household-postgres = { path = "../../contexts/household/postgres" }
 policy-postgres = { path = "../../contexts/policy/postgres" }
-tokio = { version = "1.53.3", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

@@ -104,9 +104,7 @@ impl ObjectStore {
             return Err(StoreError("invalid document size"));
         }
         let hash = hex::encode(Sha256::digest(data));
-        let mut object_key = format!("{household_id}/originals/{hash}");
-        let mut stored_data = data.to_vec();
-        let metadata = if mime_type == "message/rfc822" {
+        let (object_key, stored_data, checksum_kind, checksum) = if mime_type == "message/rfc822" {
             let key_id = self
                 .active_email_key_id
                 .as_deref()
@@ -116,12 +114,19 @@ impl ObjectStore {
                 .get(key_id)
                 .ok_or(StoreError("email encryption key is unavailable"))?;
             let fingerprint = email_fingerprint(key, data)?;
-            object_key =
-                format!("{household_id}/originals/{EMAIL_V2_PREFIX}{key_id}/{fingerprint}");
-            stored_data = encrypt_email_body(key, &object_key, data)?;
-            [("hmac-sha256", fingerprint)]
+            let object_key = new_original_key(
+                household_id,
+                &format!("{EMAIL_V2_PREFIX}{key_id}/{fingerprint}"),
+            );
+            let stored_data = encrypt_email_body(key, &object_key, data)?;
+            (object_key, stored_data, "hmac-sha256", fingerprint)
         } else {
-            [("sha256", hash.clone())]
+            (
+                new_original_key(household_id, &hash),
+                data.to_vec(),
+                "sha256",
+                hash.clone(),
+            )
         };
         let result = self
             .client
@@ -130,7 +135,7 @@ impl ObjectStore {
             .key(&object_key)
             .content_type(mime_type)
             .content_length(stored_data.len() as i64)
-            .metadata(metadata[0].0, metadata[0].1.clone())
+            .metadata(checksum_kind, checksum)
             .if_none_match("*")
             .body(aws_sdk_s3::primitives::ByteStream::from(stored_data))
             .send()
@@ -188,7 +193,7 @@ impl ObjectStore {
         }
         if let Some(original_key) = object_key.split_once("/originals/").map(|(_, key)| key) {
             if let Some(suffix) = original_key.strip_prefix(EMAIL_V2_PREFIX) {
-                let (key_id, fingerprint) = suffix
+                let (key_id, fingerprint_path) = suffix
                     .split_once('/')
                     .ok_or(StoreError("decrypt original document failed"))?;
                 let key = self
@@ -196,7 +201,7 @@ impl ObjectStore {
                     .get(key_id)
                     .ok_or(StoreError("decrypt original document failed"))?;
                 data = decrypt_email_body(key, object_key, &data)?;
-                if email_fingerprint(key, &data)? != fingerprint {
+                if email_fingerprint(key, &data)? != object_digest(fingerprint_path) {
                     return Err(StoreError("original document fingerprint mismatch"));
                 }
             } else if let Some(hash_path) = original_key.strip_prefix(EMAIL_V1_PREFIX) {
@@ -223,6 +228,11 @@ impl ObjectStore {
             data,
         })
     }
+}
+
+fn new_original_key(household_id: Uuid, digest_path: &str) -> String {
+    // DB登録前のオブジェクトを複数のアップロードで共有すると、失敗した登録の後処理が別の登録に必要なオブジェクトを削除してしまう。
+    format!("{household_id}/originals/{digest_path}/{}", Uuid::new_v4())
 }
 
 fn parse_email_keys(configuration: &str) -> Result<EmailKeyring, StoreError> {
@@ -324,11 +334,15 @@ fn decrypt_email_body(
 }
 
 fn verify_object_hash(object_key: &str, data: &[u8]) -> Result<(), StoreError> {
-    let digest = object_key.split('/').next().unwrap_or_default();
+    let digest = object_digest(object_key);
     if digest.len() == 64 && hex::encode(Sha256::digest(data)) != digest {
         return Err(StoreError("original document hash mismatch"));
     }
     Ok(())
+}
+
+fn object_digest(path: &str) -> &str {
+    path.split_once('/').map_or(path, |(digest, _)| digest)
 }
 
 fn required_env(name: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
@@ -337,4 +351,25 @@ fn required_env(name: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
         return Err(StoreError("required worker configuration is empty").into());
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_uploads_have_separate_keys_with_compatible_checksums() {
+        let household = Uuid::nil();
+        let data = b"document";
+        let hash = hex::encode(Sha256::digest(data));
+        let old_key = format!("{household}/originals/{hash}");
+        let first = new_original_key(household, &hash);
+        let second = new_original_key(household, &hash);
+        assert_ne!(first, second);
+        for key in [old_key, first, second] {
+            let (_, path) = key.split_once("/originals/").unwrap();
+            assert!(verify_object_hash(path, data).is_ok());
+            assert!(verify_object_hash(path, b"other document").is_err());
+        }
+    }
 }

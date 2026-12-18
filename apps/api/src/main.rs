@@ -1,4 +1,4 @@
-use std::{env, error::Error, net::SocketAddr, sync::Arc};
+use std::{env, error::Error, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::middleware;
 use horse_auth::{AuthConfig, AuthService};
@@ -8,6 +8,7 @@ use horse_object_storage::ObjectStore;
 use horse_observability::Telemetry;
 use horse_postgres_common::connect;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 mod telemetry;
@@ -301,6 +302,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     } else {
         None
     };
+    let (shutdown, signal) = watch::channel(false);
     let web = axum::serve(
         listener,
         router(
@@ -310,25 +312,47 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 frontend_origin,
                 auth,
                 object_store,
+<<<<<<< HEAD
+=======
+                mcp_gateway_issuer,
+                shutdown: Some(signal.clone()),
+>>>>>>> 8e954271 (OIDCとイベント配信を堅牢化し文書の同時登録競合を防止)
             },
             graphql_schema,
         )
         .layer(middleware::from_fn(telemetry::trace_request)),
     )
-    .with_graceful_shutdown(shutdown_signal());
+    .with_graceful_shutdown(wait_for_shutdown(signal.clone()));
     let mcp = async {
         if let Some((listener, router)) = mcp_service {
             axum::serve(listener, router)
-                .with_graceful_shutdown(shutdown_signal())
+                .with_graceful_shutdown(wait_for_shutdown(signal))
                 .await?;
         }
         Ok::<(), std::io::Error>(())
     };
-    let server_result = tokio::try_join!(async { web.await }, mcp);
+    let servers = async { tokio::try_join!(async { web.await }, mcp) };
+    tokio::pin!(servers);
+    let server_result = tokio::select! {
+        result = &mut servers => result,
+        _ = shutdown_signal() => {
+            shutdown.send_replace(true);
+            tokio::time::timeout(Duration::from_secs(15), &mut servers)
+                .await
+                .unwrap_or_else(|_| Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "API graceful shutdown timed out",
+                )))
+        }
+    };
     let telemetry_result = telemetry.shutdown();
     server_result?;
     telemetry_result?;
     Ok(())
+}
+
+async fn wait_for_shutdown(mut signal: watch::Receiver<bool>) {
+    let _ = signal.wait_for(|stopping| *stopping).await;
 }
 
 async fn shutdown_signal() {
