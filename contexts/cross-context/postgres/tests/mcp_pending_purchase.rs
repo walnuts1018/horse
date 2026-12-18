@@ -153,16 +153,13 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
         state,
         ("DRAFT".into(), "pending".into(), "agent".into(), actor_id)
     );
-    let item_state = purchase_items::table
+    let item_created_by_kind = purchase_items::table
         .find(ids("107"))
-        .select((
-            purchase_items::review_status,
-            purchase_items::created_by_kind,
-        ))
-        .first::<(String, String)>(&mut *conn)
+        .select(purchase_items::created_by_kind)
+        .first::<String>(&mut *conn)
         .await
         .unwrap();
-    assert_eq!(item_state, ("pending".into(), "agent".into()));
+    assert_eq!(item_created_by_kind, "agent");
     assert_eq!(
         source_confirmations::table
             .count()

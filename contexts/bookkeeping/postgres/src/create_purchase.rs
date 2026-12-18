@@ -370,7 +370,6 @@ pub async fn persist_create_purchase_with_mode_in_transaction<C: PurchaseCreatio
                 public::purchase_items::purchase_id.eq(purchase_id),
                 public::purchase_items::name.eq(&item.name),
                 public::purchase_items::amount_yen.eq(item.amount_yen.value()),
-                public::purchase_items::review_status.eq(review_status),
                 public::purchase_items::created_by_kind.eq(created_by_kind),
                 public::purchase_items::category_id.eq(category_id),
                 public::purchase_items::product_variant_id.eq(product_variant_id),
