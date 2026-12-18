@@ -483,11 +483,11 @@ async function start() {
       try {
         await writeQueue;
         if (!active || !scopesMatch(scope, readScope())) return;
-        const database = await openExistingDatabase();
-        if (!database) throw new Error("送信待ちに保存できませんでした。");
+        const outboxDatabase = await openExistingDatabase();
+        if (!outboxDatabase) throw new Error("送信待ちに保存できませんでした。");
         try {
           if (!active || !scopesMatch(scope, readScope())) return;
-          const transaction = database.transaction([draftsStore, outboxStore], "readwrite");
+          const transaction = outboxDatabase.transaction([draftsStore, outboxStore], "readwrite");
           activeWrite = transaction;
           let saved = false;
           await new Promise((resolve, reject) => {
@@ -536,12 +536,14 @@ async function start() {
           nextPurchase.hidden = false;
           if (typeof BroadcastChannel !== "undefined") {
             const channel = new BroadcastChannel(outboxChangeEvent);
+            // BroadcastChannelは同一オリジン内に限定され、targetOriginを受け取りません。
+            // eslint-disable-next-line unicorn/require-post-message-target-origin
             channel.postMessage("changed");
             channel.close();
           }
         } finally {
           activeWrite = undefined;
-          database.close();
+          outboxDatabase.close();
         }
       } catch {
         if (active) status.textContent = "送信待ちに保存できませんでした。";

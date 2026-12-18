@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-router";
 import { createContext, Suspense, useContext, useState, type ReactNode } from "react";
 import { RelayEnvironmentProvider } from "react-relay";
+import { z } from "zod";
 
 import { QueryProvider } from "../../src/app/data/query-provider";
 import { getRelayEnvironment, type Household } from "../../src/shared/api";
@@ -102,6 +103,11 @@ export function StorySurface({ children }: { children: ReactNode }) {
 
 type GraphqlResolver = (variables: Record<string, unknown>) => Record<string, unknown>;
 
+const fixtureGraphqlRequest = z.object({
+  query: z.string(),
+  variables: z.record(z.string(), z.unknown()).default({}),
+});
+
 export function mockStoryApi({
   graphql = {},
   http,
@@ -130,10 +136,7 @@ export function mockStoryApi({
       });
     }
 
-    const { query = "", variables = {} } = (await request.json()) as {
-      query?: string;
-      variables?: Record<string, unknown>;
-    };
+    const { query, variables } = fixtureGraphqlRequest.parse(await request.json());
     const operation = /^\s*(?:query|mutation)\s+(\w+)/u.exec(query)?.[1];
     const resolver = operation ? graphql[operation] : undefined;
     return Response.json(

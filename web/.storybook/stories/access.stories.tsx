@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { fn } from "storybook/test";
 
-import { HorseSignIn, HouseholdSelection } from "../../src/app/ui/horse-access";
+import { HorseSignIn, HouseholdSelection } from "../../src/pages/access";
 import { storyHousehold, StorySurface } from "./fixtures";
 
 const meta = {

@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 
 import { householdMemberId, type Household } from "../../../shared/api";
-
 import { useSettingsAccountBalances } from "../model/account-balances";
 import { useAccountSettings } from "../model/account-settings";
 import { useAllocationCatalog } from "../model/allocation-catalog";

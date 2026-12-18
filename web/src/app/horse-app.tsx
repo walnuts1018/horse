@@ -31,6 +31,7 @@ import type { AppPage } from "./app-page";
 
 import { createHousehold } from "../entities/household";
 import { useCreateAndPostPurchase } from "../entities/purchase";
+import { HorseSignIn, HouseholdSelection } from "../pages/access";
 import { errorMessage, usePurchaseOutbox } from "../shared/lib";
 import { Notice, type NoticeKind } from "../shared/ui";
 import { GraphQLErrorBoundary } from "./graphql-error-boundary";
@@ -44,7 +45,6 @@ import {
   usePurchaseOutboxSender,
 } from "./model/use-purchase-outbox-sender";
 import { useUnsavedChanges } from "./model/use-unsaved-changes";
-import { HorseSignIn, HouseholdSelection } from "./ui/horse-access";
 
 export { shouldAutoNavigateAfterPurchase };
 

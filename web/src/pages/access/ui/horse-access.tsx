@@ -1,7 +1,7 @@
 import { ChevronRight, Plus } from "lucide-react";
 import { useState, type SubmitEvent } from "react";
 
-import { errorMessage } from "../../shared/lib";
+import { errorMessage } from "../../../shared/lib";
 
 export function HorseSignIn({
   loginHref,
