@@ -32,22 +32,22 @@ pub(super) enum ReadParameters {
 pub(super) const READ_TOOLS: [ReadTool; 8] = [
     ReadTool {
         name: "get_household_context",
-        description: "List households granted to this client, or supply household_id for its members, spending accounts, pools, categories, and default allocation.",
+        description: "List households visible to this user, or supply household_id for its members, spending accounts, pools, categories, and default allocation.",
         parameters: ReadParameters::Context,
     },
     ReadTool {
         name: "search_purchases",
-        description: "Search purchases and their line items in a granted household. Use a next-page cursor from the previous result to continue.",
+        description: "Search purchases and their line items in a household visible to this user. Use a next-page cursor from the previous result to continue.",
         parameters: ReadParameters::Purchases,
     },
     ReadTool {
         name: "get_purchase",
-        description: "Read a purchase, line items, payments, allocations, and evidence types in a granted household.",
+        description: "Read a purchase, line items, payments, allocations, and evidence types in a household visible to this user.",
         parameters: ReadParameters::Purchase,
     },
     ReadTool {
         name: "list_unmatched_observations",
-        description: "List statement or receipt observations not yet matched in a granted household, with pagination.",
+        description: "List statement or receipt observations not yet matched in a household visible to this user, with pagination.",
         parameters: ReadParameters::Observations,
     },
     ReadTool {
@@ -281,7 +281,7 @@ pub(super) async fn execute(
     let input = Value::Object(input.unwrap_or_default());
     let household = |id| {
         households.iter().find(|entry| entry.household_id == id).ok_or_else(|| {
-            ErrorData::invalid_params("household_id is not available to this client. Call get_household_context without arguments.", None)
+            ErrorData::invalid_params("household_id is not available to this user. Call get_household_context without arguments.", None)
         })
     };
 

@@ -101,6 +101,9 @@ async fn authenticate(
             .collect(),
     );
     request.headers_mut().remove(ASSERTION_HEADER);
+    request
+        .extensions_mut()
+        .insert(super::VerifiedMcpActor(subject));
     super::run_authorized(request, next, households).await
 }
 

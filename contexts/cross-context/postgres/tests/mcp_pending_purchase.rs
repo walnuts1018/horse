@@ -1,0 +1,202 @@
+use bookkeeping_domain::{
+    ItemId, PurchaseId, Yen,
+    purchase_commands::{
+        CreatePurchaseCommand, CreatePurchaseItem, DatePrecision, PurchaseOccurredAt,
+        PurchaseOrigin,
+    },
+};
+use chrono::{TimeZone, Utc};
+use cross_context_postgres::create_purchase_workflow::{
+    McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, create_mcp_pending_purchase,
+};
+use diesel::{ExpressionMethods, QueryDsl};
+use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
+use horse_postgres_common::schema::public::{
+    evidence_links, idempotency_records, purchase_items, purchases, source_confirmations,
+};
+use household_postgres::household_query::list_households_for_oidc_subject;
+use uuid::Uuid;
+
+#[tokio::test]
+async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomically() {
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    let mut conn = pool.get().await.unwrap();
+    conn.batch_execute(
+        "INSERT INTO households(id, name) VALUES
+            ('00000000-0000-0000-0000-000000000101', 'MCP fixture'),
+            ('00000000-0000-0000-0000-000000000109', 'Other household');
+         INSERT INTO members(id, oidc_subject, display_name) VALUES
+            ('00000000-0000-0000-0000-000000000102', 'fixture-owner', 'Owner'),
+            ('00000000-0000-0000-0000-000000000108', 'fixture-member', 'Member');
+         INSERT INTO household_members(household_id, member_id, role) VALUES
+            ('00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-000000000102', 'OWNER'),
+            ('00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-000000000108', 'MEMBER');
+         INSERT INTO pools(id, household_id, name, kind) VALUES
+            ('00000000-0000-0000-0000-000000000103', '00000000-0000-0000-0000-000000000101', 'Default', 'PERSONAL');
+         INSERT INTO allocation_defaults(household_id,version,pool_id,weight) VALUES
+            ('00000000-0000-0000-0000-000000000101', 1, '00000000-0000-0000-0000-000000000103', 1);
+         INSERT INTO source_documents(id,household_id,sha256,object_key,mime_type,source_kind,created_by)
+             VALUES ('00000000-0000-0000-0000-000000000105','00000000-0000-0000-0000-000000000101',
+                     repeat('0',64),'fixture-receipt','application/pdf','receipt','00000000-0000-0000-0000-000000000102');",
+    ).await.unwrap();
+    let ids = |s: &str| Uuid::parse_str(&format!("00000000-0000-0000-0000-000000000{s}")).unwrap();
+    let make = |document_id, fingerprint| McpPendingPurchase {
+        household_id: ids("101"),
+        document_id,
+        source_reference: "receipt-1".into(),
+        rationale: "Same shop and total".into(),
+        confidence: McpPurchaseConfidence::High,
+        idempotency_key: "mcp-fixture-draft-1".into(),
+        request_fingerprint: [fingerprint; 32],
+        purchase: CreatePurchaseCommand {
+            purchase_id: PurchaseId::new(ids("106").to_string()).unwrap(),
+            occurred_at: PurchaseOccurredAt::new(
+                Utc.with_ymd_and_hms(2026, 12, 14, 12, 0, 0).unwrap(),
+            ),
+            date_precision: DatePrecision::DateOnly,
+            merchant: "Shop".into(),
+            origin: PurchaseOrigin::Manual,
+            source_document_id: None,
+            source_reference: None,
+            receipt_candidate_id: None,
+            manual_amount_override_reason: None,
+            items: vec![CreatePurchaseItem {
+                item_id: ItemId::new(ids("107").to_string()).unwrap(),
+                name: "Item".into(),
+                amount_yen: Yen::new(100).unwrap(),
+                category_id: None,
+                product_variant_id: None,
+                quantity: None,
+                printed_unit_price: None,
+                requested_allocations: vec![],
+            }],
+            payments: vec![],
+        },
+    };
+    let actor_id = ids("108");
+    let memberships = list_households_for_oidc_subject(&pool, "fixture-member")
+        .await
+        .unwrap();
+    assert_eq!(memberships.len(), 1);
+    assert_eq!(memberships[0].actor_id, actor_id);
+    assert_eq!(memberships[0].household_id, ids("101"));
+    assert!(
+        list_households_for_oidc_subject(&pool, "unknown")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        create_mcp_pending_purchase(&pool, actor_id, "fixture-owner", make(ids("105"), 1)).await,
+        Err(McpPurchaseError::Forbidden)
+    ));
+    let mut another_household = make(ids("105"), 1);
+    another_household.household_id = ids("109");
+    assert!(matches!(
+        create_mcp_pending_purchase(&pool, actor_id, "fixture-member", another_household).await,
+        Err(McpPurchaseError::Forbidden)
+    ));
+    assert!(matches!(
+        create_mcp_pending_purchase(&pool, actor_id, "fixture-member", make(ids("199"), 1)).await,
+        Err(McpPurchaseError::InvalidEvidence)
+    ));
+    assert_eq!(
+        idempotency_records::table
+            .count()
+            .get_result::<i64>(&mut *conn)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        purchases::table
+            .count()
+            .get_result::<i64>(&mut *conn)
+            .await
+            .unwrap(),
+        0
+    );
+
+    let written =
+        create_mcp_pending_purchase(&pool, actor_id, "fixture-member", make(ids("105"), 1))
+            .await
+            .unwrap();
+    assert!(written.created);
+    assert_eq!(written.purchase_id, ids("106").to_string());
+    let replay =
+        create_mcp_pending_purchase(&pool, actor_id, "fixture-member", make(ids("105"), 1))
+            .await
+            .unwrap();
+    assert!(!replay.created);
+    assert_eq!(written.purchase_id, replay.purchase_id);
+    assert!(matches!(
+        create_mcp_pending_purchase(&pool, actor_id, "fixture-member", make(ids("105"), 2)).await,
+        Err(McpPurchaseError::Workflow(_))
+    ));
+
+    let state = purchases::table
+        .find(ids("106"))
+        .select((
+            purchases::status,
+            purchases::review_status,
+            purchases::created_by_kind,
+            purchases::created_by,
+        ))
+        .first::<(String, String, String, Uuid)>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        state,
+        ("DRAFT".into(), "pending".into(), "agent".into(), actor_id)
+    );
+    let item_state = purchase_items::table
+        .find(ids("107"))
+        .select((
+            purchase_items::review_status,
+            purchase_items::created_by_kind,
+        ))
+        .first::<(String, String)>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(item_state, ("pending".into(), "agent".into()));
+    assert_eq!(
+        source_confirmations::table
+            .count()
+            .get_result::<i64>(&mut *conn)
+            .await
+            .unwrap(),
+        0
+    );
+    let stored = evidence_links::table
+        .filter(evidence_links::entity_id.eq(ids("106")))
+        .select(evidence_links::observation)
+        .first::<serde_json::Value>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(stored["rationale"], "Same shop and total");
+    assert_eq!(stored["confidence"], "high");
+    conn.batch_execute(
+        "UPDATE household_members SET left_at=now()
+          WHERE household_id='00000000-0000-0000-0000-000000000101'
+            AND member_id='00000000-0000-0000-0000-000000000108'",
+    )
+    .await
+    .unwrap();
+    assert!(
+        list_households_for_oidc_subject(&pool, "fixture-member")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        create_mcp_pending_purchase(&pool, actor_id, "fixture-member", make(ids("105"), 1)).await,
+        Err(McpPurchaseError::Forbidden)
+    ));
+    drop(conn);
+    drop(pool);
+    postgres.terminate().await.unwrap();
+}

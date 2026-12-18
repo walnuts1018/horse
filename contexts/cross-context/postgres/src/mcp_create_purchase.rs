@@ -10,7 +10,8 @@ use chrono::Utc;
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use evidence_application::EvidenceLink;
-use household_postgres::mcp_grants::{self, McpScope, OAuthIdentity};
+use horse_authorization::{Operation, authorize};
+use household_postgres::household_access;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -48,8 +49,7 @@ pub struct McpPendingPurchase {
 
 #[derive(Debug)]
 pub enum McpPurchaseError {
-    ScopeRequired,
-    GrantRequired,
+    Forbidden,
     InvalidEvidence,
     Database(diesel::result::Error),
     Pool,
@@ -89,17 +89,10 @@ impl From<diesel::result::Error> for McpPurchaseError {
 
 pub async fn create_mcp_pending_purchase(
     pool: &PgPool,
-    identity: &OAuthIdentity<'_>,
-    verified_token_scopes: &[String],
+    actor: Uuid,
+    verified_subject: &str,
     mut input: McpPendingPurchase,
 ) -> Result<CreatedPurchase, McpPurchaseError> {
-    let scope = McpScope::WritePending;
-    if !verified_token_scopes
-        .iter()
-        .any(|value| value == scope.oauth_scope())
-    {
-        return Err(McpPurchaseError::ScopeRequired);
-    }
     if !evidence_text(&input.source_reference, 256)
         || !evidence_text(&input.rationale, 2_000)
         || input.purchase.source_document_id.is_some()
@@ -114,11 +107,18 @@ pub async fn create_mcp_pending_purchase(
 
     (*connection)
         .transaction::<_, McpPurchaseError, _>(async move |conn| {
-            let owner = mcp_grants::authorize(conn, identity, input.household_id, scope)
-                .await?
-                .ok_or(McpPurchaseError::GrantRequired)?;
+            if !household_access::lock_household_for_share(conn, input.household_id).await?
+                || household_access::member_id_for_oidc_subject(conn, verified_subject).await?
+                    != Some(actor)
+            {
+                return Err(McpPurchaseError::Forbidden);
+            }
+            let role =
+                household_access::active_member_role(conn, input.household_id, actor).await?;
+            authorize(role.as_deref(), Operation::FinancialData)
+                .map_err(|_| McpPurchaseError::Forbidden)?;
             let actor_id =
-                MemberId::new(owner.to_string()).map_err(|_| McpPurchaseError::GrantRequired)?;
+                MemberId::new(actor.to_string()).map_err(|_| McpPurchaseError::Forbidden)?;
             let mut operations = PgCreatePurchaseOperations {
                 conn: &mut *conn,
                 mode: PurchaseCreationMode::McpPending,
@@ -131,7 +131,7 @@ pub async fn create_mcp_pending_purchase(
                     purchase: input.purchase,
                     persistence: CreatePurchasePersistence {
                         household_id: input.household_id.to_string(),
-                        actor_id: owner.to_string(),
+                        actor_id: actor.to_string(),
                         idempotency_key: input.idempotency_key,
                         request_fingerprint: input.request_fingerprint,
                     },
@@ -167,9 +167,9 @@ pub async fn create_mcp_pending_purchase(
                         observation: json!({
                             "rationale": input.rationale,
                             "confidence": input.confidence.as_str(),
-                            "mcp": { "issuer": identity.issuer, "client_id": identity.client_id },
+                            "origin": "mcp",
                         }),
-                        actor_id: owner,
+                        actor_id: actor,
                         source_reference: input.source_reference,
                         ignore_duplicate: false,
                     },

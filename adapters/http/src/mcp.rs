@@ -25,6 +25,8 @@ use uuid::Uuid;
 
 #[path = "mcp_gateway.rs"]
 pub(crate) mod gateway;
+#[path = "mcp_pending_purchase_tool.rs"]
+mod pending_purchase_tool;
 #[path = "mcp_pomerium_assertion.rs"]
 mod pomerium_assertion;
 #[path = "mcp_read_tools.rs"]
@@ -46,6 +48,9 @@ struct HouseholdContext {
 #[derive(Clone)]
 struct AuthorizedHouseholds(Vec<HouseholdContext>);
 
+#[derive(Clone)]
+struct VerifiedMcpActor(String);
+
 impl ServerHandler for Horse {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -57,12 +62,18 @@ impl ServerHandler for Horse {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(
-            read_tools::READ_TOOLS.iter().map(mcp_tool).collect(),
-        ))
+        let tools = read_tools::READ_TOOLS
+            .iter()
+            .map(mcp_tool)
+            .chain(std::iter::once(pending_purchase_tool::tool()))
+            .collect();
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
+        if name == pending_purchase_tool::NAME {
+            return Some(pending_purchase_tool::tool());
+        }
         read_tools::READ_TOOLS
             .iter()
             .find(|tool| tool.name == name)
@@ -74,11 +85,28 @@ impl ServerHandler for Horse {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let households = context
+        let parts = context
             .extensions
             .get::<Parts>()
-            .and_then(|parts| parts.extensions.get::<AuthorizedHouseholds>())
             .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
+        let households = parts
+            .extensions
+            .get::<AuthorizedHouseholds>()
+            .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
+        if request.name == pending_purchase_tool::NAME {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(pending_purchase_tool::execute(
+                &self.pool,
+                actor,
+                &households.0,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
         let tool = read_tools::READ_TOOLS
             .iter()
             .find(|tool| tool.name == request.name)

@@ -1,0 +1,235 @@
+use std::sync::Arc;
+
+use bookkeeping_domain::{
+    ItemId, PurchaseId, Yen,
+    purchase_commands::{
+        CreatePurchaseCommand, CreatePurchaseItem, DatePrecision, PurchaseOccurredAt,
+        PurchaseOrigin,
+    },
+};
+use chrono::{FixedOffset, NaiveDate, TimeZone, Utc};
+use cross_context_postgres::create_purchase_workflow::{
+    McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, McpPurchaseRequestError,
+    create_mcp_pending_purchase,
+};
+use horse_postgres_common::PgPool;
+use rmcp::{
+    ErrorData,
+    model::{CallToolResult, MetaObject, Tool, ToolAnnotations},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::{HouseholdContext, VerifiedMcpActor};
+
+pub(super) const NAME: &str = "create_purchase_draft";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PendingInput {
+    household_id: Uuid,
+    occurred_on: String,
+    merchant: String,
+    items: Vec<PendingItem>,
+    document_id: Uuid,
+    source_reference: String,
+    rationale: String,
+    confidence: Confidence,
+    idempotency_key: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PendingItem {
+    name: String,
+    amount_yen: i64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+pub(super) fn tool() -> Tool {
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["household_id", "occurred_on", "merchant", "items", "document_id",
+                     "source_reference", "rationale", "confidence", "idempotency_key"],
+        "properties": {
+            "household_id": {"type": "string", "format": "uuid"},
+            "occurred_on": {"type": "string", "format": "date"},
+            "merchant": {"type": "string", "minLength": 1},
+            "items": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["name", "amount_yen"],
+                    "properties": {
+                        "name": {"type": "string", "minLength": 1},
+                        "amount_yen": {"type": "integer"}
+                    }
+                }
+            },
+            "document_id": {"type": "string", "format": "uuid"},
+            "source_reference": {"type": "string", "minLength": 1, "maxLength": 256},
+            "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
+            "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+            "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 200}
+        }
+    })
+    .as_object()
+    .cloned()
+    .expect("MCP purchase schema is an object");
+    Tool::new(
+        NAME,
+        "Create a purchase awaiting human review using an existing household document. Call find_duplicate_candidates before creating a new draft. This tool does not post a purchase or register a document.",
+        Arc::new(schema),
+    )
+    .with_annotations(ToolAnnotations::new().read_only(false).destructive(false).idempotent(true).open_world(false))
+    .with_meta(MetaObject(Map::from_iter([(
+        "securitySchemes".into(),
+        json!([{ "type": "oauth2", "scopes": [] }]),
+    )])))
+}
+
+pub(super) async fn execute(
+    pool: &PgPool,
+    caller: &VerifiedMcpActor,
+    households: &[HouseholdContext],
+    args: Option<Map<String, Value>>,
+) -> Result<CallToolResult, ErrorData> {
+    let input: PendingInput =
+        serde_json::from_value(Value::Object(args.unwrap_or_default())).map_err(|_| bad_input())?;
+    let actor_id = households
+        .iter()
+        .find(|entry| entry.household_id == input.household_id)
+        .map(|entry| entry.actor_id)
+        .ok_or_else(unavailable)?;
+    let request = command(caller, actor_id, input)?;
+    let result = create_mcp_pending_purchase(pool, actor_id, &caller.0, request)
+        .await
+        .map_err(|error| match error {
+            McpPurchaseError::Forbidden => unavailable(),
+            McpPurchaseError::InvalidEvidence => ErrorData::invalid_params(
+                "A document in this household and a source reference and rationale are required.",
+                None,
+            ),
+            error @ McpPurchaseError::Workflow(_) => workflow_error(&error),
+            McpPurchaseError::Pool | McpPurchaseError::Database(_) => {
+                ErrorData::internal_error("Purchase draft could not be saved.", None)
+            }
+        })?;
+    Ok(CallToolResult::structured(json!({
+        "purchase_id": result.purchase_id,
+        "created": result.created,
+    })))
+}
+
+fn command(
+    caller: &VerifiedMcpActor,
+    actor_id: Uuid,
+    input: PendingInput,
+) -> Result<McpPendingPurchase, ErrorData> {
+    if input.household_id.is_nil()
+        || input.document_id.is_nil()
+        || !(1..=100).contains(&input.items.len())
+        || !(1..=200).contains(&input.idempotency_key.len())
+        || input.idempotency_key.trim() != input.idempotency_key
+        || input.idempotency_key.chars().any(char::is_control)
+    {
+        return Err(bad_input());
+    }
+    let date =
+        NaiveDate::parse_from_str(&input.occurred_on, "%Y-%m-%d").map_err(|_| bad_input())?;
+    if date.format("%Y-%m-%d").to_string() != input.occurred_on || input.occurred_on.len() != 10 {
+        return Err(bad_input());
+    }
+    let tokyo = FixedOffset::east_opt(9 * 60 * 60).expect("valid Tokyo offset");
+    let occurred_at = tokyo
+        .from_local_datetime(&date.and_hms_opt(0, 0, 0).expect("valid midnight"))
+        .single()
+        .ok_or_else(bad_input)?
+        .with_timezone(&Utc);
+
+    // 再送のたびに生成するIDを含めると同じ入力でも照合に失敗するため、認証済みの利用者と入力だけをハッシュする。
+    let fingerprint = Sha256::digest(
+        serde_json::to_vec(&(&caller.0, actor_id, &input)).map_err(|_| bad_input())?,
+    )
+    .into();
+    let items = input
+        .items
+        .into_iter()
+        .map(|item| {
+            Ok(CreatePurchaseItem {
+                item_id: ItemId::new(Uuid::now_v7().to_string()).map_err(|_| bad_input())?,
+                name: item.name,
+                amount_yen: Yen::new(item.amount_yen).map_err(|_| bad_input())?,
+                category_id: None,
+                product_variant_id: None,
+                quantity: None,
+                printed_unit_price: None,
+                requested_allocations: Vec::new(),
+            })
+        })
+        .collect::<Result<_, ErrorData>>()?;
+    Ok(McpPendingPurchase {
+        household_id: input.household_id,
+        document_id: input.document_id,
+        source_reference: input.source_reference,
+        rationale: input.rationale,
+        confidence: match input.confidence {
+            Confidence::Low => McpPurchaseConfidence::Low,
+            Confidence::Medium => McpPurchaseConfidence::Medium,
+            Confidence::High => McpPurchaseConfidence::High,
+        },
+        idempotency_key: input.idempotency_key,
+        request_fingerprint: fingerprint,
+        purchase: CreatePurchaseCommand {
+            purchase_id: PurchaseId::new(Uuid::now_v7().to_string()).map_err(|_| bad_input())?,
+            occurred_at: PurchaseOccurredAt::new(occurred_at),
+            date_precision: DatePrecision::DateOnly,
+            merchant: input.merchant,
+            origin: PurchaseOrigin::AiAssisted,
+            source_document_id: None,
+            source_reference: None,
+            receipt_candidate_id: None,
+            manual_amount_override_reason: None,
+            items,
+            payments: Vec::new(),
+        },
+    })
+}
+
+fn workflow_error(error: &McpPurchaseError) -> ErrorData {
+    match error.request_error() {
+        Some(McpPurchaseRequestError::InvalidPurchase) => bad_input(),
+        Some(McpPurchaseRequestError::IdempotencyConflict) => ErrorData::invalid_params(
+            "This idempotency key was already used for different arguments.",
+            None,
+        ),
+        Some(McpPurchaseRequestError::ClosedPeriod) => {
+            ErrorData::invalid_params("The accounting period is closed.", None)
+        }
+        None => ErrorData::internal_error("Purchase draft could not be saved.", None),
+    }
+}
+
+fn unavailable() -> ErrorData {
+    ErrorData::invalid_params(
+        "This user cannot create a draft for the selected household.",
+        None,
+    )
+}
+
+fn bad_input() -> ErrorData {
+    ErrorData::invalid_params(
+        "Arguments do not match the purchase draft input schema.",
+        None,
+    )
+}
