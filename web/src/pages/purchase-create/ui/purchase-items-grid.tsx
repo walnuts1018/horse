@@ -4,6 +4,7 @@ import { useRef, type KeyboardEvent, type RefObject } from "react";
 import type { Household } from "../../../shared/api";
 import type { PurchaseDraftItem } from "../../../shared/lib";
 
+import { normalizeYenDigits } from "../model/purchase-item-input";
 import { EditPurchaseItemAllocations } from "./edit-purchase-item-allocations";
 
 import styles from "./edit-purchase-items.module.css";
@@ -74,19 +75,21 @@ export function PurchaseItemsGrid({
               )}
               <div className="item-edit-row">
                 <span className={`item-index ${styles.itemIndex}`}>
-                  <input
-                    className={styles.selectionCheckbox}
-                    type="checkbox"
-                    aria-label={`${item.name || "品目"}を選択`}
-                    checked={selectedKeys.has(item.key)}
-                    onClick={(event) => {
-                      selectionShiftKey.current = event.shiftKey;
-                    }}
-                    onChange={() => {
-                      onSelectionChange(item.key, selectionShiftKey.current);
-                      selectionShiftKey.current = false;
-                    }}
-                  />
+                  <label className={styles.selectionCheckTarget}>
+                    <input
+                      className={styles.selectionCheckbox}
+                      type="checkbox"
+                      aria-label={`${item.name || "品目"}を選択`}
+                      checked={selectedKeys.has(item.key)}
+                      onClick={(event) => {
+                        selectionShiftKey.current = event.shiftKey;
+                      }}
+                      onChange={() => {
+                        onSelectionChange(item.key, selectionShiftKey.current);
+                        selectionShiftKey.current = false;
+                      }}
+                    />
+                  </label>
                   <span>{String(index + 1).padStart(2, "0")}</span>
                 </span>
                 <input
@@ -107,7 +110,7 @@ export function PurchaseItemsGrid({
                     inputMode="numeric"
                     value={item.amount}
                     onChange={(event) =>
-                      onPatch(item.key, { amount: event.target.value.replace(/\D/g, "") })
+                      onPatch(item.key, { amount: normalizeYenDigits(event.target.value) })
                     }
                     onKeyDown={(event) => onKeyDown(event, index, "amount")}
                   />
@@ -136,7 +139,7 @@ export function PurchaseItemsGrid({
                 <button
                   type="button"
                   className="row-remove"
-                  aria-label="品目を削除"
+                  aria-label={`${item.name || "品目"}を削除`}
                   onClick={() => onRemove(item.key)}
                 >
                   <X size={15} />

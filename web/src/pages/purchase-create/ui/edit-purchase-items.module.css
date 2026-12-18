@@ -123,13 +123,23 @@
   .itemList.mobileSelectionMode .itemIndex {
     position: absolute;
     z-index: 1;
-    top: 13px;
+    top: 0;
     left: 0;
-    display: block;
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
   }
 
   .itemList.mobileSelectionMode .itemIndex > span {
     display: none;
+  }
+
+  .itemList.mobileSelectionMode .selectionCheckTarget {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
   }
 
   .itemList.mobileSelectionMode .selectionCheckbox {
@@ -140,6 +150,6 @@
 
   .itemList.mobileSelectionMode .selectionName,
   .itemList.mobileSelectionMode .selectionCategory {
-    padding-left: 26px;
+    padding-left: 44px;
   }
 }

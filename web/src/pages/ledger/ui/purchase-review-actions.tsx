@@ -1,3 +1,4 @@
+import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { startTransition, useRef, useState } from "react";
 
 import { MutationUserError, type Purchase } from "../../../shared/api";
@@ -5,6 +6,12 @@ import { errorMessage } from "../../../shared/lib";
 import { reviewPurchase, type ReviewPurchaseCommand } from "../api/review-purchase";
 
 type Decision = "CONFIRM" | "REJECT";
+type ReviewCommand = Omit<ReviewPurchaseCommand, "idempotencyKey">;
+type ReviewConfirmation = {
+  command: ReviewCommand;
+  title: string;
+  description: string;
+};
 
 type ReviewAttempt = {
   fingerprint: string;
@@ -22,6 +29,10 @@ export function PurchaseReviewActions({
 }) {
   const attempt = useRef<ReviewAttempt | null>(null);
   const busy = useRef(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const feedback = useRef<HTMLOutputElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const [confirmation, setConfirmation] = useState<ReviewConfirmation | null>(null);
   const [pending, setPending] = useState(false);
   const [staleRevision, setStaleRevision] = useState<number | null>(null);
   const [message, setMessage] = useState("");
@@ -40,30 +51,9 @@ export function PurchaseReviewActions({
     });
   };
 
-  const decide = async (decision: Decision) => {
+  const submitDecision = async (command: ReviewCommand) => {
     if (busy.current || actionsDisabled) return;
-    const confirmUnknownPayment = decision === "CONFIRM" && unknownPayment;
-    if (
-      confirmUnknownPayment &&
-      !window.confirm(
-        "支払い方法が未設定です。精算には反映せず、会計の内容だけを確認済みにしますか？",
-      )
-    ) {
-      return;
-    }
-    if (decision === "REJECT") {
-      const explanation =
-        purchase.status === "POSTED"
-          ? "この会計を却下しますか？逆仕訳で記録済みの金額を取り消し、却下履歴を残します。"
-          : "この会計を却下しますか？支出には記録せず、却下履歴を残します。";
-      if (!window.confirm(explanation)) return;
-    }
-    const command = {
-      purchaseId: purchase.id,
-      expectedRevision: purchase.revision,
-      decision,
-      confirmUnknownPayment,
-    } satisfies Omit<ReviewPurchaseCommand, "idempotencyKey">;
+    const { decision } = command;
     const fingerprint = JSON.stringify(command);
     if (attempt.current?.fingerprint !== fingerprint) {
       attempt.current = { fingerprint, idempotencyKey: crypto.randomUUID() };
@@ -89,6 +79,34 @@ export function PurchaseReviewActions({
     }
   };
 
+  const requestDecision = (decision: Decision, trigger: HTMLButtonElement) => {
+    const command = {
+      purchaseId: purchase.id,
+      expectedRevision: purchase.revision,
+      decision,
+      confirmUnknownPayment: decision === "CONFIRM" && unknownPayment,
+    } satisfies ReviewCommand;
+    if (decision === "REJECT" || command.confirmUnknownPayment) {
+      returnFocus.current = trigger;
+      setConfirmation({
+        command,
+        title: decision === "REJECT" ? "会計を却下しますか？" : "支払いが未確認の会計",
+        description:
+          decision === "CONFIRM"
+            ? "会計の内容だけを確認済みにします。支払い方法を登録するまで精算には反映されません。"
+            : purchase.status === "POSTED"
+              ? "元の仕訳を残したまま金額を取り消し、却下の履歴を残します。"
+              : "支出には計上せず、却下の履歴を残します。",
+      });
+      return;
+    }
+    void submitDecision(command);
+  };
+  const confirmationChanged =
+    confirmation !== null &&
+    (confirmation.command.purchaseId !== purchase.id ||
+      confirmation.command.expectedRevision !== purchase.revision);
+
   return (
     <section
       className="panel ledger-evidence-panel purchase-review-actions"
@@ -100,7 +118,7 @@ export function PurchaseReviewActions({
           className="button button-primary"
           type="button"
           disabled={actionsDisabled}
-          onClick={() => void decide("CONFIRM")}
+          onClick={(event) => requestDecision("CONFIRM", event.currentTarget)}
         >
           確認済みにする
         </button>
@@ -108,12 +126,12 @@ export function PurchaseReviewActions({
           className="button button-soft"
           type="button"
           disabled={actionsDisabled}
-          onClick={() => void decide("REJECT")}
+          onClick={(event) => requestDecision("REJECT", event.currentTarget)}
         >
           却下
         </button>
       </div>
-      <output className="purchase-review-feedback">
+      <output ref={feedback} tabIndex={-1} className="purchase-review-feedback">
         {pending ? "保存中…" : message || (unknownPayment ? "支払い方法は未設定です。" : "")}
       </output>
       {stale && (
@@ -121,6 +139,49 @@ export function PurchaseReviewActions({
           最新の内容を読み込む
         </button>
       )}
+      <AlertDialog.Root
+        open={confirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmation(null);
+        }}
+      >
+        <AlertDialog.Portal>
+          <AlertDialog.Backdrop className="purchase-review-backdrop" />
+          <AlertDialog.Popup
+            className="panel purchase-review-dialog"
+            initialFocus={cancel}
+            finalFocus={() => returnFocus.current}
+          >
+            {confirmation && (
+              <>
+                <AlertDialog.Title>{confirmation.title}</AlertDialog.Title>
+                <AlertDialog.Description>
+                  {confirmationChanged
+                    ? "この会計が更新されました。最新の内容を確認してからもう一度操作してください。"
+                    : confirmation.description}
+                </AlertDialog.Description>
+                <div className="purchase-review-dialog-actions">
+                  <AlertDialog.Close ref={cancel} type="button" className="button button-soft">
+                    戻る
+                  </AlertDialog.Close>
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    disabled={actionsDisabled || confirmationChanged}
+                    onClick={() => {
+                      returnFocus.current = feedback.current;
+                      setConfirmation(null);
+                      void submitDecision(confirmation.command);
+                    }}
+                  >
+                    {confirmation.command.decision === "REJECT" ? "却下する" : "確認済みにする"}
+                  </button>
+                </div>
+              </>
+            )}
+          </AlertDialog.Popup>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
     </section>
   );
 }

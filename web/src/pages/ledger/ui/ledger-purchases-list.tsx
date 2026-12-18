@@ -1,10 +1,10 @@
-import { BookOpen, ChevronDown, ChevronRight } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import type { Household, Purchase } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
 
-import { purchaseOccurredAtLabel, useHouseholdPurchases } from "../../../entities/purchase";
+import { useHouseholdPurchases } from "../../../entities/purchase";
 import { EmptyState, InlineError } from "../../../shared/ui";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
@@ -15,6 +15,7 @@ import { PurchaseCorrection } from "./purchase-correction";
 import { PurchaseEditForm } from "./purchase-edit-form";
 import { PurchaseEvidence } from "./purchase-evidence";
 import { PurchaseItemEditor } from "./purchase-item-editor";
+import { PurchaseOverview } from "./purchase-overview";
 import { PurchaseReviewActions } from "./purchase-review-actions";
 
 import styles from "./ledger-search.module.css";
@@ -25,6 +26,25 @@ const yen = (amount = 0) =>
     currency: "JPY",
     maximumFractionDigits: 0,
   }).format(amount);
+
+function summarizePayments(purchase: Purchase, accounts: Household["accounts"]) {
+  const totals = new Map<string, { id: string; name: string; amount: number }>();
+  for (const payment of purchase.paymentAllocations) {
+    const id = payment.paymentAccountId;
+    const existing = totals.get(id);
+    if (existing) {
+      existing.amount += payment.amountYen;
+    } else {
+      totals.set(id, {
+        id,
+        name:
+          payment.account?.name ?? accounts.find((account) => account.id === id)?.name ?? "決済元",
+        amount: payment.amountYen,
+      });
+    }
+  }
+  return [...totals.values()];
+}
 
 type PurchaseQueryState = ReturnType<typeof useHouseholdPurchases>;
 
@@ -119,30 +139,25 @@ export function LedgerPurchasesList({
               }}
               className={`ledger-entry ${expanded === purchase.id ? "ledger-expanded" : ""}`}
             >
-              <label>
-                <input
-                  type="checkbox"
-                  aria-label={`${purchase.merchant || "店舗未入力"}の購入を選択`}
-                  checked={purchaseBulkEdit.selectedPurchases.has(purchase.id)}
-                  disabled={
-                    purchaseBulkEdit.pending ||
-                    purchase.status === "CLOSED" ||
-                    purchase.reviewStatus === "REJECTED"
-                  }
-                  onChange={(event) =>
-                    purchaseBulkEdit.selectPurchase(
-                      purchases.map((visiblePurchase) => visiblePurchase.id),
-                      purchase.id,
-                      event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey,
-                    )
-                  }
-                />
-                選択
-              </label>
-              <button
-                className="ledger-purchase"
-                type="button"
-                onClick={() => {
+              <PurchaseOverview
+                purchase={purchase}
+                amount={yen(purchase.totalYen)}
+                expanded={expanded === purchase.id}
+                detailsId={`ledger-purchase-detail-${purchase.id}`}
+                selected={purchaseBulkEdit.selectedPurchases.has(purchase.id)}
+                selectionDisabled={
+                  purchaseBulkEdit.pending ||
+                  purchase.status === "CLOSED" ||
+                  purchase.reviewStatus === "REJECTED"
+                }
+                onSelect={(withRange) =>
+                  purchaseBulkEdit.selectPurchase(
+                    purchases.map((visiblePurchase) => visiblePurchase.id),
+                    purchase.id,
+                    withRange,
+                  )
+                }
+                onToggle={() => {
                   setHighlightedEvidenceItem(null);
                   const opening = expanded !== purchase.id;
                   onFiltersChange({ purchaseId: opening ? purchase.id : "" });
@@ -153,51 +168,33 @@ export function LedgerPurchasesList({
                     void loadCorrections(purchase.id);
                   }
                 }}
-              >
-                <div className="merchant-icon">{purchase.merchant.slice(0, 1) || "買"}</div>
-                <div className="purchase-description">
-                  <b>{purchase.merchant || "店舗未入力"}</b>
-                  <span>
-                    {purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)} ·{" "}
-                    {purchase.items.length}品目 ·{" "}
-                    {purchase.paymentAllocations.length
-                      ? purchase.paymentAllocations
-                          .map((payment) => {
-                            const accountName =
-                              payment.account?.name ??
-                              household.accounts.find(
-                                (account) => account.id === payment.paymentAccountId,
-                              )?.name ??
-                              "決済元";
-                            return `${accountName} ${yen(payment.amountYen)}`;
-                          })
-                          .join(" / ")
-                      : "決済元未設定"}
-                  </span>
-                </div>
-                <div className="purchase-meta">
-                  <b>{yen(purchase.totalYen)}</b>
-                  <span>
-                    {purchase.status === "CLOSED"
-                      ? "締め済み"
-                      : purchase.status === "DRAFT"
-                        ? "下書き"
-                        : "記録済み"}{" "}
-                    ·{" "}
-                    {purchase.origin === "AI"
-                      ? "AI入力"
-                      : purchase.origin === "MANUAL"
-                        ? "手入力"
-                        : "入力元不明"}
-                    {purchase.hasEvidence ? " · 原本あり" : " · 原本なし"}
-                    {purchase.reviewStatus === "PENDING" && " · 未確認"}
-                    {purchase.reviewStatus === "REJECTED" && " · 却下済み"}
-                  </span>
-                </div>
-                {expanded === purchase.id ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-              </button>
+              />
               {expanded === purchase.id && (
-                <div className="expanded-items">
+                <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>
+                  <dl className="purchase-detail-facts">
+                    <div>
+                      <dt>支払い</dt>
+                      <dd>
+                        {purchase.paymentAllocations.length === 0
+                          ? "未設定"
+                          : summarizePayments(purchase, household.accounts).map((payment) => (
+                              <span key={payment.id}>
+                                {payment.name} {yen(payment.amount)}
+                              </span>
+                            ))}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>入力元</dt>
+                      <dd>
+                        {purchase.origin === "AI"
+                          ? "AI入力"
+                          : purchase.origin === "MANUAL"
+                            ? "手入力"
+                            : "不明"}
+                      </dd>
+                    </div>
+                  </dl>
                   {purchase.reviewStatus === "PENDING" && purchase.status !== "CLOSED" && (
                     <PurchaseReviewActions
                       purchase={purchase}

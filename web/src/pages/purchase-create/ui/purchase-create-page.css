@@ -356,7 +356,7 @@
 .entry-form {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(140px, 2fr) minmax(90px, 0.8fr) auto auto;
+  grid-template-columns: minmax(140px, 2fr) minmax(90px, 0.8fr) minmax(6rem, 8rem) auto;
   align-items: center;
   gap: 8px;
   margin: 12px 0 0;
@@ -430,6 +430,8 @@
 }
 
 .amount-wrap input {
+  font-family: var(--font-amount);
+  font-variant-numeric: lining-nums tabular-nums;
   text-align: right;
   padding-right: 7px;
 }
@@ -438,6 +440,18 @@
   min-width: 0;
   display: grid;
   gap: 3px;
+}
+
+.entry-feedback {
+  display: grid;
+  align-items: center;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  padding-inline: 4px;
+}
+
+.entry-feedback > .entry-error {
+  margin: 0;
 }
 
 .recent-price-action {
@@ -481,34 +495,7 @@
   padding: 0 4px;
 }
 
-.entry-category-button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  width: 100%;
-  height: 34px;
-  border: 0;
-  border-radius: 6px;
-  padding: 0 6px;
-  background: transparent;
-  color: #5f6d65;
-  font-size: 11px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.entry-category-button > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.entry-category-button > span:last-child {
-  color: #849187;
-  font-size: 10px;
-}
-
-.entry-category-uncategorized .entry-category-button {
+.entry-category-uncategorized select {
   color: #8a6742;
   background: #fff7e9;
 }
@@ -527,8 +514,8 @@
   display: flex;
   justify-content: space-between;
   color: #5f6d65;
+  gap: 8px;
   font-size: 12px;
-  padding: 9px 4px 0;
 }
 
 .entry-hint kbd {
@@ -768,9 +755,9 @@
     grid-row: 2;
   }
 
-  .entry-category select,
-  .entry-category-button {
+  .entry-category select {
     height: 44px;
+    font-size: 16px;
   }
 
   .button-add {
@@ -853,7 +840,6 @@
 
   .button-add,
   .entry-category select,
-  .entry-category-button,
   .item-edit-row select,
   .payment-allocation-row > select {
     min-height: 44px;
@@ -873,8 +859,8 @@
   }
 }
 
-@media (width <= 380px) {
-  .entry-hint span:last-child {
+@media (width <= 40rem) {
+  .entry-hint > span:last-child {
     display: none;
   }
 }

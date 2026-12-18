@@ -1,7 +1,11 @@
 @import "@fontsource-variable/noto-sans-jp";
 
 :root {
-  font-family: "Noto Sans JP Variable", "Noto Sans JP", sans-serif;
+  --font-body:
+    "Noto Sans JP Variable", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+  --font-amount: system-ui, var(--font-body);
+
+  font-family: var(--font-body);
   color: #24352f;
   background: #f6f7f4;
   font-synthesis: none;

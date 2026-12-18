@@ -26,7 +26,7 @@ import {
   type PurchaseEditHistory,
   type PurchaseEditSnapshot,
 } from "../model/purchase-edit-history";
-import { purchaseItemSchema } from "../model/purchase-item-input";
+import { normalizeYenDigits, purchaseItemSchema } from "../model/purchase-item-input";
 import {
   emptyPurchaseItemsValue,
   suggestedPurchaseItemCategory,
@@ -660,7 +660,16 @@ export function EditPurchaseItems({
           setFocused("name");
           setSuggestionsDismissed(false);
         }}
-        onNameBlur={() => window.setTimeout(() => setFocused(null), 160)}
+        onNameBlur={() =>
+          window.setTimeout(() => {
+            if (
+              document.activeElement !== nameRef.current &&
+              document.activeElement !== amountRef.current
+            ) {
+              setFocused(null);
+            }
+          }, 160)
+        }
         onNameKey={onNameKey}
         onPaste={pasteRows}
         onCompositionStart={() => {
@@ -675,7 +684,7 @@ export function EditPurchaseItems({
         onAmountChange={(amount) => {
           markDirty();
           setInvalidEntryField(null);
-          update({ ...draft, itemAmount: amount.replace(/\D/g, "") });
+          update({ ...draft, itemAmount: normalizeYenDigits(amount) });
         }}
         recentPurchasePrice={suggestedPrice}
         onApplyRecentPrice={() => {
@@ -686,7 +695,16 @@ export function EditPurchaseItems({
           amountRef.current?.focus();
         }}
         onAmountFocus={() => setFocused("amount")}
-        onAmountBlur={() => window.setTimeout(() => setFocused(null), 160)}
+        onAmountBlur={() =>
+          window.setTimeout(() => {
+            if (
+              document.activeElement !== nameRef.current &&
+              document.activeElement !== amountRef.current
+            ) {
+              setFocused(null);
+            }
+          }, 160)
+        }
         onAmountKey={onAmountKey}
         onCategoryChange={(id) => {
           markDirty();
