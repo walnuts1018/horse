@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<fdbfbaaa81af848922268b40e7403f43>>
+ * @generated SignedSource<<366831fbaded730bce5df1a44deaa970>>
  * @lightSyntaxTransform
  */
 
@@ -23,12 +23,12 @@ export type PurchasePatch = {
   paymentAllocations?: ReadonlyArray<UpdatePurchasePaymentInput> | null | undefined;
 };
 export type UpdatePurchasePaymentInput = {
-  amountYen: any;
+  amountYen: number;
   paymentAccountId: string;
 };
 export type UpdatePurchaseItemInput = {
   allocations?: ReadonlyArray<UpdatePurchaseItemAllocationInput> | null | undefined;
-  amountYen?: any | null | undefined;
+  amountYen?: number | null | undefined;
   baseRevision: number;
   categoryId?: string | null | undefined;
   itemId: string;
@@ -44,7 +44,7 @@ export type UpdatePurchaseItemQuantityInput = {
   unit: string;
 };
 export type UpdatePurchaseItemPrintedUnitPriceInput = {
-  amountYen: any;
+  amountYen: number;
   basis: UpdatePurchaseItemQuantityInput;
 };
 export type ProductLearningConfigurationInput = {
@@ -62,7 +62,7 @@ export type ProductLearningConfigurationInput = {
 };
 export type UpdatePurchaseItemAllocationInput = {
   poolId: string;
-  weight: any;
+  weight: number;
 };
 export type SavePurchaseItemEditsMutation$variables = {
   input: SavePurchaseItemEditsInput;
@@ -72,12 +72,12 @@ export type SavePurchaseItemEditsMutation$data = {
     readonly __typename: "SavePurchaseItemEditsSuccess";
     readonly items: ReadonlyArray<{
       readonly allocations: ReadonlyArray<{
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly poolId: string;
         readonly poolName: string;
-        readonly weight: any;
+        readonly weight: number;
       }>;
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly categoryId: string | null | undefined;
       readonly currency: string;
       readonly effectiveUnitPrice: {
@@ -87,7 +87,7 @@ export type SavePurchaseItemEditsMutation$data = {
       readonly id: string;
       readonly name: string;
       readonly printedUnitPrice: {
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly basis: {
           readonly denominator: string;
           readonly numerator: string;
@@ -100,7 +100,7 @@ export type SavePurchaseItemEditsMutation$data = {
         readonly numerator: string;
         readonly unit: string;
       } | null | undefined;
-      readonly remainingRefundableAmountYen: any;
+      readonly remainingRefundableAmountYen: number;
       readonly revision: number;
       readonly tags: ReadonlyArray<{
         readonly archived: boolean;

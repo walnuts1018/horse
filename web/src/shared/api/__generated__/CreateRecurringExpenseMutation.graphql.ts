@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<172b58ffdc7bb00700750b716e331848>>
+ * @generated SignedSource<<c95d7699e3cf86432175e9105d1e1a10>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,7 @@ import type { ConcreteRequest } from 'relay-runtime';
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type RecurringExpenseCadence = "MONTHLY" | "WEEKLY" | "YEARLY" | "%future added value";
 export type CreateRecurringExpenseInput = {
-  amountYen: any;
+  amountYen: number;
   cadence: RecurringExpenseCadence;
   categoryId?: string | null | undefined;
   endsOn?: string | null | undefined;
@@ -31,7 +31,7 @@ export type CreateRecurringExpenseMutation$data = {
     readonly code?: MutationErrorCode;
     readonly message?: string;
     readonly result?: {
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly archived: boolean;
       readonly cadence: RecurringExpenseCadence;
       readonly categoryId: string | null | undefined;

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a5a2a71bef1bdb0fcf6e69c82309df82>>
+ * @generated SignedSource<<6a354808eaf46ab29343948fe0a48ffa>>
  * @lightSyntaxTransform
  */
 
@@ -20,8 +20,8 @@ export type PurchaseFilter = {
   from?: string | null | undefined;
   hasEvidence?: boolean | null | undefined;
   householdId: string;
-  maximumAmount?: any | null | undefined;
-  minimumAmount?: any | null | undefined;
+  maximumAmount?: number | null | undefined;
+  minimumAmount?: number | null | undefined;
   origin?: PurchaseOrigin | null | undefined;
   paymentAccountId?: string | null | undefined;
   poolId?: string | null | undefined;
@@ -42,7 +42,7 @@ export type PurchaseHistoryQuery$data = {
     readonly edges: ReadonlyArray<{
       readonly cursor: string;
       readonly node: {
-        readonly correctionAmountYen: any;
+        readonly correctionAmountYen: number;
         readonly correctionCount: number;
         readonly createdAt: string;
         readonly datePrecision: PurchaseDatePrecision;
@@ -51,12 +51,12 @@ export type PurchaseHistoryQuery$data = {
         readonly id: string;
         readonly items: ReadonlyArray<{
           readonly allocations: ReadonlyArray<{
-            readonly amountYen: any;
+            readonly amountYen: number;
             readonly poolId: string;
             readonly poolName: string;
-            readonly weight: any;
+            readonly weight: number;
           }>;
-          readonly amountYen: any;
+          readonly amountYen: number;
           readonly categoryId: string | null | undefined;
           readonly currency: string;
           readonly effectiveUnitPrice: {
@@ -66,7 +66,7 @@ export type PurchaseHistoryQuery$data = {
           readonly id: string;
           readonly name: string;
           readonly printedUnitPrice: {
-            readonly amountYen: any;
+            readonly amountYen: number;
             readonly basis: {
               readonly denominator: string;
               readonly numerator: string;
@@ -79,7 +79,7 @@ export type PurchaseHistoryQuery$data = {
             readonly numerator: string;
             readonly unit: string;
           } | null | undefined;
-          readonly remainingRefundableAmountYen: any;
+          readonly remainingRefundableAmountYen: number;
           readonly revision: number;
           readonly tags: ReadonlyArray<{
             readonly archived: boolean;
@@ -97,15 +97,15 @@ export type PurchaseHistoryQuery$data = {
             readonly id: string;
             readonly name: string;
           };
-          readonly amountYen: any;
+          readonly amountYen: number;
           readonly paymentAccountId: string;
         }>;
-        readonly remainingRefundableAmountYen: any;
+        readonly remainingRefundableAmountYen: number;
         readonly reviewStatus: ReviewPurchaseStatus;
         readonly revision: number;
         readonly sourceKinds: ReadonlyArray<SourceKind>;
         readonly status: PurchaseStatus;
-        readonly totalYen: any;
+        readonly totalYen: number;
         readonly updatedAt: string;
       };
     }>;

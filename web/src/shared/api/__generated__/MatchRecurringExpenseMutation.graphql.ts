@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<53b4839e9154152adc192c97b4a9e234>>
+ * @generated SignedSource<<634b9088dac2d947b866bef896d92213>>
  * @lightSyntaxTransform
  */
 
@@ -25,7 +25,7 @@ export type MatchRecurringExpenseMutation$data = {
     readonly code?: MutationErrorCode;
     readonly message?: string;
     readonly result?: {
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly archived: boolean;
       readonly cadence: RecurringExpenseCadence;
       readonly categoryId: string | null | undefined;

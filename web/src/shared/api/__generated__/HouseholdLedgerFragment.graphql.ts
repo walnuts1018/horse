@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e90c1dfa016c0db66de825c13077349e>>
+ * @generated SignedSource<<fa571224ad06a158806fdeeae647e0f0>>
  * @lightSyntaxTransform
  */
 
@@ -15,7 +15,7 @@ export type HouseholdLedgerFragment$data = {
       readonly cursor: string;
       readonly node: {
         readonly __typename: string;
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly createdAt: string;
         readonly currency: string;
         readonly description: string;

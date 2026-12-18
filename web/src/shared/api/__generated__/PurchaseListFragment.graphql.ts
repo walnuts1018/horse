@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ec133f9eb7d512ecc79af24fb31a5608>>
+ * @generated SignedSource<<b2e974743024034091f4e5556b6315d6>>
  * @lightSyntaxTransform
  */
 
@@ -19,7 +19,7 @@ export type PurchaseListFragment$data = {
     readonly edges: ReadonlyArray<{
       readonly cursor: string;
       readonly node: {
-        readonly correctionAmountYen: any;
+        readonly correctionAmountYen: number;
         readonly correctionCount: number;
         readonly createdAt: string;
         readonly datePrecision: PurchaseDatePrecision;
@@ -28,12 +28,12 @@ export type PurchaseListFragment$data = {
         readonly id: string;
         readonly items: ReadonlyArray<{
           readonly allocations: ReadonlyArray<{
-            readonly amountYen: any;
+            readonly amountYen: number;
             readonly poolId: string;
             readonly poolName: string;
-            readonly weight: any;
+            readonly weight: number;
           }>;
-          readonly amountYen: any;
+          readonly amountYen: number;
           readonly categoryId: string | null | undefined;
           readonly currency: string;
           readonly effectiveUnitPrice: {
@@ -43,7 +43,7 @@ export type PurchaseListFragment$data = {
           readonly id: string;
           readonly name: string;
           readonly printedUnitPrice: {
-            readonly amountYen: any;
+            readonly amountYen: number;
             readonly basis: {
               readonly denominator: string;
               readonly numerator: string;
@@ -56,7 +56,7 @@ export type PurchaseListFragment$data = {
             readonly numerator: string;
             readonly unit: string;
           } | null | undefined;
-          readonly remainingRefundableAmountYen: any;
+          readonly remainingRefundableAmountYen: number;
           readonly revision: number;
           readonly tags: ReadonlyArray<{
             readonly archived: boolean;
@@ -74,15 +74,15 @@ export type PurchaseListFragment$data = {
             readonly id: string;
             readonly name: string;
           };
-          readonly amountYen: any;
+          readonly amountYen: number;
           readonly paymentAccountId: string;
         }>;
-        readonly remainingRefundableAmountYen: any;
+        readonly remainingRefundableAmountYen: number;
         readonly reviewStatus: ReviewPurchaseStatus;
         readonly revision: number;
         readonly sourceKinds: ReadonlyArray<SourceKind>;
         readonly status: PurchaseStatus;
-        readonly totalYen: any;
+        readonly totalYen: number;
         readonly updatedAt: string;
       };
     }>;

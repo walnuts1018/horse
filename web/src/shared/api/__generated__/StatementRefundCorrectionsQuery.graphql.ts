@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e2c2c0bbe57468eb48182ae1847b149e>>
+ * @generated SignedSource<<bb5028a1fe1cee191d9db93ec9dd02c3>>
  * @lightSyntaxTransform
  */
 
@@ -20,7 +20,7 @@ export type StatementRefundCorrectionsQuery$data = {
     readonly edges: ReadonlyArray<{
       readonly cursor: string;
       readonly node: {
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly id: string;
         readonly merchant: string;
         readonly occurredAt: string;

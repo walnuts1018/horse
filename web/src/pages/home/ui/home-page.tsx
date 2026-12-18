@@ -12,19 +12,14 @@ import {
   type HomeDashboardQuery,
   type Purchase,
 } from "../../../shared/api";
-import { japanMonth } from "../../../shared/lib";
+import { japanMonth, formatYen } from "../../../shared/lib";
 import { homeDashboardQuery } from "../model/home-summary";
 import { summarizeSettlementDues } from "../model/settlement-dues";
 import { SetupGuidance } from "./setup-guidance";
 
 import "./home-page.css";
 
-const yen = (amount = 0) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 const sum = (numbers: number[]) => numbers.reduce((total, value) => total + value, 0);
 const millisecondsUntilJapanMidnight = (date: Date) => {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -160,7 +155,7 @@ export function HomePage({
           params={{ householdId: household.id }}
         >
           <span>{Number(currentMonth.slice(5))}月の支出</span>
-          <strong>{yen(monthTotal)}</strong>
+          <strong>{formatYen(monthTotal)}</strong>
           <ChevronRight size={16} aria-hidden="true" />
         </Link>
         <Link
@@ -169,12 +164,12 @@ export function HomePage({
           params={{ householdId: household.id }}
         >
           <span>次回入金</span>
-          <strong>{yen(settlementDues.fundingDueYen)}</strong>
+          <strong>{formatYen(settlementDues.fundingDueYen)}</strong>
           <ChevronRight size={16} aria-hidden="true" />
           {settlement.__typename === "ClosedSettlement" ? (
             <small>締め済み</small>
           ) : settlementDues.creditYen > 0 ? (
-            <small>過払い {yen(settlementDues.creditYen)}</small>
+            <small>過払い {formatYen(settlementDues.creditYen)}</small>
           ) : null}
         </Link>
         {sharedAccounts.length > 0 && (
@@ -185,7 +180,7 @@ export function HomePage({
             search={{ tab: "accounts" }}
           >
             <span>共有口座残高</span>
-            <strong>{yen(sharedBalance)}</strong>
+            <strong>{formatYen(sharedBalance)}</strong>
             <ChevronRight size={16} aria-hidden="true" />
           </Link>
         )}
@@ -282,7 +277,7 @@ function PurchaseRow({ householdId, purchase }: { householdId: string; purchase:
         </span>
       </div>
       <div className="purchase-meta">
-        <b>{yen(purchase.totalYen)}</b>
+        <b>{formatYen(purchase.totalYen)}</b>
         <span>
           {new Date(purchase.occurredAt).toLocaleDateString("ja-JP", {
             month: "numeric",

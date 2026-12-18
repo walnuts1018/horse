@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0a2c807d781f0f8a9a2a864e6e525b8f>>
+ * @generated SignedSource<<270e0e4af2541f1ce5863914767b39a5>>
  * @lightSyntaxTransform
  */
 
@@ -19,7 +19,7 @@ export type CreateAccountInput = {
   poolId?: string | null | undefined;
 };
 export type AccountOpeningBalanceInput = {
-  amountYen: any;
+  amountYen: number;
   at: string;
 };
 export type CreateAccountMutation$variables = {

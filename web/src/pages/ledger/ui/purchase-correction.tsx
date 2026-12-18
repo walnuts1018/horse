@@ -9,7 +9,7 @@ import {
   type PurchaseItem,
   type PurchasePaymentInput,
 } from "../../../shared/api";
-import { errorMessage } from "../../../shared/lib";
+import { errorMessage, formatYen } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { getRemainingRefundAmount } from "../model/purchase-correction";
 
@@ -19,12 +19,7 @@ type RefundPayment = {
   amountYen: string;
 };
 
-const yen = (amount = 0) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 export function PurchaseCorrection({
   householdId,
@@ -139,7 +134,7 @@ export function PurchaseCorrection({
       }}
     >
       <b>{item.name}の返品</b>
-      <span>残額 {yen(Math.max(0, remaining))}</span>
+      <span>残額 {formatYen(Math.max(0, remaining))}</span>
       <label>
         返金額
         <input
@@ -223,7 +218,7 @@ export function PurchaseCorrection({
       </button>
       {refundPayments.length > 0 && (
         <span className="payment-difference">
-          返金差額 {yen(Number(refundAmount) - refundPaymentTotal)}
+          返金差額 {formatYen(Number(refundAmount) - refundPaymentTotal)}
         </span>
       )}
       {error && <InlineError message={error} />}

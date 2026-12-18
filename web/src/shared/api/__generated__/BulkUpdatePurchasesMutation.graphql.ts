@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<75a199e69ea2c222f9abeb3f3871780c>>
+ * @generated SignedSource<<9af7b88a1d0f695bd9198cee625c24df>>
  * @lightSyntaxTransform
  */
 
@@ -25,7 +25,7 @@ export type BulkPurchasePatch = {
   paymentAllocations?: ReadonlyArray<BulkUpdatePurchasePaymentInput> | null | undefined;
 };
 export type BulkUpdatePurchasePaymentInput = {
-  amountYen: any;
+  amountYen: number;
   paymentAccountId: string;
 };
 export type BulkUpdatePurchasesMutation$variables = {

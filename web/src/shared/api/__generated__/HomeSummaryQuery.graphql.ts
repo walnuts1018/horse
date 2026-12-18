@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<38185a4030f0efe4c1dd078447fab756>>
+ * @generated SignedSource<<d52984765fc3c34a100ae4fd4e0e7a55>>
  * @lightSyntaxTransform
  */
 
@@ -14,10 +14,10 @@ export type HomeSummaryQuery$variables = {
 export type HomeSummaryQuery$data = {
   readonly homeSummary: {
     readonly dailySpending: ReadonlyArray<{
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly date: string;
     }>;
-    readonly monthlyItemCount: any;
+    readonly monthlyItemCount: number;
   };
 };
 export type HomeSummaryQuery = {

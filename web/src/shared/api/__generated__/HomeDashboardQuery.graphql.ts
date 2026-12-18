@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<50561781d278c7d38c654c2582e33c7e>>
+ * @generated SignedSource<<787e0e44e5bc3eb97e4bb416a2490c3b>>
  * @lightSyntaxTransform
  */
 
@@ -16,7 +16,7 @@ export type HomeDashboardQuery$variables = {
 };
 export type HomeDashboardQuery$data = {
   readonly monthlyCategorySpending: ReadonlyArray<{
-    readonly amountYen: any;
+    readonly amountYen: number;
     readonly period: string;
   }>;
   readonly pendingPurchases: {
@@ -25,7 +25,7 @@ export type HomeDashboardQuery$data = {
   readonly settlement: {
     readonly __typename: string;
     readonly lines: ReadonlyArray<{
-      readonly amountDueYen: any;
+      readonly amountDueYen: number;
     }>;
   };
 };

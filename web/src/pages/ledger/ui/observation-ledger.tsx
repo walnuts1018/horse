@@ -3,18 +3,14 @@ import { BookOpen } from "lucide-react";
 import type { Household } from "../../../shared/api";
 import type { useUnmatchedObservations } from "../api/observation/use-unmatched-observations";
 
-import { InlineError } from "../../../shared/ui";
+import { EmptyState, InlineError } from "../../../shared/ui";
 import { useObservationDirtyState } from "../model/observation-dirty";
 import { ObservationLinker } from "./observation-linker";
 
 import styles from "./ledger-search.module.css";
+import { formatYen } from "../../../shared/lib";
 
-const yen = (amount = 0) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 export function ObservationLedger({
   household,
@@ -54,10 +50,7 @@ export function ObservationLedger({
           )}
           {unmatched.observations.length === 0 ? (
             unmatched.error ? null : (
-              <div className="empty-state compact">
-                <BookOpen />
-                <span>照合候補がありません</span>
-              </div>
+              <EmptyState compact icon={<BookOpen />} title="照合候補がありません" />
             )
           ) : (
             unmatched.observations.map((observation) => (
@@ -75,7 +68,7 @@ export function ObservationLedger({
                   </span>
                 </div>
                 <div className="purchase-meta">
-                  <b>{yen(observation.amountYen)}</b>
+                  <b>{formatYen(observation.amountYen)}</b>
                   <span>
                     {observation.__typename === "ConfirmedObservation" ? "照合済み" : "未照合"}
                   </span>

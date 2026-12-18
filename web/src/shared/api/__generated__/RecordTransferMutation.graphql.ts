@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<fba49287938a79bf006496f223e15ae1>>
+ * @generated SignedSource<<2ebfe1f9cd5bcfeb79317021b535e31e>>
  * @lightSyntaxTransform
  */
 
@@ -12,7 +12,7 @@ import type { FragmentRefs } from "relay-runtime";
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type TransferInputKind = "ADVANCE" | "GIFT" | "LOAN" | "%future added value";
 export type RecordTransferInput = {
-  amountYen: any;
+  amountYen: number;
   description: string;
   destinationAccountId?: string | null | undefined;
   fromMemberId: string;

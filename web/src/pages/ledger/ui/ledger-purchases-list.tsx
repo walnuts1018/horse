@@ -18,13 +18,9 @@ import { PurchaseOverview } from "./purchase-overview";
 import { PurchaseReviewActions } from "./purchase-review-actions";
 
 import styles from "./ledger-search.module.css";
+import { formatYen } from "../../../shared/lib";
 
-const yen = (amount = 0) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 function summarizePayments(purchase: Purchase, accounts: Household["accounts"]) {
   const totals = new Map<string, { id: string; name: string; amount: number }>();
@@ -242,7 +238,7 @@ export function LedgerPurchasesList({
             >
               <PurchaseOverview
                 purchase={purchase}
-                amount={yen(purchase.totalYen)}
+                amount={formatYen(purchase.totalYen)}
                 expanded={expanded === purchase.id}
                 toggleRef={visibleExpanded === purchase.id ? expandedToggle : undefined}
                 detailsId={`ledger-purchase-detail-${purchase.id}`}
@@ -271,7 +267,7 @@ export function LedgerPurchasesList({
                           ? "未設定"
                           : summarizePayments(purchase, household.accounts).map((payment) => (
                               <span key={payment.id}>
-                                {payment.name} {yen(payment.amount)}
+                                {payment.name} {formatYen(payment.amount)}
                               </span>
                             ))}
                       </dd>
@@ -382,7 +378,7 @@ export function LedgerPurchasesList({
                       <b
                         className={correction.amountDeltaYen < 0 ? "settlement-credit" : undefined}
                       >
-                        {yen(correction.amountDeltaYen)}
+                        {formatYen(correction.amountDeltaYen)}
                       </b>
                       <small>{correction.reason}</small>
                     </div>
@@ -451,7 +447,7 @@ export function LedgerPurchasesList({
                           {household.categories.find((category) => category.id === item.categoryId)
                             ?.name ?? "未分類"}
                         </span>
-                        <b>{yen(item.amountYen)}</b>
+                        <b>{formatYen(item.amountYen)}</b>
                         <span>
                           {item.allocations.length === 1
                             ? item.allocations[0].poolName

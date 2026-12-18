@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ad4d9fde2309f8ae9253b8a4a1466182>>
+ * @generated SignedSource<<698604568c64aac579a149116756f66e>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,7 @@ import type { ConcreteRequest } from 'relay-runtime';
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type CorrectPurchaseInput = {
   allocations?: ReadonlyArray<CorrectPurchaseAllocationInput> | null | undefined;
-  amountDeltaYen: any;
+  amountDeltaYen: number;
   householdId: string;
   idempotencyKey: string;
   paymentAllocations?: ReadonlyArray<CorrectPurchasePaymentInput> | null | undefined;
@@ -34,10 +34,10 @@ export type PurchaseCorrectionItemTargetInput = {
 };
 export type CorrectPurchaseAllocationInput = {
   poolId: string;
-  weight: any;
+  weight: number;
 };
 export type CorrectPurchasePaymentInput = {
-  amountYen: any;
+  amountYen: number;
   paymentAccountId: string;
 };
 export type CorrectPurchaseMutation$variables = {

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5b0f599d529a1e8bb12eea7861de13c0>>
+ * @generated SignedSource<<db483284c9654db8771a632bba7fd3e5>>
  * @lightSyntaxTransform
  */
 
@@ -23,8 +23,8 @@ export type AccountBalanceAnalysisQuery$data = {
       readonly edges: ReadonlyArray<{
         readonly cursor: string;
         readonly node: {
-          readonly balanceYen: any;
-          readonly changeYen: any;
+          readonly balanceYen: number;
+          readonly changeYen: number;
           readonly description: string;
           readonly occurredAt: string;
           readonly source: {
@@ -83,10 +83,10 @@ export type AccountBalanceAnalysisQuery$data = {
       };
       readonly totalCount: number;
     };
-    readonly closingBalanceYen: any;
+    readonly closingBalanceYen: number;
     readonly currency: string;
     readonly from: string;
-    readonly openingBalanceYen: any;
+    readonly openingBalanceYen: number;
     readonly to: string;
   };
 };

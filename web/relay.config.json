@@ -8,6 +8,7 @@
   "customScalarTypes": {
     "Date": "string",
     "DateTime": "string",
+    "Long": "number",
     "YearMonth": "string"
   }
 }

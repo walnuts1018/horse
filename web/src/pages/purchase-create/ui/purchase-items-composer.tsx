@@ -4,6 +4,7 @@ import type { Household, Purchase } from "../../../shared/api";
 import type { PurchaseItemsValue } from "../model/purchase-items";
 
 import { EditPurchaseItems, type EditPurchaseItemsCommands } from "./edit-purchase-items";
+import { formatYen } from "../../../shared/lib";
 
 export function PurchaseItemsComposer({
   householdId,
@@ -75,7 +76,7 @@ export function PurchaseItemsComposer({
       {details}
       <div className={`composer-bottom ${classNames.bottom}`}>
         <div className="total-label">
-          合計 <strong>{yen(itemTotal)}</strong>
+          合計 <strong>{formatYen(itemTotal)}</strong>
         </div>
         <div className="composer-actions">{children}</div>
       </div>
@@ -83,9 +84,4 @@ export function PurchaseItemsComposer({
   );
 }
 
-const yen = (amount: number) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+

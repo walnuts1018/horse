@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<8743410b9dc0e3e6d0a5871b86aeb737>>
+ * @generated SignedSource<<f85ec42439d34c4e58326ff8cc808b22>>
  * @lightSyntaxTransform
  */
 
@@ -19,7 +19,7 @@ export type AccountIncomesQuery$data = {
       readonly cursor: string;
       readonly node: {
         readonly accountId: string;
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly createdAt: string;
         readonly currency: string;
         readonly description: string;

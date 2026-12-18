@@ -146,6 +146,7 @@ export function EvidenceLibrary({
     documentFilters.sourceKind ||
     documentFilters.confirmed,
   );
+  const [filtersOpen, setFiltersOpen] = useState(hasActiveFilters);
   return (
     <section className="evidence-library">
       <header className="page-heading">
@@ -210,7 +211,11 @@ export function EvidenceLibrary({
       </header>
       {error && <InlineError message={error} />}
       {(notice || pending) && <output>{pending ? "処理中…" : notice}</output>}
-      <details className="panel evidence-filters-panel" open={hasActiveFilters}>
+      <details
+        className="panel evidence-filters-panel"
+        open={filtersOpen}
+        onToggle={(event) => setFiltersOpen(event.currentTarget.open)}
+      >
         <summary>絞り込み</summary>
         <form
           className="evidence-library-filters"

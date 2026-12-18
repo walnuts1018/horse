@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cf93e4ebce4659db30aa278e67e63fb8>>
+ * @generated SignedSource<<86734b77316a54c1028f097fa2701549>>
  * @lightSyntaxTransform
  */
 
@@ -31,7 +31,7 @@ export type HouseholdQuery$data = {
     }>;
     readonly defaultAllocation: ReadonlyArray<{
       readonly poolId: string;
-      readonly weight: any;
+      readonly weight: number;
     }>;
     readonly id: string;
     readonly members: ReadonlyArray<{
@@ -42,12 +42,12 @@ export type HouseholdQuery$data = {
     readonly name: string;
     readonly pools: ReadonlyArray<{
       readonly __typename: string;
-      readonly defaultShareWeight: any;
+      readonly defaultShareWeight: number;
       readonly fundingRuleVersion: number;
       readonly fundingShares: ReadonlyArray<{
         readonly memberId: string;
         readonly memberName: string;
-        readonly weight: any;
+        readonly weight: number;
       }>;
       readonly id: string;
       readonly name: string;

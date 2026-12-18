@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9c9cfa6b4e6bfdf0db6fb2ae4a9b9f41>>
+ * @generated SignedSource<<5a7ef724015d3070ed3ae1fda5240576>>
  * @lightSyntaxTransform
  */
 
@@ -11,12 +11,12 @@ import type { ReaderFragment } from 'relay-runtime';
 import type { FragmentRefs } from "relay-runtime";
 export type PurchaseItemFields$data = {
   readonly allocations: ReadonlyArray<{
-    readonly amountYen: any;
+    readonly amountYen: number;
     readonly poolId: string;
     readonly poolName: string;
-    readonly weight: any;
+    readonly weight: number;
   }>;
-  readonly amountYen: any;
+  readonly amountYen: number;
   readonly categoryId: string | null | undefined;
   readonly currency: string;
   readonly effectiveUnitPrice: {
@@ -26,7 +26,7 @@ export type PurchaseItemFields$data = {
   readonly id: string;
   readonly name: string;
   readonly printedUnitPrice: {
-    readonly amountYen: any;
+    readonly amountYen: number;
     readonly basis: {
       readonly denominator: string;
       readonly numerator: string;
@@ -39,7 +39,7 @@ export type PurchaseItemFields$data = {
     readonly numerator: string;
     readonly unit: string;
   } | null | undefined;
-  readonly remainingRefundableAmountYen: any;
+  readonly remainingRefundableAmountYen: number;
   readonly revision: number;
   readonly tags: ReadonlyArray<{
     readonly archived: boolean;

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0e2ea0a914a3e062c9b19055ef20de97>>
+ * @generated SignedSource<<5e94fcca288f85b3b56fba32f2fa1162>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,7 @@ import type { ConcreteRequest } from 'relay-runtime';
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type RecordExternalIncomeInput = {
   accountId: string;
-  amountYen: any;
+  amountYen: number;
   description: string;
   householdId: string;
   idempotencyKey: string;
@@ -29,7 +29,7 @@ export type RecordExternalIncomeMutation$data = {
     readonly message?: string;
     readonly result?: {
       readonly accountId: string;
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly currency: string;
       readonly description: string;
       readonly householdId: string;

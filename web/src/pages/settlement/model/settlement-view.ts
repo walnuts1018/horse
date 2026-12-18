@@ -12,13 +12,7 @@ export function settlementPeriodLabel(period: string): string {
   return `${period.replace("-", "年")}月`;
 }
 
-export function formatSettlementYen(amount = 0): string {
-  return new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
+export { formatYen as formatSettlementYen } from "../../../shared/lib";
 
 const maxYen = 1_000_000_000_000;
 

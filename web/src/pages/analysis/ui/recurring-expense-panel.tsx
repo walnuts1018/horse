@@ -2,6 +2,7 @@ import { BarChart3 } from "lucide-react";
 
 import type { RecurringExpense } from "../../../shared/api";
 
+import { EmptyState } from "../../../shared/ui";
 import { yen } from "../model/format-yen";
 
 export function RecurringExpensePanel({
@@ -19,10 +20,7 @@ export function RecurringExpensePanel({
         </div>
       </div>
       {expenses.length === 0 ? (
-        <div className="empty-state compact">
-          <BarChart3 />
-          <span>定期支出の記録</span>
-        </div>
+        <EmptyState compact icon={<BarChart3 />} title="定期支出の記録" />
       ) : (
         expenses.map((expense) => (
           <div className="analysis-budget-row" key={expense.id}>

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<288df1d830554e666d1455cdb66f8db3>>
+ * @generated SignedSource<<5fb49f2266121908cd59aceb26ba6a6a>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,7 @@ import type { ReaderFragment } from 'relay-runtime';
 import type { FragmentRefs } from "relay-runtime";
 export type LedgerEntryFields$data = {
   readonly __typename: string;
-  readonly amountYen: any;
+  readonly amountYen: number;
   readonly createdAt: string;
   readonly currency: string;
   readonly description: string;

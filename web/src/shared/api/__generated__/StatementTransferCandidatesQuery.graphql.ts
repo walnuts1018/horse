@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c96602056cbc7a5c5b53f885be295007>>
+ * @generated SignedSource<<f11772c8b71c9dcd9da0d46ef0f5da52>>
  * @lightSyntaxTransform
  */
 
@@ -18,7 +18,7 @@ export type StatementTransferCandidatesQuery$data = {
     readonly edges: ReadonlyArray<{
       readonly node: {
         readonly __typename: string;
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly description: string;
         readonly fromMember?: {
           readonly displayName: string;

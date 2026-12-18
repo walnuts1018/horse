@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f0ff7d1a898e14a63be5ba86a2d34eaa>>
+ * @generated SignedSource<<67b4c4f6c7313c20b0a66799801fe31a>>
  * @lightSyntaxTransform
  */
 
@@ -17,22 +17,22 @@ export type AnalysisDashboardQuery$variables = {
 export type AnalysisDashboardQuery$data = {
   readonly budgetPeriods: ReadonlyArray<{
     readonly budgets: ReadonlyArray<{
-      readonly actualYen: any;
-      readonly amountYen: any;
+      readonly actualYen: number;
+      readonly amountYen: number;
       readonly archived: boolean;
       readonly budgetId: string;
       readonly categoryId: string | null | undefined;
       readonly endsOn: string | null | undefined;
       readonly householdId: string;
       readonly name: string;
-      readonly remainingYen: any;
+      readonly remainingYen: number;
       readonly revision: number;
       readonly startsOn: string;
     }>;
     readonly period: string;
   }>;
   readonly monthlyCategorySpending: ReadonlyArray<{
-    readonly amountYen: any;
+    readonly amountYen: number;
     readonly categoryId: string | null | undefined;
     readonly categoryName: string | null | undefined;
     readonly period: string;
@@ -40,14 +40,14 @@ export type AnalysisDashboardQuery$data = {
   readonly monthlyMemberSpending: {
     readonly hasUnattributedPurchases: boolean;
     readonly items: ReadonlyArray<{
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly memberId: string;
       readonly memberName: string;
       readonly period: string;
     }>;
   };
   readonly purchaseAnalytics: ReadonlyArray<{
-    readonly amountYen: any;
+    readonly amountYen: number;
     readonly count: number;
     readonly dimension: string;
     readonly dimensionId: string;

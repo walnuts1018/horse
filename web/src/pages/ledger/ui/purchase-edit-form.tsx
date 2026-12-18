@@ -6,13 +6,9 @@ import type { Household, Purchase } from "../../../shared/api";
 import type { PurchaseDraft } from "../model/purchase-draft";
 
 import { purchaseDraftTotalYen } from "../model/purchase-draft-total";
+import { formatYen } from "../../../shared/lib";
 
-const yen = (amount = 0) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 export function PurchaseEditForm({
   purchase,
@@ -151,7 +147,7 @@ export function PurchaseEditForm({
           <Plus size={14} />
           決済元を追加
         </button>
-        <small>差額 {yen(remainingPayment)}</small>
+        <small>差額 {formatYen(remainingPayment)}</small>
       </div>
       <div className="edit-actions">
         <button

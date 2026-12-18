@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import "./account-balance-history.css";
 import { type AccountBalanceAnalysis, type Household } from "../../../shared/api";
-import { errorMessage } from "../../../shared/lib";
+import { errorMessage, formatYen } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { readAccountBalanceAnalysis } from "../api/read-account-balance-analysis";
 
@@ -44,12 +44,7 @@ const shiftMonth = (month: string, offset: number) => {
   const shifted = monthIndex(month) + offset;
   return `${Math.floor(shifted / 12)}-${String((shifted % 12) + 1).padStart(2, "0")}`;
 };
-const yen = (amount: number) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 const balanceChangeSource = (sourceType: string) =>
   ({
     AccountOpeningBalance: "初期残高",
@@ -292,11 +287,11 @@ export function ViewAccountBalanceHistory({
             <div className="account-balance-summary">
               <div>
                 <small>期首残高</small>
-                <b>{yen(balanceHistory.openingBalanceYen)}</b>
+                <b>{formatYen(balanceHistory.openingBalanceYen)}</b>
               </div>
               <div>
                 <small>期末残高</small>
-                <b>{yen(balanceHistory.closingBalanceYen)}</b>
+                <b>{formatYen(balanceHistory.closingBalanceYen)}</b>
               </div>
             </div>
             {accounts.find((account) => account.id === accountId)?.kind === "CARD" && (
@@ -327,9 +322,9 @@ export function ViewAccountBalanceHistory({
                   </div>
                   <b className={change.changeYen < 0 ? "account-balance-negative-text" : ""}>
                     {change.changeYen > 0 ? "+" : ""}
-                    {yen(change.changeYen)}
+                    {formatYen(change.changeYen)}
                   </b>
-                  <small>残高 {yen(change.balanceYen)}</small>
+                  <small>残高 {formatYen(change.balanceYen)}</small>
                 </div>
               ))}
               {!balanceHistory.changes.edges.length && <p>この期間に仕訳はありません</p>}

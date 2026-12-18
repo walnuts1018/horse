@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<190999502af787884f471dd374aa46a0>>
+ * @generated SignedSource<<28506c4d00d7a900656088e6a688fde9>>
  * @lightSyntaxTransform
  */
 
@@ -18,11 +18,11 @@ export type SettlementQuery$data = {
     readonly createdAt?: string;
     readonly id: string;
     readonly lines: ReadonlyArray<{
-      readonly advanceCreditYen: any;
-      readonly amountDueYen: any;
-      readonly carryYen: any;
+      readonly advanceCreditYen: number;
+      readonly amountDueYen: number;
+      readonly carryYen: number;
       readonly evidence: ReadonlyArray<{
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly kind: string;
         readonly label: string;
         readonly occurredAt: string | null | undefined;
@@ -31,18 +31,18 @@ export type SettlementQuery$data = {
       }>;
       readonly memberId: string;
       readonly memberName: string;
-      readonly monthlyAdjustmentYen: any;
-      readonly paidYen: any;
-      readonly priorBalanceYen: any;
-      readonly scheduledYen: any;
+      readonly monthlyAdjustmentYen: number;
+      readonly paidYen: number;
+      readonly priorBalanceYen: number;
+      readonly scheduledYen: number;
     }>;
     readonly pendingPreview?: {
       readonly differences: ReadonlyArray<{
-        readonly amountDueDifferenceYen: any;
+        readonly amountDueDifferenceYen: number;
         readonly memberId: string;
       }>;
       readonly lines: ReadonlyArray<{
-        readonly amountDueYen: any;
+        readonly amountDueYen: number;
         readonly memberId: string;
         readonly memberName: string;
       }>;

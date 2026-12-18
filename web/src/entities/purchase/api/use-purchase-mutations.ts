@@ -9,8 +9,6 @@ import {
   type CorrectPurchaseMutation$data,
   type CorrectPurchaseFromStatementMutation,
   type CorrectPurchaseFromStatementMutation$data,
-  type CreatePurchaseMutation,
-  type CreatePurchaseMutation$data,
   type LinkStatementRefundCorrectionMutation,
   type LinkStatementRefundCorrectionMutation$data,
   type PostPurchaseMutation,
@@ -23,7 +21,6 @@ import {
   bulkUpdatePurchasesMutation,
   correctPurchaseMutation,
   correctPurchaseFromStatementMutation,
-  createPurchaseMutation,
   linkStatementRefundCorrectionMutation,
   postPurchaseMutation,
   updatePurchaseMutation,
@@ -64,15 +61,6 @@ function readMutationCollection<TResult>(
     return result;
   }
   throw new MutationUserError(payload.message ?? failureMessage, payload.code);
-}
-
-export function useCreatePurchaseMutation() {
-  return useTypedGraphqlMutation<
-    CreatePurchaseMutation,
-    { createPurchase: NonNullable<CreatePurchaseMutation$data["createPurchase"]["result"]> }
-  >(createPurchaseMutation, ({ createPurchase }) => ({
-    createPurchase: readMutationResult(createPurchase, "買い物を作成できませんでした"),
-  }));
 }
 
 export function usePostPurchaseMutation() {

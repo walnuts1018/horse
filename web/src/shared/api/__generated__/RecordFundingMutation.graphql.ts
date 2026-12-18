@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<910fc4451d6f352964e22aa1a753034d>>
+ * @generated SignedSource<<8b98060138618bd59bd26590797c5200>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,7 @@ import type { ConcreteRequest } from 'relay-runtime';
 import type { FragmentRefs } from "relay-runtime";
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type RecordFundingInput = {
-  amountYen: any;
+  amountYen: number;
   destinationAccountId?: string | null | undefined;
   householdId: string;
   idempotencyKey: string;

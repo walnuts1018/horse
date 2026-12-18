@@ -1,3 +1,5 @@
+import { Tabs } from "@base-ui/react/tabs";
+
 import { settingsTabs, type SettingsTab } from "../model/settings-navigation";
 
 import styles from "./settings-page.module.css";
@@ -10,18 +12,25 @@ export function SettingsTabs({
   onSelect: (tab: SettingsTab) => void;
 }) {
   return (
-    <nav aria-label="設定項目" className={styles.settingsTabs}>
-      {settingsTabs.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          className={`button ${activeTab === tab.id ? "button-primary" : "button-soft"}`}
-          aria-pressed={activeTab === tab.id}
-          onClick={() => onSelect(tab.id)}
-        >
-          {tab.label}
-        </button>
-      ))}
-    </nav>
+    <Tabs.Root
+      value={activeTab}
+      onValueChange={(value) => {
+        if (settingsTabs.some((tab) => tab.id === value)) {
+          onSelect(value as SettingsTab);
+        }
+      }}
+    >
+      <Tabs.List aria-label="設定項目" className={styles.settingsTabs}>
+        {settingsTabs.map((tab) => (
+          <Tabs.Tab
+            key={tab.id}
+            value={tab.id}
+            className={`button ${activeTab === tab.id ? "button-primary" : "button-soft"}`}
+          >
+            {tab.label}
+          </Tabs.Tab>
+        ))}
+      </Tabs.List>
+    </Tabs.Root>
   );
 }

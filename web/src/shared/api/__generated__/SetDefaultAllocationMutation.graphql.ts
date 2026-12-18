@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2a61ec18a1c22bcee670afde883f5bb0>>
+ * @generated SignedSource<<bee2d687cab371c70ae536d4a1fa52b1>>
  * @lightSyntaxTransform
  */
 
@@ -15,7 +15,7 @@ export type SetDefaultAllocationInput = {
 };
 export type SetDefaultAllocationItemInput = {
   poolId: string;
-  weight: any;
+  weight: number;
 };
 export type SetDefaultAllocationMutation$variables = {
   input: SetDefaultAllocationInput;

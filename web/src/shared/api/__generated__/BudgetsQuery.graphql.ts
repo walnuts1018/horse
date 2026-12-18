@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5e2979ec625cc4b59c1a7d9b1a916559>>
+ * @generated SignedSource<<d2bf95a3a8fb20230db3262e208497f4>>
  * @lightSyntaxTransform
  */
 
@@ -19,15 +19,15 @@ export type BudgetsQuery$data = {
     readonly edges: ReadonlyArray<{
       readonly cursor: string;
       readonly node: {
-        readonly actualYen: any;
-        readonly amountYen: any;
+        readonly actualYen: number;
+        readonly amountYen: number;
         readonly archived: boolean;
         readonly categoryId: string | null | undefined;
         readonly endsOn: string | null | undefined;
         readonly householdId: string;
         readonly id: string;
         readonly name: string;
-        readonly remainingYen: any;
+        readonly remainingYen: number;
         readonly revision: number;
         readonly startsOn: string;
       };

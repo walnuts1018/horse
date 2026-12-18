@@ -398,9 +398,19 @@ export type HouseholdInvitation = HouseholdInvitationFields &
     | { __typename: "RevokedHouseholdInvitation" }
     | { __typename: "ExpiredHouseholdInvitation" }
   );
+export type LedgerEntryKind =
+  | "FUNDING"
+  | "PURCHASE"
+  | "CORRECTION"
+  | "ADVANCE"
+  | "LOAN"
+  | "REPAYMENT"
+  | "GIFT"
+  | "OTHER";
+
 export type LedgerEntry = {
   id: string;
-  kind: string;
+  kind: LedgerEntryKind;
   occurredAt: string;
   description: string;
   amountYen: number;

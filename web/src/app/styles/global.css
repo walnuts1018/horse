@@ -14,9 +14,6 @@
   --accent: #1d3557;
   --accent-dark: #14253e;
   --accent-wash: #e6ecf2;
-  --green: var(--accent);
-  --green-dark: var(--accent-dark);
-  --green-wash: var(--accent-wash);
   --positive: #2b634b;
   --amber: #9a5b13;
   --color-warning: #9a5b13;
@@ -932,10 +929,6 @@ a {
   margin: 0;
   letter-spacing: -0.015em;
   color: var(--ink);
-}
-
-.eyebrow {
-  display: none;
 }
 
 .period-chip {

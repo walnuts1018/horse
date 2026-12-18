@@ -9,16 +9,12 @@ import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
 import { PurchaseItemEditor } from "./purchase-item-editor";
 
 import styles from "./ledger-search.module.css";
+import { formatYen } from "../../../shared/lib";
 
 type LedgerItemBulkEditState = ReturnType<typeof useLedgerItemBulkEdit>;
 type PurchaseEditorState = ReturnType<typeof useLedgerPurchaseEditor>;
 
-const yen = (amount = 0) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 const purchaseMonth = (occurredAt: string) =>
   new Intl.DateTimeFormat("en-CA", {
@@ -183,8 +179,8 @@ export function LedgerItemsList({
                     </span>
                   </div>
                   <div className="purchase-meta">
-                    <b>{yen(item.amountYen)}</b>
-                    <span>購入 {yen(purchase.totalYen)}</span>
+                    <b>{formatYen(item.amountYen)}</b>
+                    <span>購入 {formatYen(purchase.totalYen)}</span>
                   </div>
                   <div className="ledger-item-row-actions">
                     <button

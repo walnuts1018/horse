@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2f0017011b35bc4f950f6b5654c4d2d8>>
+ * @generated SignedSource<<03bc9c8b7078c04ea2c7448b386e9f31>>
  * @lightSyntaxTransform
  */
 
@@ -37,7 +37,7 @@ export type AllocationRuleTargetInput = {
 };
 export type SetAllocationRuleItemInput = {
   poolId: string;
-  weight: any;
+  weight: number;
 };
 export type SetAllocationRuleMutation$variables = {
   input: SetAllocationRuleInput;
@@ -50,7 +50,7 @@ export type SetAllocationRuleMutation$data = {
     readonly result?: {
       readonly allocations: ReadonlyArray<{
         readonly poolId: string;
-        readonly weight: any;
+        readonly weight: number;
       }>;
       readonly id: string;
       readonly revision: number;

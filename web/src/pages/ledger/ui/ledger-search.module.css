@@ -70,7 +70,7 @@
 .modes button[aria-pressed="true"] {
   border-color: var(--line);
   background: var(--surface);
-  color: var(--green-dark);
+  color: var(--accent-dark);
   font-weight: 650;
 }
 
@@ -87,9 +87,9 @@
 }
 
 .disclosure[aria-expanded="true"] {
-  border-color: var(--green);
-  background: var(--green-wash);
-  color: var(--green-dark);
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-dark);
 }
 
 .disclosure span {
@@ -99,8 +99,8 @@
   padding-inline: 4px;
   place-items: center;
   border-radius: 999px;
-  background: var(--green-wash);
-  color: var(--green-dark);
+  background: var(--accent-wash);
+  color: var(--accent-dark);
   font: 650 11px var(--font-amount);
 }
 
@@ -149,9 +149,9 @@
 }
 
 .monthPresets button[aria-pressed="true"] {
-  border-color: var(--green);
-  background: var(--green-wash);
-  color: var(--green-dark);
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-dark);
 }
 
 .amountRange {
@@ -220,8 +220,8 @@
   max-width: 100%;
   align-items: center;
   gap: 6px;
-  background: var(--green-wash);
-  color: var(--green-dark);
+  background: var(--accent-wash);
+  color: var(--accent-dark);
   overflow-wrap: anywhere;
   text-align: start;
 }
@@ -232,7 +232,7 @@
 
 @media (hover: hover) {
   :is(.disclosure, .monthPresets button, .filterChip):hover {
-    border-color: var(--green);
+    border-color: var(--accent);
   }
 
   .modes button:not([aria-pressed="true"]):hover {

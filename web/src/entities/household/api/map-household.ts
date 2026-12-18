@@ -90,14 +90,7 @@ function mapPool(record: PoolRecord): Household["pools"][number] {
   }
 }
 
-function mapWeight(value: unknown): number {
-  if (typeof value !== "number" && typeof value !== "string") {
-    throw new Error("家計簿の負担割合が不正です");
-  }
-  if (typeof value === "string" && value.trim() === "") {
-    throw new Error("家計簿の負担割合が不正です");
-  }
-  const weight = Number(value);
-  if (!Number.isFinite(weight)) throw new Error("家計簿の負担割合が不正です");
-  return weight;
+function mapWeight(value: number): number {
+  if (!Number.isFinite(value)) throw new Error("家計簿の負担割合が不正です");
+  return value;
 }

@@ -4,6 +4,7 @@ import { BarChart3 } from "lucide-react";
 
 import type { AnalyticsRow, Dimension } from "../model/purchase-analytics";
 
+import { EmptyState } from "../../../shared/ui";
 import { yen } from "../model/format-yen";
 import { signedBarScale } from "../model/purchase-analytics";
 import { analysisDimensionLabels } from "./analysis-dimension-labels";
@@ -187,10 +188,7 @@ export function AnalysisBreakdown({
           </div>
         </div>
         {rows.length === 0 ? (
-          <div className="empty-state compact">
-            <BarChart3 />
-            <span>この期間の記録はありません</span>
-          </div>
+          <EmptyState compact icon={<BarChart3 />} title="この期間の記録はありません" />
         ) : (
           rows.map((row, index) => {
             const swatchIndex =

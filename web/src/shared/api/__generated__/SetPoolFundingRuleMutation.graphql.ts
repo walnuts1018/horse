@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c03e0ee12a4ca894356686610ebf1443>>
+ * @generated SignedSource<<fb0a877b96fd4939de26be013bbfc0a8>>
  * @lightSyntaxTransform
  */
 
@@ -32,7 +32,7 @@ export type SharedPoolFundingRuleInput = {
 };
 export type PoolFundingShareInput = {
   memberId: string;
-  weight: any;
+  weight: number;
 };
 export type SetPoolFundingRuleMutation$variables = {
   input: SetPoolFundingRuleInput;
@@ -48,7 +48,7 @@ export type SetPoolFundingRuleMutation$data = {
       readonly fundingShares: ReadonlyArray<{
         readonly memberId: string;
         readonly memberName: string;
-        readonly weight: any;
+        readonly weight: number;
       }>;
       readonly id: string;
       readonly ownerMemberId?: string;

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cbf32e56620c4746b556d6ddb9276976>>
+ * @generated SignedSource<<e047d70fc28431defb576b43b03f2ed0>>
  * @lightSyntaxTransform
  */
 
@@ -10,7 +10,7 @@
 import type { ConcreteRequest } from 'relay-runtime';
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type UpdateBudgetInput = {
-  amountYen: any;
+  amountYen: number;
   baseRevision: number;
   budgetId: string;
   categoryId?: string | null | undefined;
@@ -29,7 +29,7 @@ export type UpdateBudgetMutation$data = {
     readonly code?: MutationErrorCode;
     readonly message?: string;
     readonly result?: {
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly archived: boolean;
       readonly budgetId: string;
       readonly categoryId: string | null | undefined;

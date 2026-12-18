@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<614f70dc481a53577d746a654724431d>>
+ * @generated SignedSource<<abc58505c9ea7d248a56843954495156>>
  * @lightSyntaxTransform
  */
 
@@ -10,7 +10,7 @@
 import type { ConcreteRequest } from 'relay-runtime';
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type RecordRepaymentInput = {
-  amountYen: any;
+  amountYen: number;
   description: string;
   destinationAccountId?: string | null | undefined;
   fromMemberId: string;

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<55c55bb8eee75a836120d05ad9434690>>
+ * @generated SignedSource<<1cd61a8d88031304c4f06e003f6863bb>>
  * @lightSyntaxTransform
  */
 
@@ -23,7 +23,7 @@ export type LinkStatementAccountIncomeMutation$data = {
     readonly __typename: "LinkStatementAccountIncomeSuccess";
     readonly result: {
       readonly accountId: string;
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly description: string;
       readonly householdId: string;
       readonly id: string;

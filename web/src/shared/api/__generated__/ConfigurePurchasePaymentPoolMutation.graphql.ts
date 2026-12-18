@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7dd9444f93cc02a2b0c531d296d02290>>
+ * @generated SignedSource<<b396cf69d255e73a70f3b6c762f99976>>
  * @lightSyntaxTransform
  */
 
@@ -32,7 +32,7 @@ export type SharedPoolFundingRuleInput = {
 };
 export type PoolFundingShareInput = {
   memberId: string;
-  weight: any;
+  weight: number;
 };
 export type ConfigurePurchasePaymentPoolMutation$variables = {
   input: SetPoolFundingRuleInput;
@@ -43,7 +43,7 @@ export type ConfigurePurchasePaymentPoolMutation$data = {
     readonly code?: MutationErrorCode;
     readonly message?: string;
     readonly result?: {
-      readonly defaultShareWeight: any;
+      readonly defaultShareWeight: number;
       readonly fundingRuleVersion: number;
       readonly id: string;
       readonly name: string;

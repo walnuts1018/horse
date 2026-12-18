@@ -7,13 +7,9 @@ import { InlineError } from "../../../shared/ui";
 import { useAccountActivity } from "../model/account-activity";
 
 import styles from "./settings-page.module.css";
+import { formatYen } from "../../../shared/lib";
 
-const yen = (amount: number) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 export function ManageAccountActivity({
   household,
@@ -242,7 +238,7 @@ export function ManageAccountActivity({
                 {income.description}
               </small>
             </div>
-            <strong>{yen(income.amountYen)}</strong>
+            <strong>{formatYen(income.amountYen)}</strong>
           </div>
         ))}
         {activity.incomePageError && <InlineError message={activity.incomePageError} />}
@@ -265,7 +261,7 @@ export function ManageAccountActivity({
                 {movement.fromAccount.name} → {movement.toAccount.name} · {movement.description}
               </small>
             </div>
-            <strong>{yen(movement.amountYen)}</strong>
+            <strong>{formatYen(movement.amountYen)}</strong>
           </div>
         ))}
         {activity.movementPageError && <InlineError message={activity.movementPageError} />}

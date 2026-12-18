@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<caf708340de4e16135ad81039c41be0c>>
+ * @generated SignedSource<<fc6fe210e4956497e9a2b8b802af1581>>
  * @lightSyntaxTransform
  */
 
@@ -19,7 +19,7 @@ export type PurchaseCorrectionsPaginationQuery$data = {
       readonly cursor: string;
       readonly node: {
         readonly __typename: string;
-        readonly amountDeltaYen: any;
+        readonly amountDeltaYen: number;
         readonly id: string;
         readonly itemId?: string;
         readonly occurredAt: string;
@@ -28,7 +28,7 @@ export type PurchaseCorrectionsPaginationQuery$data = {
             readonly id: string;
             readonly name: string;
           };
-          readonly amountYen: any;
+          readonly amountYen: number;
           readonly paymentAccountId: string;
         }>;
         readonly reason: string;

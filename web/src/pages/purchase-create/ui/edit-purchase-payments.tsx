@@ -9,13 +9,9 @@ import { normalizeYenDigits } from "../model/purchase-item-input";
 import { RegisterPurchasePaymentAccount } from "./register-purchase-payment-account";
 
 import styles from "./edit-purchase-payments.module.css";
+import { formatYen } from "../../../shared/lib";
 
-const yen = (amount: number) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 export function EditPurchasePayments({
   household,
@@ -116,7 +112,7 @@ export function EditPurchasePayments({
                   <>
                     {isAutoRemainder ? (
                       <output className={styles.remainder} aria-label={`決済額 ${index + 1}`}>
-                        {yen(Math.max(0, remainingAmount))}
+                        {formatYen(Math.max(0, remainingAmount))}
                       </output>
                     ) : (
                       <label className={styles.amount}>
@@ -188,7 +184,7 @@ export function EditPurchasePayments({
           )}
           {difference !== 0 && (
             <output className={styles.error}>
-              {difference > 0 ? "不足" : "超過"} {yen(Math.abs(difference))}
+              {difference > 0 ? "不足" : "超過"} {formatYen(Math.abs(difference))}
             </output>
           )}
         </div>

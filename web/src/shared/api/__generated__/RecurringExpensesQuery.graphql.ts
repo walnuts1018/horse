@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ec0ece68256f49174bb9716f4e4d04dd>>
+ * @generated SignedSource<<b7df0d519eb3aa10c89b8e1573a95ccd>>
  * @lightSyntaxTransform
  */
 
@@ -20,7 +20,7 @@ export type RecurringExpensesQuery$data = {
     readonly edges: ReadonlyArray<{
       readonly cursor: string;
       readonly node: {
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly archived: boolean;
         readonly cadence: RecurringExpenseCadence;
         readonly categoryId: string | null | undefined;

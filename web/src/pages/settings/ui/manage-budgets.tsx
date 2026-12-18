@@ -2,7 +2,7 @@ import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { type Budget, type Household } from "../../../shared/api";
-import { errorMessage } from "../../../shared/lib";
+import { errorMessage, formatYen } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { archiveBudget, createBudget, updateBudget } from "../api/budget-management";
 import { readBudgets } from "../api/read-budgets";
@@ -16,12 +16,7 @@ const currentMonth = () =>
     month: "2-digit",
   }).format(new Date());
 
-const yen = (amount: number) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 export function ManageBudgets({
   householdId,
@@ -183,10 +178,10 @@ export function ManageBudgets({
               <div>
                 <b>{budget.name}</b>
                 <small>
-                  {yen(budget.actualYen)} / {yen(budget.amountYen)} ·{" "}
+                  {formatYen(budget.actualYen)} / {formatYen(budget.amountYen)} ·{" "}
                   {budget.remainingYen >= 0
-                    ? `残り${yen(budget.remainingYen)}`
-                    : `${yen(-budget.remainingYen)}超過`}
+                    ? `残り${formatYen(budget.remainingYen)}`
+                    : `${formatYen(-budget.remainingYen)}超過`}
                 </small>
                 <progress max="100" value={ratio} aria-label={`${budget.name}の予算使用率`} />
               </div>

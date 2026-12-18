@@ -337,10 +337,10 @@ export function App() {
 
   if (loading)
     return (
-      <main className="loading-screen">
+      <div className="loading-screen" role="status">
         <div className="brand-mark">h</div>
         <span className="loading-dot" /> 家計簿を開いています
-      </main>
+      </div>
     );
   if (error || !viewer)
     return (

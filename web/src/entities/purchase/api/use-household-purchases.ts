@@ -77,7 +77,10 @@ function toPurchaseCorrection(correction: RelayPurchaseCorrection) {
   if (correction.__typename === "PurchaseItemCorrection" && correction.itemId !== undefined) {
     return { ...fields, __typename: "PurchaseItemCorrection", itemId: correction.itemId } as const;
   }
-  return { ...fields, __typename: "PurchaseWideCorrection" } as const;
+  if (correction.__typename === "PurchaseWideCorrection") {
+    return { ...fields, __typename: "PurchaseWideCorrection" } as const;
+  }
+  throw new Error(`未対応の訂正型です: ${correction.__typename}`);
 }
 
 export function useHouseholdPurchases(householdId: string, first = 100, options: Options = {}) {

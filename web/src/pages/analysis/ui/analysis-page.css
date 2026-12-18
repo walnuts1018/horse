@@ -639,7 +639,7 @@
   }
 
   .analysis-controls .select-filter select {
-    font-size: 15px;
+    font-size: var(--mobile-font-input);
   }
 }
 

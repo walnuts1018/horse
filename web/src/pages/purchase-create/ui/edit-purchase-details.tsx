@@ -2,13 +2,9 @@ import { ChevronDown } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import type { Purchase } from "../../../shared/api";
+import { formatYen } from "../../../shared/lib";
 
-const yen = (amount = 0) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 const padDatePart = (value: number) => String(value).padStart(2, "0");
 
 export function EditPurchaseMerchant({
@@ -145,7 +141,7 @@ export function EditPurchaseDetails({
                 >
                   {purchase.merchant || "店名未入力"} ·{" "}
                   {new Date(purchase.occurredAt).toLocaleDateString("ja-JP")} ·{" "}
-                  {yen(purchase.totalYen)}
+                  {formatYen(purchase.totalYen)}
                 </button>
               ))}
             </div>

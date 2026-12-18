@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f330fe96fd693193fb801d1e106dd0d7>>
+ * @generated SignedSource<<97c98423db7cdfe55d2e446be1817dc5>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,7 @@ import type { ConcreteRequest } from 'relay-runtime';
 export type AccountMovementKind = "CARD_BILL_PAYMENT" | "TRANSFER" | "%future added value";
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type RecordAccountMovementInput = {
-  amountYen: any;
+  amountYen: number;
   description: string;
   fromAccountId: string;
   householdId: string;
@@ -32,7 +32,7 @@ export type RecordAccountMovementMutation$data = {
     readonly code?: MutationErrorCode;
     readonly message?: string;
     readonly result?: {
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly description: string;
       readonly fromAccountId: string;
       readonly id: string;

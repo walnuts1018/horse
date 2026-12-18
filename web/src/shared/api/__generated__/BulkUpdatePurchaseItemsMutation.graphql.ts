@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4cf74753c251ced5dbc3fe91dc77f420>>
+ * @generated SignedSource<<a1855a86bda8e7946a29b9b56d24c367>>
  * @lightSyntaxTransform
  */
 
@@ -26,7 +26,7 @@ export type BulkPurchaseItemPatch = {
 };
 export type BulkUpdatePurchaseItemsAllocationInput = {
   poolId: string;
-  weight: any;
+  weight: number;
 };
 export type BulkUpdatePurchaseItemsMutation$variables = {
   input: BulkUpdatePurchaseItemsInput;
@@ -37,12 +37,12 @@ export type BulkUpdatePurchaseItemsMutation$data = {
     readonly code?: MutationErrorCode;
     readonly items?: ReadonlyArray<{
       readonly allocations: ReadonlyArray<{
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly poolId: string;
         readonly poolName: string;
-        readonly weight: any;
+        readonly weight: number;
       }>;
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly categoryId: string | null | undefined;
       readonly currency: string;
       readonly effectiveUnitPrice: {
@@ -52,7 +52,7 @@ export type BulkUpdatePurchaseItemsMutation$data = {
       readonly id: string;
       readonly name: string;
       readonly printedUnitPrice: {
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly basis: {
           readonly denominator: string;
           readonly numerator: string;
@@ -65,7 +65,7 @@ export type BulkUpdatePurchaseItemsMutation$data = {
         readonly numerator: string;
         readonly unit: string;
       } | null | undefined;
-      readonly remainingRefundableAmountYen: any;
+      readonly remainingRefundableAmountYen: number;
       readonly revision: number;
       readonly tags: ReadonlyArray<{
         readonly archived: boolean;

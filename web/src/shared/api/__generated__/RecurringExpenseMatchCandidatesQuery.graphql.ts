@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<726c2c16be6a2104d378ed65d6e01c2f>>
+ * @generated SignedSource<<7a0df9ec4111245320ef8ab9fb1bcb68>>
  * @lightSyntaxTransform
  */
 
@@ -18,8 +18,8 @@ export type PurchaseFilter = {
   from?: string | null | undefined;
   hasEvidence?: boolean | null | undefined;
   householdId: string;
-  maximumAmount?: any | null | undefined;
-  minimumAmount?: any | null | undefined;
+  maximumAmount?: number | null | undefined;
+  minimumAmount?: number | null | undefined;
   origin?: PurchaseOrigin | null | undefined;
   paymentAccountId?: string | null | undefined;
   poolId?: string | null | undefined;
@@ -43,7 +43,7 @@ export type RecurringExpenseMatchCandidatesQuery$data = {
         readonly merchant: string;
         readonly occurredAt: string;
         readonly status: PurchaseStatus;
-        readonly totalYen: any;
+        readonly totalYen: number;
       };
     }>;
     readonly pageInfo: {

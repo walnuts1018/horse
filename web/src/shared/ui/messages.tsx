@@ -16,22 +16,25 @@ function EmptyState({
   action,
   onClick,
   actionLink,
+  compact = false,
 }: {
   icon: ReactNode;
   title: string;
-  action: string;
+  action?: string;
   onClick?: () => void;
   actionLink?: ReactNode;
+  compact?: boolean;
 }) {
   return (
-    <div className="empty-state">
+    <div className={compact ? "empty-state compact" : "empty-state"}>
       {icon}
       <span>{title}</span>
-      {actionLink ?? (
-        <button className="text-button" type="button" onClick={onClick}>
-          {action} <ChevronRight size={15} />
-        </button>
-      )}
+      {actionLink ??
+        (action ? (
+          <button className="text-button" type="button" onClick={onClick}>
+            {action} <ChevronRight size={15} />
+          </button>
+        ) : null)}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<65667c12e2b16d8b86c64ea1e0e911bd>>
+ * @generated SignedSource<<0ac8698d6c348dabb9132fa264e8fe81>>
  * @lightSyntaxTransform
  */
 
@@ -14,7 +14,7 @@ export type AnalysisRecurringExpensesFragment$data = {
   readonly recurringExpenses: {
     readonly edges: ReadonlyArray<{
       readonly node: {
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly archived: boolean;
         readonly cadence: RecurringExpenseCadence;
         readonly categoryId: string | null | undefined;

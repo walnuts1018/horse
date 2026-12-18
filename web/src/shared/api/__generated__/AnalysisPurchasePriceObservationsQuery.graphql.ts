@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<715a8f320b45fb5a90249fe782b07e65>>
+ * @generated SignedSource<<1e80843f43f08dc9a7bdb64bca1fdf6a>>
  * @lightSyntaxTransform
  */
 
@@ -16,7 +16,7 @@ export type AnalysisPurchasePriceObservationsQuery$variables = {
 };
 export type AnalysisPurchasePriceObservationsQuery$data = {
   readonly purchasePriceObservations: ReadonlyArray<{
-    readonly amountYen: any;
+    readonly amountYen: number;
     readonly effectiveUnitPriceDenominator: string | null | undefined;
     readonly effectiveUnitPriceNumeratorYen: string | null | undefined;
     readonly itemId: string;
@@ -24,8 +24,8 @@ export type AnalysisPurchasePriceObservationsQuery$data = {
     readonly printedUnitPriceQuantityDenominator: string | null | undefined;
     readonly printedUnitPriceQuantityNumerator: string | null | undefined;
     readonly printedUnitPriceUnit: string | null | undefined;
-    readonly printedUnitPriceYen: any | null | undefined;
-    readonly remainingRefundableAmountYen: any;
+    readonly printedUnitPriceYen: number | null | undefined;
+    readonly remainingRefundableAmountYen: number;
   }>;
 };
 export type AnalysisPurchasePriceObservationsQuery = {

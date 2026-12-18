@@ -5,8 +5,8 @@ import type { EditPurchaseItemsCommands } from "./edit-purchase-items";
 
 import { readHouseholdPurchases } from "../../../entities/purchase";
 import { type Household, type Purchase } from "../../../shared/api";
-import { errorMessage, usePurchaseOutbox, type PurchaseDraft } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
+import { errorMessage, usePurchaseOutbox, type PurchaseDraft, formatYen } from "../../../shared/lib";
+import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
   loadPaymentAccountForMerchant,
   loadPurchaseDefaults,
@@ -29,12 +29,7 @@ import { PurchaseItemsComposer } from "./purchase-items-composer";
 import "./purchase-create-page.css";
 import styles from "./purchase-create-page.module.css";
 
-const yen = (amount = 0) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 const localDateTime = () => {
   const now = new Date();
   now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
@@ -136,6 +131,7 @@ function PurchaseCreatePageContent({
   const markUnsavedRef = useRef<() => void>(() => {});
   const markUnsaved = useCallback(() => markUnsavedRef.current(), []);
   const [copiedPurchase, setCopiedPurchase] = useState<Purchase | null>(null);
+  const [discardOutboxKey, setDiscardOutboxKey] = useState<string | null>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
@@ -473,9 +469,9 @@ function PurchaseCreatePageContent({
   };
   if (!storageReady)
     return (
-      <main className="loading-screen">
+      <div className="loading-screen" role="status">
         <span>{message || "下書きを読み込んでいます"}</span>
-      </main>
+      </div>
     );
   return (
     <form ref={composerRef} className={`composer ${styles.composer}`} onSubmit={handleSubmit}>
@@ -506,7 +502,7 @@ function PurchaseCreatePageContent({
           <p>
             {sharedSync.serverDraft.merchant || "店名未入力"} ·{" "}
             {sharedSync.serverDraft.items.length}件 ·{" "}
-            {yen(
+            {formatYen(
               sharedSync.serverDraft.items.reduce(
                 (total, item) => total + (Number(item.amount) || 0),
                 0,
@@ -697,8 +693,7 @@ function PurchaseCreatePageContent({
         <section className={`panel purchase-outbox ${styles.outbox}`}>
           <div className={`panel-heading ${styles.outboxHeading}`}>
             <div>
-              <span className="eyebrow">送信待ち</span>
-              <h2 className={styles.outboxCount}>{householdOutbox.length}件</h2>
+              <h2 className={styles.outboxCount}>送信待ち {householdOutbox.length}件</h2>
             </div>
           </div>
           {householdOutbox.map((entry) => {
@@ -717,7 +712,7 @@ function PurchaseCreatePageContent({
                   <b>{entry.input.merchant || "店名未入力"}</b>
                   <small>
                     {status} ·{" "}
-                    {yen(entry.input.items.reduce((total, item) => total + item.amountYen, 0))}
+                    {formatYen(entry.input.items.reduce((total, item) => total + item.amountYen, 0))}
                   </small>
                   {entry.lastError && (
                     <small className={styles.outboxError}>{entry.lastError}</small>
@@ -741,11 +736,7 @@ function PurchaseCreatePageContent({
                     type="button"
                     className="text-button"
                     disabled={sending}
-                    onClick={() =>
-                      void outbox
-                        .discard(entry.input.idempotencyKey)
-                        .catch((reason) => setMessage(errorMessage(reason)))
-                    }
+                    onClick={() => setDiscardOutboxKey(entry.input.idempotencyKey)}
                   >
                     破棄
                   </button>
@@ -783,6 +774,22 @@ function PurchaseCreatePageContent({
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={discardOutboxKey !== null}
+        onOpenChange={(open) => {
+          if (!open) setDiscardOutboxKey(null);
+        }}
+        title="送信待ちの買い物を破棄しますか？"
+        description="オフライン保存されているこの買い物の下書きを削除します。この操作は取り消せません。"
+        confirmLabel="破棄する"
+        tone="danger"
+        onConfirm={() => {
+          const target = discardOutboxKey;
+          setDiscardOutboxKey(null);
+          if (!target) return;
+          void outbox.discard(target).catch((reason) => setMessage(errorMessage(reason)));
+        }}
+      />
     </form>
   );
 }

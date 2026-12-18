@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6ed25ee50dc7a1180642af7e47df34ca>>
+ * @generated SignedSource<<e3334c36200cd6c519bf308d2dab0f77>>
  * @lightSyntaxTransform
  */
 
@@ -19,7 +19,7 @@ export type PurchaseAllocationRulesQuery$data = {
       readonly node: {
         readonly allocations: ReadonlyArray<{
           readonly poolId: string;
-          readonly weight: any;
+          readonly weight: number;
         }>;
         readonly id: string;
         readonly target: {

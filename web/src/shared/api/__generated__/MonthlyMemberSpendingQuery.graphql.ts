@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<24428647b674232100a9ef97054d7cf1>>
+ * @generated SignedSource<<f27d6d203bd313d30b20d3611585e8b3>>
  * @lightSyntaxTransform
  */
 
@@ -17,7 +17,7 @@ export type MonthlyMemberSpendingQuery$data = {
   readonly monthlyMemberSpending: {
     readonly hasUnattributedPurchases: boolean;
     readonly items: ReadonlyArray<{
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly memberId: string;
       readonly memberName: string;
       readonly period: string;

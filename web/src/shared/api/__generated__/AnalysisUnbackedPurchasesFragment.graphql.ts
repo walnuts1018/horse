@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<66ef21f06b7cccf711b066f26a0c956c>>
+ * @generated SignedSource<<b37bf692aa5712cd762a5c42aff81140>>
  * @lightSyntaxTransform
  */
 
@@ -16,7 +16,7 @@ export type AnalysisUnbackedPurchasesFragment$data = {
         readonly id: string;
         readonly merchant: string;
         readonly occurredAt: string;
-        readonly totalYen: any;
+        readonly totalYen: number;
       };
     }>;
     readonly pageInfo: {

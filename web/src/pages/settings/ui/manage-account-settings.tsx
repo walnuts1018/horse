@@ -13,13 +13,9 @@ import { maximumOpeningBalanceYen } from "../model/account-settings";
 import { EditAccountName } from "./edit-account-name";
 
 import styles from "./settings-page.module.css";
+import { formatYen } from "../../../shared/lib";
 
-const yen = (amount: number) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 export function ManageAccountSettings({
   household,
@@ -74,7 +70,7 @@ export function ManageAccountSettings({
                           string
                         >
                       )[account.kind] ?? account.kind}
-                      {balance !== undefined && ` · 残高 ${yen(balance)}`}
+                      {balance !== undefined && ` · 残高 ${formatYen(balance)}`}
                     </small>
                   </div>
                 </div>
@@ -213,7 +209,7 @@ export function ManageAccountSettings({
             />
             {model.openingBalanceInvalid && (
               <small className="inline-error" id="opening-balance-error">
-                0円以上、{yen(maximumOpeningBalanceYen)}以下の整数を入力してください
+                0円以上、{formatYen(maximumOpeningBalanceYen)}以下の整数を入力してください
               </small>
             )}
           </label>

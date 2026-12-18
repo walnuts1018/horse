@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d0b5bc0c294dba561703886f4a240c4f>>
+ * @generated SignedSource<<f56f76cfb01f1e871c510a48ddad1fea>>
  * @lightSyntaxTransform
  */
 
@@ -18,12 +18,12 @@ export type LoanBalancesQuery$data = {
     readonly edges: ReadonlyArray<{
       readonly cursor: string;
       readonly node: {
-        readonly balanceYen: any;
+        readonly balanceYen: number;
         readonly borrowerMemberId: string;
         readonly id: string;
         readonly lenderMemberId: string;
-        readonly principalYen: any;
-        readonly repaidYen: any;
+        readonly principalYen: number;
+        readonly repaidYen: number;
       };
     }>;
     readonly pageInfo: {

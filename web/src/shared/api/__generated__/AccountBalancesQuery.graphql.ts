@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<da3ccee8343d8f2d003ce5a45f6430c0>>
+ * @generated SignedSource<<d0e5b0023067b0054ef734b980ac50fb>>
  * @lightSyntaxTransform
  */
 
@@ -14,7 +14,7 @@ export type AccountBalancesQuery$variables = {
 export type AccountBalancesQuery$data = {
   readonly accountBalances: ReadonlyArray<{
     readonly accountId: string;
-    readonly balanceYen: any;
+    readonly balanceYen: number;
     readonly currency: string;
   }>;
 };

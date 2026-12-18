@@ -50,9 +50,9 @@ export function SharedPurchaseDraftPage(props: SharedPurchaseDraftPageProps) {
   const record = data.sharedPurchaseDraft;
   if (!record || record.householdId !== props.household.id)
     return (
-      <main className="loading-screen">
+      <div className="loading-screen" role="alert">
         <span>共有下書きを開けません</span>
-      </main>
+      </div>
     );
   return <SharedPurchaseDraftEditor key={record.id} {...props} record={record} />;
 }
@@ -398,6 +398,6 @@ function SharedPurchaseDraftEditor({
       sharedSync={sharedSync}
     />
   ) : (
-    <main className="loading-screen" />
+    <div className="loading-screen" role="status" aria-label="読み込み中" />
   );
 }

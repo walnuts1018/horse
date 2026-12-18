@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0081e7926c58dbb5a876a96b33a0d444>>
+ * @generated SignedSource<<810a0f4903b2e494501361a443e1154d>>
  * @lightSyntaxTransform
  */
 
@@ -22,7 +22,7 @@ export type PurchasePatch = {
   paymentAllocations?: ReadonlyArray<UpdatePurchasePaymentInput> | null | undefined;
 };
 export type UpdatePurchasePaymentInput = {
-  amountYen: any;
+  amountYen: number;
   paymentAccountId: string;
 };
 export type UpdatePurchaseMutation$variables = {

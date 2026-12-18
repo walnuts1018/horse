@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useLazyLoadQuery, usePaginationFragment } from "react-relay";
 
 import type { HouseholdLedgerFragment$key, HouseholdLedgerQuery } from "..";
-import type { LedgerEntry } from "../../../shared/api";
+import type { LedgerEntry, LedgerEntryKind } from "../../../shared/api";
 
 import { householdLedgerFragment, householdLedgerQuery } from "./operations";
 
@@ -23,7 +23,7 @@ export function useHouseholdLedger(householdId: string, first = 100) {
   const refreshError =
     refreshErrorState?.householdId === householdId ? refreshErrorState.message : "";
   const entries: LedgerEntry[] = data.ledger.edges.map(({ node }) => {
-    const kind =
+    const kind: LedgerEntryKind =
       node.__typename === "FundingLedgerEntry"
         ? "FUNDING"
         : node.__typename === "PurchaseLedgerEntry"
@@ -36,7 +36,9 @@ export function useHouseholdLedger(householdId: string, first = 100) {
                 ? "LOAN"
                 : node.__typename === "RepaymentTransferLedgerEntry"
                   ? "REPAYMENT"
-                  : "GIFT";
+                  : node.__typename === "GiftTransferLedgerEntry"
+                    ? "GIFT"
+                    : "OTHER";
     return {
       id: node.id,
       kind,

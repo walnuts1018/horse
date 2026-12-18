@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<109cc7163d1ad377ee3553c8a026a62b>>
+ * @generated SignedSource<<9eaeda9f25e521b85215a586b4a491f9>>
  * @lightSyntaxTransform
  */
 
@@ -27,12 +27,12 @@ export type CreatePurchaseInput = {
   sourceReference?: string | null | undefined;
 };
 export type CreatePurchasePaymentInput = {
-  amountYen: any;
+  amountYen: number;
   paymentAccountId: string;
 };
 export type PurchaseItemInput = {
   allocations?: ReadonlyArray<CreatePurchaseAllocationInput> | null | undefined;
-  amountYen: any;
+  amountYen: number;
   categoryId?: string | null | undefined;
   name: string;
   printedUnitPrice?: CreatePurchasePrintedUnitPriceInput | null | undefined;
@@ -45,12 +45,12 @@ export type CreatePurchaseQuantityInput = {
   unit: string;
 };
 export type CreatePurchasePrintedUnitPriceInput = {
-  amountYen: any;
+  amountYen: number;
   basis: CreatePurchaseQuantityInput;
 };
 export type CreatePurchaseAllocationInput = {
   poolId: string;
-  weight: any;
+  weight: number;
 };
 export type CreatePurchaseMutation$variables = {
   input: CreatePurchaseInput;
@@ -66,12 +66,12 @@ export type CreatePurchaseMutation$data = {
       readonly id: string;
       readonly items: ReadonlyArray<{
         readonly allocations: ReadonlyArray<{
-          readonly amountYen: any;
+          readonly amountYen: number;
           readonly poolId: string;
           readonly poolName: string;
-          readonly weight: any;
+          readonly weight: number;
         }>;
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly categoryId: string | null | undefined;
         readonly currency: string;
         readonly effectiveUnitPrice: {
@@ -81,7 +81,7 @@ export type CreatePurchaseMutation$data = {
         readonly id: string;
         readonly name: string;
         readonly printedUnitPrice: {
-          readonly amountYen: any;
+          readonly amountYen: number;
           readonly basis: {
             readonly denominator: string;
             readonly numerator: string;
@@ -94,7 +94,7 @@ export type CreatePurchaseMutation$data = {
           readonly numerator: string;
           readonly unit: string;
         } | null | undefined;
-        readonly remainingRefundableAmountYen: any;
+        readonly remainingRefundableAmountYen: number;
         readonly revision: number;
         readonly tags: ReadonlyArray<{
           readonly archived: boolean;
@@ -108,7 +108,7 @@ export type CreatePurchaseMutation$data = {
       readonly occurredAt: string;
       readonly revision: number;
       readonly status: PurchaseStatus;
-      readonly totalYen: any;
+      readonly totalYen: number;
     };
   };
 };

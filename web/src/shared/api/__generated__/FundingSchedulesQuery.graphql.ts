@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<dd9c833a16485c8d20d3920b3562da9d>>
+ * @generated SignedSource<<b987f20027430dd1701083454a3b9f55>>
  * @lightSyntaxTransform
  */
 
@@ -21,7 +21,7 @@ export type FundingSchedulesQuery$data = {
       readonly cursor: string;
       readonly node: {
         readonly active: boolean;
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly cadence: FundingScheduleCadence;
         readonly createdAt: string;
         readonly endsOn: string | null | undefined;

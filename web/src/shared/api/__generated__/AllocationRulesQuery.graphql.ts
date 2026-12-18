@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e9643afab12c84df287f78b0589b27da>>
+ * @generated SignedSource<<0e16b40efef483a7cf8e25fd6c781ebe>>
  * @lightSyntaxTransform
  */
 
@@ -21,7 +21,7 @@ export type AllocationRulesQuery$data = {
         readonly allocations: ReadonlyArray<{
           readonly poolId: string;
           readonly poolName: string;
-          readonly weight: any;
+          readonly weight: number;
         }>;
         readonly householdId: string;
         readonly id: string;

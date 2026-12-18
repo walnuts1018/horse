@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "reac
 
 import type { Household } from "../../../shared/api";
 
-import { errorMessage } from "../../../shared/lib";
+import { errorMessage, formatYen } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import {
   readFundingSchedules,
@@ -21,12 +21,7 @@ const localDate = () =>
     day: "2-digit",
   }).format(new Date());
 
-const yen = (amount: number) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 const cadenceLabel = (value: FundingSchedule["cadence"]) =>
   value === "MONTHLY" ? "毎月" : value === "WEEKLY" ? "毎週" : "指定日";
@@ -232,7 +227,7 @@ export function ManageFundingSchedules({
                 · {household.pools.find((pool) => pool.id === schedule.poolId)?.name ?? "プール"}
               </b>
               <small>
-                {yen(schedule.amountYen)} · {cadenceLabel(schedule.cadence)} · {schedule.startsOn}
+                {formatYen(schedule.amountYen)} · {cadenceLabel(schedule.cadence)} · {schedule.startsOn}
                 {schedule.endsOn ? `〜${schedule.endsOn}` : ""} ·{" "}
                 {schedule.active ? "有効" : "終了"}
               </small>

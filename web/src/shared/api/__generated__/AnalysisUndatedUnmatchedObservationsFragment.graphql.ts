@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<89868418ea149fcc17ec9a2b4c9cf353>>
+ * @generated SignedSource<<8c9c65ce0f54b9aeb2d5439f2f704597>>
  * @lightSyntaxTransform
  */
 
@@ -15,7 +15,7 @@ export type AnalysisUndatedUnmatchedObservationsFragment$data = {
     readonly edges: ReadonlyArray<{
       readonly node: {
         readonly __typename: string;
-        readonly amountYen?: any;
+        readonly amountYen?: number;
         readonly id: string;
         readonly merchant?: string;
         readonly orderId?: string;

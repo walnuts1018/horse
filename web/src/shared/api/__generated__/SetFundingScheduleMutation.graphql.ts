@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<81c1470b343a9c69cd4aaf6794f9f513>>
+ * @generated SignedSource<<ef03d3620365b798b0052622603e01d7>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,7 @@ import type { ConcreteRequest } from 'relay-runtime';
 export type FundingScheduleCadence = "CUSTOM" | "MONTHLY" | "WEEKLY" | "%future added value";
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type SetFundingScheduleInput = {
-  amountYen: any;
+  amountYen: number;
   cadence: FundingScheduleCadence;
   endsOn?: string | null | undefined;
   householdId: string;
@@ -29,7 +29,7 @@ export type SetFundingScheduleMutation$data = {
     readonly message?: string;
     readonly result?: {
       readonly active: boolean;
-      readonly amountYen: any;
+      readonly amountYen: number;
       readonly cadence: FundingScheduleCadence;
       readonly createdAt: string;
       readonly endsOn: string | null | undefined;

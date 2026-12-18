@@ -2,7 +2,7 @@ import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { type Household, type RecurringExpense } from "../../../shared/api";
-import { errorMessage } from "../../../shared/lib";
+import { errorMessage, formatYen } from "../../../shared/lib";
 import { isOneOf } from "../../../shared/lib/guard";
 import { InlineError } from "../../../shared/ui";
 import { readRecurringExpenses } from "../api/read-recurring-expenses";
@@ -26,12 +26,7 @@ const localDate = () =>
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-const yen = (amount: number) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
+
 
 export function ManageRecurringExpenses({
   householdId,
@@ -279,7 +274,7 @@ export function ManageRecurringExpenses({
             <div>
               <b>{expense.name}</b>
               <small>
-                {expense.merchant} · {yen(expense.amountYen)} ·{" "}
+                {expense.merchant} · {formatYen(expense.amountYen)} ·{" "}
                 {expense.cadence === "WEEKLY"
                   ? "毎週"
                   : expense.cadence === "YEARLY"
@@ -353,7 +348,7 @@ export function ManageRecurringExpenses({
                     {matchCandidates.map((candidate) => (
                       <option key={candidate.id} value={candidate.id}>
                         {candidate.occurredAt.slice(0, 10)} · {candidate.merchant || "店舗なし"} ·{" "}
-                        {yen(Number(candidate.totalYen))}
+                        {formatYen(Number(candidate.totalYen))}
                       </option>
                     ))}
                   </select>

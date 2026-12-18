@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<202032ae46f8cafffb3b1bfc2d994d64>>
+ * @generated SignedSource<<1b3b593206d1a1363df0745d7db1f370>>
  * @lightSyntaxTransform
  */
 
@@ -16,7 +16,7 @@ export type UnmatchedObservationsFragment$data = {
       readonly cursor: string;
       readonly node: {
         readonly __typename: string;
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly documentId: string;
         readonly merchant: string;
         readonly occurredAt: string | null | undefined;

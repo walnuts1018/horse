@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0c1d04140466b07814290b0c0e0eaf91>>
+ * @generated SignedSource<<960865b942090fa753ad1e1376397f37>>
  * @lightSyntaxTransform
  */
 
@@ -19,7 +19,7 @@ export type AccountMovementsQuery$data = {
     readonly edges: ReadonlyArray<{
       readonly cursor: string;
       readonly node: {
-        readonly amountYen: any;
+        readonly amountYen: number;
         readonly createdAt: string;
         readonly currency: string;
         readonly description: string;

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<1427edb1ed325fd030b0cd9e29e6e17e>>
+ * @generated SignedSource<<ef2492e4f48f7891a4f11b3fc4d1bf3c>>
  * @lightSyntaxTransform
  */
 
@@ -15,7 +15,7 @@ export type MonthlyCategorySpendingQuery$variables = {
 };
 export type MonthlyCategorySpendingQuery$data = {
   readonly monthlyCategorySpending: ReadonlyArray<{
-    readonly amountYen: any;
+    readonly amountYen: number;
     readonly categoryId: string | null | undefined;
     readonly categoryName: string | null | undefined;
     readonly period: string;
