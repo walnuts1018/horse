@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 use crate::{PgPool, schema::public};
 
+/// 予算実績に計上してよい購入のレビュー状態。未承認や却下済みの購入は POSTED でも実績に含めない。
+const CONFIRMED_REVIEW_STATUS: &str = "confirmed";
+
 #[derive(Debug)]
 pub enum PolicyQueryError {
     Pool(String),
@@ -661,6 +664,7 @@ async fn budget_projections(
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(CONFIRMED_REVIEW_STATUS))
         .select((purchases::id, purchases::household_id))
         .load::<(Uuid, Uuid)>(conn)
         .await?;
@@ -694,6 +698,7 @@ async fn budget_projections(
         .inner_join(purchases::purchases.on(purchases::id.eq(corrections::purchase_id)))
         .filter(corrections::household_id.eq_any(&household_ids))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(CONFIRMED_REVIEW_STATUS))
         .filter(corrections::effective_period_start.ge(period_start))
         .filter(corrections::effective_period_start.lt(period_end))
         .select((
@@ -710,6 +715,7 @@ async fn budget_projections(
     if !missing_item_ids.is_empty() {
         let missing_items = items::purchase_items
             .filter(items::id.eq_any(&missing_item_ids))
+            .filter(items::household_id.eq_any(&household_ids))
             .select((items::id, items::category_id))
             .load::<(Uuid, Option<Uuid>)>(conn)
             .await?;
@@ -764,6 +770,7 @@ async fn budget_period_projections(
             .filter(purchases::occurred_at.ge(start))
             .filter(purchases::occurred_at.lt(end))
             .filter(purchases::status.eq("POSTED"))
+            .filter(purchases::review_status.eq(CONFIRMED_REVIEW_STATUS))
             .select((
                 purchases::id,
                 purchases::household_id,
@@ -806,6 +813,7 @@ async fn budget_period_projections(
             .inner_join(purchases::purchases.on(purchases::id.eq(corrections::purchase_id)))
             .filter(corrections::household_id.eq_any(&household_ids))
             .filter(purchases::status.eq("POSTED"))
+            .filter(purchases::review_status.eq(CONFIRMED_REVIEW_STATUS))
             .filter(corrections::effective_period_start.ge(start_naive))
             .filter(corrections::effective_period_start.lt(end_naive))
             .select((
@@ -825,6 +833,7 @@ async fn budget_period_projections(
         if !missing_item_ids.is_empty() {
             let missing_items = items::purchase_items
                 .filter(items::id.eq_any(&missing_item_ids))
+                .filter(items::household_id.eq_any(&household_ids))
                 .select((items::id, items::category_id))
                 .load::<(Uuid, Option<Uuid>)>(conn)
                 .await?;
