@@ -108,7 +108,8 @@
   border-inline-start: 1px solid var(--line);
 }
 
-.home-page .home-metric:hover {
+.home-page .home-metric:hover,
+.home-page .home-metric:active {
   background: var(--green-wash);
 }
 
@@ -165,7 +166,8 @@
   border: 0;
 }
 
-.home-page .purchase-row:hover {
+.home-page .purchase-row:hover,
+.home-page .purchase-row:active {
   background: var(--green-wash);
 }
 

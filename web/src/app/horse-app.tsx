@@ -506,6 +506,19 @@ export function App() {
               <b>{pageTitle(page)}</b>
             </div>
             <div className="topbar-actions">
+              {activeHousehold && (
+                <button
+                  className="mobile-household-chip"
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuPathname(pathname);
+                    setHouseholdMenu(true);
+                  }}
+                >
+                  <span>{activeHousehold.name}</span>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </button>
+              )}
               {syncLabel && (
                 <Link
                   className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
