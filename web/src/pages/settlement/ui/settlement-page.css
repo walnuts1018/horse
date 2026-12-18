@@ -189,7 +189,8 @@ details[open] > .settlement-disclosure-row > svg {
   overflow-wrap: anywhere;
 }
 
-.settlement-review-link {
+.settlement-statement .settlement-review-link.text-button,
+.settlement-statement .settlement-destination > .text-button {
   display: inline-flex;
   min-height: 44px;
   align-items: center;

@@ -51,7 +51,7 @@ struct ApiState {
 }
 
 pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Router {
-    let mcp = mcp::router(pool.clone(), config.mcp_oauth.clone());
+    let mcp = mcp::router(pool.clone(), config.mcp_oauth.clone(), graphql_schema.clone());
     Router::new()
         .route("/graphql", get(graphql_ws).post(graphql))
         .route("/healthz", get(health))

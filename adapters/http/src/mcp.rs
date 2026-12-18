@@ -14,9 +14,8 @@ use household_postgres::mcp_grants::{self, McpScope, OAuthIdentity};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
-        CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
-        MetaObject, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
-        ToolAnnotations,
+        CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, MetaObject,
+        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
     },
     service::RequestContext,
     transport::streamable_http_server::{
@@ -29,17 +28,19 @@ use uuid::Uuid;
 
 #[path = "mcp_oauth.rs"]
 pub(crate) mod oauth;
+#[path = "mcp_read_tools.rs"]
+mod read_tools;
 pub use oauth::McpOAuth;
 use oauth::{OAuthError, READ_SCOPE};
 
-const CONTEXT_TOOL: &str = "get_household_context";
-
-struct ReadOnlyHorse;
+struct ReadOnlyHorse(horse_graphql_api::Schema);
 
 #[derive(Clone, Serialize)]
 struct HouseholdContext {
     household_id: Uuid,
     name: String,
+    #[serde(skip)]
+    actor_id: Uuid,
 }
 
 #[derive(Clone)]
@@ -62,11 +63,16 @@ impl ServerHandler for ReadOnlyHorse {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(vec![context_tool()]))
+        Ok(ListToolsResult::with_all_items(
+            read_tools::READ_TOOLS.iter().map(mcp_tool).collect(),
+        ))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        (name == CONTEXT_TOOL).then(context_tool)
+        read_tools::READ_TOOLS
+            .iter()
+            .find(|tool| tool.name == name)
+            .map(mcp_tool)
     }
 
     async fn call_tool(
@@ -74,41 +80,29 @@ impl ServerHandler for ReadOnlyHorse {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if request.name != CONTEXT_TOOL {
-            return Err(ErrorData::invalid_params("Unknown tool", None));
-        }
-        if request
-            .arguments
-            .as_ref()
-            .is_some_and(|args| !args.is_empty())
-        {
-            return Err(ErrorData::invalid_params(
-                "This tool takes no arguments",
-                None,
-            ));
-        }
+        let tool = read_tools::READ_TOOLS
+            .iter()
+            .find(|tool| tool.name == request.name)
+            .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
         let households = context
             .extensions
             .get::<Parts>()
             .and_then(|parts| parts.extensions.get::<AuthorizedHouseholds>())
             .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
 
-        Ok(CallToolResult::structured(json!({
-            "households": &households.0,
-        }))
-        .into())
+        Ok(
+            read_tools::execute(&self.0, &households.0, tool.parameters, request.arguments)
+                .await?
+                .into(),
+        )
     }
 }
 
-fn context_tool() -> Tool {
+fn mcp_tool(tool: &read_tools::ReadTool) -> Tool {
     Tool::new(
-        CONTEXT_TOOL,
-        "List the households the signed-in user currently belongs to.",
-        Arc::new(serde_json::Map::from_iter([
-            ("type".into(), json!("object")),
-            ("properties".into(), json!({})),
-            ("additionalProperties".into(), json!(false)),
-        ])),
+        tool.name,
+        tool.description,
+        Arc::new(tool.parameters.input_schema()),
     )
     .with_annotations(ToolAnnotations::new().read_only(true).open_world(false))
     .with_meta(MetaObject(serde_json::Map::from_iter([(
@@ -117,7 +111,11 @@ fn context_tool() -> Tool {
     )])))
 }
 
-pub(crate) fn router(pool: PgPool, oauth: Option<McpOAuth>) -> Router {
+pub(crate) fn router(
+    pool: PgPool,
+    oauth: Option<McpOAuth>,
+    schema: horse_graphql_api::Schema,
+) -> Router {
     let Some(oauth) = oauth else {
         return Router::new();
     };
@@ -135,7 +133,7 @@ pub(crate) fn router(pool: PgPool, oauth: Option<McpOAuth>) -> Router {
         .with_json_response(true)
         .with_max_request_body_bytes(64 * 1024);
     let service = StreamableHttpService::new(
-        || Ok(ReadOnlyHorse),
+        move || Ok(ReadOnlyHorse(schema.clone())),
         Arc::new(NeverSessionManager::default()),
         config,
     );
@@ -230,6 +228,7 @@ async fn granted_households(
         .map(|household| HouseholdContext {
             household_id: household.household_id,
             name: household.name,
+            actor_id: household.actor_id,
         })
         .collect())
 }
