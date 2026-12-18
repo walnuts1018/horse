@@ -22,12 +22,12 @@ describe("purchase payment allocation", () => {
   it("preselects only a saved account or the sole available account", () => {
     expect(resolveInitialPaymentAccountId(["account-1", "account-2"])).toBe("");
     expect(resolveInitialPaymentAccountId(["account-1"])).toBe("account-1");
-    expect(resolveInitialPaymentAccountId(["account-1"], "")).toBe("");
+    expect(resolveInitialPaymentAccountId(["account-1"], "")).toBe("account-1");
     expect(resolveInitialPaymentAccountId(["account-1", "account-2"], "account-2")).toBe(
       "account-2",
     );
     expect(resolveInitialPaymentAccountId(["account-1", "account-2"], "removed-account")).toBe("");
-    expect(resolveInitialPaymentAccountId(["account-1"], "removed-account")).toBe("");
+    expect(resolveInitialPaymentAccountId(["account-1"], "removed-account")).toBe("account-1");
   });
 
   it("restores automatic total after removing a split that was not manually edited", () => {
@@ -139,7 +139,7 @@ describe("purchase payment allocation", () => {
     expect(purchasePaymentAmount(restored, restored.rows[0], 1500)).toBe(1500);
   });
 
-  it("keeps a manually entered single payment amount after a split is added and removed", () => {
+  it("uses the complete total when returning from manual split to one account", () => {
     const edited = reducePurchasePayments(initialState(), {
       type: "patch",
       key: "first",
@@ -152,11 +152,11 @@ describe("purchase payment allocation", () => {
     });
     const restored = reducePurchasePayments(split, { type: "remove", key: "second" });
 
-    expect(restored.autoTotal).toBe(false);
-    expect(purchasePaymentAmount(restored, restored.rows[0], 1500)).toBe(850);
+    expect(restored.autoTotal).toBe(true);
+    expect(purchasePaymentAmount(restored, restored.rows[0], 1500)).toBe(1500);
   });
 
-  it("preserves manual amount intent when restoring a split draft", () => {
+  it("restores an earlier split but returns to the full total if one account remains", () => {
     const split = reducePurchasePayments(initialState(), {
       type: "add",
       payment: { key: "second", paymentAccountId: "account-2", amountYen: "" },
@@ -181,7 +181,9 @@ describe("purchase payment allocation", () => {
     });
     const onePayment = reducePurchasePayments(restoredIntent, { type: "remove", key: "second" });
 
-    expect(onePayment.autoTotal).toBe(false);
-    expect(purchasePaymentAmount(onePayment, onePayment.rows[0], 1500)).toBe(700);
+    expect(restoredIntent.autoTotal).toBe(false);
+    expect(purchasePaymentAmount(restoredIntent, restoredIntent.rows[0], 1500)).toBe(700);
+    expect(onePayment.autoTotal).toBe(true);
+    expect(purchasePaymentAmount(onePayment, onePayment.rows[0], 1500)).toBe(1500);
   });
 });

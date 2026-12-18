@@ -34,9 +34,6 @@ function HouseholdSettings() {
       onSelectTab={(nextTab) =>
         void navigate({ search: (previous) => ({ ...previous, tab: nextTab, mcpLink: undefined }) })
       }
-      isOwner={household.members.some(
-        (member) => member.id === viewerId && member.role === "OWNER",
-      )}
       onUnsavedChanges={reportUnsavedChanges}
       onRefresh={() => refreshHousehold(household.id)}
       onNotice={showNotice}

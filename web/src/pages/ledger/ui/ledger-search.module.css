@@ -1,144 +1,231 @@
+.toolbar,
 .controls {
   display: flex;
   align-items: center;
-  gap: 11px;
-  margin-bottom: 10px;
+  gap: 8px;
 }
 
-.search {
-  flex: 1 1 260px;
-  min-width: min(240px, 100%);
-  max-width: 440px;
+.toolbar {
+  justify-content: space-between;
+  margin-block-end: 8px;
+}
+
+.controls {
+  flex: 1 1 340px;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.controls .search {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: 420px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.controls .search input::placeholder {
+  color: var(--muted);
+}
+
+.modes {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px;
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+
+.modeLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.modes button,
+.disclosure,
+.monthPresets button,
+.filterChip {
+  min-height: 44px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.modes button {
+  flex: 1 0 auto;
+  padding: 0 16px;
+  background: transparent;
+}
+
+.modes button[aria-pressed="true"] {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--green-dark);
+  font-weight: 650;
+}
+
+.disclosure {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-color: var(--line);
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+.disclosure[aria-expanded="true"] {
+  border-color: var(--green);
+  background: var(--green-wash);
+  color: var(--green-dark);
+}
+
+.disclosure span {
+  display: inline-grid;
+  min-width: 19px;
+  height: 19px;
+  padding-inline: 4px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--green-wash);
+  color: var(--green-dark);
+  font: 650 11px var(--font-amount);
+}
+
+.filterPanel {
+  margin-block: 8px 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.dateFilters,
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
+  gap: 10px 12px;
 }
 
 .dateFilters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
+  padding-block-end: 12px;
+  margin-block-end: 12px;
+  border-bottom: 1px solid var(--line);
 }
 
 .monthPresets {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  grid-column: 1 / -1;
+  gap: 6px;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.monthPresets legend {
-  margin-bottom: 3px;
-  color: #5f6d65;
-  font-size: 10px;
+:is(.monthPresets, .amountRange) legend {
+  margin-block-end: 4px;
+  padding: 0;
 }
 
-.monthPresets button {
-  min-height: 34px;
-  padding: 5px 9px;
-  border: 1px solid #d9e2dc;
-  border-radius: 999px;
-  background: #fff;
-  color: #43564a;
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
+.monthPresets button,
+.filterChip {
+  padding: 4px 10px;
+  border-color: var(--line);
+  background: var(--surface);
 }
 
 .monthPresets button[aria-pressed="true"] {
-  border-color: #335943;
-  background: #e6eee8;
-  color: #244432;
+  border-color: var(--green);
+  background: var(--green-wash);
+  color: var(--green-dark);
 }
 
-.commonFilters {
-  display: flex;
-  flex-wrap: wrap;
+.amountRange {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-bottom: 8px;
+  width: min(100%, 340px);
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
 }
 
-.details {
-  margin: 0 0 8px;
+.filterActions {
+  display: flex;
+  justify-content: end;
+  padding-block-start: 12px;
 }
 
-.details summary {
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
-  gap: 7px;
-  color: #5f6d65;
-  cursor: pointer;
-  font-size: 12px;
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.field span,
+:is(.monthPresets, .amountRange) legend {
+  color: var(--muted);
+  font-size: 13px;
   font-weight: 600;
-  list-style-position: inside;
 }
 
-.details summary span {
-  display: inline-grid;
-  width: 19px;
-  height: 19px;
-  place-items: center;
-  border-radius: 999px;
-  background: #e6eee8;
-  color: #335943;
-  font-size: 10px;
+.field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background-color: var(--surface);
+  color: var(--ink);
+  font: inherit;
 }
 
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 2px 0 12px;
-}
-
-.filters .select-filter select,
-.bulkActions .select-filter select {
-  min-width: 118px;
-  border: 0;
-  background: transparent;
-  color: #5f6d65;
-  font-size: 10px;
-}
-
-.filters .select-filter input[type="number"] {
-  width: 65px;
-  border: 0;
-  background: transparent;
-  color: #5f6d65;
-  font-size: 10px;
+.recordCount {
+  margin-block: 8px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .activeFilters {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0 0 14px;
+  margin-block: 8px 12px;
+}
+
+.activeFilters button {
+  min-height: 44px;
 }
 
 .filterChip {
   display: inline-flex;
-  min-height: 30px;
+  max-width: 100%;
   align-items: center;
-  gap: 7px;
-  padding: 4px 9px;
-  border: 1px solid #d9e2dc;
-  border-radius: 999px;
-  background: #f5f8f6;
-  color: #43564a;
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-}
-
-.filterChip:hover {
-  border-color: #aabbb0;
-  background: #edf3ef;
+  gap: 6px;
+  background: var(--green-wash);
+  color: var(--green-dark);
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .filterChip span {
-  color: #75847a;
-  font-size: 14px;
+  font-size: 17px;
   line-height: 1;
 }
 
@@ -149,37 +236,16 @@
 }
 
 @media (width <= 760px) {
-  .controls {
-    flex-wrap: wrap;
-    gap: 7px;
+  .toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .search {
-    flex-basis: 100%;
+  .controls .search {
     max-width: none;
   }
 
-  .controls > .select-filter {
-    flex: 1 1 calc(50% - 8px);
-    min-width: 130px;
-  }
-
-  .dateFilters {
-    flex: 1 1 100%;
-  }
-
-  .dateFilters > .select-filter {
-    flex: 1 1 calc(50% - 8px);
-    min-width: 130px;
-  }
-
-  .commonFilters > .select-filter {
-    flex: 1 1 calc(50% - 8px);
-    min-width: 130px;
-  }
-
-  .filters .select-filter {
-    flex: 1 1 calc(50% - 8px);
-    min-width: 130px;
+  :is(.toolbar, .filterPanel, .activeFilters) :is(button, input, select) {
+    scroll-margin-block: 12px calc(76px + env(safe-area-inset-bottom));
   }
 }

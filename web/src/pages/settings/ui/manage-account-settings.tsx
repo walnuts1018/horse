@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Plus, Wallet } from "lucide-react";
+import { Check, Plus, Wallet } from "lucide-react";
 
 import type { useAccountSettings } from "../model/account-settings";
 
@@ -30,8 +30,196 @@ export function ManageAccountSettings({
   hidden: boolean;
   model: ReturnType<typeof useAccountSettings>;
 }) {
+  const balancesByAccount = new Map(
+    balances.map(({ accountId, balanceYen }) => [accountId, balanceYen]),
+  );
   return (
     <>
+      <section
+        className={`panel ${styles.settingsSection}`}
+        hidden={hidden}
+        id="payment-source-settings"
+        style={{ scrollMarginTop: 80 }}
+      >
+        <div className={`panel-heading ${styles.panelHeading}`}>
+          <div>
+            <h2>決済元</h2>
+          </div>
+          <span className="count-badge">{household.accounts.length}</span>
+        </div>
+        <div className={styles.settingsRows}>
+          {household.accounts.map((account) => {
+            const balance = balancesByAccount.get(account.id);
+            const pool = household.pools.find(({ id }) => id === account.poolId);
+            const paymentLabel = pool
+              ? model.paymentPools.some(({ id }) => id === pool.id)
+                ? pool.name
+                : `${pool.name}(要精算設定)`
+              : "買い物の支払いに使用不可";
+            return (
+              <div className={styles.accountSettingsEntry} key={account.id}>
+                <div className={styles.settingRow}>
+                  <div className={styles.accountAvatar}>
+                    <Wallet size={16} />
+                  </div>
+                  <div>
+                    <b>{account.name}</b>
+                    <small>
+                      {paymentLabel} ·{" "}
+                      {(
+                        { BANK: "銀行", CASH: "現金", CARD: "カード", OTHER: "その他" } as Record<
+                          string,
+                          string
+                        >
+                      )[account.kind] ?? account.kind}
+                      {balance !== undefined && ` · 残高 ${yen(balance)}`}
+                    </small>
+                  </div>
+                </div>
+                {account.kind === "CARD" && (
+                  <form
+                    className={`inline-create ${styles.cardLast4Form}`}
+                    data-unsaved-id={`card-last4:${account.id}`}
+                    onSubmit={(event) => void model.saveCardLast4(event, account.id)}
+                  >
+                    <label>
+                      末尾4桁
+                      <input
+                        autoComplete="off"
+                        inputMode="numeric"
+                        maxLength={4}
+                        pattern="[0-9]{4}"
+                        value={model.cardLast4Drafts[account.id] ?? ""}
+                        onChange={(event) =>
+                          model.setCardLast4Drafts((current) => ({
+                            ...current,
+                            [account.id]: event.target.value.replace(/\D/g, "").slice(0, 4),
+                          }))
+                        }
+                      />
+                    </label>
+                    <button type="submit" className="button button-soft" disabled={model.pending}>
+                      保存
+                    </button>
+                  </form>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <form
+          className={styles.accountForm}
+          data-unsaved-id="create-account"
+          onSubmit={model.addAccount}
+        >
+          <label className={styles.fullField}>
+            口座・カード名
+            <input
+              value={model.accountName}
+              onChange={(event) => model.setAccountName(event.target.value)}
+              required
+            />
+          </label>
+          <label>
+            種類
+            <select
+              aria-label="決済元の種類"
+              value={model.accountKind}
+              onChange={(event) => {
+                const kind = event.target.value;
+                if (isOneOf(kind, ["BANK", "CASH", "CARD", "OTHER"])) model.setAccountKind(kind);
+              }}
+            >
+              <option value="BANK">銀行</option>
+              <option value="CASH">現金</option>
+              <option value="CARD">カード</option>
+              <option value="OTHER">その他</option>
+            </select>
+          </label>
+          {model.accountKind === "CARD" && (
+            <label>
+              カード末尾4桁
+              <input
+                autoComplete="off"
+                inputMode="numeric"
+                maxLength={4}
+                pattern="[0-9]{4}"
+                value={model.accountCardLast4}
+                onChange={(event) =>
+                  model.setAccountCardLast4Draft(event.target.value.replace(/\D/g, "").slice(0, 4))
+                }
+              />
+            </label>
+          )}
+          {model.accountKind !== "CARD" && (
+            <label>
+              用途
+              <select
+                aria-label="決済元の用途"
+                value={model.useForPurchases ? "purchase" : "account"}
+                onChange={(event) => model.setPurchaseAccount(event.target.value === "purchase")}
+              >
+                <option value="purchase">買い物の支払いに使う</option>
+                <option value="account">入金・移動のみに使う</option>
+              </select>
+            </label>
+          )}
+          {model.useForPurchases &&
+            (model.paymentPools.length ? (
+              <label>
+                紐づくプール
+                <select
+                  aria-label="紐づくプール"
+                  value={model.accountPool}
+                  required
+                  disabled={model.paymentPools.length === 1}
+                  onChange={(event) => model.setAccountPool(event.target.value)}
+                >
+                  {model.paymentPools.length > 1 && <option value="">選択</option>}
+                  {model.paymentPools.map((pool) => (
+                    <option key={pool.id} value={pool.id}>
+                      {pool.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <div className={styles.fullField}>
+                <a className={`button button-soft ${styles.formSubmit}`} href="#pool-settings">
+                  {household.pools.length ? "プールの精算設定へ" : "プールを追加"}
+                </a>
+              </div>
+            ))}
+          <label>
+            初期残高(円)
+            <input
+              type="number"
+              step="1"
+              value={model.openingBalanceYen}
+              onChange={(event) => model.setOpeningBalanceYen(event.target.value)}
+            />
+          </label>
+          {model.openingBalanceYen && (
+            <label>
+              初期残高の基準日
+              <input
+                type="date"
+                value={model.openingBalanceAt}
+                onChange={(event) => model.setOpeningBalanceAt(event.target.value)}
+                required
+              />
+            </label>
+          )}
+          <button
+            type="submit"
+            className={`button ${styles.formSubmit}`}
+            disabled={model.pending || !model.canAddAccount}
+          >
+            <Plus size={15} />
+            決済元を追加
+          </button>
+        </form>
+      </section>
       <section
         className={`panel ${styles.settingsSection}`}
         hidden={hidden}
@@ -40,7 +228,6 @@ export function ManageAccountSettings({
       >
         <div className={`panel-heading ${styles.panelHeading}`}>
           <div>
-            <span className="eyebrow">負担先</span>
             <h2>マネープール</h2>
           </div>
           <span className="count-badge">{household.pools.length}</span>
@@ -61,7 +248,6 @@ export function ManageAccountSettings({
                 pool.__typename === "UnconfiguredSharedPool" ? (
                   <span className="period-chip">設定が必要</span>
                 ) : null}
-                <ChevronRight size={16} />
               </div>
               <form
                 className={styles.poolFundingForm}
@@ -167,151 +353,6 @@ export function ManageAccountSettings({
             <option value="PERSONAL">個人</option>
             <option value="SHARED">共用</option>
           </select>
-          <button type="submit" className="button button-soft" disabled={model.pending}>
-            <Plus size={15} />
-            追加
-          </button>
-        </form>
-      </section>
-      <section
-        className={`panel ${styles.settingsSection}`}
-        hidden={hidden}
-        id="payment-source-settings"
-        style={{ scrollMarginTop: 80 }}
-      >
-        <div className={`panel-heading ${styles.panelHeading}`}>
-          <div>
-            <span className="eyebrow">決済に使う口座・カード</span>
-            <h2>決済元</h2>
-          </div>
-          <span className="count-badge">{household.accounts.length}</span>
-        </div>
-        <div className={styles.settingsRows}>
-          {household.accounts.map((account) => (
-            <div className={styles.accountSettingsEntry} key={account.id}>
-              <div className={styles.settingRow}>
-                <div className={styles.accountAvatar}>
-                  <Wallet size={16} />
-                </div>
-                <div>
-                  <b>{account.name}</b>
-                  <small>
-                    {household.pools.find((pool) => pool.id === account.poolId)?.name ?? "個人"} ·{" "}
-                    {(
-                      { BANK: "銀行", CASH: "現金", CARD: "カード", OTHER: "その他" } as Record<
-                        string,
-                        string
-                      >
-                    )[account.kind] ?? account.kind}{" "}
-                    · 残高{" "}
-                    {yen(
-                      balances.find((balance) => balance.accountId === account.id)?.balanceYen ?? 0,
-                    )}
-                  </small>
-                </div>
-                <ChevronRight size={16} />
-              </div>
-              {account.kind === "CARD" && (
-                <form
-                  className={`inline-create ${styles.cardLast4Form}`}
-                  data-unsaved-id={`card-last4:${account.id}`}
-                  onSubmit={(event) => void model.saveCardLast4(event, account.id)}
-                >
-                  <label>
-                    末尾4桁
-                    <input
-                      autoComplete="off"
-                      inputMode="numeric"
-                      maxLength={4}
-                      pattern="[0-9]{4}"
-                      value={model.cardLast4Drafts[account.id] ?? ""}
-                      onChange={(event) =>
-                        model.setCardLast4Drafts((current) => ({
-                          ...current,
-                          [account.id]: event.target.value.replace(/\D/g, "").slice(0, 4),
-                        }))
-                      }
-                    />
-                  </label>
-                  <button type="submit" className="button button-soft" disabled={model.pending}>
-                    保存
-                  </button>
-                </form>
-              )}
-            </div>
-          ))}
-        </div>
-        <form
-          className="inline-create"
-          data-unsaved-id="create-account"
-          onSubmit={model.addAccount}
-        >
-          <input
-            aria-label="口座・カード名"
-            value={model.accountName}
-            onChange={(event) => model.setAccountName(event.target.value)}
-            placeholder="口座・カード名"
-            required
-          />
-          <select
-            aria-label="口座・カードの種類"
-            value={model.accountKind}
-            onChange={(event) => {
-              const kind = event.target.value;
-              if (isOneOf(kind, ["BANK", "CASH", "CARD", "OTHER"])) model.setAccountKind(kind);
-            }}
-          >
-            <option value="BANK">銀行</option>
-            <option value="CASH">現金</option>
-            <option value="CARD">カード</option>
-            <option value="OTHER">その他</option>
-          </select>
-          {model.accountKind === "CARD" && (
-            <input
-              aria-label="カード末尾4桁"
-              autoComplete="off"
-              inputMode="numeric"
-              maxLength={4}
-              pattern="[0-9]{4}"
-              value={model.accountCardLast4}
-              onChange={(event) =>
-                model.setAccountCardLast4Draft(event.target.value.replace(/\D/g, "").slice(0, 4))
-              }
-              placeholder="末尾4桁"
-            />
-          )}
-          <select
-            aria-label="紐づくプール"
-            value={model.accountPool}
-            onChange={(event) => model.setAccountPool(event.target.value)}
-          >
-            <option value="">紐づくプール</option>
-            {household.pools.map((pool) => (
-              <option key={pool.id} value={pool.id}>
-                {pool.name}
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="初期残高"
-            type="number"
-            step="1"
-            value={model.openingBalanceYen}
-            onChange={(event) => model.setOpeningBalanceYen(event.target.value)}
-            placeholder="初期残高"
-          />
-          {model.openingBalanceYen && (
-            <label>
-              基準日
-              <input
-                aria-label="初期残高の基準日"
-                type="date"
-                value={model.openingBalanceAt}
-                onChange={(event) => model.setOpeningBalanceAt(event.target.value)}
-                required
-              />
-            </label>
-          )}
           <button type="submit" className="button button-soft" disabled={model.pending}>
             <Plus size={15} />
             追加

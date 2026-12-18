@@ -25,7 +25,6 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
-  type SubmitEvent,
 } from "react";
 
 import type { AppPage } from "./app-page";
@@ -45,6 +44,7 @@ import {
   usePurchaseOutboxSender,
 } from "./model/use-purchase-outbox-sender";
 import { useUnsavedChanges } from "./model/use-unsaved-changes";
+import { HorseSignIn, HouseholdSelection } from "./ui/horse-access";
 
 export { shouldAutoNavigateAfterPurchase };
 
@@ -165,7 +165,12 @@ export function App() {
       !households.some((item) => item.id === activeHousehold.id)
     )
       return;
-    writeOfflineDraftScope(viewer.id, activeHousehold.id);
+    writeOfflineDraftScope(
+      viewer.id,
+      activeHousehold.id,
+      window.localStorage,
+      activeHousehold.accounts.filter(({ poolId }) => Boolean(poolId)),
+    );
   }, [activeHousehold, error, householdLoadError, householdLoading, households, loading, viewer]);
   const outbox = usePurchaseOutbox(viewer?.id);
   const navigateToLedger = useCallback(
@@ -263,24 +268,11 @@ export function App() {
     );
   if (error || !viewer)
     return (
-      <main className="auth-screen">
-        <div className="auth-card">
-          <div className="brand-mark">h</div>
-          <h1>家計簿</h1>
-          <a
-            className="button button-primary button-wide"
-            href={`/auth/login?returnTo=${encodeURIComponent(returnTo)}`}
-          >
-            ログイン <ChevronRight size={18} />
-          </a>
-          {pendingInvitation && <p>ログイン後に招待を確認できます</p>}
-          {error && error !== "ログインして家計簿を開く" && (
-            <p className="inline-error" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
-      </main>
+      <HorseSignIn
+        loginHref={`/auth/login?returnTo=${encodeURIComponent(returnTo)}`}
+        pendingInvitation={pendingInvitation}
+        error={error === "ログインして家計簿を開く" ? "" : error}
+      />
     );
 
   return (
@@ -473,7 +465,7 @@ export function App() {
           )}
           <div className="page-content" key={householdId ?? "no-household"}>
             <householdRouteContext.Provider value={routeContext}>
-              <GraphQLErrorBoundary key={returnTo}>
+              <GraphQLErrorBoundary key={pathname}>
                 <Suspense
                   fallback={<div className="loading-screen">購入履歴を読み込んでいます</div>}
                 >
@@ -497,9 +489,10 @@ export function App() {
                   ) : activeHousehold ? (
                     <Outlet />
                   ) : (
-                    <EmptyHousehold
+                    <HouseholdSelection
                       households={households}
                       onSelect={selectHousehold}
+                      onCreate={(name) => createHousehold({ name, memberNames: [] })}
                       onCreated={(id) => {
                         void refreshHousehold(id);
                         setHouseholdMenu(false);
@@ -533,7 +526,8 @@ export function App() {
             <span>帳簿</span>
           </Link>
           <Link
-            className="dock-add"
+            className={page === "new" ? "dock-add dock-active" : "dock-add"}
+            aria-current={page === "new" ? "page" : undefined}
             to="/households/$householdId/new"
             params={{ householdId: householdId ?? "" }}
             onClick={() => {
@@ -611,69 +605,4 @@ function pageTitle(page: AppPage) {
       settings: "設定",
     } as Record<AppPage, string>
   )[page];
-}
-
-function EmptyHousehold({
-  households,
-  onSelect,
-  onCreated,
-}: {
-  households: Array<{ id: string; name: string }>;
-  onSelect: (id: string) => void;
-  onCreated: (id: string) => void;
-}) {
-  const [name, setName] = useState("");
-  const [creationError, setCreationError] = useState("");
-  const [pending, setPending] = useState(false);
-  const create = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const value = name.trim();
-    if (pending || !value) return;
-    setCreationError("");
-    setPending(true);
-    try {
-      const household = await createHousehold({ name: value, memberNames: [] });
-      onCreated(household.id);
-    } catch (reason) {
-      setCreationError(errorMessage(reason));
-    } finally {
-      setPending(false);
-    }
-  };
-  return (
-    <section className="welcome-panel">
-      <h1>家計簿</h1>
-      {households.length > 0 && (
-        <div className="household-options">
-          {households.map((item) => (
-            <button
-              key={item.id}
-              className="household-option"
-              type="button"
-              onClick={() => onSelect(item.id)}
-            >
-              <span className="household-avatar">{item.name.slice(0, 1)}</span>
-              <b>{item.name}</b>
-              <ChevronRight />
-            </button>
-          ))}
-        </div>
-      )}
-      <form className="create-household" onSubmit={create}>
-        <label>
-          家計簿名
-          <input
-            value={name}
-            onChange={(event) => setName(event.currentTarget.value)}
-            disabled={pending}
-            required
-          />
-        </label>
-        <button className="button button-primary" type="submit" disabled={pending || !name.trim()}>
-          家計簿を作成 <Plus size={16} aria-hidden="true" />
-        </button>
-        {creationError && <output className="inline-error">{creationError}</output>}
-      </form>
-    </section>
-  );
 }

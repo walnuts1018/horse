@@ -19,7 +19,8 @@
     "relay:validate": "node scripts/prepare-relay-schema.mjs && relay-compiler --validate --noWatchman",
     "start": "node .output/server/index.mjs",
     "storybook": "storybook dev --host 127.0.0.1 --port 6006",
-    "storybook:build": "storybook build --output-dir .output/storybook",
+    "storybook:build": "storybook build --output-dir .storybook-static",
+    "storybook:check": "pnpm storybook:build && playwright test --config playwright.storybook.config.ts",
     "test": "vitest run --config vitest.config.ts",
     "typecheck": "tsc --noEmit"
   },
@@ -31,7 +32,7 @@
     "@tanstack/react-start": "^1.169.2",
     "graphql": "^17.0.2",
     "idb": "^8.0.4",
-    "lucide-react": "1.57.0",
+    "lucide-react": "1.90.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-relay": "^21.0.1",

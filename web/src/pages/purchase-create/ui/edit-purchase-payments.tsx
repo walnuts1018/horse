@@ -1,10 +1,14 @@
 import { Plus, X } from "lucide-react";
+import { useId } from "react";
 
 import type { Household, Purchase } from "../../../shared/api";
 import type { PaymentDraft } from "../model/purchase-payments";
 
 import { orderPaymentAccountsByUsage } from "../model/purchase-defaults";
 import { normalizeYenDigits } from "../model/purchase-item-input";
+import { RegisterPurchasePaymentAccount } from "./register-purchase-payment-account";
+
+import styles from "./edit-purchase-payments.module.css";
 
 const yen = (amount: number) =>
   new Intl.NumberFormat("ja-JP", {
@@ -15,6 +19,7 @@ const yen = (amount: number) =>
 
 export function EditPurchasePayments({
   household,
+  memberId,
   history,
   rows,
   fieldError,
@@ -25,8 +30,10 @@ export function EditPurchasePayments({
   onAdd,
   onPatch,
   onRemove,
+  onAccountCreated,
 }: {
   household: Household;
+  memberId: string;
   history: Purchase[];
   rows: PaymentDraft[];
   fieldError: { field: "paymentAccount" | "paymentAmount"; paymentKey: string } | null;
@@ -37,112 +44,140 @@ export function EditPurchasePayments({
   onAdd: () => void;
   onPatch: (key: string, patch: Partial<PaymentDraft>) => void;
   onRemove: (key: string) => void;
+  onAccountCreated: (
+    account: Household["accounts"][number],
+    pool?: Household["pools"][number],
+  ) => void;
 }) {
+  const id = useId();
   const accounts = orderPaymentAccountsByUsage(household.accounts, history);
+  const split = rows.length > 1;
+  const accountFor = (row: PaymentDraft) =>
+    accounts.find((account) => account.id === row.paymentAccountId);
+  const selected = new Set(rows.map((row) => row.paymentAccountId).filter(Boolean));
+  const canSplit = itemTotal > 1 && rows.length < accounts.length && rows.every(accountFor);
+
   return (
-    <div className="field-group payment-allocation-field">
-      <span className="field-legend">決済内訳</span>
-      <div className="payment-allocation-list">
-        {rows.map((payment, index) => {
-          const isAutoRemainder = autoTotal && index === rows.length - 1;
-          const autoAmount =
-            itemTotal -
-            rows.slice(0, index).reduce((sum, row) => sum + (Number(row.amountYen) || 0), 0);
-          return (
-            <div className="payment-allocation-row" key={payment.key}>
-              <select
-                aria-label={`決済元 ${index + 1}`}
-                aria-invalid={
-                  fieldError?.field === "paymentAccount" && fieldError.paymentKey === payment.key
-                }
-                aria-describedby={
-                  fieldError?.field === "paymentAccount" && fieldError.paymentKey === payment.key
-                    ? `purchase-payment-account-error-${payment.key}`
-                    : undefined
-                }
-                value={payment.paymentAccountId}
-                onChange={(event) => onPatch(payment.key, { paymentAccountId: event.target.value })}
-              >
-                <option value="">決済元を選択</option>
-                {accounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-              <div className="payment-amount-control">
-                <div className="yen-input">
-                  <span>¥</span>
-                  <input
-                    aria-label={`決済額 ${index + 1}`}
-                    aria-invalid={
-                      fieldError?.field === "paymentAmount" && fieldError.paymentKey === payment.key
-                    }
-                    aria-describedby={
-                      fieldError?.field === "paymentAmount" && fieldError.paymentKey === payment.key
-                        ? `purchase-payment-amount-error-${payment.key}`
-                        : undefined
-                    }
-                    inputMode="numeric"
-                    readOnly={isAutoRemainder}
-                    value={isAutoRemainder ? String(autoAmount) : payment.amountYen}
+    <section className={`panel ${styles.panel}`} aria-labelledby={id}>
+      <h2 id={id}>支払い方法</h2>
+      {!accounts.length ? (
+        <RegisterPurchasePaymentAccount
+          household={household}
+          memberId={memberId}
+          onCreated={onAccountCreated}
+        />
+      ) : (
+        <div className={styles.list}>
+          {rows.map((payment, index) => {
+            const isAutoRemainder = split && autoTotal && index === rows.length - 1;
+            const remainingAmount =
+              itemTotal -
+              rows.slice(0, index).reduce((sum, row) => sum + (Number(row.amountYen) || 0), 0);
+            const error = fieldError?.paymentKey === payment.key ? fieldError.field : null;
+            const errorId = `${id}-${payment.key}-error`;
+            return (
+              <div className={split ? styles.splitRow : styles.row} key={payment.key}>
+                {accounts.length === 1 && !split && accountFor(payment) ? (
+                  <span className={styles.singleAccount}>{accountFor(payment)?.name}</span>
+                ) : (
+                  <select
+                    className={styles.account}
+                    aria-label={`支払い方法 ${index + 1}`}
+                    aria-invalid={error === "paymentAccount"}
+                    aria-describedby={error === "paymentAccount" ? errorId : undefined}
+                    value={accountFor(payment)?.id ?? ""}
                     onChange={(event) =>
-                      onPatch(payment.key, { amountYen: normalizeYenDigits(event.target.value) })
-                    }
-                  />
-                </div>
-                {index === rows.length - 1 && (
-                  <button
-                    className="payment-auto-toggle"
-                    type="button"
-                    aria-pressed={autoTotal}
-                    onClick={() =>
-                      onSetAutoTotal(!autoTotal, isAutoRemainder ? String(autoAmount) : undefined)
+                      onPatch(payment.key, { paymentAccountId: event.target.value })
                     }
                   >
-                    {autoTotal ? "残額を手入力" : "残額を自動計算"}
-                  </button>
+                    {!accountFor(payment) && <option value="">支払い方法を選択</option>}
+                    {accounts
+                      .filter(
+                        (account) =>
+                          !selected.has(account.id) || payment.paymentAccountId === account.id,
+                      )
+                      .map((account) => (
+                        <option key={account.id} value={account.id}>
+                          {account.name}
+                        </option>
+                      ))}
+                  </select>
+                )}
+                {split && (
+                  <>
+                    {isAutoRemainder ? (
+                      <output className={styles.remainder} aria-label={`決済額 ${index + 1}`}>
+                        {yen(Math.max(0, remainingAmount))}
+                      </output>
+                    ) : (
+                      <label className={styles.amount}>
+                        <span aria-hidden="true">¥</span>
+                        <input
+                          aria-label={`決済額 ${index + 1}`}
+                          aria-invalid={error === "paymentAmount"}
+                          aria-describedby={error === "paymentAmount" ? errorId : undefined}
+                          inputMode="numeric"
+                          placeholder="金額"
+                          value={payment.amountYen}
+                          onChange={(event) =>
+                            onPatch(payment.key, {
+                              amountYen: normalizeYenDigits(event.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                    <button
+                      className={`text-button ${styles.remove}`}
+                      type="button"
+                      aria-label={`支払い方法 ${index + 1} を削除`}
+                      onClick={() => onRemove(payment.key)}
+                    >
+                      <X size={18} aria-hidden="true" />
+                    </button>
+                    {index === rows.length - 1 && (
+                      <button
+                        className={`text-button ${styles.remainderToggle}`}
+                        type="button"
+                        onClick={() =>
+                          onSetAutoTotal(
+                            !autoTotal,
+                            isAutoRemainder ? String(Math.max(0, remainingAmount)) : undefined,
+                          )
+                        }
+                      >
+                        {autoTotal ? "残額を変更" : "残額を自動計算"}
+                      </button>
+                    )}
+                  </>
+                )}
+                {error && (
+                  <small className={styles.error} id={errorId} role="alert">
+                    {error === "paymentAccount"
+                      ? "支払い方法を選択してください"
+                      : "決済額を確認してください"}
+                  </small>
                 )}
               </div>
-              <button
-                className="row-remove"
-                type="button"
-                aria-label={`決済元 ${index + 1} を削除`}
-                disabled={rows.length <= 1}
-                onClick={() => onRemove(payment.key)}
-              >
-                <X size={15} />
-              </button>
-              {fieldError?.paymentKey === payment.key && (
-                <small
-                  className="entry-error"
-                  id={
-                    fieldError.field === "paymentAccount"
-                      ? `purchase-payment-account-error-${payment.key}`
-                      : `purchase-payment-amount-error-${payment.key}`
-                  }
-                  role="alert"
-                >
-                  {fieldError.field === "paymentAccount"
-                    ? "決済元を選択してください"
-                    : "決済額を確認してください"}
-                </small>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      <div className="payment-allocation-footer">
-        <button className="text-button" type="button" onClick={onAdd}>
-          <Plus size={14} />
-          決済元を追加
-        </button>
-        {difference !== 0 && (
-          <span className="payment-unbalanced">
-            {`${difference > 0 ? "不足" : "超過"} ${yen(Math.abs(difference))}`}
-          </span>
-        )}
-      </div>
-    </div>
+            );
+          })}
+        </div>
+      )}
+      {(canSplit || (split && difference !== 0)) && (
+        <div className={styles.actions}>
+          {canSplit && (
+            <button className="text-button" type="button" onClick={onAdd}>
+              <Plus size={14} aria-hidden="true" />
+              分けて支払う
+            </button>
+          )}
+          {difference !== 0 && (
+            <output className={styles.error}>
+              {difference > 0 ? "不足" : "超過"} {yen(Math.abs(difference))}
+            </output>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

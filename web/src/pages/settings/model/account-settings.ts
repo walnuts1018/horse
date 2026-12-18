@@ -85,8 +85,21 @@ export function useAccountSettings({
   const [poolName, setPoolName] = useState("");
   const [poolKind, setPoolKind] = useState<PoolKind>("PERSONAL");
   const [accountName, setAccountName] = useState("");
-  const [accountPool, setAccountPool] = useState("");
+  const [accountPoolSelection, setAccountPool] = useState("");
+  const [purchaseAccount, setPurchaseAccount] = useState(true);
   const [accountKind, setAccountKind] = useState<AccountKind>("BANK");
+  const paymentPools = household.pools.filter(
+    (pool) => pool.__typename === "PersonalPool" || pool.__typename === "SharedPool",
+  );
+  const useForPurchases = accountKind === "CARD" || purchaseAccount;
+  const accountPool = !useForPurchases
+    ? ""
+    : paymentPools.length === 1
+      ? (paymentPools[0]?.id ?? "")
+      : paymentPools.some(({ id }) => id === accountPoolSelection)
+        ? accountPoolSelection
+        : "";
+  const canAddAccount = !useForPurchases || Boolean(accountPool);
   const [accountCardLast4, setAccountCardLast4Draft] = useState("");
   const [cardLast4Drafts, setCardLast4Drafts] = useState<Record<string, string | undefined>>({});
   const [openingBalanceYen, setOpeningBalanceYen] = useState("");
@@ -144,6 +157,7 @@ export function useAccountSettings({
 
   const addAccount = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!canAddAccount) return;
     if (
       openingBalanceYen !== "" &&
       (!Number.isSafeInteger(Number(openingBalanceYen)) || Number(openingBalanceYen) < 1)
@@ -267,6 +281,10 @@ export function useAccountSettings({
     setAccountName,
     accountPool,
     setAccountPool,
+    paymentPools,
+    useForPurchases,
+    setPurchaseAccount,
+    canAddAccount,
     accountKind,
     setAccountKind,
     accountCardLast4,

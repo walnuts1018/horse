@@ -4,6 +4,7 @@ export type OfflineDraftScope = {
   version: 1;
   memberId: string;
   householdId: string;
+  accounts?: Array<{ id: string; name: string }>;
 };
 
 type KeyValueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -29,7 +30,25 @@ export function parseOfflineDraftScope(value: string | null): OfflineDraftScope 
       !isId(parsed.householdId)
     )
       return undefined;
-    return { version: 1, memberId: parsed.memberId, householdId: parsed.householdId };
+    const accounts =
+      "accounts" in parsed && Array.isArray(parsed.accounts)
+        ? parsed.accounts.flatMap((account: unknown) =>
+            account &&
+            typeof account === "object" &&
+            "id" in account &&
+            isId(account.id) &&
+            "name" in account &&
+            typeof account.name === "string"
+              ? [{ id: account.id, name: account.name }]
+              : [],
+          )
+        : undefined;
+    return {
+      version: 1,
+      memberId: parsed.memberId,
+      householdId: parsed.householdId,
+      ...(accounts && { accounts }),
+    };
   } catch {
     return undefined;
   }
@@ -47,12 +66,18 @@ export function writeOfflineDraftScope(
   memberId: string,
   householdId: string,
   storage: KeyValueStorage = window.localStorage,
+  accounts?: readonly { id: string; name: string }[],
 ) {
   if (!isId(memberId) || !isId(householdId)) return false;
   try {
     storage.setItem(
       offlineDraftScopeStorageKey,
-      JSON.stringify({ version: 1, memberId, householdId } satisfies OfflineDraftScope),
+      JSON.stringify({
+        version: 1,
+        memberId,
+        householdId,
+        ...(accounts && { accounts: accounts.map(({ id, name }) => ({ id, name })) }),
+      } satisfies OfflineDraftScope),
     );
     return true;
   } catch {

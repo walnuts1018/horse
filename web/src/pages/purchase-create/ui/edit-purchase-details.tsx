@@ -11,10 +11,38 @@ const yen = (amount = 0) =>
   }).format(amount);
 const padDatePart = (value: number) => String(value).padStart(2, "0");
 
-export function EditPurchaseDetails({
+export function EditPurchaseMerchant({
   merchant,
-  occurredAt,
   recentMerchants,
+  onMerchantChange,
+}: {
+  merchant: string;
+  recentMerchants: string[];
+  onMerchantChange: (value: string) => void;
+}) {
+  return (
+    <div className="field-group">
+      <label htmlFor="merchant">店名</label>
+      <input
+        id="merchant"
+        value={merchant}
+        onChange={(event) => onMerchantChange(event.target.value)}
+        list="merchant-suggestions"
+        autoComplete="off"
+      />
+      <datalist id="merchant-suggestions">
+        {recentMerchants.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </datalist>
+    </div>
+  );
+}
+
+export function EditPurchaseDetails({
+  occurredAt,
   recentPurchases,
   currentItemCount,
   occurredAtError,
@@ -22,14 +50,10 @@ export function EditPurchaseDetails({
   detailsExpanded,
   onToggleDetails,
   classNames,
-  onMerchantChange,
   onOccurredAtChange,
   onCopyPurchase,
-  children,
 }: {
-  merchant: string;
   occurredAt: string;
-  recentMerchants: string[];
   recentPurchases: Purchase[];
   currentItemCount: number;
   occurredAtError: boolean;
@@ -42,10 +66,8 @@ export function EditPurchaseDetails({
     summaryToggle: string;
     detailsFields: string;
   };
-  onMerchantChange: (value: string) => void;
   onOccurredAtChange: (value: string) => void;
   onCopyPurchase: (purchase: Purchase, mode: "replace" | "append") => void;
-  children?: ReactNode;
 }) {
   const [pendingCopy, setPendingCopy] = useState<Purchase | null>(null);
   const setDate = (daysAgo: number) => {
@@ -67,23 +89,6 @@ export function EditPurchaseDetails({
   return (
     <section className={`panel purchase-meta-form ${classNames.details}`}>
       <div className={classNames.summary}>
-        <div className="field-group">
-          <label htmlFor="merchant">店名</label>
-          <input
-            id="merchant"
-            value={merchant}
-            onChange={(event) => onMerchantChange(event.target.value)}
-            list="merchant-suggestions"
-            autoComplete="off"
-          />
-          <datalist id="merchant-suggestions">
-            {recentMerchants.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </datalist>
-        </div>
         <button
           className={classNames.summaryToggle}
           type="button"
@@ -91,7 +96,10 @@ export function EditPurchaseDetails({
           aria-controls="purchase-details-fields"
           onClick={onToggleDetails}
         >
-          <span>日時・決済{summary}</span>
+          <span>
+            {recentPurchases.length ? "購入日時・履歴" : "購入日時"}
+            {summary}
+          </span>
           <ChevronDown size={16} aria-hidden="true" />
         </button>
       </div>
@@ -124,7 +132,6 @@ export function EditPurchaseDetails({
             </button>
           </div>
         </div>
-        {children}
         {recentPurchases.length > 0 && (
           <div className="field-group purchase-copy-section">
             <span>履歴からコピー</span>

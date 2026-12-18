@@ -20,6 +20,7 @@ export function PurchaseItemsComposer({
   onDirty,
   onHistoryAvailabilityChange,
   children,
+  details,
 }: {
   householdId: string;
   merchant: string;
@@ -44,6 +45,7 @@ export function PurchaseItemsComposer({
   onDirty: () => void;
   onHistoryAvailabilityChange: (availability: { undo: boolean; redo: boolean }) => void;
   children: ReactNode;
+  details: ReactNode;
 }) {
   return (
     <>
@@ -70,6 +72,7 @@ export function PurchaseItemsComposer({
           onHistoryAvailabilityChange={onHistoryAvailabilityChange}
         />
       </section>
+      {details}
       <div className={`composer-bottom ${classNames.bottom}`}>
         <div className="total-label">
           合計 <strong>{yen(itemTotal)}</strong>

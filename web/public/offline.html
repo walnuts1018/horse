@@ -63,7 +63,8 @@
         display: grid;
         gap: 0.4rem;
       }
-      input {
+      input,
+      select {
         min-width: 0;
         padding: 0.75rem;
         border: 1px solid #9eaaa2;
@@ -96,18 +97,22 @@
       <img src="/icons/horse-192.png" width="64" height="64" alt="" />
       <h1 id="offline-title">オフライン</h1>
       <p id="offline-message" role="status">再接続すると家計簿を開けます。</p>
-      <a id="open-draft" href="/" hidden>購入下書きを開く</a>
+      <a id="open-draft" href="/" hidden>買い物を記録</a>
       <section id="offline-editor" hidden>
         <form id="draft-form" hidden>
           <label>店舗<input name="merchant" autocomplete="organization" /></label>
           <label>購入日時<input name="occurredAt" type="datetime-local" /></label>
-          <label>入力中の商品<input name="itemName" /></label>
-          <label>入力中の金額<input name="itemAmount" inputmode="numeric" /></label>
           <div id="draft-items"></div>
+          <label>品目<input name="itemName" /></label>
+          <label>金額<input name="itemAmount" inputmode="numeric" /></label>
           <button id="add-item" class="secondary" type="button">品目を追加</button>
-          <button type="submit">下書きを保存</button>
+          <label id="payment-field" hidden>決済元<select name="paymentAccountId"></select></label>
+          <button id="save-draft" class="secondary" type="submit">下書きを保存</button>
+          <button id="queue-purchase" type="submit" hidden>送信待ちに追加</button>
           <output id="offline-status" aria-live="polite"></output>
         </form>
+        <output id="outbox-status" aria-live="polite"></output>
+        <a id="next-purchase" href="/" hidden>続けて入力</a>
         <div class="offline-actions">
           <button id="offline-logout" class="secondary" type="button">
             この端末で下書きを隠す

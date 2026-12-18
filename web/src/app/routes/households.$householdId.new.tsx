@@ -11,8 +11,14 @@ import { useHouseholdRouteContext } from "../household-route-context";
 export const Route = createFileRoute("/households/$householdId/new")({ component: NewPurchase });
 
 function NewPurchase() {
-  const { household, viewerId, onBackFromPurchase, onPurchaseQueued, reportUnsavedChanges } =
-    useHouseholdRouteContext();
+  const {
+    household,
+    viewerId,
+    onBackFromPurchase,
+    onPurchaseQueued,
+    reportUnsavedChanges,
+    refreshHousehold,
+  } = useHouseholdRouteContext();
   const navigate = useNavigate();
   const shareDraft = useCallback(
     async (draft: Parameters<typeof encodeSharedPurchaseDraft>[0]) => {
@@ -38,6 +44,7 @@ function NewPurchase() {
       onUnsavedChanges={reportUnsavedChanges}
       onQueued={onPurchaseQueued}
       onShareDraft={shareDraft}
+      onAccountCreated={refreshHousehold}
     />
   );
 }

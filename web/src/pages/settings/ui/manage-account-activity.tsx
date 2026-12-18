@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Check, Plus } from "lucide-react";
+import { Check, Plus } from "lucide-react";
 
 import type { Household } from "../../../shared/api";
 
@@ -41,167 +41,196 @@ export function ManageAccountActivity({
   });
 
   return (
-    <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
-      <div className={`panel-heading ${styles.panelHeading}`}>
-        <div>
-          <span className="eyebrow">口座間の移動</span>
-          <h2>資金移動</h2>
-        </div>
-        <ArrowLeftRight size={18} />
-      </div>
-      <form
-        className={`allocation-rule-form ${styles.accountActivityForm}`}
-        data-unsaved-id="account-income"
-        onSubmit={(event) => void activity.saveIncome(event)}
-      >
-        <label>
-          入金先
-          <select
-            value={activity.incomeAccountId}
-            disabled={activity.pending || Boolean(activity.pendingIncomeIntent)}
-            onChange={(event) => activity.setIncomeAccountId(event.target.value)}
-            required
+    <section className={`panel ${styles.settingsSection}`} hidden={hidden} aria-label="資金の記録">
+      <details open={Boolean(activity.pendingIncomeIntent) || undefined}>
+        <summary className={styles.disclosureSummary}>入金</summary>
+        <form
+          className={styles.accountForm}
+          data-unsaved-id="account-income"
+          onSubmit={(event) => void activity.saveIncome(event)}
+        >
+          <label>
+            入金先
+            <select
+              aria-label="入金先"
+              value={activity.incomeAccountId}
+              disabled={activity.pending || Boolean(activity.pendingIncomeIntent)}
+              onChange={(event) => activity.setIncomeAccountId(event.target.value)}
+              required
+            >
+              <option value="">選択</option>
+              {household.accounts
+                .filter((account) => account.kind !== "CARD")
+                .map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            入金額(円)
+            <input
+              type="number"
+              min="1"
+              disabled={activity.pending || Boolean(activity.pendingIncomeIntent)}
+              value={activity.incomeAmount}
+              onChange={(event) => activity.setIncomeAmount(event.target.value)}
+              required
+            />
+          </label>
+          <label>
+            日時
+            <input
+              type="datetime-local"
+              disabled={activity.pending || Boolean(activity.pendingIncomeIntent)}
+              value={activity.incomeDate}
+              onChange={(event) => activity.setIncomeDate(event.target.value)}
+              required
+            />
+          </label>
+          <label className={styles.fullField}>
+            摘要(任意)
+            <input
+              value={activity.incomeDescription}
+              disabled={activity.pending || Boolean(activity.pendingIncomeIntent)}
+              onChange={(event) => activity.setIncomeDescription(event.target.value)}
+            />
+          </label>
+          <button
+            type="submit"
+            className={`button ${styles.formSubmit}`}
+            disabled={
+              activity.pending || (!activity.pendingIncomeIntent && !activity.incomeAccountId)
+            }
           >
-            <option value="">口座を選択</option>
-            {household.accounts
-              .filter((account) => account.kind !== "CARD")
-              .map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        <input
-          aria-label="入金額"
-          type="number"
-          min="1"
-          disabled={activity.pending || Boolean(activity.pendingIncomeIntent)}
-          value={activity.incomeAmount}
-          onChange={(event) => activity.setIncomeAmount(event.target.value)}
-          placeholder="入金額"
-          required
-        />
-        <input
-          aria-label="入金日時"
-          type="datetime-local"
-          disabled={activity.pending || Boolean(activity.pendingIncomeIntent)}
-          value={activity.incomeDate}
-          onChange={(event) => activity.setIncomeDate(event.target.value)}
-          required
-        />
-        <input
-          value={activity.incomeDescription}
-          disabled={activity.pending || Boolean(activity.pendingIncomeIntent)}
-          onChange={(event) => activity.setIncomeDescription(event.target.value)}
-          placeholder="入金の摘要"
-        />
-        <button
-          type="submit"
-          className="button button-soft"
-          disabled={
-            activity.pending || (!activity.pendingIncomeIntent && !activity.incomeAccountId)
-          }
-        >
-          <Plus size={15} />
-          {activity.pendingIncomeIntent ? "入金を再試行" : "入金を記録"}
-        </button>
-      </form>
-      <form
-        className={`allocation-rule-form ${styles.accountActivityForm}`}
-        data-unsaved-id="account-movement"
-        onSubmit={(event) => void activity.saveMovement(event)}
-      >
-        <select
-          value={activity.movementKind}
-          disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
-          onChange={(event) => {
-            if (isOneOf(event.target.value, ["TRANSFER", "CARD_BILL_PAYMENT"]))
-              activity.setMovementKind(event.target.value);
-          }}
-        >
-          <option value="TRANSFER">口座移動</option>
-          <option value="CARD_BILL_PAYMENT">カード請求の支払い</option>
-        </select>
-        <select
-          aria-label="移動元"
-          value={activity.movementFrom}
-          disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
-          onChange={(event) => activity.setMovementFrom(event.target.value)}
-          required
-        >
-          <option value="">移動元</option>
-          {household.accounts
-            .filter((account) =>
-              activity.movementKind === "TRANSFER"
-                ? account.kind !== "CARD"
-                : account.kind === "BANK",
-            )
-            .map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-        </select>
-        <select
-          aria-label="移動先"
-          value={activity.movementTo}
-          disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
-          onChange={(event) => activity.setMovementTo(event.target.value)}
-          required
-        >
-          <option value="">移動先</option>
-          {household.accounts
-            .filter((account) =>
-              activity.movementKind === "TRANSFER"
-                ? account.kind !== "CARD"
-                : account.kind === "CARD",
-            )
-            .map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-        </select>
-        <input
-          aria-label="移動額"
-          type="number"
-          min="1"
-          disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
-          value={activity.movementAmount}
-          onChange={(event) => activity.setMovementAmount(event.target.value)}
-          placeholder="金額"
-          required
-        />
-        <input
-          aria-label="移動日時"
-          type="datetime-local"
-          disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
-          value={activity.movementDate}
-          onChange={(event) => activity.setMovementDate(event.target.value)}
-          required
-        />
-        <input
-          value={activity.movementDescription}
-          disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
-          onChange={(event) => activity.setMovementDescription(event.target.value)}
-          placeholder="摘要"
-        />
-        <button
-          type="submit"
-          className="button button-primary"
-          disabled={
-            activity.pending ||
-            (!activity.pendingMovementIntent &&
-              (!activity.movementFrom ||
-                !activity.movementTo ||
-                activity.movementFrom === activity.movementTo))
-          }
-        >
-          <Check size={15} />
-          {activity.pendingMovementIntent ? "同じ移動を再試行" : "記録"}
-        </button>
-      </form>
+            <Plus size={15} />
+            {activity.pendingIncomeIntent ? "入金を再試行" : "入金を記録"}
+          </button>
+        </form>
+      </details>
+      {(activity.canTransfer || activity.canPayCard || activity.pendingMovementIntent) && (
+        <details open={Boolean(activity.pendingMovementIntent) || undefined}>
+          <summary className={styles.disclosureSummary}>移動・カードの支払い</summary>
+          <form
+            className={styles.accountForm}
+            data-unsaved-id="account-movement"
+            onSubmit={(event) => void activity.saveMovement(event)}
+          >
+            <label>
+              種類
+              <select
+                aria-label="移動の種類"
+                value={activity.movementKind}
+                disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
+                onChange={(event) => {
+                  if (isOneOf(event.target.value, ["TRANSFER", "CARD_BILL_PAYMENT"]))
+                    activity.setMovementKind(event.target.value);
+                }}
+              >
+                {(activity.canTransfer ||
+                  (activity.pendingMovementIntent && activity.movementKind === "TRANSFER")) && (
+                  <option value="TRANSFER">口座間の移動</option>
+                )}
+                {(activity.canPayCard ||
+                  (activity.pendingMovementIntent &&
+                    activity.movementKind === "CARD_BILL_PAYMENT")) && (
+                  <option value="CARD_BILL_PAYMENT">カード請求の支払い</option>
+                )}
+              </select>
+            </label>
+            <label>
+              移動元
+              <select
+                aria-label="移動元"
+                value={activity.movementFrom}
+                disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
+                onChange={(event) => activity.setMovementFrom(event.target.value)}
+                required
+              >
+                <option value="">選択</option>
+                {household.accounts
+                  .filter((account) =>
+                    activity.movementKind === "TRANSFER"
+                      ? account.kind !== "CARD"
+                      : account.kind === "BANK",
+                  )
+                  .map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              移動先
+              <select
+                aria-label="移動先"
+                value={activity.movementTo}
+                disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
+                onChange={(event) => activity.setMovementTo(event.target.value)}
+                required
+              >
+                <option value="">選択</option>
+                {household.accounts
+                  .filter((account) =>
+                    activity.movementKind === "TRANSFER"
+                      ? account.kind !== "CARD" && account.id !== activity.movementFrom
+                      : account.kind === "CARD",
+                  )
+                  .map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              移動額(円)
+              <input
+                type="number"
+                min="1"
+                disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
+                value={activity.movementAmount}
+                onChange={(event) => activity.setMovementAmount(event.target.value)}
+                required
+              />
+            </label>
+            <label>
+              日時
+              <input
+                type="datetime-local"
+                disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
+                value={activity.movementDate}
+                onChange={(event) => activity.setMovementDate(event.target.value)}
+                required
+              />
+            </label>
+            <label className={styles.fullField}>
+              摘要(任意)
+              <input
+                value={activity.movementDescription}
+                disabled={activity.pending || Boolean(activity.pendingMovementIntent)}
+                onChange={(event) => activity.setMovementDescription(event.target.value)}
+              />
+            </label>
+            <button
+              type="submit"
+              className={`button ${styles.formSubmit}`}
+              disabled={
+                activity.pending ||
+                (!activity.pendingMovementIntent &&
+                  (!activity.movementFrom ||
+                    !activity.movementTo ||
+                    activity.movementFrom === activity.movementTo))
+              }
+            >
+              <Check size={15} />
+              {activity.pendingMovementIntent ? "移動を再試行" : "移動を記録"}
+            </button>
+          </form>
+        </details>
+      )}
       <div className={styles.settingsRows}>
         {activity.incomes.map((income) => (
           <div className={styles.settingRow} key={income.id}>

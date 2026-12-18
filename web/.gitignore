@@ -1,3 +1,6 @@
 .relay/schema.graphql
 node_modules/
 .output/
+
+.storybook-static/
+test-results/

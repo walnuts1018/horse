@@ -39,3 +39,5 @@ tmp
 **/.nuxt
 **/coverage
 **/test-results
+
+**/.storybook-static

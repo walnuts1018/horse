@@ -255,12 +255,8 @@ export function LedgerPage({
   );
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">購入と品目</span>
-          <h1>帳簿</h1>
-          <p>買い物の記録をまとめて確認</p>
-        </div>
+      <div className="page-heading ledger-page-heading">
+        <h1>帳簿</h1>
         <button className="button button-primary" type="button" onClick={onAdd}>
           <Plus size={17} />
           買い物を追加
@@ -272,10 +268,12 @@ export function LedgerPage({
         tags={tags}
         recordCount={
           recordMode === "observations"
-            ? "照合候補"
+            ? ""
             : viewMode === "items"
-              ? `${filteredItems.length}品目表示 · ${purchases.length}/${totalCount}件購入取得`
-              : `${purchases.length}件表示 · ${purchases.length}/${totalCount}件読込`
+              ? `${filteredItems.length}品目${purchases.length < totalCount ? "（読み込み済み）" : ""}`
+              : purchases.length < totalCount
+                ? `${purchases.length} / ${totalCount}件`
+                : `${totalCount}件`
         }
         onFiltersChange={onFiltersChange}
         onClearSelection={() => {
@@ -345,7 +343,6 @@ export function LedgerPage({
           moreError={moreError ?? ""}
           hasNextPage={hasNextPage}
           loadMore={() => loadMore()}
-          onAdd={onAdd}
           updateFilters={updateFilters}
           setHighlightedEvidenceItem={setHighlightedEvidenceItem}
         />
@@ -371,7 +368,6 @@ export function LedgerPage({
           moreError={moreError ?? ""}
           hasNextPage={hasNextPage}
           loadMore={() => loadMore()}
-          onAdd={onAdd}
         />
       )}
     </>

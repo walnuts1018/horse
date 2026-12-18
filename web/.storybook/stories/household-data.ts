@@ -1,0 +1,201 @@
+import type { PurchaseHistoryQuery$data } from "../../src/shared/api/__generated__/PurchaseHistoryQuery.graphql";
+
+import { japanMonth } from "../../src/shared/lib";
+import {
+  storyBankId,
+  storyCardId,
+  storyDailyCategoryId,
+  storyFoodCategoryId,
+  storyHousehold,
+  storyOtherMemberId,
+  storySharedPoolId,
+  storyViewerId,
+} from "./fixtures";
+
+type PurchaseNode = PurchaseHistoryQuery$data["purchases"]["edges"][number]["node"];
+
+export const pageConnection = <T>(nodes: readonly T[]) => ({
+  edges: nodes.map((node, index) => ({ cursor: String(index), node })),
+  pageInfo: {
+    endCursor: nodes.length ? String(nodes.length - 1) : null,
+    hasNextPage: false,
+    hasPreviousPage: false,
+    startCursor: nodes.length ? "0" : null,
+  },
+  totalCount: nodes.length,
+});
+
+const purchase = (
+  id: string,
+  day: number,
+  merchant: string,
+  itemName: string,
+  amountYen: number,
+  categoryId: string,
+  needsReview = false,
+) => {
+  const occurredAt = `${japanMonth(new Date())}-${String(day).padStart(2, "0")}T15:00:00+09:00`;
+  return {
+    __typename: "Purchase",
+    id,
+    householdId: storyHousehold.id,
+    occurredAt,
+    datePrecision: "DATE_TIME",
+    merchant,
+    origin: needsReview ? "AI" : "MANUAL",
+    hasEvidence: needsReview,
+    sourceKinds: needsReview ? ["RECEIPT"] : [],
+    paymentAllocations: [
+      {
+        paymentAccountId: storyCardId,
+        amountYen,
+        account: { id: storyCardId, name: "家族カード" },
+      },
+    ],
+    items: [
+      {
+        id: `${id}-item`,
+        name: itemName,
+        amountYen,
+        remainingRefundableAmountYen: amountYen,
+        currency: "JPY",
+        quantity: null,
+        printedUnitPrice: null,
+        effectiveUnitPrice: null,
+        revision: 1,
+        categoryId,
+        productVariantId: null,
+        allocations: [{ poolId: storySharedPoolId, poolName: "生活費", weight: 100, amountYen }],
+        tags: [],
+      },
+    ],
+    totalYen: amountYen,
+    correctionAmountYen: 0,
+    correctionCount: 0,
+    remainingRefundableAmountYen: amountYen,
+    revision: 1,
+    status: "POSTED",
+    reviewStatus: needsReview ? "PENDING" : "CONFIRMED",
+    createdAt: occurredAt,
+    updatedAt: occurredAt,
+  } satisfies PurchaseNode & { __typename: "Purchase" };
+};
+
+const recentPurchases = () => [
+  purchase("story-purchase-b", 6, "駅前スーパー", "牛乳", 228, storyFoodCategoryId, true),
+  purchase("story-purchase-a", 2, "ドラッグストア", "食器用洗剤", 438, storyDailyCategoryId),
+];
+
+const purchases = ({ filter }: Record<string, unknown>) => {
+  const conditions = (filter ?? {}) as {
+    householdId?: string;
+    search?: string;
+    reviewStatus?: string;
+    categoryId?: string;
+  };
+  const matches = recentPurchases()
+    .filter(
+      (entry) =>
+        (!conditions.search ||
+          entry.merchant.includes(conditions.search) ||
+          entry.items.some((item) => item.name.includes(conditions.search ?? ""))) &&
+        (!conditions.reviewStatus || entry.reviewStatus === conditions.reviewStatus) &&
+        (!conditions.categoryId ||
+          entry.items.some((item) => item.categoryId === conditions.categoryId)),
+    )
+    .map((entry) => ({ ...entry, householdId: conditions.householdId ?? storyHousehold.id }));
+  return { purchases: { ...pageConnection(matches), syncCursor: "story-cursor" } };
+};
+
+const storyLines = [
+  { memberId: storyViewerId, memberName: "花子", due: 28000, prior: -2300 },
+  { memberId: storyOtherMemberId, memberName: "太郎", due: 33700, prior: 3400 },
+];
+
+const storyLoan = {
+  id: "story-loan",
+  lenderMemberId: storyViewerId,
+  borrowerMemberId: storyOtherMemberId,
+  principalYen: 3000,
+  repaidYen: 1000,
+  balanceYen: 2000,
+};
+
+const ledger = () => ({
+  ledger: pageConnection([
+    {
+      __typename: "FundingLedgerEntry",
+      __isLedgerEntry: "FundingLedgerEntry",
+      id: "story-funding",
+      occurredAt: `${japanMonth(new Date())}-05T10:00:00+09:00`,
+      createdAt: `${japanMonth(new Date())}-05T10:00:00+09:00`,
+      description: "生活費",
+      amountYen: 15000,
+      currency: "JPY",
+      member: { id: storyViewerId, displayName: "花子" },
+      pool: { __typename: "SharedPool", id: storySharedPoolId, name: "生活費" },
+    },
+  ]),
+});
+
+export const householdGraphql = {
+  HomeDashboardQuery: (variables: Record<string, unknown>) => ({
+    monthlyCategorySpending: [{ period: variables.period, amountYen: 17340 }],
+    settlement: {
+      __typename: "OpenSettlement",
+      lines: storyLines.map(({ due }) => ({ amountDueYen: due })),
+    },
+  }),
+  AccountBalancesQuery: () => ({
+    accountBalances: [{ accountId: storyBankId, balanceYen: 62430, currency: "JPY" }],
+  }),
+  PurchasesQuery: purchases,
+  PurchaseHistoryQuery: purchases,
+  PurchaseCorrectionsPaginationQuery: () => ({ purchaseCorrections: pageConnection([]) }),
+  ProductCatalogQuery: () => ({ productCatalog: pageConnection([]) }),
+  PurchaseDefaultsQuery: () => ({ purchaseDefaults: [] }),
+  PurchaseAllocationRulesQuery: () => ({ allocationRules: pageConnection([]) }),
+  ProductSuggestionsQuery: () => ({ productSuggestions: [] }),
+  TagsQuery: () => ({ tags: pageConnection([]) }),
+  UnmatchedObservationsQuery: () => ({ unmatchedObservations: pageConnection([]) }),
+  HouseholdLedgerQuery: ledger,
+  HouseholdLedgerPaginationQuery: ledger,
+  LoanBalancesQuery: () => ({ loanBalances: pageConnection([storyLoan]) }),
+  SettlementQuery: (variables: Record<string, unknown>) => {
+    const period = String(variables.period);
+    const current = period === japanMonth(new Date());
+    const lines = storyLines.map(({ memberId, memberName, due, prior }) => ({
+      memberId,
+      memberName,
+      scheduledYen: 45300,
+      paidYen: 15000,
+      carryYen: prior,
+      priorBalanceYen: prior,
+      monthlyAdjustmentYen: 0,
+      advanceCreditYen: 0,
+      amountDueYen: due,
+      evidence: [],
+    }));
+    return {
+      settlement: {
+        __typename: current ? "OpenSettlement" : "ClosedSettlement",
+        period,
+        id: `${String(variables.householdId)}-${period}`,
+        revision: 1,
+        lines,
+        ...(current
+          ? {
+              pendingPreview: {
+                differences: [{ memberId: storyViewerId, amountDueDifferenceYen: 228 }],
+                lines: lines.map(({ memberId, memberName, amountDueYen }) => ({
+                  memberId,
+                  memberName,
+                  amountDueYen: amountDueYen + (memberId === storyViewerId ? 228 : 0),
+                })),
+              },
+            }
+          : { createdAt: `${period}-28T12:00:00+09:00` }),
+      },
+    };
+  },
+};

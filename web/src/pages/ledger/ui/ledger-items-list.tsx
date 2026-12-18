@@ -1,10 +1,9 @@
-import { BookOpen } from "lucide-react";
 import { useState } from "react";
 
 import type { Household, Purchase } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
 
-import { EmptyState, InlineError } from "../../../shared/ui";
+import { InlineError } from "../../../shared/ui";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
 import { PurchaseItemEditor } from "./purchase-item-editor";
@@ -37,7 +36,6 @@ export function LedgerItemsList({
   moreError,
   hasNextPage,
   loadMore,
-  onAdd,
   updateFilters,
   setHighlightedEvidenceItem,
 }: {
@@ -49,7 +47,6 @@ export function LedgerItemsList({
   moreError: string;
   hasNextPage: boolean;
   loadMore: () => void;
-  onAdd: () => void;
   updateFilters: (updates: Partial<LedgerSearch>) => void;
   setHighlightedEvidenceItem: (itemId: string | null) => void;
 }) {
@@ -73,14 +70,13 @@ export function LedgerItemsList({
   } = editor;
   const { pending: bulkPending, selectedItems, toggleSelection } = bulkEdit;
   return (
-    <section className="panel ledger-list">
+    <section
+      className={
+        filteredItems.length === 0 && itemCoverageComplete ? "ledger-list" : "panel ledger-list"
+      }
+    >
       {filteredItems.length === 0 && itemCoverageComplete ? (
-        <EmptyState
-          icon={<BookOpen />}
-          title="品目が見つかりません"
-          action="買い物を追加"
-          onClick={onAdd}
-        />
+        <p className="ledger-empty">品目が見つかりません</p>
       ) : filteredItems.length === 0 ? (
         <div className="skeleton-list">
           <i />

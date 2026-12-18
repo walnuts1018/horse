@@ -205,20 +205,22 @@ export function PurchaseItemEntry({
             />
           </div>
         </div>
-        <div className={`entry-category ${categoryId ? "" : "entry-category-uncategorized"}`}>
-          <select
-            aria-label="新しい品目のカテゴリ"
-            value={categoryId}
-            onChange={(event) => onCategoryChange(event.target.value)}
-          >
-            <option value="">未分類</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        {categories.length > 0 && (
+          <div className={`entry-category ${categoryId ? "" : "entry-category-uncategorized"}`}>
+            <select
+              aria-label="新しい品目のカテゴリ"
+              value={categoryId}
+              onChange={(event) => onCategoryChange(event.target.value)}
+            >
+              <option value="">未分類</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <button type="button" className="button button-add" onClick={onAdd}>
           <Plus size={16} />
           <span>品目を追加</span>

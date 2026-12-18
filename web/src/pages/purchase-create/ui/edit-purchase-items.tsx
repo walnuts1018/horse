@@ -543,22 +543,23 @@ export function EditPurchaseItems({
     <>
       <div className={`panel-heading entry-heading ${classNames.itemHeading}`}>
         <h2>
-          品目 <span className="entry-count">{draft.items.length}</span>
+          品目{draft.items.length > 0 && <span className="entry-count">{draft.items.length}</span>}
         </h2>
         <div className={styles.selectionHeadingActions}>
           {itemActions}
-          <button
-            className={`button button-soft ${styles.mobileSelectionToggle}`}
-            type="button"
-            aria-pressed={mobileSelectionMode}
-            disabled={draft.items.length === 0}
-            onClick={() => {
-              if (mobileSelectionMode) clearSelection();
-              else setMobileSelectionMode(true);
-            }}
-          >
-            {mobileSelectionMode ? "選択を終了" : "選択"}
-          </button>
+          {draft.items.length > 0 && (
+            <button
+              className={`button button-soft ${styles.mobileSelectionToggle}`}
+              type="button"
+              aria-pressed={mobileSelectionMode}
+              onClick={() => {
+                if (mobileSelectionMode) clearSelection();
+                else setMobileSelectionMode(true);
+              }}
+            >
+              {mobileSelectionMode ? "選択を終了" : "選択"}
+            </button>
+          )}
         </div>
       </div>
       <PurchaseItemEntry

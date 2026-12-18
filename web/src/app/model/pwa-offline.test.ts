@@ -14,6 +14,12 @@ it("only an explicit purchase entry path grants access to the scoped offline dra
   expect(f("/households/other/ledger")).toBeUndefined();
   expect(f("/households/%/new")).toBeUndefined();
   expect(f("/households/home%3A1/new")).toBe("home:1");
+
+  const link = runInNewContext(
+    asset("offline-shell.js").replace("void start();", "canLinkToDraft;"),
+  );
+  expect(link("/households/home%3A1/ledger", "home:1")).toBe(true);
+  expect(link("/households/other/ledger", "home:1")).toBe(false);
 });
 
 it("does not overwrite another tab's edited, cleared or missing draft", () => {
@@ -33,6 +39,34 @@ it("does not overwrite another tab's edited, cleared or missing draft", () => {
   expect(compare(original, { ...original, merchant: "another shop" }, "key")).toBe(false);
   expect(compare(original, { ...original, cleared: true }, "key")).toBe(false);
   expect(compare(original, undefined, "key")).toBe(false);
+});
+
+it("builds a scoped outbox purchase using both saved and currently entered items", () => {
+  const makeInput = runInNewContext(
+    asset("offline-shell.js").replace("void start();", "purchaseInput;"),
+  );
+  const scope = { householdId: "household", accounts: [{ id: "account", name: "銀行" }] };
+  const draft = {
+    occurredAt: "2026-12-18T19:00",
+    merchant: " 店舗 ",
+    itemName: "パン",
+    itemAmount: "50",
+    items: [{ name: "牛乳", amount: "200", allocations: [] }],
+  };
+  expect(makeInput(draft, scope, "account", "purchase-id")).toMatchObject({
+    idempotencyKey: "purchase-id",
+    householdId: "household",
+    merchant: "店舗",
+    items: [
+      { name: "牛乳", amountYen: 200 },
+      { name: "パン", amountYen: 50 },
+    ],
+    paymentAllocations: [{ paymentAccountId: "account", amountYen: 250 }],
+  });
+  expect(() => makeInput(draft, scope, "foreign-account", "purchase-id")).toThrow("決済元");
+  expect(() => makeInput({ ...draft, itemAmount: "" }, scope, "account", "purchase-id")).toThrow(
+    "品目名と金額",
+  );
 });
 
 it("serves the offline shell script from Cache Storage without intercepting MCP", async () => {

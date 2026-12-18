@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-import type { Household } from "../../../shared/api";
+import { householdMemberId, type Household } from "../../../shared/api";
 
 import { useSettingsAccountBalances } from "../model/account-balances";
 import { useAccountSettings } from "../model/account-settings";
@@ -32,7 +32,6 @@ export function SettingsPage({
   onRefresh,
   onNotice,
   onUnsavedChanges,
-  isOwner,
   activeTab,
   mcpLinkFailed = false,
   onSelectTab,
@@ -43,17 +42,20 @@ export function SettingsPage({
   onRefresh: () => Promise<void>;
   onNotice: (message: string, kind?: "success" | "error" | "warning" | "info") => void;
   onUnsavedChanges: (unsaved: boolean) => void;
-  isOwner: boolean;
   activeTab: SettingsTab;
   mcpLinkFailed?: boolean;
   onSelectTab: (tab: SettingsTab) => void;
 }) {
   const navigation = useSettingsNavigation(activeTab, onSelectTab);
+  const viewerMemberId = viewerId ? householdMemberId(viewerId) : null;
+  const isOwner = household.members.some(
+    (member) => member.id === viewerMemberId && member.role === "OWNER",
+  );
   const changes = useSettingsChangeTracking();
   const balances = useSettingsAccountBalances({
     household,
     onNotice,
-    enabled: activeTab === "accounts",
+    enabled: activeTab === "accounts" && household.accounts.length > 0,
   });
   const accountSettings = useAccountSettings({
     household,
@@ -89,11 +91,7 @@ export function SettingsPage({
   return (
     <>
       <div className="page-heading">
-        <div>
-          <span className="eyebrow">共有と分類</span>
-          <h1>設定</h1>
-          <p>{household.name}の口座、決済元、カテゴリ</p>
-        </div>
+        <h1>設定</h1>
       </div>
       <SettingsTabs activeTab={activeTab} onSelect={navigation.selectTab} />
       <div className={styles.settingsLayout} onChangeCapture={changes.trackFormChange}>
@@ -103,12 +101,14 @@ export function SettingsPage({
           hidden={activeTab !== "accounts"}
           model={accountSettings}
         />
-        <ViewAccountBalanceHistory
-          householdId={household.id}
-          accounts={household.accounts}
-          hidden={activeTab !== "accounts"}
-          refreshRevision={balances.historyRevision}
-        />
+        {household.accounts.length > 0 && (
+          <ViewAccountBalanceHistory
+            householdId={household.id}
+            accounts={household.accounts}
+            hidden={activeTab !== "accounts"}
+            refreshRevision={balances.historyRevision}
+          />
+        )}
         <ManageCategoriesSection
           categories={household.categories}
           categoryName={mutations.categoryName}
@@ -182,18 +182,20 @@ export function SettingsPage({
           onFormClean={changes.markFormClean}
           onPendingChange={(pending) => changes.setPending("funding-schedule", pending)}
         />
-        <ManageAccountActivity
-          household={household}
-          hidden={activeTab !== "accounts"}
-          onNotice={onNotice}
-          onFormClean={changes.markFormClean}
-          onPendingChange={(pending) => changes.setPending("account-activity", pending)}
-          onRecorded={balances.refreshAfterActivity}
-        />
+        {household.accounts.some(({ kind }) => kind !== "CARD") && (
+          <ManageAccountActivity
+            household={household}
+            hidden={activeTab !== "accounts"}
+            onNotice={onNotice}
+            onFormClean={changes.markFormClean}
+            onPendingChange={(pending) => changes.setPending("account-activity", pending)}
+            onRecorded={balances.refreshAfterActivity}
+          />
+        )}
         <SettingsMembersSection
           householdId={household.id}
           members={household.members}
-          viewerId={viewerId}
+          viewerId={viewerMemberId}
           isOwner={isOwner}
           hidden={activeTab !== "members"}
           disabled={isPending("settings")}

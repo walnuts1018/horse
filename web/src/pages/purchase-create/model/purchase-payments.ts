@@ -28,7 +28,7 @@ export function reducePurchasePayments(
       return {
         rows: [
           ...state.rows.map((payment, index) =>
-            state.autoTotal && index === state.rows.length - 1
+            (state.rows.length === 1 || state.autoTotal) && index === state.rows.length - 1
               ? {
                   ...payment,
                   amountYen: String(purchasePaymentAmount(state, payment, action.itemTotal)),
@@ -37,7 +37,7 @@ export function reducePurchasePayments(
           ),
           action.payment,
         ],
-        autoTotal: state.autoTotal,
+        autoTotal: state.rows.length === 1 || state.autoTotal,
         manualAmountEdited:
           state.manualAmountEdited || (!state.autoTotal && state.rows.length === 1),
       };
@@ -58,7 +58,8 @@ export function reducePurchasePayments(
       return {
         ...state,
         rows,
-        autoTotal: rows.length === 1 && !state.manualAmountEdited ? true : state.autoTotal,
+        autoTotal: rows.length === 1 || state.autoTotal,
+        manualAmountEdited: rows.length > 1 && state.manualAmountEdited,
       };
     }
     case "reset":
@@ -91,7 +92,7 @@ export function purchasePaymentAmount(
   payment: PaymentDraft,
   itemTotal: number,
 ): number {
-  if (state.autoTotal && state.rows.at(-1)?.key === payment.key) {
+  if ((state.rows.length === 1 || state.autoTotal) && state.rows.at(-1)?.key === payment.key) {
     const precedingTotal = state.rows
       .slice(0, -1)
       .reduce((sum, row) => sum + (Number(row.amountYen) || 0), 0);
@@ -123,7 +124,8 @@ export function usePurchasePayments(
     autoTotal: true,
     manualAmountEdited: false,
   });
-  const { rows, autoTotal } = state;
+  const { rows } = state;
+  const autoTotal = rows.length === 1 || state.autoTotal;
   const amount = (payment: PaymentDraft) => purchasePaymentAmount(state, payment, itemTotal);
   const total = rows.reduce((sum, payment) => sum + amount(payment), 0);
   const difference = purchasePaymentDifference(state, itemTotal);
@@ -181,8 +183,6 @@ function createPayment(household: Household, paymentAccountId?: string): Payment
 }
 
 export function resolveInitialPaymentAccountId(accountIds: string[], preferredAccountId?: string) {
-  if (preferredAccountId !== undefined) {
-    return preferredAccountId && accountIds.includes(preferredAccountId) ? preferredAccountId : "";
-  }
+  if (preferredAccountId && accountIds.includes(preferredAccountId)) return preferredAccountId;
   return accountIds.length === 1 ? accountIds[0] : "";
 }

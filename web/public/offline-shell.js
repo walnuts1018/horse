@@ -2,6 +2,8 @@ const scopeStorageKey = "horse:offline-draft-scope:v1";
 const databaseName = "horse-browser-data";
 const databaseVersion = 4;
 const draftsStore = "purchase-drafts-v3";
+const outboxStore = "purchase-outbox-v3";
+const outboxChangeEvent = "horse:purchase-outbox-change";
 
 function readScope() {
   try {
@@ -18,7 +20,13 @@ function readScope() {
       value.householdId.length > 200
     )
       return undefined;
-    return { memberId: value.memberId, householdId: value.householdId };
+    const accounts = Array.isArray(value.accounts)
+      ? value.accounts.filter(
+          (account) =>
+            typeof account?.id === "string" && account.id && typeof account.name === "string",
+        )
+      : [];
+    return { memberId: value.memberId, householdId: value.householdId, accounts };
   } catch {
     return undefined;
   }
@@ -34,6 +42,17 @@ function householdForDraftPath(pathname) {
   }
 }
 
+function canLinkToDraft(pathname, householdId) {
+  if (pathname === "/") return true;
+  const match = /^\/households\/([^/]+)(?:\/|$)/.exec(pathname);
+  if (!match) return false;
+  try {
+    return decodeURIComponent(match[1]) === householdId;
+  } catch {
+    return false;
+  }
+}
+
 function scopesMatch(expected, current) {
   return current?.memberId === expected.memberId && current.householdId === expected.householdId;
 }
@@ -41,6 +60,83 @@ function scopesMatch(expected, current) {
 function mayReplaceDraft(observed, persisted, storageKey) {
   return (
     isPurchaseDraft(persisted, storageKey) && JSON.stringify(persisted) === JSON.stringify(observed)
+  );
+}
+
+function matchesObservedDraft(observed, persisted, storageKey) {
+  if (observed === undefined) return persisted === undefined;
+  if (observed?.cleared === true) {
+    return persisted?.cleared === true && JSON.stringify(persisted) === JSON.stringify(observed);
+  }
+  return mayReplaceDraft(observed, persisted, storageKey);
+}
+
+function emptyDraft(storageKey) {
+  const now = new Date();
+  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+  return {
+    storageKey,
+    merchant: "",
+    occurredAt: now.toISOString().slice(0, 16),
+    itemName: "",
+    itemAmount: "",
+    categoryId: "",
+    items: [],
+  };
+}
+
+function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
+  if (!scope.accounts.some(({ id }) => id === paymentAccountId))
+    throw new Error("決済元を選んでください。");
+  const date = new Date(draft.occurredAt);
+  if (!Number.isFinite(date.getTime())) throw new Error("購入日時を確認してください。");
+  const rows = draft.items.slice();
+  if (draft.itemName.trim() || draft.itemAmount.trim()) {
+    rows.push({
+      name: draft.itemName,
+      amount: draft.itemAmount,
+      categoryId: draft.categoryId,
+      productVariantId: draft.selectedProductVariantId,
+      allocations: [],
+    });
+  }
+  if (!rows.length) throw new Error("品目を1つ以上入力してください。");
+  const items = rows.map((row) => {
+    const name = row.name.trim();
+    const amountYen = Number(row.amount);
+    if (
+      !name ||
+      !/^\d+$/.test(row.amount.trim()) ||
+      !Number.isSafeInteger(amountYen) ||
+      amountYen < 1
+    )
+      throw new Error("品目名と金額を確認してください。");
+    return {
+      name,
+      amountYen,
+      categoryId: row.categoryId || null,
+      productVariantId: row.productVariantId || null,
+      allocations: row.allocations?.filter(({ weight }) => weight > 0) ?? null,
+    };
+  });
+  const amountYen = items.reduce((sum, item) => sum + item.amountYen, 0);
+  if (!Number.isSafeInteger(amountYen)) throw new Error("合計金額を確認してください。");
+  return {
+    idempotencyKey,
+    householdId: scope.householdId,
+    occurredAt: date.toISOString(),
+    merchant: draft.merchant.trim(),
+    origin: "MANUAL",
+    paymentAllocations: [{ paymentAccountId, amountYen }],
+    items,
+  };
+}
+
+function requiresOnlineReview(draft) {
+  return (
+    (draft.paymentAllocations?.length ?? 0) > 1 ||
+    draft.paymentAmountManuallyEdited === true ||
+    draft.items.some(({ quantity }) => quantity)
   );
 }
 
@@ -53,7 +149,8 @@ function openExistingDatabase() {
       const database = request.result;
       if (
         database.version !== databaseVersion ||
-        !database.objectStoreNames.contains(draftsStore)
+        !database.objectStoreNames.contains(draftsStore) ||
+        !database.objectStoreNames.contains(outboxStore)
       ) {
         database.close();
         resolve(undefined);
@@ -106,6 +203,9 @@ async function start() {
   const openDraft = document.querySelector("#open-draft");
   const returnOnline = document.querySelector("#return-online");
   const form = document.querySelector("#draft-form");
+  const queueButton = document.querySelector("#queue-purchase");
+  const nextPurchase = document.querySelector("#next-purchase");
+  const outboxStatus = document.querySelector("#outbox-status");
   let active = true;
   let saveTimer;
   let activeWrite;
@@ -125,6 +225,8 @@ async function start() {
     offlineEditor.hidden = true;
     openDraft.hidden = true;
     form.hidden = true;
+    nextPurchase.hidden = true;
+    outboxStatus.textContent = "";
     form.reset();
     document.querySelector("#draft-items").replaceChildren();
     showMessage(title, message);
@@ -139,24 +241,31 @@ async function start() {
     }
     hideDraft("下書きを隠しました", "端末内の下書きは削除されていません。");
   });
-  if (!scope) return;
+  if (!scope) {
+    showMessage("オフライン", "オンラインで家計簿を開いてください。");
+    return;
+  }
 
   const target = `/households/${encodeURIComponent(scope.householdId)}/new`;
   returnOnline.href = location.pathname;
+  nextPurchase.href = target;
   window.addEventListener("storage", (event) => {
     if ((event.key === scopeStorageKey || event.key === null) && !scopesMatch(scope, readScope())) {
       hideDraft("下書きを閉じました", "端末で使用中の家計簿やアカウントが変わりました。");
     }
   });
   if (requestedHouseholdId !== scope.householdId) {
-    if (requestedHouseholdId === undefined && location.pathname === "/") {
+    if (
+      requestedHouseholdId === undefined &&
+      canLinkToDraft(location.pathname, scope.householdId)
+    ) {
       openDraft.href = target;
       openDraft.hidden = false;
     }
     return;
   }
 
-  showMessage("購入下書き", "");
+  showMessage("買い物", "");
   offlineEditor.hidden = false;
   try {
     if (typeof indexedDB === "undefined") throw new Error("IndexedDB is unavailable");
@@ -167,34 +276,60 @@ async function start() {
     }
     const storageKey = JSON.stringify([scope.memberId, scope.householdId]);
     let draft;
+    let outboxCount;
     try {
-      const transaction = database.transaction(draftsStore, "readonly");
-      draft = await new Promise((resolve, reject) => {
+      const transaction = database.transaction([draftsStore, outboxStore], "readonly");
+      const pending = transaction
+        .objectStore(outboxStore)
+        .index("memberHousehold")
+        .getAll([scope.memberId, scope.householdId]);
+      const queued = new Promise((resolve, reject) => {
+        pending.onsuccess = () =>
+          resolve(pending.result.filter(({ status }) => status === "PENDING").length);
+        pending.onerror = () => reject(pending.error);
+      });
+      const stored = new Promise((resolve, reject) => {
         const request = transaction.objectStore(draftsStore).get(storageKey);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-      await new Promise((resolve, reject) => {
+      const done = new Promise((resolve, reject) => {
         transaction.oncomplete = resolve;
         transaction.onerror = () => reject(transaction.error);
         transaction.onabort = () => reject(transaction.error);
       });
+      [draft, outboxCount] = await Promise.all([stored, queued, done]);
     } finally {
       database.close();
     }
     if (!active || !scopesMatch(scope, readScope())) return;
-    if (!isPurchaseDraft(draft, storageKey)) {
-      showMessage("下書きがありません", "");
-      return;
-    }
+    const updateOutboxStatus = () => {
+      outboxStatus.textContent = outboxCount ? `送信待ち ${outboxCount}件` : "";
+    };
+    updateOutboxStatus();
 
-    let currentDraft = structuredClone(draft);
+    let currentDraft = isPurchaseDraft(draft, storageKey)
+      ? structuredClone(draft)
+      : emptyDraft(storageKey);
     let lastSavedDraft = draft;
     let recoveryId;
     let editVersion = 0;
     let writeQueue = Promise.resolve();
+    let submitting = false;
     const itemList = document.querySelector("#draft-items");
     const status = document.querySelector("#offline-status");
+    const payment = form.elements.namedItem("paymentAccountId");
+    const canQueuePurchase = scope.accounts.length > 0 && !requiresOnlineReview(currentDraft);
+    if (canQueuePurchase) {
+      payment.append(new Option("選択", ""));
+      for (const { id, name } of scope.accounts) payment.append(new Option(name, id));
+      const previousPayment =
+        currentDraft.paymentAllocations?.[0]?.paymentAccountId ?? currentDraft.paymentAccountId;
+      if (scope.accounts.some(({ id }) => id === previousPayment)) payment.value = previousPayment;
+      else if (scope.accounts.length === 1) payment.value = scope.accounts[0].id;
+      document.querySelector("#payment-field").hidden = false;
+      queueButton.hidden = false;
+    }
     const readEditedItems = () =>
       currentDraft.items.map((item, index) => ({
         ...item,
@@ -227,7 +362,11 @@ async function start() {
     renderItems();
     form.hidden = false;
     openDraft.hidden = true;
-    document.querySelector("#offline-message").textContent = "";
+    document.querySelector("#offline-message").textContent = canQueuePurchase
+      ? ""
+      : scope.accounts.length
+        ? "購入の確定はオンラインで行えます。"
+        : "決済元の設定と購入の確定はオンラインで行えます。";
 
     const readCurrentDraft = () => ({
       ...currentDraft,
@@ -236,6 +375,14 @@ async function start() {
       itemName: form.elements.namedItem("itemName").value,
       itemAmount: form.elements.namedItem("itemAmount").value,
       items: readEditedItems(),
+      ...(canQueuePurchase && {
+        paymentAccountId: undefined,
+        paymentAllocations: payment.value
+          ? [{ paymentAccountId: payment.value, amountYen: "" }]
+          : [],
+        paymentAutoTotal: true,
+        paymentAmountManuallyEdited: false,
+      }),
     });
     const persistCurrentDraft = () => {
       const nextDraft = readCurrentDraft();
@@ -259,7 +406,7 @@ async function start() {
             read.onsuccess = () => {
               // 読み出しと保存を同じtransactionで行い、別のタブが転記済みにした下書きを復活させない。
               if (!active || !scopesMatch(scope, readScope())) return;
-              if (!recoveryId && mayReplaceDraft(lastSavedDraft, read.result, storageKey)) {
+              if (!recoveryId && matchesObservedDraft(lastSavedDraft, read.result, storageKey)) {
                 store.put(nextDraft);
                 written = true;
                 return;
@@ -319,17 +466,114 @@ async function start() {
       }, 450);
     };
 
+    const confirmPurchase = async () => {
+      if (!canQueuePurchase || submitting || !active) return;
+      const nextDraft = readCurrentDraft();
+      const currentScope = readScope();
+      if (!scopesMatch(scope, currentScope)) return;
+      let input;
+      try {
+        input = purchaseInput(nextDraft, currentScope, payment.value, crypto.randomUUID());
+      } catch (error) {
+        status.textContent = error.message;
+        return;
+      }
+      submitting = true;
+      form.inert = true;
+      try {
+        await writeQueue;
+        if (!active || !scopesMatch(scope, readScope())) return;
+        const database = await openExistingDatabase();
+        if (!database) throw new Error("送信待ちに保存できませんでした。");
+        try {
+          if (!active || !scopesMatch(scope, readScope())) return;
+          const transaction = database.transaction([draftsStore, outboxStore], "readwrite");
+          activeWrite = transaction;
+          let saved = false;
+          await new Promise((resolve, reject) => {
+            transaction.oncomplete = resolve;
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error);
+            const drafts = transaction.objectStore(draftsStore);
+            const read = drafts.get(storageKey);
+            read.onsuccess = () => {
+              if (!active || !scopesMatch(scope, readScope())) return;
+              // 古い画面は他の画面が確定済みの購入を再度送信待ちにしない。
+              if (recoveryId || !matchesObservedDraft(lastSavedDraft, read.result, storageKey))
+                return;
+              const now = Date.now();
+              transaction.objectStore(outboxStore).add({
+                storageKey: JSON.stringify([
+                  scope.memberId,
+                  scope.householdId,
+                  input.idempotencyKey,
+                ]),
+                memberId: scope.memberId,
+                householdId: scope.householdId,
+                idempotencyKey: input.idempotencyKey,
+                input,
+                status: "PENDING",
+                createdAt: now,
+                updatedAt: now,
+              });
+              drafts.put({ storageKey, cleared: true, clearedBy: input.idempotencyKey });
+              saved = true;
+            };
+          });
+          if (!saved) {
+            await persistCurrentDraft();
+            if (active) {
+              queueButton.hidden = true;
+              status.textContent = "別の下書きとして保存しました。確定はオンラインで行えます。";
+            }
+            return;
+          }
+          if (!active) return;
+          hasUnsavedChanges = false;
+          form.hidden = true;
+          outboxCount += 1;
+          updateOutboxStatus();
+          nextPurchase.hidden = false;
+          if (typeof BroadcastChannel !== "undefined") {
+            const channel = new BroadcastChannel(outboxChangeEvent);
+            channel.postMessage("changed");
+            channel.close();
+          }
+        } finally {
+          activeWrite = undefined;
+          database.close();
+        }
+      } catch {
+        if (active) status.textContent = "送信待ちに保存できませんでした。";
+      } finally {
+        submitting = false;
+        form.inert = false;
+      }
+    };
+
     document.querySelector("#add-item").addEventListener("click", () => {
+      const itemName = form.elements.namedItem("itemName");
+      const itemAmount = form.elements.namedItem("itemAmount");
+      if (!itemName.value && !itemAmount.value) {
+        itemName.focus();
+        return;
+      }
       currentDraft.items = readEditedItems();
       currentDraft.items.push({
         key: crypto.randomUUID(),
-        name: "",
-        amount: "",
-        categoryId: "",
+        name: itemName.value,
+        amount: itemAmount.value,
+        categoryId: currentDraft.categoryId,
+        productVariantId: currentDraft.selectedProductVariantId,
         allocations: [],
       });
+      itemName.value = "";
+      itemAmount.value = "";
+      currentDraft.categoryId = "";
+      currentDraft.selectedProductVariantId = undefined;
       renderItems();
       scheduleSave();
+      itemName.focus();
     });
     itemList.addEventListener("click", (event) => {
       const button = event.target.closest("[data-remove-item]");
@@ -343,7 +587,8 @@ async function start() {
       event.preventDefault();
       if (saveTimer !== undefined) window.clearTimeout(saveTimer);
       saveTimer = undefined;
-      await persistCurrentDraft();
+      if (event.submitter === queueButton) await confirmPurchase();
+      else await persistCurrentDraft();
     });
     form.addEventListener("input", scheduleSave);
     form.addEventListener("change", scheduleSave);

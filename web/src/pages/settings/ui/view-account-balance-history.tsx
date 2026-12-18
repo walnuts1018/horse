@@ -86,6 +86,7 @@ export function ViewAccountBalanceHistory({
   hidden: boolean;
   refreshRevision: number;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const [selectedAccountId, setSelectedAccountId] = useState(accounts[0]?.id ?? "");
   const [from, setFrom] = useState(() => shiftMonth(currentMonth(), -5));
   const [to, setTo] = useState(currentMonth);
@@ -138,7 +139,7 @@ export function ViewAccountBalanceHistory({
   const { history: balanceHistory, error, loading, loadingMore, moreError } = view;
 
   useEffect(() => {
-    if (hidden) return;
+    if (hidden || !expanded) return;
     const key = buildRequestKey({ householdId, accountId, from, to, refreshRevision });
     activeRequestKey.current = key;
     request.current = false;
@@ -180,7 +181,7 @@ export function ViewAccountBalanceHistory({
             );
         });
     });
-  }, [hidden, householdId, accountId, from, to, refreshRevision]);
+  }, [hidden, expanded, householdId, accountId, from, to, refreshRevision]);
   const loadMoreBalanceChanges = async () => {
     const after = balanceHistory?.changes.pageInfo.endCursor;
     if (
@@ -245,110 +246,108 @@ export function ViewAccountBalanceHistory({
 
   return (
     <section className={`panel ${styles.settingsSection} account-balance-analysis`} hidden={hidden}>
-      <div className={`panel-heading ${styles.panelHeading}`}>
-        <div>
-          <span className="eyebrow">口座別の仕訳</span>
+      <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary className={styles.disclosureSummary}>
           <h2>残高の増減</h2>
+        </summary>
+        <div className={styles.accountForm}>
+          <label className="select-filter">
+            <span>口座</span>
+            <select
+              value={accountId}
+              disabled={!accounts.length}
+              onChange={(event) => setSelectedAccountId(event.target.value)}
+            >
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="select-filter">
+            <span>開始月</span>
+            <input
+              aria-label="残高分析の開始月"
+              type="month"
+              value={from}
+              onChange={(event) => setFrom(event.target.value)}
+            />
+          </label>
+          <label className="select-filter">
+            <span>終了月</span>
+            <input
+              aria-label="残高分析の終了月"
+              type="month"
+              value={to}
+              onChange={(event) => setTo(event.target.value)}
+            />
+          </label>
         </div>
-        {balanceHistory?.currency && <span>{balanceHistory.currency}</span>}
-      </div>
-      <div className="analysis-controls">
-        <label className="select-filter">
-          <span>口座</span>
-          <select
-            value={accountId}
-            disabled={!accounts.length}
-            onChange={(event) => setSelectedAccountId(event.target.value)}
-          >
-            {accounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="select-filter">
-          <span>開始月</span>
-          <input
-            aria-label="残高分析の開始月"
-            type="month"
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-          />
-        </label>
-        <label className="select-filter">
-          <span>終了月</span>
-          <input
-            aria-label="残高分析の終了月"
-            type="month"
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-          />
-        </label>
-      </div>
-      {error && <InlineError message={error} />}
-      {loading ? (
-        <p>残高を集計しています</p>
-      ) : balanceHistory ? (
-        <>
-          <div className="account-balance-summary">
-            <div>
-              <small>期首残高</small>
-              <b>{yen(balanceHistory.openingBalanceYen)}</b>
-            </div>
-            <div>
-              <small>期末残高</small>
-              <b>{yen(balanceHistory.closingBalanceYen)}</b>
-            </div>
-          </div>
-          {accounts.find((account) => account.id === accountId)?.kind === "CARD" && (
-            <small className="account-balance-sign">カード債務の増加はプラス</small>
-          )}
-          <div className="account-balance-changes">
-            {balanceHistory.changes.edges.map(({ cursor, node: change }) => (
-              <div className="account-balance-change" key={cursor}>
-                <div className="account-balance-change-copy">
-                  <b>{change.description || balanceChangeSource(change.source.__typename)}</b>
-                  <small>
-                    {new Date(change.occurredAt).toLocaleString("ja-JP", {
-                      month: "numeric",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}{" "}
-                    · {balanceChangeSource(change.source.__typename)}
-                  </small>
-                </div>
-                <div className="account-balance-change-bar">
-                  <i
-                    className={change.changeYen < 0 ? "account-balance-negative" : ""}
-                    style={{
-                      width: `${Math.max(2, Math.min(100, (Math.abs(change.changeYen) / maxBalanceChange) * 100))}%`,
-                    }}
-                  />
-                </div>
-                <b className={change.changeYen < 0 ? "account-balance-negative-text" : ""}>
-                  {change.changeYen > 0 ? "+" : ""}
-                  {yen(change.changeYen)}
-                </b>
-                <small>残高 {yen(change.balanceYen)}</small>
+        {error && <InlineError message={error} />}
+        {loading ? (
+          <p>残高を集計しています</p>
+        ) : balanceHistory ? (
+          <>
+            <div className="account-balance-summary">
+              <div>
+                <small>期首残高</small>
+                <b>{yen(balanceHistory.openingBalanceYen)}</b>
               </div>
-            ))}
-            {!balanceHistory.changes.edges.length && <p>この期間に仕訳はありません</p>}
-            {balanceHistory.changes.pageInfo.hasNextPage && (
-              <button
-                className="text-button"
-                type="button"
-                disabled={loadingMore}
-                onClick={() => void loadMoreBalanceChanges()}
-              >
-                {loadingMore ? "読み込み中" : "過去の仕訳を表示"}
-              </button>
+              <div>
+                <small>期末残高</small>
+                <b>{yen(balanceHistory.closingBalanceYen)}</b>
+              </div>
+            </div>
+            {accounts.find((account) => account.id === accountId)?.kind === "CARD" && (
+              <small className="account-balance-sign">カード債務の増加はプラス</small>
             )}
-            {moreError && <InlineError message={moreError} />}
-          </div>
-        </>
-      ) : null}
+            <div className="account-balance-changes">
+              {balanceHistory.changes.edges.map(({ cursor, node: change }) => (
+                <div className="account-balance-change" key={cursor}>
+                  <div className="account-balance-change-copy">
+                    <b>{change.description || balanceChangeSource(change.source.__typename)}</b>
+                    <small>
+                      {new Date(change.occurredAt).toLocaleString("ja-JP", {
+                        month: "numeric",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}{" "}
+                      · {balanceChangeSource(change.source.__typename)}
+                    </small>
+                  </div>
+                  <div className="account-balance-change-bar">
+                    <i
+                      className={change.changeYen < 0 ? "account-balance-negative" : ""}
+                      style={{
+                        width: `${Math.max(2, Math.min(100, (Math.abs(change.changeYen) / maxBalanceChange) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <b className={change.changeYen < 0 ? "account-balance-negative-text" : ""}>
+                    {change.changeYen > 0 ? "+" : ""}
+                    {yen(change.changeYen)}
+                  </b>
+                  <small>残高 {yen(change.balanceYen)}</small>
+                </div>
+              ))}
+              {!balanceHistory.changes.edges.length && <p>この期間に仕訳はありません</p>}
+              {balanceHistory.changes.pageInfo.hasNextPage && (
+                <button
+                  className="text-button"
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={() => void loadMoreBalanceChanges()}
+                >
+                  {loadingMore ? "読み込み中" : "過去の仕訳を表示"}
+                </button>
+              )}
+              {moreError && <InlineError message={moreError} />}
+            </div>
+          </>
+        ) : null}
+      </details>
     </section>
   );
 }

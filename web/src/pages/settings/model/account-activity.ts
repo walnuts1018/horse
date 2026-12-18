@@ -64,7 +64,9 @@ export function useAccountActivity({
   const [incomeAmount, setIncomeAmount] = useState("");
   const [incomeDescription, setIncomeDescription] = useState("");
   const [incomeDate, setIncomeDate] = useState(localDateTime);
-  const [movementKind, setMovementKind] = useState<"TRANSFER" | "CARD_BILL_PAYMENT">("TRANSFER");
+  const [movementKindSelection, setMovementKind] = useState<"TRANSFER" | "CARD_BILL_PAYMENT">(
+    "TRANSFER",
+  );
   const [movementFromSelection, setMovementFromSelection] = useState("");
   const [movementToSelection, setMovementToSelection] = useState("");
   const [movementAmount, setMovementAmount] = useState("");
@@ -120,16 +122,28 @@ export function useAccountActivity({
     })().catch((reason) => onNoticeRef.current(errorMessage(reason), "error"));
   }, [enabled, householdId, refresh]);
 
-  //移動元と移動先は選択値を候補口座と突合してレンダー中に導出する。候補にない場合は先頭の口座を使う
+  const canTransfer = accounts.filter((account) => account.kind !== "CARD").length > 1;
+  const canPayCard =
+    accounts.some((account) => account.kind === "BANK") &&
+    accounts.some((account) => account.kind === "CARD");
+  const movementKind =
+    pendingMovementIntent?.input.kind ??
+    (movementKindSelection === "TRANSFER" && !canTransfer && canPayCard
+      ? "CARD_BILL_PAYMENT"
+      : movementKindSelection === "CARD_BILL_PAYMENT" && !canPayCard && canTransfer
+        ? "TRANSFER"
+        : movementKindSelection);
   const sourceAccounts = accounts.filter((account) =>
     movementKind === "TRANSFER" ? account.kind !== "CARD" : account.kind === "BANK",
-  );
-  const destinationAccounts = accounts.filter((account) =>
-    movementKind === "TRANSFER" ? account.kind !== "CARD" : account.kind === "CARD",
   );
   const movementFrom = sourceAccounts.some((account) => account.id === movementFromSelection)
     ? movementFromSelection
     : (sourceAccounts[0]?.id ?? "");
+  const destinationAccounts = accounts.filter((account) =>
+    movementKind === "TRANSFER"
+      ? account.kind !== "CARD" && account.id !== movementFrom
+      : account.kind === "CARD",
+  );
   const movementTo = destinationAccounts.some((account) => account.id === movementToSelection)
     ? movementToSelection
     : (destinationAccounts[0]?.id ?? "");
@@ -285,6 +299,8 @@ export function useAccountActivity({
     incomeDate,
     setIncomeDate,
     movementKind,
+    canTransfer,
+    canPayCard,
     setMovementKind,
     movementFrom,
     setMovementFrom: setMovementFromSelection,

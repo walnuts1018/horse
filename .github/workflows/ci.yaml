@@ -162,10 +162,15 @@ jobs:
           - name: Install Chromium
             run: mise run web:e2e:install
 
-      - name: Run browser end-to-end tests
-        env:
-          HORSE_E2E_BIN_DIR: ${{ github.workspace }}/target/debug
-        run: mise run web:e2e
+      - parallel:
+          - name: Run browser end-to-end tests
+            env:
+              HORSE_E2E_BIN_DIR: ${{ github.workspace }}/target/debug
+            run: mise run web:e2e
+
+          - name: Check mobile Storybook layouts
+            working-directory: web
+            run: pnpm storybook:check
 
   publish:
     if: github.event_name == 'push'

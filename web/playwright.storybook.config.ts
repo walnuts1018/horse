@@ -1,0 +1,25 @@
+import { defineConfig } from "@playwright/test";
+
+const baseURL = "http://127.0.0.1:6006";
+
+export default defineConfig({
+  testDir: ".storybook/tests",
+  timeout: 90_000,
+  workers: 2,
+  reporter: "list",
+  use: {
+    baseURL,
+    browserName: "chromium",
+    launchOptions: { channel: "chromium" },
+  },
+  projects: [
+    { name: "320px", use: { viewport: { width: 320, height: 700 }, hasTouch: true } },
+    { name: "390px", use: { viewport: { width: 390, height: 820 }, hasTouch: true } },
+  ],
+  webServer: {
+    command:
+      "./node_modules/.bin/vite preview --config .storybook/vite.config.ts --outDir .storybook-static --host 127.0.0.1 --port 6006 --strictPort",
+    url: `${baseURL}/index.json`,
+    reuseExistingServer: false,
+  },
+});

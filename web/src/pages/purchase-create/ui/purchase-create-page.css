@@ -58,78 +58,6 @@
   font-size: 12px;
 }
 
-.payment-allocation-field > .field-legend {
-  font-size: max(12px, 1em);
-  color: #5f6d65;
-  font-weight: 600;
-}
-
-.payment-allocation-list {
-  display: grid;
-  gap: 6px;
-}
-
-.payment-allocation-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 150px 30px;
-  align-items: center;
-  gap: 8px;
-}
-
-.payment-allocation-row > .entry-error {
-  grid-column: 1 / -1;
-}
-
-.payment-allocation-row > select {
-  height: 36px;
-  min-width: 0;
-  width: 100%;
-  border: 1px solid #e9ede9;
-  border-radius: 8px;
-  background: #fcfdfb;
-  color: #425249;
-  padding: 0 10px;
-  font-size: 12px;
-}
-
-.payment-allocation-row .yen-input {
-  width: 100%;
-}
-
-.payment-amount-control {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.payment-amount-control input[readonly] {
-  color: #5f6d65;
-}
-
-.payment-auto-toggle {
-  justify-self: start;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: #39755f;
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
-}
-
-.payment-allocation-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.payment-allocation-footer .text-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
 .item-entry-panel {
   overflow: visible;
   padding: 19px 19px 13px;
@@ -513,7 +441,6 @@
 
 .composer-bottom {
   position: relative;
-  margin-top: 15px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -592,17 +519,6 @@
 }
 
 @media (width <= 760px) {
-  .payment-allocation-row {
-    grid-template-columns: minmax(0, 1fr) minmax(5rem, 35%) 44px;
-    gap: 5px;
-  }
-
-  .payment-allocation-row > select {
-    height: 34px;
-    font-size: 12px;
-    padding: 0 7px;
-  }
-
   .item-entry-panel {
     padding: 15px 12px 10px;
   }
@@ -615,8 +531,7 @@
     font-size: 15px;
   }
 
-  .item-edit-row > .row-remove,
-  .payment-allocation-row > .row-remove {
+  .item-edit-row > .row-remove {
     grid-column: 3;
     min-width: 44px;
     min-height: 44px;
@@ -709,34 +624,49 @@
     justify-content: center;
   }
 
+  .entry-form:not(:has(.entry-category)) .button-add {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+
   .button-add span {
     display: inline;
   }
 
   .composer-bottom {
-    position: fixed;
-    z-index: 19;
-    left: max(8px, env(safe-area-inset-left, 0px));
-    right: max(8px, env(safe-area-inset-right, 0px));
+    position: sticky;
+    z-index: 4;
     bottom: calc(64px + env(safe-area-inset-bottom, 0px));
     width: auto;
     max-width: 1050px;
     box-sizing: border-box;
     gap: 8px;
     padding: 8px 10px;
-    margin: 0 auto;
-    border-radius: 12px;
+    border-radius: 8px;
     box-shadow:
       0 0 0 1px #e9ede9,
       0 6px 22px #273a2c20;
   }
 
+  html:has(.composer) {
+    scroll-padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  html:has([data-keyboard-open]) {
+    scroll-padding-bottom: 1rem;
+  }
+
+  .composer-bottom:not(:has(button[type="submit"])),
   [data-keyboard-open] .composer-bottom {
-    bottom: var(--purchase-keyboard-inset, 0);
+    position: static;
+  }
+
+  .app-shell:has(.composer) .topbar {
+    background: var(--paper);
   }
 
   [data-keyboard-open] :is(input, textarea) {
-    scroll-margin-block: 3.5rem 4.5rem;
+    scroll-margin-block: 0.5rem;
   }
 
   body:has([data-keyboard-open]) .mobile-dock {
@@ -763,8 +693,7 @@
 
   .button-add,
   .entry-category select,
-  .item-edit-row select,
-  .payment-allocation-row > select {
+  .item-edit-row select {
     min-height: 44px;
   }
 

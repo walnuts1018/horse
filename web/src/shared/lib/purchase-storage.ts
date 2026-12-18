@@ -576,7 +576,7 @@ export async function enqueuePurchase(
           options.expectedDraft === undefined ||
           draftFingerprint(await drafts.get(draftKey)) === options.expectedDraft
         ) {
-          const cleared = { storageKey: draftKey, cleared: true };
+          const cleared = { storageKey: draftKey, cleared: true, clearedBy: input.idempotencyKey };
           await drafts.put(cleared);
           return draftFingerprint(cleared);
         }

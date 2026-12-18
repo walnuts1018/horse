@@ -22,7 +22,7 @@ import { resolveInitialPaymentAccountId, usePurchasePayments } from "../model/pu
 import { usePurchaseDefaultHistory } from "../model/use-purchase-default-history";
 import { usePurchaseDraft } from "../model/use-purchase-draft";
 import { usePurchaseSubmission } from "../model/use-purchase-submission";
-import { EditPurchaseDetails } from "./edit-purchase-details";
+import { EditPurchaseDetails, EditPurchaseMerchant } from "./edit-purchase-details";
 import { EditPurchasePayments } from "./edit-purchase-payments";
 import { PurchaseItemsComposer } from "./purchase-items-composer";
 
@@ -48,6 +48,7 @@ type PurchaseCreatePageProps = {
   onBack: () => void;
   onQueued: (idempotencyKey: string) => void;
   onUnsavedChanges: (unsaved: boolean) => void;
+  onAccountCreated?: (householdId: string) => Promise<void>;
   sharedDraft?: PurchaseDraft;
   sharedDraftKey?: number;
   onDraftChange?: (draft: PurchaseDraft) => void;
@@ -76,11 +77,12 @@ export function PurchaseCreatePage(props: PurchaseCreatePageProps) {
 }
 
 function PurchaseCreatePageContent({
-  household,
+  household: householdFromServer,
   memberId,
   onBack,
   onQueued,
   onUnsavedChanges,
+  onAccountCreated,
   sharedDraft,
   onDraftChange,
   submissionQueued = false,
@@ -88,6 +90,30 @@ function PurchaseCreatePageContent({
   onShareDraft,
   sharedSync,
 }: PurchaseCreatePageProps) {
+  const [createdPayment, setCreatedPayment] = useState<{
+    account: Household["accounts"][number];
+    pool?: Household["pools"][number];
+  } | null>(null);
+  const household = useMemo(() => {
+    const createdPool = createdPayment?.pool;
+    const pools =
+      createdPool && !householdFromServer.pools.some(({ id }) => id === createdPool.id)
+        ? [...householdFromServer.pools, createdPool]
+        : householdFromServer.pools;
+    const configured = new Set(
+      pools.filter((pool) => pool.fundingRuleVersion > 0).map(({ id }) => id),
+    );
+    const accounts = householdFromServer.accounts.filter(
+      ({ poolId }) => poolId && configured.has(poolId),
+    );
+    if (createdPayment && !accounts.some(({ id }) => id === createdPayment.account.id))
+      accounts.push(createdPayment.account);
+    const defaultAllocation =
+      createdPool && !householdFromServer.defaultAllocation.length
+        ? [{ poolId: createdPool.id, poolName: createdPool.name, weight: 1 }]
+        : householdFromServer.defaultAllocation;
+    return { ...householdFromServer, accounts, pools, defaultAllocation };
+  }, [createdPayment, householdFromServer]);
   const accountIdsKey = household.accounts.map((account) => account.id).join("\u0000");
   const accountIds = useMemo(() => accountIdsKey.split("\u0000").filter(Boolean), [accountIdsKey]);
   const purchaseDefaults = useMemo(
@@ -114,6 +140,7 @@ function PurchaseCreatePageContent({
     const viewport = window.visualViewport;
     if (!viewport) return;
     let frame = 0;
+    let clearViewportHeight = viewport.height;
     const updateKeyboardInset = () => {
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
@@ -126,17 +153,17 @@ function PurchaseCreatePageContent({
           active.matches(
             'textarea, [contenteditable="true"], input:not([type]), input:is([type="text"], [type="search"], [type="tel"], [type="email"], [type="url"], [type="number"])',
           );
-        const overlap = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+        if (!editing) clearViewportHeight = viewport.height;
+        const overlap = Math.max(
+          clearViewportHeight - viewport.height,
+          window.innerHeight - viewport.height - viewport.offsetTop,
+        );
         const keyboardOpen =
           editing &&
           window.matchMedia("(max-width: 760px)").matches &&
           Math.abs(viewport.scale - 1) < 0.01 &&
           overlap >= 80;
         composer.toggleAttribute("data-keyboard-open", keyboardOpen);
-        composer.style.setProperty(
-          "--purchase-keyboard-inset",
-          keyboardOpen ? `${overlap}px` : "0px",
-        );
       });
     };
     updateKeyboardInset();
@@ -256,7 +283,10 @@ function PurchaseCreatePageContent({
         payments.setRows(
           loaded.paymentAllocations.map((payment) => ({
             key: crypto.randomUUID(),
-            paymentAccountId: payment.paymentAccountId,
+            paymentAccountId:
+              loaded.paymentAllocations?.length === 1
+                ? resolveInitialPaymentAccountId(accountIds, payment.paymentAccountId)
+                : payment.paymentAccountId,
             amountYen: payment.amountYen,
           })),
         );
@@ -357,12 +387,10 @@ function PurchaseCreatePageContent({
   const { pending, message, setMessage, fieldError, clearFieldError, submit } = submission;
   const [dismissedFieldError, setDismissedFieldError] = useState<typeof fieldError>(null);
   const showDetails =
-    detailsExpanded || (fieldError !== null && fieldError !== dismissedFieldError);
+    detailsExpanded || (fieldError?.field === "occurredAt" && fieldError !== dismissedFieldError);
   useEffect(() => {
     if (!fieldError) return;
-    const input = composerRef.current?.querySelector<HTMLElement>(
-      '#purchase-details-fields [aria-invalid="true"]',
-    );
+    const input = composerRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
     input?.focus({ preventScroll: true });
     input?.scrollIntoView({ block: "center" });
   }, [fieldError]);
@@ -379,13 +407,6 @@ function PurchaseCreatePageContent({
       setSharing(false);
     }
   };
-  const paymentSummary = paymentRows
-    .map(
-      (payment) =>
-        household.accounts.find((account) => account.id === payment.paymentAccountId)?.name ??
-        "未選択",
-    )
-    .join("・");
   const purchaseDate = new Date(occurredAt);
   const dateSummary = Number.isNaN(purchaseDate.getTime())
     ? "日時未設定"
@@ -397,7 +418,14 @@ function PurchaseCreatePageContent({
       });
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (pending || submissionQueued || !outbox.ready || outbox.storageError) return;
+    if (
+      pending ||
+      submissionQueued ||
+      !outbox.ready ||
+      outbox.storageError ||
+      !household.accounts.length
+    )
+      return;
     const submittedItems = itemsCommands.current?.prepareForSubmit();
     if (!submittedItems) return;
     const submittedItemTotal = sum(submittedItems.map((item) => Number(item.amount) || 0));
@@ -503,66 +531,13 @@ function PurchaseCreatePageContent({
           </button>
         </section>
       )}
-      <EditPurchaseDetails
-        merchant={merchant}
-        occurredAt={occurredAt}
-        recentMerchants={recentMerchants}
-        recentPurchases={recentPurchases}
-        currentItemCount={items.length}
-        occurredAtError={fieldError?.field === "occurredAt"}
-        summary={
-          <span className={styles.summarySecondary}>
-            {dateSummary} · {paymentSummary}
-          </span>
-        }
-        detailsExpanded={showDetails}
-        onToggleDetails={() => {
-          setDetailsExpanded(!showDetails);
-          setDismissedFieldError(fieldError);
-        }}
-        classNames={{
-          details: styles.details,
-          summary: styles.detailsSummary,
-          summaryToggle: styles.detailsSummaryToggle,
-          detailsFields: styles.detailsFields,
-        }}
-        onMerchantChange={(value) => {
-          updateMerchant(value, recentMerchants.includes(value));
-        }}
-        onOccurredAtChange={(value) => {
-          markUnsaved();
-          clearFieldError("occurredAt");
-          setOccurredAt(value);
-        }}
-        onCopyPurchase={copyPurchaseItems}
-      >
-        <EditPurchasePayments
-          household={household}
-          history={recentPurchases}
-          rows={paymentRows}
-          fieldError={fieldError?.field === "occurredAt" ? null : fieldError}
-          autoTotal={paymentAutoTotal}
-          itemTotal={itemTotal}
-          difference={paymentDifference}
-          onSetAutoTotal={(enabled, amount) => {
-            markUnsaved();
-            const lastPaymentKey = paymentRows.at(-1)?.key;
-            if (lastPaymentKey) clearFieldError("paymentAmount", lastPaymentKey);
-            payments.setAutoTotal(enabled, amount);
-          }}
-          onAdd={payments.add}
-          onPatch={(key, patch) => {
-            if (patch.paymentAccountId !== undefined) clearFieldError("paymentAccount", key);
-            if (patch.amountYen !== undefined) clearFieldError("paymentAmount", key);
-            payments.patch(key, patch);
-          }}
-          onRemove={(key) => {
-            clearFieldError("paymentAccount", key);
-            clearFieldError("paymentAmount", key);
-            payments.remove(key);
-          }}
+      <div className={`panel purchase-meta-form ${styles.merchant}`}>
+        <EditPurchaseMerchant
+          merchant={merchant}
+          recentMerchants={recentMerchants}
+          onMerchantChange={(value) => updateMerchant(value, recentMerchants.includes(value))}
         />
-      </EditPurchaseDetails>
+      </div>
       <PurchaseItemsComposer
         householdId={household.id}
         merchant={merchant}
@@ -574,38 +549,40 @@ function PurchaseCreatePageContent({
         itemTotal={itemTotal}
         itemActions={
           <>
-            <button
-              type="button"
-              className="button button-soft composer-history-button"
-              disabled={!historyAvailability.undo}
-              aria-label="元に戻す"
-              title="元に戻す"
-              onClick={() => {
-                const snapshot = itemsCommands.current?.undo();
-                if (snapshot && Object.hasOwn(snapshot, "merchant"))
-                  setMerchant(snapshot.merchant ?? "");
-                if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
-                  setCopiedPurchase(snapshot.copiedPurchase ?? null);
-              }}
-            >
-              <Undo2 size={16} aria-hidden />
-            </button>
-            <button
-              type="button"
-              className="button button-soft composer-history-button"
-              disabled={!historyAvailability.redo}
-              aria-label="やり直す"
-              title="やり直す"
-              onClick={() => {
-                const snapshot = itemsCommands.current?.redo();
-                if (snapshot && Object.hasOwn(snapshot, "merchant"))
-                  setMerchant(snapshot.merchant ?? "");
-                if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
-                  setCopiedPurchase(snapshot.copiedPurchase ?? null);
-              }}
-            >
-              <Redo2 size={16} aria-hidden />
-            </button>
+            {historyAvailability.undo && (
+              <button
+                type="button"
+                className="button button-soft composer-history-button"
+                aria-label="元に戻す"
+                title="元に戻す"
+                onClick={() => {
+                  const snapshot = itemsCommands.current?.undo();
+                  if (snapshot && Object.hasOwn(snapshot, "merchant"))
+                    setMerchant(snapshot.merchant ?? "");
+                  if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
+                    setCopiedPurchase(snapshot.copiedPurchase ?? null);
+                }}
+              >
+                <Undo2 size={16} aria-hidden />
+              </button>
+            )}
+            {historyAvailability.redo && (
+              <button
+                type="button"
+                className="button button-soft composer-history-button"
+                aria-label="やり直す"
+                title="やり直す"
+                onClick={() => {
+                  const snapshot = itemsCommands.current?.redo();
+                  if (snapshot && Object.hasOwn(snapshot, "merchant"))
+                    setMerchant(snapshot.merchant ?? "");
+                  if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
+                    setCopiedPurchase(snapshot.copiedPurchase ?? null);
+                }}
+              >
+                <Redo2 size={16} aria-hidden />
+              </button>
+            )}
           </>
         }
         classNames={{
@@ -618,6 +595,86 @@ function PurchaseCreatePageContent({
           entryInputTarget: styles.entryInputTarget,
           bottom: styles.bottom,
         }}
+        details={
+          <div className={styles.paymentAndDetails}>
+            <EditPurchasePayments
+              household={household}
+              memberId={memberId}
+              history={recentPurchases}
+              rows={paymentRows}
+              fieldError={fieldError?.field === "occurredAt" ? null : fieldError}
+              autoTotal={paymentAutoTotal}
+              itemTotal={itemTotal}
+              difference={paymentDifference}
+              onSetAutoTotal={(enabled, amount) => {
+                markUnsaved();
+                const lastPaymentKey = paymentRows.at(-1)?.key;
+                if (lastPaymentKey) clearFieldError("paymentAmount", lastPaymentKey);
+                payments.setAutoTotal(enabled, amount);
+              }}
+              onAdd={() => {
+                payments.add();
+                requestAnimationFrame(() => {
+                  const amount = composerRef.current?.querySelector<HTMLInputElement>(
+                    'input[aria-label="決済額 1"]',
+                  );
+                  amount?.focus();
+                  amount?.select();
+                });
+              }}
+              onPatch={(key, patch) => {
+                if (patch.paymentAccountId !== undefined) clearFieldError("paymentAccount", key);
+                if (patch.amountYen !== undefined) clearFieldError("paymentAmount", key);
+                payments.patch(key, patch);
+              }}
+              onRemove={(key) => {
+                clearFieldError("paymentAccount", key);
+                clearFieldError("paymentAmount", key);
+                payments.remove(key);
+              }}
+              onAccountCreated={(account, pool) => {
+                setCreatedPayment({ account, pool });
+                setMessage("");
+                markUnsaved();
+                payments.setRows([
+                  { key: crypto.randomUUID(), paymentAccountId: account.id, amountYen: "" },
+                ]);
+                payments.setAutoTotal(true);
+                payments.setManualAmountEdited(false);
+                void onAccountCreated?.(household.id).catch(() => {});
+                requestAnimationFrame(() => {
+                  composerRef.current
+                    ?.querySelector<HTMLElement>('button[type="submit"]:not(:disabled)')
+                    ?.focus({ preventScroll: true });
+                });
+              }}
+            />
+            <EditPurchaseDetails
+              occurredAt={occurredAt}
+              recentPurchases={recentPurchases}
+              currentItemCount={items.length}
+              occurredAtError={fieldError?.field === "occurredAt"}
+              summary={<span className={styles.summarySecondary}>{dateSummary}</span>}
+              detailsExpanded={showDetails}
+              onToggleDetails={() => {
+                setDetailsExpanded(!showDetails);
+                setDismissedFieldError(fieldError);
+              }}
+              classNames={{
+                details: styles.details,
+                summary: styles.detailsSummary,
+                summaryToggle: styles.detailsSummaryToggle,
+                detailsFields: styles.detailsFields,
+              }}
+              onOccurredAtChange={(value) => {
+                markUnsaved();
+                clearFieldError("occurredAt");
+                setOccurredAt(value);
+              }}
+              onCopyPurchase={copyPurchaseItems}
+            />
+          </div>
+        }
         onChange={setItemsValue}
         onDirty={markUnsaved}
         onHistoryAvailabilityChange={setHistoryAvailability}
@@ -627,21 +684,29 @@ function PurchaseCreatePageContent({
             {message}
           </p>
         )}
-        <button
-          type="submit"
-          className="button button-primary"
-          aria-describedby={message ? "purchase-submit-error" : undefined}
-          disabled={
-            pending ||
-            submissionQueued ||
-            !outbox.ready ||
-            Boolean(outbox.storageError) ||
-            (!items.length && !itemName.trim() && !itemAmount.trim())
-          }
-        >
-          {pending ? "保存中" : submissionQueued ? "送信待ち" : "保存して送信"}
-          <Check size={16} />
-        </button>
+        {household.accounts.length > 0 && (
+          <button
+            type="submit"
+            className="button button-primary"
+            aria-describedby={message ? "purchase-submit-error" : undefined}
+            disabled={
+              pending ||
+              submissionQueued ||
+              !outbox.ready ||
+              Boolean(outbox.storageError) ||
+              (!items.length && !itemName.trim() && !itemAmount.trim())
+            }
+          >
+            {pending
+              ? "保存中"
+              : submissionQueued
+                ? "送信待ち"
+                : outbox.online
+                  ? "記録する"
+                  : "送信待ちにする"}
+            <Check size={16} />
+          </button>
+        )}
       </PurchaseItemsComposer>
       {householdOutbox.length > 0 && (
         <section className={`panel purchase-outbox ${styles.outbox}`}>
@@ -720,7 +785,7 @@ function PurchaseCreatePageContent({
           </button>
         ))}
       {(outbox.storageError || draftSaveError || sharedSync?.recoveryError) && (
-        <div className={styles.errors}>
+        <div>
           {outbox.storageError && <InlineError message={outbox.storageError} />}
           {sharedSync?.recoveryError && <InlineError message={sharedSync.recoveryError} />}
           {draftSaveError && (

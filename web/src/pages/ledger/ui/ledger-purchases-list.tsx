@@ -1,11 +1,10 @@
-import { BookOpen } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import type { Household, Purchase } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
 
 import { useHouseholdPurchases } from "../../../entities/purchase";
-import { EmptyState, InlineError } from "../../../shared/ui";
+import { InlineError } from "../../../shared/ui";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
 import { getRemainingRefundAmount } from "../model/purchase-correction";
@@ -68,7 +67,6 @@ export function LedgerPurchasesList({
   moreError,
   hasNextPage,
   loadMore,
-  onAdd,
 }: {
   household: Household;
   purchases: Purchase[];
@@ -89,7 +87,6 @@ export function LedgerPurchasesList({
   moreError: string;
   hasNextPage: boolean;
   loadMore: () => void;
-  onAdd: () => void;
 }) {
   const expandedToggle = useRef<HTMLButtonElement>(null);
   const expanded = filters.purchaseId || null;
@@ -123,7 +120,9 @@ export function LedgerPurchasesList({
   const { pending: bulkPending, selectedItems, toggleSelection } = ledgerItemBulkEdit;
   return (
     <>
-      <section className="panel ledger-list">
+      <section
+        className={purchases.length === 0 && !loadingMore ? "ledger-list" : "panel ledger-list"}
+      >
         {purchases.length === 0 && loadingMore ? (
           <div className="skeleton-list">
             <i />
@@ -131,12 +130,7 @@ export function LedgerPurchasesList({
             <i />
           </div>
         ) : purchases.length === 0 ? (
-          <EmptyState
-            icon={<BookOpen />}
-            title="買い物が見つかりません"
-            action="買い物を追加"
-            onClick={onAdd}
-          />
+          <p className="ledger-empty">買い物が見つかりません</p>
         ) : (
           purchases.map((purchase) => (
             <div

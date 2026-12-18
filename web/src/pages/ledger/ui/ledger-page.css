@@ -31,10 +31,12 @@
   color: #a7b1aa;
 }
 
-.record-count {
-  margin-left: auto;
-  color: #5f6d65;
-  font-size: 12px;
+.ledger-empty {
+  padding: 22px 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
 }
 
 .ledger-bulk-actions {
@@ -658,7 +660,16 @@
     min-height: 44px;
   }
 
-  .record-count {
+  .ledger-page-heading.page-heading {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .ledger-page-heading.page-heading > button {
     display: none;
   }
 
@@ -759,7 +770,7 @@
   }
 }
 
-.app-shell .page-content :is(.record-count, .ledger-item-row) {
+.app-shell .page-content .ledger-item-row {
   font-size: max(12px, 1em);
 }
 

@@ -1,5 +1,6 @@
 .category-management {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   margin: 13px 0;
 }
@@ -13,7 +14,14 @@
 
 .category-management-row input {
   flex: 1;
-  min-width: 0;
+  min-inline-size: 0;
+  min-block-size: 44px;
+}
+
+.category-management-row .text-button {
+  flex: none;
+  min-inline-size: 44px;
+  min-block-size: 44px;
 }
 
 .category-management-row .category-tag {
@@ -131,4 +139,17 @@
 
 .inline-create input::placeholder {
   color: #b1bbb5;
+}
+
+@media (width <= 520px) {
+  .category-management-row {
+    flex-wrap: wrap;
+    justify-content: start;
+    min-inline-size: 0;
+  }
+
+  .category-management-row input {
+    box-sizing: border-box;
+    flex: 1 0 calc(100% - 22px);
+  }
 }

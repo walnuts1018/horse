@@ -71,10 +71,12 @@ export function usePurchaseSubmission({
       return;
     }
     if (!household.accounts.length) {
-      setMessage("設定で決済元を登録してください");
+      setMessage("支払い方法を登録してください");
       return;
     }
-    const missingPaymentAccount = paymentRows.find((payment) => !payment.paymentAccountId);
+    const missingPaymentAccount = paymentRows.find(
+      (payment) => !household.accounts.some((account) => account.id === payment.paymentAccountId),
+    );
     if (missingPaymentAccount) {
       setFieldError({ field: "paymentAccount", paymentKey: missingPaymentAccount.key });
       setMessage("");
@@ -89,6 +91,15 @@ export function usePurchaseSubmission({
       setMessage("");
       return;
     }
+    if (
+      autoRemainderKey &&
+      paymentRows.length > 1 &&
+      submittedPaymentAmount(paymentRows[paymentRows.length - 1]) < 1
+    ) {
+      setFieldError({ field: "paymentAmount", paymentKey: paymentRows[0].key });
+      setMessage("");
+      return;
+    }
     if (submittedPaymentDifference !== 0) {
       const editablePayments = paymentRows.filter((payment) => payment.key !== autoRemainderKey);
       if (editablePayments.length === 1) {
@@ -96,11 +107,11 @@ export function usePurchaseSubmission({
         setMessage("");
         return;
       }
-      setMessage("決済元と金額を確認してください");
+      setMessage("支払い方法と金額を確認してください");
       return;
     }
     if (!paymentRows.length) {
-      setMessage("決済元と金額を確認してください");
+      setMessage("支払い方法と金額を確認してください");
       return;
     }
 

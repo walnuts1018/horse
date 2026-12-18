@@ -12,8 +12,8 @@ export class GraphQLErrorBoundary extends Component<{ children: ReactNode }, Sta
   render() {
     if (this.state.error) {
       return (
-        <section className="panel" role="alert">
-          <p>データを取得できませんでした</p>
+        <section className="panel route-error" role="alert">
+          <p>画面を開けませんでした</p>
           <button
             className="button button-soft"
             type="button"
