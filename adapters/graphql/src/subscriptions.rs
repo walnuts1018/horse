@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -145,19 +145,21 @@ impl SubscriptionHub {
     }
 
     async fn poll_purchases(&self, query: &dyn SubscriptionQuery) -> Result<bool> {
-        let cursors: Vec<(Uuid, i64)> = {
+        let watches: Vec<(u64, Uuid, i64)> = {
             let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state
                 .purchases
-                .values()
-                .map(|watch| (watch.key, watch.cursor))
+                .iter()
+                .map(|(&id, watch)| (id, watch.key, watch.cursor))
                 .collect()
         };
-        if cursors.is_empty() {
+        if watches.is_empty() {
             return Ok(false);
         }
         let mut minimum_cursors = HashMap::new();
-        for (household, cursor) in cursors {
+        let mut polled_watches = HashSet::with_capacity(watches.len());
+        for (id, household, cursor) in watches {
+            polled_watches.insert(id);
             minimum_cursors
                 .entry(household)
                 .and_modify(|minimum: &mut i64| *minimum = (*minimum).min(cursor))
@@ -265,7 +267,8 @@ impl SubscriptionHub {
                 .purchases
                 .iter()
                 .filter_map(|(id, watch)| {
-                    (watch.key == household && watch.cursor < cursor).then_some(*id)
+                    (polled_watches.contains(id) && watch.key == household && watch.cursor < cursor)
+                        .then_some(*id)
                 })
                 .collect();
             for id in targets {
@@ -379,12 +382,13 @@ mod tests {
     use super::*;
     use cross_context_application::subscriptions::{PurchaseSnapshot, SubscriptionQuery};
 
-    struct EventQuery {
+    struct EventQuery<'a> {
         event: PurchaseEvent,
+        during_fetch: &'a (dyn Fn() + Sync),
     }
 
     #[async_trait::async_trait]
-    impl SubscriptionQuery for EventQuery {
+    impl SubscriptionQuery for EventQuery<'_> {
         async fn session_is_valid(
             &self,
             _: Uuid,
@@ -405,6 +409,7 @@ mod tests {
             &self,
             _: Vec<(Uuid, i64)>,
         ) -> std::result::Result<Vec<PurchaseEvent>, String> {
+            (self.during_fetch)();
             Ok(vec![self.event.clone()])
         }
 
@@ -438,19 +443,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn polling_one_household_does_not_advance_another_households_cursor() {
+    async fn polling_only_advances_watches_in_the_query_snapshot() {
         let household_a = Uuid::now_v7();
         let household_b = Uuid::now_v7();
         let hub = SubscriptionHub::default();
         let (tx_a, _rx_a) = mpsc::channel(1);
         let (tx_b, _rx_b) = mpsc::channel(1);
         let watch_a = hub
-            .register_purchase(household_a, 0, [1_u8; 32], tx_a)
+            .register_purchase(household_a, 4, [1_u8; 32], tx_a)
             .unwrap();
         let watch_b = hub
             .register_purchase(household_b, 0, [1_u8; 32], tx_b)
             .unwrap();
+        let (tx_late, _rx_late) = mpsc::channel(1);
+        let late_id = std::sync::OnceLock::new();
         let query = EventQuery {
+            during_fetch: &|| {
+                late_id
+                    .set(
+                        hub.register_purchase(household_a, 0, [3_u8; 32], tx_late.clone())
+                            .unwrap(),
+                    )
+                    .unwrap();
+            },
             event: PurchaseEvent {
                 cursor: 5,
                 household_id: household_a,
@@ -469,6 +484,7 @@ mod tests {
         let state = hub.state.lock().unwrap();
         assert_eq!(state.purchases[&watch_a].cursor, 5);
         assert_eq!(state.purchases[&watch_b].cursor, 0);
+        assert_eq!(state.purchases[late_id.get().unwrap()].cursor, 0);
     }
 
     #[tokio::test]

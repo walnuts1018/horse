@@ -258,7 +258,7 @@ async fn transfer_and_repayment_persist_journals_and_idempotency_keys() {
         loan: LoanBasis {
             id: LoanId::new(loan.transfer_id.clone()).unwrap(),
             lender_id: lender.clone(),
-            borrower: borrower.clone(),
+            borrower_id: borrower.clone(),
             principal_yen: PositiveYen::new(20_000).unwrap(),
             repaid_yen: Yen::new(0).unwrap(),
         },
@@ -279,6 +279,7 @@ async fn transfer_and_repayment_persist_journals_and_idempotency_keys() {
         },
         repayment_decision,
         &EmptyEvidence,
+        &mut EmptyPolicy,
     )
     .await
     .unwrap();

@@ -236,6 +236,7 @@ impl FinancialMutationsHandler for PostgresFinancialMutations {
                         _ => FinancialMutationError::InvalidInput,
                     })
                 })?;
+                let mut policy_refs = crate::policy_settlement::PolicySettlementReferences::new();
                 let result = bookkeeping_postgres::record_transfer::persist_record_transfer_in_transaction(
                     conn,
                     bookkeeping_postgres::record_transfer::PersistRecordTransfer {
@@ -250,6 +251,7 @@ impl FinancialMutationsHandler for PostgresFinancialMutations {
                     },
                     decision,
                     &EvidencePostgresOperations,
+                    &mut policy_refs,
                 )
                 .await
                 .map_err(|err| TxErr(map_transfer_failure(evidence_workflows::map_transfer_error(err))))?;

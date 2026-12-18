@@ -344,6 +344,7 @@ async fn shared_account_repayment_balances_journal_reduces_balance_and_adjusts_l
         },
         decision,
         &EmptyEvidence,
+        &mut EmptyPolicy,
     )
     .await
     .unwrap();
