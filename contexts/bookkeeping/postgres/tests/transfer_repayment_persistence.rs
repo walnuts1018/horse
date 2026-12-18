@@ -1,6 +1,8 @@
 use bookkeeping_domain::{
     AccountingPeriod, MemberId, PositiveYen, YearMonth, Yen,
-    record_transfer::{LoanBasis, LoanId, RecordTransferCommand, TransferBase, decide_record_transfer},
+    record_transfer::{
+        LoanBasis, LoanId, RecordTransferCommand, TransferBase, decide_record_transfer,
+    },
 };
 use bookkeeping_postgres::{
     evidence_port::{

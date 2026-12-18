@@ -2,7 +2,6 @@ use crate::{PgPool, evidence_operations::EvidencePostgresOperations};
 use bookkeeping_application::workflow_failure::{WorkflowFailure, WorkflowRejection};
 use bookkeeping_postgres::{
     account_income, account_movement, correct_purchase, record_transfer, statement_transfer,
-    statement_transfer,
 };
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
