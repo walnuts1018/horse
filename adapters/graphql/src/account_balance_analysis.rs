@@ -116,7 +116,8 @@ pub async fn resolve_account_balance_analysis(
         .await
         .map_err(map_query_error)?;
 
-    let resolved_sources = resolve_sources_batch(ctx, household_id, &analysis.changes).await?;
+    let resolved_sources =
+        resolve_sources_batch(ctx, household_id, account_id, &analysis.changes).await?;
 
     let mut edges = Vec::with_capacity(analysis.changes.len());
     for change in analysis.changes {
@@ -125,8 +126,6 @@ pub async fn resolve_account_balance_analysis(
             account_id,
             change.source_kind.as_str(),
             change.source_id,
-            &analysis.account_name,
-            &analysis.account_kind,
         )?;
         edges.push(AccountBalanceChangeEdge {
             cursor: encode_cursor(change.journal_id),
@@ -177,6 +176,7 @@ struct ResolvedBalanceSources {
 async fn resolve_sources_batch(
     ctx: &Context<'_>,
     household_id: Uuid,
+    account_id: Uuid,
     changes: &[AccountBalanceChangeModel],
 ) -> Result<ResolvedBalanceSources> {
     let mut purchase_keys = Vec::new();
@@ -220,7 +220,13 @@ async fn resolve_sources_batch(
                     transfer_ids.push(change.source_id);
                 }
             }
-            "ACCOUNT_OPENING_BALANCE" => {}
+            "ACCOUNT_OPENING_BALANCE" => {
+                // 期首残高のsourceは口座そのものを表すため、口座行の投影を既存ローダーで取得する。
+                let key = ("AccountOpeningBalance".to_owned(), account_id);
+                if !account_keys.contains(&key) {
+                    account_keys.push(key);
+                }
+            }
             other => {
                 return Err(crate::internal_error(format!(
                     "unsupported account balance source kind {other}"
@@ -302,22 +308,22 @@ fn resolve_source_from_batch(
     account_id: Uuid,
     source_kind: &str,
     source_id: Uuid,
-    account_name: &str,
-    account_kind_value: &str,
 ) -> Result<AccountBalanceSource> {
     use crate::ledger_entry::Node;
 
     if source_kind == "ACCOUNT_OPENING_BALANCE" {
+        let Some(Node::AccountOpeningBalance(opening)) = batch
+            .account_nodes
+            .get(&("AccountOpeningBalance".to_owned(), account_id))
+        else {
+            return Err(crate::internal_error(
+                "account opening balance resolved to an unexpected node type",
+            ));
+        };
         return Ok(AccountBalanceSource::AccountOpeningBalance(
             AccountOpeningBalance {
-                id: crate::node_query::encode_global_node_id("AccountOpeningBalance", account_id),
-                account: crate::account_mutations::AccountObject {
-                    id: crate::node_query::encode_global_node_id("Account", account_id),
-                    name: account_name.to_owned(),
-                    kind: account_kind(account_kind_value)?,
-                    card_last4: None,
-                    pool_id: None,
-                },
+                id: opening.id.clone(),
+                account: opening.account.clone(),
             },
         ));
     }
@@ -410,17 +416,6 @@ fn decode_cursor(value: &str) -> std::result::Result<Uuid, ()> {
         return Err(());
     }
     Uuid::from_slice(raw_id).map_err(|_| ())
-}
-
-fn account_kind(value: &str) -> Result<crate::account_mutations::AccountKind> {
-    use crate::account_mutations::AccountKind;
-    match value {
-        "BANK" => Ok(AccountKind::Bank),
-        "CASH" => Ok(AccountKind::Cash),
-        "CARD" => Ok(AccountKind::Card),
-        "OTHER" => Ok(AccountKind::Other),
-        _ => Err(crate::internal_error("invalid persisted account kind")),
-    }
 }
 
 fn map_query_error(error: AccountBalanceAnalysisQueryError) -> Error {

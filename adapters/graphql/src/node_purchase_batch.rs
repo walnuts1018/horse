@@ -45,53 +45,26 @@ pub(crate) async fn load(
         .map_err(crate::internal_error)?;
     let item_parents = projection.item_parents;
     let correction_rows = projection.corrections;
-    let mut household_by_purchase = HashMap::new();
-    for parent in &item_parents {
-        household_by_purchase.insert(parent.purchase_id, parent.household_id);
-    }
-    for correction in &correction_rows {
-        household_by_purchase.insert(correction.purchase_id, correction.household_id);
-    }
     let actor = crate::actor(ctx)?;
     let purchase_query = ctx.data::<std::sync::Arc<
         dyn bookkeeping_application::purchase_search_query::PurchaseSearchQuery,
     >>()?;
-    let mut purchase_keys = household_by_purchase
-        .into_iter()
-        .map(|(purchase_id, household_id)| (household_id, purchase_id))
-        .collect::<HashSet<_>>();
-    for purchase_id in &purchase_ids {
-        if !purchase_keys.iter().any(|(_, id)| id == purchase_id) {
-            purchase_keys.extend(
-                household_ids
-                    .iter()
-                    .copied()
-                    .map(|household_id| (household_id, *purchase_id)),
-            );
-        }
-    }
-    use futures_util::{StreamExt, TryStreamExt};
-    let projections = futures_util::stream::iter(purchase_keys)
-        .map(|(household_id, purchase_id)| async move {
-            match purchase_query
-                .purchase(actor.0, household_id, purchase_id)
-                .await
-            {
-                Ok(projection) => Ok(Some(((household_id, purchase_id), projection))),
-                Err(
-                    bookkeeping_application::purchase_search_query::PurchaseSearchQueryError::PurchaseNotFound
-                    | bookkeeping_application::purchase_search_query::PurchaseSearchQueryError::HouseholdNotFound,
-                ) => Ok(None),
-                Err(error) => Err(crate::internal_error(error)),
-            }
-        })
-        .buffer_unordered(16)
-        .try_collect::<Vec<_>>()
-        .await?;
+    // 商品や訂正の親購入と、直接要求された購入をまとめて読み込む。
+    // 1件ずつ取得すると要求数に比例してクエリが増えるため、一括取得に渡す。
+    let mut purchase_ids_to_load = purchase_ids.clone();
+    purchase_ids_to_load.extend(item_parents.iter().map(|parent| parent.purchase_id));
+    purchase_ids_to_load.extend(correction_rows.iter().map(|correction| correction.purchase_id));
+    let purchase_ids_to_load = purchase_ids_to_load.into_iter().collect::<Vec<_>>();
+    let projections = purchase_query
+        .purchases_by_ids(actor.0, household_ids, &purchase_ids_to_load)
+        .await
+        .map_err(crate::internal_error)?;
     let mut purchase_nodes = HashMap::new();
-    for ((household_id, purchase_id), projection) in projections.into_iter().flatten() {
-        let purchase = purchase_mutations::PurchaseObject::try_from(projection)
-            .map_err(crate::internal_error)?;
+    for projection in projections {
+        let household_id = projection.household_id;
+        let purchase_id = projection.id;
+        let purchase =
+            purchase_mutations::PurchaseObject::try_from(projection).map_err(crate::internal_error)?;
         purchase_nodes.insert((household_id, purchase_id), purchase);
     }
 

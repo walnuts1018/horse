@@ -1,9 +1,9 @@
-use super::{event_access_valid, wait_for_shutdown};
+use super::{event_access_valid, load_event_batch, wait_for_shutdown};
 use chrono::{Duration, Utc};
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::RunQueryDsl;
 use horse_postgres_common::schema::public::{
-    household_members, households, members, oidc_sessions,
+    household_events, household_members, households, members, oidc_sessions,
 };
 use uuid::Uuid;
 
@@ -101,6 +101,46 @@ async fn stream_access_requires_both_a_current_session_and_active_membership() {
     );
 
     let mut conn = pool.get().await.unwrap();
+    // アクセス権はあるがイベントがない場合、イベント列がNULLの行からアクセス権だけ得られる。
+    let (valid, events) = load_event_batch(&mut conn, household, member, &token_hash, 0)
+        .await
+        .unwrap();
+    assert!(valid);
+    assert!(events.is_empty());
+    for entity_id in [Uuid::now_v7(), Uuid::now_v7()] {
+        diesel::insert_into(household_events::table)
+            .values((
+                household_events::household_id.eq(household),
+                household_events::event_type.eq("purchase.updated"),
+                household_events::entity_kind.eq("purchase"),
+                household_events::entity_id.eq(entity_id),
+                household_events::revision.eq(1_i64),
+                household_events::actor_id.eq(member),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+    let (valid, events) = load_event_batch(&mut conn, household, member, &token_hash, 0)
+        .await
+        .unwrap();
+    assert!(valid);
+    assert_eq!(events.len(), 2);
+    let first_cursor = events[0].0;
+    let (valid, events) = load_event_batch(&mut conn, household, member, &token_hash, first_cursor)
+        .await
+        .unwrap();
+    assert!(valid);
+    assert_eq!(events.len(), 1);
+    // セッションが一致しなければ、イベントが存在していても行を返さない。
+    let (valid, events) = load_event_batch(&mut conn, household, member, &[2; 32], 0)
+        .await
+        .unwrap();
+    assert!(!valid);
+    assert!(events.is_empty());
+    drop(conn);
+
+    let mut conn = pool.get().await.unwrap();
     diesel::update(
         household_members::table
             .filter(household_members::household_id.eq(household))
@@ -110,6 +150,11 @@ async fn stream_access_requires_both_a_current_session_and_active_membership() {
     .execute(&mut conn)
     .await
     .unwrap();
+    let (valid, events) = load_event_batch(&mut conn, household, member, &token_hash, 0)
+        .await
+        .unwrap();
+    assert!(!valid);
+    assert!(events.is_empty());
     drop(conn);
     assert!(
         !event_access_valid(&pool, household, member, &token_hash)

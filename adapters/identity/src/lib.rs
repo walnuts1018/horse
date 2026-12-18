@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 mod oidc;
 
-pub use oidc::{AuthConfig, AuthService, Cookie, LoginStart, OidcError, OidcResult};
+pub use oidc::{
+    AuthConfig, AuthConfigError, AuthService, Cookie, LoginStart, OidcError, OidcResult,
+};
 
 pub fn origins_match(actual: &str, expected: &str) -> bool {
     fn parse_origin(value: &str) -> Option<url::Url> {

@@ -20,6 +20,25 @@ async fn graphql_node_with_households(
     preloaded_observations: Option<&HashMap<(Uuid, String), ledger_entry::Node>>,
 ) -> Result<Option<ledger_entry::Node>> {
     let decoded = decode_relay_id(&global_id)?;
+    graphql_node_from_decoded(
+        ctx,
+        &decoded,
+        known_households,
+        preloaded_household_nodes,
+        preloaded_settlements,
+        preloaded_observations,
+    )
+    .await
+}
+
+async fn graphql_node_from_decoded(
+    ctx: &Context<'_>,
+    decoded: &DecodedRelayId,
+    known_households: Option<&[Uuid]>,
+    preloaded_household_nodes: Option<&HashMap<(String, Uuid), ledger_entry::Node>>,
+    preloaded_settlements: Option<&HashMap<(Uuid, String), ledger_entry::Node>>,
+    preloaded_observations: Option<&HashMap<(Uuid, String), ledger_entry::Node>>,
+) -> Result<Option<ledger_entry::Node>> {
     match decoded.type_name.as_str() {
         "UnmatchedObservation" => {
             let (document_id, source_reference) = decode_unmatched_payload(&decoded.payload)?;
@@ -315,8 +334,12 @@ pub async fn graphql_nodes(
     if global_ids.len() > 100 {
         return Err(Error::new("too many node ids (max 100)"));
     }
-    for global_id in &global_ids {
-        let decoded = decode_relay_id(global_id)?;
+    // 検証・分類・解決で同じIDを何度もデコードしないよう、先頭で一度だけデコードする。
+    let decoded_ids = global_ids
+        .iter()
+        .map(decode_relay_id)
+        .collect::<Result<Vec<_>>>()?;
+    for decoded in &decoded_ids {
         match decoded.type_name.as_str() {
             "Settlement" => {
                 decode_settlement_payload(&decoded.payload)?;
@@ -337,8 +360,7 @@ pub async fn graphql_nodes(
     let mut household_node_ids = Vec::new();
     let mut settlement_keys = Vec::new();
     let mut observation_keys = Vec::new();
-    for global_id in &global_ids {
-        let decoded = decode_relay_id(global_id)?;
+    for decoded in &decoded_ids {
         if decoded.type_name == "Settlement" {
             let key = decode_settlement_payload(&decoded.payload)?;
             if !household_ids.contains(&key.0) {
@@ -382,10 +404,9 @@ pub async fn graphql_nodes(
                 | "Household"
         ) {
             let id = decode_uuid_payload(&decoded.type_name, &decoded.payload)?;
-            household_node_ids.push((decoded.type_name, id));
+            household_node_ids.push((decoded.type_name.clone(), id));
         }
     }
-    let mut household_nodes = HashMap::new();
     let household_types = household_node_ids
         .iter()
         .filter(|(type_name, _)| {
@@ -395,36 +416,42 @@ pub async fn graphql_nodes(
             )
         })
         .collect::<Vec<_>>();
-    if !household_types.is_empty() || !requested_ids(&household_node_ids, "Household").is_empty() {
-        for household in crate::household_query::load_households_for_actor(
-            ctx.data::<Arc<dyn household_application::household_query::HouseholdQuery>>()?
-                .as_ref(),
-            actor.0,
-        )
-        .await?
-        {
-            for (type_name, id) in &household_types {
-                if let Some(node) = crate::household_lifecycle::resolve_household_node_from_model(
-                    &household, type_name, *id,
-                ) {
-                    household_nodes
-                        .entry(((*type_name).clone(), *id))
-                        .or_insert(node);
+    let requested_household_ids = requested_ids(&household_node_ids, "Household");
+    // 各バッチローダは同じ要求ID群から独立して読み込むため、直列に待たず並列に実行する。
+    let household_nodes = async {
+        let mut household_nodes = HashMap::new();
+        if !household_types.is_empty() || !requested_household_ids.is_empty() {
+            for household in crate::household_query::load_households_for_actor(
+                ctx.data::<Arc<dyn household_application::household_query::HouseholdQuery>>()?
+                    .as_ref(),
+                actor.0,
+            )
+            .await?
+            {
+                for (type_name, id) in &household_types {
+                    if let Some(node) = crate::household_lifecycle::resolve_household_node_from_model(
+                        &household, type_name, *id,
+                    ) {
+                        household_nodes
+                            .entry(((*type_name).clone(), *id))
+                            .or_insert(node);
+                    }
+                }
+                let Ok(id) = decode_global_node_id(&household.id, "Household") else {
+                    continue;
+                };
+                if requested_household_ids.contains(&id) {
+                    household_nodes.insert(
+                        ("Household".to_owned(), id),
+                        ledger_entry::Node::Household(household),
+                    );
                 }
             }
-            let Ok(id) = decode_global_node_id(&household.id, "Household") else {
-                continue;
-            };
-            if requested_ids(&household_node_ids, "Household").contains(&id) {
-                household_nodes.insert(
-                    ("Household".to_owned(), id),
-                    ledger_entry::Node::Household(household),
-                );
-            }
         }
-    }
-    household_nodes.extend(load_account_nodes(ctx, &household_ids, &household_node_ids).await?);
-    household_nodes.extend(
+        Ok::<_, Error>(household_nodes)
+    };
+    let account_nodes = load_account_nodes(ctx, &household_ids, &household_node_ids);
+    let financial_nodes = async {
         crate::node_financial_batch::load_node_financial_batch(
             ctx.data::<std::sync::Arc<
                 dyn cross_context_application::node_financial_batch::NodeFinancialBatchQuery,
@@ -435,40 +462,71 @@ pub async fn graphql_nodes(
             &requested_ids(&household_node_ids, "Budget"),
             &requested_ids(&household_node_ids, "LoanBalance"),
         )
-        .await?,
-    );
-    household_nodes.extend(
-        crate::node_batch_catalog_planning::load(ctx, &household_ids, &household_node_ids).await?,
-    );
-    household_nodes.extend(
+        .await
+    };
+    let catalog_nodes =
+        crate::node_batch_catalog_planning::load(ctx, &household_ids, &household_node_ids);
+    let ledger_nodes = async {
         crate::node_ledger_entry_batch::load(
             ctx,
             &household_ids,
             &requested_ids(&household_node_ids, "LedgerEntry"),
         )
-        .await?
-        .into_iter()
-        .map(|(id, node)| (("LedgerEntry".to_owned(), id), node)),
-    );
-    household_nodes
-        .extend(crate::node_purchase_batch::load(ctx, &household_ids, &household_node_ids).await?);
-    let settlements = crate::settlement_mutations::load_settlements_for_nodes(
-        ctx.data::<Arc<dyn cross_context_application::settlement_workflow::SettlementWorkflow>>()?
-            .as_ref(),
-        &settlement_keys,
-    )
-    .await?
-    .into_iter()
-    .map(|(key, settlement)| (key, map_settlement_node(settlement)))
-    .collect::<HashMap<_, _>>();
+        .await
+        .map(|nodes| {
+            nodes
+                .into_iter()
+                .map(|(id, node)| (("LedgerEntry".to_owned(), id), node))
+                .collect::<HashMap<_, _>>()
+        })
+    };
+    let purchase_nodes = crate::node_purchase_batch::load(ctx, &household_ids, &household_node_ids);
+    let settlements = async {
+        crate::settlement_mutations::load_settlements_for_nodes(
+            ctx.data::<Arc<dyn cross_context_application::settlement_workflow::SettlementWorkflow>>()?
+                .as_ref(),
+            &settlement_keys,
+        )
+        .await
+        .map(|settlements| {
+            settlements
+                .into_iter()
+                .map(|(key, settlement)| (key, map_settlement_node(settlement)))
+                .collect::<HashMap<_, _>>()
+        })
+    };
     let observations =
-        crate::node_observation_batch::load(ctx, &household_ids, &observation_keys).await?;
-    let mut result = Vec::with_capacity(global_ids.len());
-    for global_id in global_ids {
+        crate::node_observation_batch::load(ctx, &household_ids, &observation_keys);
+    let (
+        mut household_nodes,
+        account_nodes,
+        financial_nodes,
+        catalog_nodes,
+        ledger_nodes,
+        purchase_nodes,
+        settlements,
+        observations,
+    ) = tokio::try_join!(
+        household_nodes,
+        account_nodes,
+        financial_nodes,
+        catalog_nodes,
+        ledger_nodes,
+        purchase_nodes,
+        settlements,
+        observations
+    )?;
+    household_nodes.extend(account_nodes);
+    household_nodes.extend(financial_nodes);
+    household_nodes.extend(catalog_nodes);
+    household_nodes.extend(ledger_nodes);
+    household_nodes.extend(purchase_nodes);
+    let mut result = Vec::with_capacity(decoded_ids.len());
+    for decoded in &decoded_ids {
         result.push(
-            graphql_node_with_households(
+            graphql_node_from_decoded(
                 ctx,
-                global_id,
+                decoded,
                 Some(&household_ids),
                 Some(&household_nodes),
                 Some(&settlements),

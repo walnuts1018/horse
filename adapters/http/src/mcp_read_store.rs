@@ -182,6 +182,9 @@ pub(super) async fn duplicates(
     duplicate_candidates(&mut conn, household, date, amount, merchant, limit).await
 }
 
+// 日付と金額の近さはスコアにしか使っておらず、全購入・全観測をスコアリングしていた。
+// 明細の計上日は購入日から最大1か月程度ずれ、金額も手数料程度の差はあり得るため、
+// その範囲を先にWHERE句で絞り、インデックスで候補を減らしてからスコアを計算する。
 async fn duplicate_candidates(
     conn: &mut AsyncPgConnection,
     household: &HouseholdContext,
@@ -195,18 +198,31 @@ async fn duplicate_candidates(
         WITH allowed AS (
             SELECT 1 FROM household_members
             WHERE household_id = $1 AND member_id = $2 AND left_at IS NULL
-        ), purchase_amounts AS (
-            SELECT purchase_id, sum(amount_yen) AS amount_yen
-            FROM purchase_items WHERE household_id = $1 GROUP BY purchase_id
+        ), windows AS (
+            SELECT ($3::date - 31)::timestamp AT TIME ZONE 'Asia/Tokyo' AS occurred_from,
+                   ($3::date + 32)::timestamp AT TIME ZONE 'Asia/Tokyo' AS occurred_to,
+                   GREATEST(1000::bigint, $4 / 10) AS amount_tolerance
         ), candidates AS (
             SELECT 'purchase'::text AS kind, p.id, p.occurred_at, p.merchant, p.review_status,
                    pa.amount_yen, NULL::uuid AS document_id, NULL::text AS source_reference
-            FROM purchases p LEFT JOIN purchase_amounts pa ON pa.purchase_id = p.id
+            FROM purchases p
+            CROSS JOIN windows w
+            LEFT JOIN LATERAL (
+                SELECT sum(amount_yen) AS amount_yen
+                FROM purchase_items
+                WHERE household_id = $1 AND purchase_id = p.id
+            ) pa ON true
             WHERE p.household_id = $1 AND EXISTS (SELECT 1 FROM allowed)
+              AND p.occurred_at >= w.occurred_from AND p.occurred_at < w.occurred_to
+              AND (pa.amount_yen IS NULL OR abs(pa.amount_yen - $4) <= w.amount_tolerance)
             UNION ALL
             SELECT 'observation', o.id, o.occurred_at, o.merchant, NULL, o.amount_yen, o.source_document_id, o.source_reference
             FROM source_observations o
+            CROSS JOIN windows w
             WHERE o.household_id = $1 AND o.currency_code = 'JPY' AND EXISTS (SELECT 1 FROM allowed)
+              AND (o.occurred_at IS NULL
+                   OR (o.occurred_at >= w.occurred_from AND o.occurred_at < w.occurred_to))
+              AND (o.amount_yen IS NULL OR abs(o.amount_yen - $4) <= w.amount_tolerance)
         ), compared AS (
             SELECT candidates.*, (occurred_at AT TIME ZONE 'Asia/Tokyo')::date - $3 AS date_difference_days,
                    amount_yen - $4 AS amount_difference_yen,

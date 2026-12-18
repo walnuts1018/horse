@@ -12,7 +12,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use diesel::{BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl};
+use diesel::{
+    BoolExpressionMethods, ExpressionMethods, JoinOnDsl, NullableExpressionMethods,
+    OptionalExtension, QueryDsl,
+};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use futures_util::{Stream, StreamExt, stream};
 use horse_auth::{AuthService, Cookie, OidcError, origins_match, resolve_cookie, revoke_cookie};
@@ -1786,6 +1789,16 @@ fn encode_relay_uuid(type_name: &str, id: uuid::Uuid) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
+/// JSONの任意文字列フィールドを読む。
+/// 数値などの非文字列を未指定として扱うと、IDを落としたまま紐付けが成立してしまうためエラーにする。
+fn optional_string_field<'a>(value: &'a Value, field: &str) -> Result<Option<&'a str>, ()> {
+    match value.get(field) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(()),
+    }
+}
+
 async fn confirm_document_evidence(
     State(state): State<ApiState>,
     Path(raw_document_id): Path<String>,
@@ -1798,14 +1811,13 @@ async fn confirm_document_evidence(
     let Some(document_id) = uuid::Uuid::parse_str(&raw_document_id).ok() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let item_id = input.get("itemId").and_then(Value::as_str);
-    if input
-        .get("sourceReference")
-        .is_some_and(|reference| !reference.is_string())
-        || input
-            .get("sourceReference")
-            .and_then(Value::as_str)
-            .is_some_and(|reference| reference.len() > 256)
+    let Ok(source_reference) = optional_string_field(&input, "sourceReference") else {
+        return (StatusCode::BAD_REQUEST, "invalid evidence confirmation").into_response();
+    };
+    let Ok(item_id) = optional_string_field(&input, "itemId") else {
+        return (StatusCode::BAD_REQUEST, "invalid evidence confirmation").into_response();
+    };
+    if source_reference.is_some_and(|reference| reference.len() > 256)
         || item_id.is_some_and(|id| decode_relay_uuid(id, "PurchaseItem").is_none())
         || input.get("observationJobId").is_some()
         || input.get("sourceItemIndex").is_some()
@@ -1814,8 +1826,8 @@ async fn confirm_document_evidence(
     }
     let source = json!({
         "documentId": document_id,
-        "sourceReference": input.get("sourceReference").cloned().unwrap_or_else(|| Value::String(String::new())),
-        "itemId": input.get("itemId")
+        "sourceReference": source_reference.unwrap_or_default(),
+        "itemId": item_id
     });
     let purchase_id = input
         .get("purchaseId")
@@ -1843,6 +1855,8 @@ struct ReconciliationObservation {
     merchant: String,
     occurred_at: Option<chrono::DateTime<chrono::Utc>>,
     amount: i64,
+    // 金額がNULLの観測は近傍検索で任意の候補に一致し得るため、0円と区別できるようにする。
+    amount_missing: bool,
     card_last4: String,
 }
 
@@ -1952,192 +1966,27 @@ async fn document_matches(
         .map(|candidate| json!({"sourceReference": candidate.source_reference, "matches": []}))
         .collect::<Vec<_>>();
     let mut observations = observations;
-    for (candidate, result) in incoming.iter().zip(&mut observations) {
-        let mut candidate_rows = Vec::new();
-        let mut candidate_keys = std::collections::HashSet::new();
-        let mut exact_query = source_observations::table.into_boxed();
-        let mut has_exact_condition = false;
-        if !candidate.hash.is_empty() {
-            exact_query = exact_query.filter(source_observations::source_hash.eq(&candidate.hash));
-            has_exact_condition = true;
-        }
-        if !candidate.order_id.is_empty() {
-            exact_query = if has_exact_condition {
-                exact_query
-                    .or_filter(source_observations::external_order_id.eq(&candidate.order_id))
-            } else {
-                exact_query.filter(source_observations::external_order_id.eq(&candidate.order_id))
-            };
-            has_exact_condition = true;
-        }
-        if !candidate.transaction_id.is_empty() {
-            exact_query = if has_exact_condition {
-                exact_query.or_filter(
-                    source_observations::external_transaction_id.eq(&candidate.transaction_id),
-                )
-            } else {
-                exact_query.filter(
-                    source_observations::external_transaction_id.eq(&candidate.transaction_id),
-                )
-            };
-            has_exact_condition = true;
-        }
-        if has_exact_condition {
-            let rows = exact_query
-                .filter(source_observations::household_id.eq(household_id))
-                .filter(source_observations::source_document_id.ne(candidate.document_id))
-                .order_by((
-                    source_observations::source_hash.eq(&candidate.hash).desc(),
-                    source_observations::external_order_id
-                        .eq(&candidate.order_id)
-                        .desc(),
-                    source_observations::external_transaction_id
-                        .eq(&candidate.transaction_id)
-                        .desc(),
-                ))
-                .limit(RECONCILIATION_CANDIDATE_LIMIT + 1)
-                .select((
-                    source_observations::source_document_id,
-                    source_observations::source_reference,
-                    source_observations::source_hash,
-                    source_observations::source_kind,
-                    source_observations::transaction_kind,
-                    source_observations::external_order_id,
-                    source_observations::external_transaction_id,
-                    source_observations::merchant,
-                    source_observations::occurred_at,
-                    source_observations::amount_yen,
-                    source_observations::card_last4,
-                ))
-                .load::<ReconciliationObservationRow>(&mut *pooled)
-                .await;
-            let rows = match rows {
-                Ok(rows) => rows,
-                Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            };
-            let (rows, candidates_truncated) =
-                cap_reconciliation_candidates(rows, RECONCILIATION_CANDIDATE_LIMIT as usize);
-            truncated |= candidates_truncated;
-            for row in rows {
-                let key = (row.0, row.1.clone());
-                if candidate_keys.insert(key) {
-                    candidate_rows.push(row);
-                }
-            }
-        }
-        if let Some(occurred_at) = candidate
-            .occurred_at
-            .filter(|_| !normalize_reconciliation_merchant(&candidate.merchant).is_empty())
-        {
-            let nearby_query = || {
-                let opposite_amount = candidate.amount.checked_neg().unwrap_or(candidate.amount);
-                let amount_matches = source_observations::amount_yen
-                    .eq(Some(candidate.amount))
-                    .or(source_observations::amount_yen.eq(Some(opposite_amount)))
-                    .or(source_observations::amount_yen.is_null());
-                source_observations::table
-                    .filter(source_observations::household_id.eq(household_id))
-                    .filter(source_observations::source_document_id.ne(candidate.document_id))
-                    .filter(amount_matches)
-                    .filter(
-                        source_observations::occurred_at
-                            .gt(occurred_at - chrono::Duration::hours(73)),
-                    )
-                    .filter(
-                        source_observations::occurred_at
-                            .lt(occurred_at + chrono::Duration::hours(73)),
-                    )
-                    .into_boxed()
-            };
-            let card_match_or_missing = source_observations::card_last4
-                .eq(&candidate.card_last4)
-                .or(source_observations::card_last4.eq(""))
-                .desc();
-            let merchant_match = source_observations::merchant.eq(&candidate.merchant).desc();
-            let future_rows = nearby_query()
-                .filter(source_observations::occurred_at.ge(occurred_at))
-                .order_by((
-                    card_match_or_missing,
-                    merchant_match,
-                    source_observations::occurred_at.asc(),
-                ))
-                .limit(RECONCILIATION_CANDIDATE_LIMIT + 1)
-                .select((
-                    source_observations::source_document_id,
-                    source_observations::source_reference,
-                    source_observations::source_hash,
-                    source_observations::source_kind,
-                    source_observations::transaction_kind,
-                    source_observations::external_order_id,
-                    source_observations::external_transaction_id,
-                    source_observations::merchant,
-                    source_observations::occurred_at,
-                    source_observations::amount_yen,
-                    source_observations::card_last4,
-                ))
-                .load::<ReconciliationObservationRow>(&mut *pooled)
-                .await;
-            let future_rows = match future_rows {
-                Ok(rows) => rows,
-                Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            };
-            let past_rows = nearby_query()
-                .filter(source_observations::occurred_at.lt(occurred_at))
-                .order_by((
-                    card_match_or_missing,
-                    merchant_match,
-                    source_observations::occurred_at.desc(),
-                ))
-                .limit(RECONCILIATION_CANDIDATE_LIMIT + 1)
-                .select((
-                    source_observations::source_document_id,
-                    source_observations::source_reference,
-                    source_observations::source_hash,
-                    source_observations::source_kind,
-                    source_observations::transaction_kind,
-                    source_observations::external_order_id,
-                    source_observations::external_transaction_id,
-                    source_observations::merchant,
-                    source_observations::occurred_at,
-                    source_observations::amount_yen,
-                    source_observations::card_last4,
-                ))
-                .load::<ReconciliationObservationRow>(&mut *pooled)
-                .await;
-            let past_rows = match past_rows {
-                Ok(rows) => rows,
-                Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            };
-            let (future_rows, future_truncated) =
-                cap_reconciliation_candidates(future_rows, RECONCILIATION_CANDIDATE_LIMIT as usize);
-            let (past_rows, past_truncated) =
-                cap_reconciliation_candidates(past_rows, RECONCILIATION_CANDIDATE_LIMIT as usize);
-            truncated |= future_truncated || past_truncated;
-            for row in future_rows.into_iter().chain(past_rows) {
-                let key = (row.0, row.1.clone());
-                if candidate_keys.insert(key) {
-                    candidate_rows.push(row);
-                }
-            }
-        }
-        let existing = candidate_rows
-            .into_iter()
-            .map(reconciliation_observation)
-            .collect::<Vec<_>>();
-        let (existing, candidates_truncated) = rank_reconciliation_candidates(
+    let (candidate_rows, candidates_truncated) = match reconciliation_candidate_rows(
+        &mut pooled,
+        household_id,
+        document_id,
+        &incoming,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    truncated |= candidates_truncated;
+    for ((candidate, result), candidate_rows) in
+        incoming.iter().zip(&mut observations).zip(candidate_rows)
+    {
+        let (mut matches, matches_truncated) = rank_reconciliation_candidates(
             candidate,
-            existing,
+            candidate_rows,
             RECONCILIATION_CANDIDATE_LIMIT as usize,
         );
-        truncated |= candidates_truncated;
-        let mut matches = reconcile_observation(candidate, &existing);
-        matches.sort_by(|left, right| {
-            right
-                .rank
-                .cmp(&left.rank)
-                .then_with(|| left.document_id.cmp(&right.document_id))
-                .then_with(|| left.source_reference.cmp(&right.source_reference))
-        });
+        truncated |= matches_truncated;
         if matches.len() > RECONCILIATION_MATCH_LIMIT {
             matches.truncate(RECONCILIATION_MATCH_LIMIT);
             truncated = true;
@@ -2145,6 +1994,148 @@ async fn document_matches(
         result["matches"] = json!(matches);
     }
     Json(json!({"observations": observations, "truncated": truncated})).into_response()
+}
+
+async fn reconciliation_candidate_rows(
+    connection: &mut diesel_async::AsyncPgConnection,
+    household_id: uuid::Uuid,
+    document_id: uuid::Uuid,
+    incoming: &[ReconciliationObservation],
+) -> Result<(Vec<Vec<ReconciliationObservation>>, bool), diesel::result::Error> {
+    use horse_postgres_common::schema::public::source_observations;
+    // 候補ごとに同じ種類のクエリを繰り返すと観測数とクエリ数が比例するため、
+    // 全候補が参照しうる観測をまとめて読み込み、各候補への割り当てはメモリ上で行う。
+    let exact_hashes = incoming
+        .iter()
+        .filter(|candidate| !candidate.hash.is_empty())
+        .map(|candidate| candidate.hash.clone())
+        .collect::<Vec<_>>();
+    let exact_order_ids = incoming
+        .iter()
+        .filter(|candidate| !candidate.order_id.is_empty())
+        .map(|candidate| candidate.order_id.clone())
+        .collect::<Vec<_>>();
+    let exact_transaction_ids = incoming
+        .iter()
+        .filter(|candidate| !candidate.transaction_id.is_empty())
+        .map(|candidate| candidate.transaction_id.clone())
+        .collect::<Vec<_>>();
+    let exact_rows = if exact_hashes.is_empty()
+        && exact_order_ids.is_empty()
+        && exact_transaction_ids.is_empty()
+    {
+        Vec::new()
+    } else {
+        source_observations::table
+            .filter(source_observations::household_id.eq(household_id))
+            .filter(source_observations::source_document_id.ne(document_id))
+            .filter(
+                source_observations::source_hash
+                    .eq_any(&exact_hashes)
+                    .or(source_observations::external_order_id.eq_any(&exact_order_ids))
+                    .or(source_observations::external_transaction_id
+                        .eq_any(&exact_transaction_ids)),
+            )
+            .select((
+                source_observations::source_document_id,
+                source_observations::source_reference,
+                source_observations::source_hash,
+                source_observations::source_kind,
+                source_observations::transaction_kind,
+                source_observations::external_order_id,
+                source_observations::external_transaction_id,
+                source_observations::merchant,
+                source_observations::occurred_at,
+                source_observations::amount_yen,
+                source_observations::card_last4,
+            ))
+            .load::<ReconciliationObservationRow>(&mut *connection)
+            .await?
+            .into_iter()
+            .map(reconciliation_observation)
+            .collect::<Vec<_>>()
+    };
+    let nearby_amounts = incoming
+        .iter()
+        .filter(|candidate| !normalize_reconciliation_merchant(&candidate.merchant).is_empty())
+        .flat_map(|candidate| {
+            let opposite = candidate.amount.checked_neg().unwrap_or(candidate.amount);
+            [candidate.amount, opposite]
+        })
+        .collect::<Vec<_>>();
+    let nearby_times = incoming
+        .iter()
+        .filter(|candidate| !normalize_reconciliation_merchant(&candidate.merchant).is_empty())
+        .filter_map(|candidate| candidate.occurred_at)
+        .collect::<Vec<_>>();
+    let nearby_rows = if nearby_times.is_empty() {
+        Vec::new()
+    } else {
+        // 候補ごとの時間窓は異なるため、全候補の窓を含む範囲と金額の集合で先に絞り、
+        // 各候補の厳密な条件はメモリ上で適用する。
+        let earliest = *nearby_times.iter().min().expect("times is not empty")
+            - chrono::Duration::hours(73);
+        let latest =
+            *nearby_times.iter().max().expect("times is not empty") + chrono::Duration::hours(73);
+        source_observations::table
+            .filter(source_observations::household_id.eq(household_id))
+            .filter(source_observations::source_document_id.ne(document_id))
+            .filter(
+                source_observations::amount_yen
+                    .eq_any(&nearby_amounts)
+                    .or(source_observations::amount_yen.is_null()),
+            )
+            .filter(source_observations::occurred_at.gt(earliest))
+            .filter(source_observations::occurred_at.lt(latest))
+            .select((
+                source_observations::source_document_id,
+                source_observations::source_reference,
+                source_observations::source_hash,
+                source_observations::source_kind,
+                source_observations::transaction_kind,
+                source_observations::external_order_id,
+                source_observations::external_transaction_id,
+                source_observations::merchant,
+                source_observations::occurred_at,
+                source_observations::amount_yen,
+                source_observations::card_last4,
+            ))
+            .load::<ReconciliationObservationRow>(&mut *connection)
+            .await?
+            .into_iter()
+            .map(reconciliation_observation)
+            .collect::<Vec<_>>()
+    };
+    let mut truncated = false;
+    let mut candidates = Vec::with_capacity(incoming.len());
+    for candidate in incoming {
+        let mut rows = Vec::new();
+        let mut keys = std::collections::HashSet::new();
+        let (exact, exact_truncated) = exact_reconciliation_rows(
+            candidate,
+            &exact_rows,
+            RECONCILIATION_CANDIDATE_LIMIT as usize,
+        );
+        truncated |= exact_truncated;
+        for row in exact {
+            if keys.insert((row.document_id, row.source_reference.clone())) {
+                rows.push(row);
+            }
+        }
+        let (nearby, nearby_truncated) = nearby_reconciliation_rows(
+            candidate,
+            &nearby_rows,
+            RECONCILIATION_CANDIDATE_LIMIT as usize,
+        );
+        truncated |= nearby_truncated;
+        for row in nearby {
+            if keys.insert((row.document_id, row.source_reference.clone())) {
+                rows.push(row);
+            }
+        }
+        candidates.push(rows);
+    }
+    Ok((candidates, truncated))
 }
 
 type ReconciliationObservationRow = (
@@ -2186,6 +2177,7 @@ fn reconciliation_observation(row: ReconciliationObservationRow) -> Reconciliati
         merchant,
         occurred_at,
         amount: amount.unwrap_or_default(),
+        amount_missing: amount.is_none(),
         card_last4,
     }
 }
@@ -2293,30 +2285,136 @@ fn cap_reconciliation_candidates<T>(rows: Vec<T>, limit: usize) -> (Vec<T>, bool
     (rows.into_iter().take(limit).collect(), truncated)
 }
 
-fn rank_reconciliation_candidates(
-    incoming: &ReconciliationObservation,
-    mut candidates: Vec<ReconciliationObservation>,
+fn exact_reconciliation_rows(
+    candidate: &ReconciliationObservation,
+    rows: &[ReconciliationObservation],
     limit: usize,
 ) -> (Vec<ReconciliationObservation>, bool) {
-    candidates.sort_by(|left, right| {
-        let left_rank = reconcile_observation(incoming, std::slice::from_ref(left))
-            .into_iter()
-            .next()
-            .map(|candidate| candidate.rank)
-            .unwrap_or((0, 0, 0));
-        let right_rank = reconcile_observation(incoming, std::slice::from_ref(right))
-            .into_iter()
-            .next()
-            .map(|candidate| candidate.rank)
-            .unwrap_or((0, 0, 0));
+    if candidate.hash.is_empty()
+        && candidate.order_id.is_empty()
+        && candidate.transaction_id.is_empty()
+    {
+        return (Vec::new(), false);
+    }
+    let mut matched = rows
+        .iter()
+        .filter(|row| {
+            (!candidate.hash.is_empty() && row.hash == candidate.hash)
+                || (!candidate.order_id.is_empty() && row.order_id == candidate.order_id)
+                || (!candidate.transaction_id.is_empty()
+                    && row.transaction_id == candidate.transaction_id)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    // 一括取得では候補ごとのSQL順序とLIMITを適用できないため、同じ優先順位をメモリ上で再現する。
+    matched.sort_by(|left, right| {
+        exact_match_rank(candidate, right).cmp(&exact_match_rank(candidate, left))
+    });
+    cap_reconciliation_candidates(matched, limit)
+}
+
+fn exact_match_rank(
+    candidate: &ReconciliationObservation,
+    row: &ReconciliationObservation,
+) -> (bool, bool, bool) {
+    (
+        row.hash == candidate.hash,
+        row.order_id == candidate.order_id,
+        row.transaction_id == candidate.transaction_id,
+    )
+}
+
+fn nearby_reconciliation_rows(
+    candidate: &ReconciliationObservation,
+    rows: &[ReconciliationObservation],
+    limit: usize,
+) -> (Vec<ReconciliationObservation>, bool) {
+    let Some(occurred_at) = candidate.occurred_at else {
+        return (Vec::new(), false);
+    };
+    if normalize_reconciliation_merchant(&candidate.merchant).is_empty() {
+        return (Vec::new(), false);
+    }
+    let lower = occurred_at - chrono::Duration::hours(73);
+    let upper = occurred_at + chrono::Duration::hours(73);
+    let opposite_amount = candidate.amount.checked_neg().unwrap_or(candidate.amount);
+    let mut future = Vec::new();
+    let mut past = Vec::new();
+    for row in rows {
+        let Some(row_time) = row.occurred_at else {
+            continue;
+        };
+        if !row.amount_missing && row.amount != candidate.amount && row.amount != opposite_amount {
+            continue;
+        }
+        if row_time <= lower || row_time >= upper {
+            continue;
+        }
+        if row_time >= occurred_at {
+            future.push(row.clone());
+        } else {
+            past.push(row.clone());
+        }
+    }
+    future.sort_by(|left, right| {
+        nearby_match_rank(candidate, right)
+            .cmp(&nearby_match_rank(candidate, left))
+            .then_with(|| left.occurred_at.cmp(&right.occurred_at))
+    });
+    past.sort_by(|left, right| {
+        nearby_match_rank(candidate, right)
+            .cmp(&nearby_match_rank(candidate, left))
+            .then_with(|| right.occurred_at.cmp(&left.occurred_at))
+    });
+    let (mut future, future_truncated) = cap_reconciliation_candidates(future, limit);
+    let (past, past_truncated) = cap_reconciliation_candidates(past, limit);
+    future.extend(past);
+    (future, future_truncated || past_truncated)
+}
+
+fn nearby_match_rank(
+    candidate: &ReconciliationObservation,
+    row: &ReconciliationObservation,
+) -> (bool, bool) {
+    (
+        row.card_last4 == candidate.card_last4 || row.card_last4.is_empty(),
+        row.merchant == candidate.merchant,
+    )
+}
+
+fn rank_reconciliation_candidates(
+    incoming: &ReconciliationObservation,
+    candidates: Vec<ReconciliationObservation>,
+    limit: usize,
+) -> (Vec<ReconciliationMatch>, bool) {
+    // 比較のたびに一致判定をやり直すと O(N log N)回の再計算になるため、
+    // 各候補のランクと一致結果を1回だけ計算してからソートする(シュワルツ変換)。
+    let mut ranked = candidates
+        .into_iter()
+        .map(|candidate| {
+            let matched = reconcile_observation(incoming, std::slice::from_ref(&candidate))
+                .into_iter()
+                .next();
+            let rank = matched
+                .as_ref()
+                .map(|matched| matched.rank)
+                .unwrap_or((0, 0, 0));
+            (rank, candidate, matched)
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by(|(left_rank, left, _), (right_rank, right, _)| {
         right_rank
-            .cmp(&left_rank)
+            .cmp(left_rank)
             .then_with(|| left.document_id.cmp(&right.document_id))
             .then_with(|| left.source_reference.cmp(&right.source_reference))
     });
-    let truncated = candidates.len() > limit;
-    candidates.truncate(limit);
-    (candidates, truncated)
+    let truncated = ranked.len() > limit;
+    ranked.truncate(limit);
+    let matches = ranked
+        .into_iter()
+        .filter_map(|(_, _, matched)| matched)
+        .collect();
+    (matches, truncated)
 }
 
 fn reconciliation_match_rank(
@@ -2427,6 +2525,24 @@ fn normalize_reconciliation_merchant(value: &str) -> String {
         .collect()
 }
 
+fn valid_evidence_source(source: &Value) -> bool {
+    let Ok(source_reference) = optional_string_field(source, "sourceReference") else {
+        return false;
+    };
+    let Ok(item_id) = optional_string_field(source, "itemId") else {
+        return false;
+    };
+    source
+        .get("documentId")
+        .and_then(Value::as_str)
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .is_some()
+        && source_reference.is_none_or(|reference| reference.len() <= 256)
+        && item_id.is_none_or(|id| decode_relay_uuid(id, "PurchaseItem").is_some())
+        && source.get("sourceItemIndex").is_none()
+        && source.get("observationJobId").is_none()
+}
+
 async fn link_purchase_evidence(
     State(state): State<ApiState>,
     Path(raw_purchase_id): Path<String>,
@@ -2445,26 +2561,7 @@ async fn link_purchase_evidence(
     if sources.is_empty() || sources.len() > 100 {
         return (StatusCode::BAD_REQUEST, "invalid evidence sources").into_response();
     }
-    if sources.iter().any(|source| {
-        source
-            .get("documentId")
-            .and_then(Value::as_str)
-            .and_then(|id| uuid::Uuid::parse_str(id).ok())
-            .is_none()
-            || source
-                .get("sourceReference")
-                .is_some_and(|reference| !reference.is_string())
-            || source
-                .get("sourceReference")
-                .and_then(Value::as_str)
-                .is_some_and(|reference| reference.len() > 256)
-            || source
-                .get("itemId")
-                .and_then(Value::as_str)
-                .is_some_and(|id| decode_relay_uuid(id, "PurchaseItem").is_none())
-            || source.get("sourceItemIndex").is_some()
-            || source.get("observationJobId").is_some()
-    }) {
+    if sources.iter().any(|source| !valid_evidence_source(source)) {
         return (StatusCode::BAD_REQUEST, "invalid evidence source").into_response();
     }
     let principal = match require_session_principal(&state, &headers).await {
@@ -2649,6 +2746,15 @@ async fn confirm_purchase_sources(
     }
 }
 
+type EventRow = (
+    i64,
+    String,
+    uuid::Uuid,
+    i64,
+    Vec<Option<String>>,
+    chrono::DateTime<chrono::Utc>,
+);
+
 #[allow(clippy::result_large_err)]
 async fn events(
     State(state): State<ApiState>,
@@ -2663,22 +2769,16 @@ async fn events(
         .get("householdId")
         .and_then(|value| decode_household_id(value))
         .ok_or_else(|| (StatusCode::NOT_FOUND, "household not found").into_response())?;
-    use horse_postgres_common::schema::public::household_members;
-    let mut pooled = state
-        .pool
-        .get()
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE.into_response())?;
-    let member = household_members::table
-        .filter(household_members::household_id.eq(household_id))
-        .filter(household_members::member_id.eq(principal.member_id))
-        .filter(household_members::left_at.is_null())
-        .select(household_members::member_id)
-        .first::<uuid::Uuid>(&mut *pooled)
-        .await;
-    match member {
-        Ok(_) => {}
-        Err(diesel::result::Error::NotFound) => {
+    match event_access_valid(
+        &state.pool,
+        household_id,
+        principal.member_id,
+        &principal.session_token_hash,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
             return Err((StatusCode::NOT_FOUND, "household not found").into_response());
         }
         Err(error) => {
@@ -2706,16 +2806,6 @@ async fn events(
     if cursor < 0 {
         return Err((StatusCode::BAD_REQUEST, "invalid event cursor").into_response());
     }
-    drop(pooled);
-    use horse_postgres_common::schema::public::{household_events, oidc_sessions};
-    type EventRow = (
-        i64,
-        String,
-        uuid::Uuid,
-        i64,
-        Vec<Option<String>>,
-        chrono::DateTime<chrono::Utc>,
-    );
     struct EventsStreamState {
         pool: horse_postgres_common::PgPool,
         household_id: uuid::Uuid,
@@ -2723,7 +2813,6 @@ async fn events(
         session_token_hash: [u8; 32],
         cursor: i64,
         pending: std::collections::VecDeque<EventRow>,
-        last_access_check: tokio::time::Instant,
     }
     let initial_state = EventsStreamState {
         pool: state.pool.clone(),
@@ -2732,68 +2821,24 @@ async fn events(
         session_token_hash: principal.session_token_hash,
         cursor,
         pending: std::collections::VecDeque::new(),
-        last_access_check: tokio::time::Instant::now(),
     };
     let stream = stream::unfold(initial_state, |mut state| async move {
-        let should_check_access = state.pending.is_empty()
-            || state.last_access_check.elapsed() >= std::time::Duration::from_secs(30);
-        if should_check_access {
-            match event_access_valid(
-                &state.pool,
-                state.household_id,
-                state.member_id,
-                &state.session_token_hash,
-            )
-            .await
-            {
-                Ok(true) => {
-                    state.last_access_check = tokio::time::Instant::now();
-                }
-                Ok(false) => {
-                    return None;
-                }
-                Err(error) => {
-                    tracing::warn!(error = ?error, "Event stream authorization check failed");
-                    return None;
-                }
-            }
-        }
-
         if state.pending.is_empty() {
             let connection_result = state.pool.get().await;
             if let Ok(mut connection) = connection_result {
-                let events = household_events::table
-                    .inner_join(
-                        household_members::table
-                            .on(household_members::household_id.eq(household_events::household_id)),
-                    )
-                    .filter(household_members::member_id.eq(state.member_id))
-                    .filter(household_members::left_at.is_null())
-                    .filter(diesel::dsl::exists(
-                        oidc_sessions::table
-                            .filter(oidc_sessions::member_id.eq(state.member_id))
-                            .filter(
-                                oidc_sessions::token_hash.eq(state.session_token_hash.as_slice()),
-                            )
-                            .filter(oidc_sessions::expiry.gt(chrono::Utc::now())),
-                    ))
-                    .filter(household_events::household_id.eq(state.household_id))
-                    .filter(household_events::stream_cursor.gt(state.cursor))
-                    .order_by(household_events::stream_cursor.asc())
-                    .limit(100)
-                    .select((
-                        household_events::stream_cursor,
-                        household_events::event_type,
-                        household_events::entity_id,
-                        household_events::revision,
-                        household_events::changed_fields,
-                        household_events::created_at,
-                    ))
-                    .load::<EventRow>(&mut *connection)
-                    .await;
+                let events = load_event_batch(
+                    &mut connection,
+                    state.household_id,
+                    state.member_id,
+                    &state.session_token_hash,
+                    state.cursor,
+                )
+                .await;
                 drop(connection);
                 match events {
-                    Ok(events) => state.pending.extend(events),
+                    // アクセス権がなくなっていれば行が返らないため、ストリームを終了する。
+                    Ok((false, _)) => return None,
+                    Ok((true, events)) => state.pending.extend(events),
                     Err(error) => {
                         tracing::error!(error = ?error, "Event stream polling failed");
                         return None;
@@ -2871,6 +2916,72 @@ async fn event_access_valid(
     .get_result::<bool>(&mut *connection)
     .await
     .map_err(horse_auth::ResolveError::Database)
+}
+
+/// アクセス権の確認と未配信イベントの取得を1つのクエリで行う。
+/// アクセス権の判定にはメンバーシップとセッションの行が必要で、イベント取得を別クエリにすると
+/// アイドル時のポーリングで接続取得も含めて2回の往復になるため、左外部結合で同時に読み取る。
+async fn load_event_batch(
+    connection: &mut horse_postgres_common::AsyncPgConnection,
+    household_id: uuid::Uuid,
+    member_id: uuid::Uuid,
+    token_hash: &[u8; 32],
+    cursor: i64,
+) -> Result<(bool, Vec<EventRow>), diesel::result::Error> {
+    use horse_postgres_common::schema::public::{
+        household_events, household_members, oidc_sessions,
+    };
+    let rows = household_members::table
+        .inner_join(
+            oidc_sessions::table.on(oidc_sessions::member_id.eq(household_members::member_id)),
+        )
+        .left_join(
+            household_events::table.on(household_events::household_id
+                .eq(household_members::household_id)
+                .and(household_events::stream_cursor.gt(cursor))),
+        )
+        .filter(household_members::household_id.eq(household_id))
+        .filter(household_members::member_id.eq(member_id))
+        .filter(household_members::left_at.is_null())
+        .filter(oidc_sessions::token_hash.eq(token_hash.as_slice()))
+        .filter(oidc_sessions::expiry.gt(chrono::Utc::now()))
+        .order_by(household_events::stream_cursor.asc())
+        .limit(100)
+        .select((
+            household_events::stream_cursor.nullable(),
+            household_events::event_type.nullable(),
+            household_events::entity_id.nullable(),
+            household_events::revision.nullable(),
+            household_events::changed_fields.nullable(),
+            household_events::created_at.nullable(),
+        ))
+        .load::<(
+            Option<i64>,
+            Option<String>,
+            Option<uuid::Uuid>,
+            Option<i64>,
+            Option<Vec<Option<String>>>,
+            Option<chrono::DateTime<chrono::Utc>>,
+        )>(connection)
+        .await?;
+    // アクセス権がなければ行自体が返らず、イベントがなければイベント列がNULLの行が1件返る。
+    let access_valid = !rows.is_empty();
+    let events = rows
+        .into_iter()
+        .filter_map(
+            |(cursor, event_type, entity_id, revision, changed_fields, created_at)| {
+                Some((
+                    cursor?,
+                    event_type?,
+                    entity_id?,
+                    revision?,
+                    changed_fields?,
+                    created_at?,
+                ))
+            },
+        )
+        .collect();
+    Ok((access_valid, events))
 }
 
 fn event_stream_response(mut response: Response) -> Response {
@@ -3069,6 +3180,7 @@ mod reconciliation_tests {
             merchant: merchant.to_owned(),
             occurred_at: None,
             amount,
+            amount_missing: false,
             card_last4: String::new(),
         }
     }
@@ -3419,6 +3531,10 @@ mod document_access_test;
 #[cfg(test)]
 #[path = "event_access_test.rs"]
 mod event_access_test;
+
+#[cfg(test)]
+#[path = "reconciliation_batch_test.rs"]
+mod reconciliation_batch_test;
 
 #[cfg(test)]
 mod cookie_tests {

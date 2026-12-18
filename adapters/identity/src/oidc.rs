@@ -169,11 +169,72 @@ impl fmt::Display for OidcError {
 
 impl Error for OidcError {}
 
+/// 認証設定の検証エラー。
+/// OIDC設定の欠落と、CookieのSecure属性を決めるPUBLIC_ORIGINの不正を区別する。
+#[derive(Debug)]
+pub enum AuthConfigError {
+    IncompleteConfiguration(Vec<&'static str>),
+    InvalidPublicOrigin(String),
+    InsecurePublicOrigin(String),
+    Oidc(OidcError),
+}
+
+impl fmt::Display for AuthConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::IncompleteConfiguration(fields) => {
+                write!(
+                    formatter,
+                    "incomplete authentication configuration: {fields:?}"
+                )
+            }
+            Self::InvalidPublicOrigin(origin) => {
+                write!(formatter, "invalid PUBLIC_ORIGIN: {origin}")
+            }
+            Self::InsecurePublicOrigin(origin) => write!(
+                formatter,
+                "PUBLIC_ORIGIN must use HTTPS unless it is localhost or 127.0.0.1: {origin}"
+            ),
+            Self::Oidc(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl Error for AuthConfigError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Oidc(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<OidcError> for AuthConfigError {
+    fn from(error: OidcError) -> Self {
+        Self::Oidc(error)
+    }
+}
+
+/// PUBLIC_ORIGINはCookieのSecure属性とOrigin照合に使う。
+/// 不正な値を非Secure Cookieへフォールバックさせると、本番でセッションCookieが平文経路に流れるため、
+/// 起動時にURLとして妥当か、HTTPS(ローカル開発のHTTPを除く)かを検証する。
+fn secure_cookie_for_public_origin(public_origin: &str) -> Result<bool, AuthConfigError> {
+    let origin = Url::parse(public_origin)
+        .map_err(|_| AuthConfigError::InvalidPublicOrigin(public_origin.to_owned()))?;
+    match (origin.scheme(), origin.host_str()) {
+        ("https", Some(_)) => Ok(true),
+        ("http", Some("localhost" | "127.0.0.1")) => Ok(false),
+        _ => Err(AuthConfigError::InsecurePublicOrigin(
+            public_origin.to_owned(),
+        )),
+    }
+}
+
 impl AuthService {
     pub async fn new(
         pool: Pool<AsyncPgConnection>,
         config: AuthConfig,
-    ) -> Result<Option<Self>, OidcError> {
+    ) -> Result<Option<Self>, AuthConfigError> {
         let mut missing = Vec::new();
         if config.issuer_url.is_empty() {
             missing.push("issuer URL");
@@ -188,8 +249,9 @@ impl AuthService {
             return Ok(None);
         }
         if !missing.is_empty() {
-            return Err(OidcError::IncompleteConfiguration(missing));
+            return Err(AuthConfigError::IncompleteConfiguration(missing));
         }
+        let secure_cookie = secure_cookie_for_public_origin(&config.public_origin)?;
 
         let http_client = reqwest::ClientBuilder::new()
             .redirect(reqwest::redirect::Policy::none())
@@ -208,8 +270,6 @@ impl AuthService {
             fetched_at: Instant::now(),
             last_attempt: None,
         }));
-        let secure_cookie =
-            Url::parse(&config.public_origin).is_ok_and(|origin| origin.scheme() == "https");
 
         Ok(Some(Self {
             pool,
@@ -568,8 +628,25 @@ fn safe_redirect(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{safe_redirect, valid_authorized_party};
+    use super::{
+        AuthConfigError, safe_redirect, secure_cookie_for_public_origin, valid_authorized_party,
+    };
     use openidconnect::{Audience, ClientId};
+
+    #[test]
+    fn public_origin_requires_https_except_for_loopback_development() {
+        assert!(secure_cookie_for_public_origin("https://horse.example").unwrap());
+        assert!(!secure_cookie_for_public_origin("http://localhost:3000").unwrap());
+        assert!(!secure_cookie_for_public_origin("http://127.0.0.1:8080").unwrap());
+        assert!(matches!(
+            secure_cookie_for_public_origin("http://horse.example"),
+            Err(AuthConfigError::InsecurePublicOrigin(_))
+        ));
+        assert!(matches!(
+            secure_cookie_for_public_origin("not a url"),
+            Err(AuthConfigError::InvalidPublicOrigin(_))
+        ));
+    }
 
     #[tokio::test]
     async fn rejected_key_set_is_refreshed_and_concurrent_rejections_reuse_it() {

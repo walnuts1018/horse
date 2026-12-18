@@ -299,6 +299,29 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
         eight_purchase_snapshot_query_count
     );
 
+    QUERY_COUNT.store(0, Ordering::Relaxed);
+    let two_purchases = search
+        .purchases_by_ids(member_id, &[household_id], &all_purchase_ids[..2])
+        .await
+        .unwrap();
+    let two_purchase_batch_query_count = AtomicUsize::load(&QUERY_COUNT, Ordering::Relaxed);
+    assert_eq!(two_purchases.len(), 2);
+    QUERY_COUNT.store(0, Ordering::Relaxed);
+    let many_purchases = search
+        .purchases_by_ids(member_id, &[household_id], &all_purchase_ids)
+        .await
+        .unwrap();
+    assert_eq!(many_purchases.len(), all_purchase_ids.len());
+    assert_eq!(
+        AtomicUsize::load(&QUERY_COUNT, Ordering::Relaxed),
+        two_purchase_batch_query_count
+    );
+    let unauthorized = search
+        .purchases_by_ids(member_id, &[Uuid::now_v7()], &[all_purchase_ids[0]])
+        .await
+        .unwrap();
+    assert!(unauthorized.is_empty());
+
     let earlier_household_event = Uuid::now_v7();
     {
         let mut conn = pool.get().await.unwrap();

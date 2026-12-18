@@ -192,6 +192,51 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
             })
         })
     }
+
+    fn purchases_by_ids<'a>(
+        &'a self,
+        actor_id: Uuid,
+        household_ids: &'a [Uuid],
+        purchase_ids: &'a [Uuid],
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<PurchaseProjection>, ApplicationError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            if household_ids.is_empty() || purchase_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut conn = self
+                .pool
+                .get()
+                .await
+                .map_err(|error| ApplicationError::Infrastructure(error.to_string()))?;
+            // 個別取得は購入ごとにメンバーシップを確認する。一括取得でも同じ境界を保つため、
+            // 要求された世帯のうち現在アクティブなメンバーであるものだけを読み取り対象にする。
+            let accessible_household_ids = public::household_members::table
+                .filter(public::household_members::household_id.eq_any(household_ids))
+                .filter(public::household_members::member_id.eq(actor_id))
+                .filter(public::household_members::left_at.is_null())
+                .select(public::household_members::household_id)
+                .load::<Uuid>(&mut conn)
+                .await
+                .map_err(|error| ApplicationError::Infrastructure(error.to_string()))?;
+            if accessible_household_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            crate::purchase_command_result::load_purchase_command_results_on(
+                &mut conn,
+                &accessible_household_ids,
+                purchase_ids,
+            )
+            .await
+            .map(|results| results.into_iter().map(to_projection).collect())
+            .map_err(|error| ApplicationError::Infrastructure(format!("{error:?}")))
+        })
+    }
 }
 
 async fn hydrate_page(

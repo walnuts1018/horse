@@ -14,6 +14,11 @@ use url::{Host, Url};
 
 const JWKS_CACHE_AGE: Duration = Duration::from_secs(300);
 const JWKS_UNKNOWN_KID_COOLDOWN: Duration = Duration::from_secs(30);
+// 取得失敗が続くたびにJWKSエンドポイントへ再試行すると障害時の負荷を増やすため、失敗後は一定時間取得しない。
+const JWKS_FETCH_FAILURE_COOLDOWN: Duration = Duration::from_secs(30);
+// 署名・期限検証の時刻リーウェイ。発行元と検証側の時計のずれが1秒でもあると期限直後の正当な表明を拒否するため、
+// 時計ずれとして許容できる範囲を取る。
+const ASSERTION_CLOCK_LEEWAY_SECONDS: u64 = 30;
 const MAX_JWKS_BYTES: usize = 128 * 1024;
 const MAX_SUBJECT_BYTES: usize = 512;
 
@@ -26,6 +31,7 @@ struct Config {
     jwks_url: Url,
     client: reqwest::Client,
     cache: RwLock<Option<(Instant, JwkSet)>>,
+    last_fetch_failure: RwLock<Option<Instant>>,
     refresh_lock: Mutex<()>,
 }
 
@@ -91,6 +97,7 @@ impl PomeriumAssertion {
             jwks_url,
             client,
             cache: RwLock::new(None),
+            last_fetch_failure: RwLock::new(None),
             refresh_lock: Mutex::new(()),
         })))
     }
@@ -122,6 +129,9 @@ impl PomeriumAssertion {
                 return decoding_key_from_jwks(jwks, kid);
             }
         }
+        if fetch_failure_is_cooling_down(*self.0.last_fetch_failure.read().await, Instant::now()) {
+            return Err(AssertionError::Unavailable);
+        }
 
         let _refresh_guard = self.0.refresh_lock.lock().await;
         {
@@ -132,8 +142,19 @@ impl PomeriumAssertion {
                 return decoding_key_from_jwks(jwks, kid);
             }
         }
+        // ロック待ちの間に別のリクエストが失敗を記録している可能性があるため、取得前に再確認する。
+        if fetch_failure_is_cooling_down(*self.0.last_fetch_failure.read().await, Instant::now()) {
+            return Err(AssertionError::Unavailable);
+        }
 
-        let jwks = self.fetch_jwks().await?;
+        let jwks = match self.fetch_jwks().await {
+            Ok(jwks) => jwks,
+            Err(error) => {
+                *self.0.last_fetch_failure.write().await = Some(Instant::now());
+                return Err(error);
+            }
+        };
+        *self.0.last_fetch_failure.write().await = None;
         let key_result = decoding_key_from_jwks(&jwks, kid);
         *self.0.cache.write().await = Some((Instant::now(), jwks));
         key_result
@@ -171,7 +192,7 @@ fn verify_claims(
     validation.set_issuer(&[issuer]);
     validation.set_audience(&[audience]);
     validation.validate_nbf = true;
-    validation.leeway = 0;
+    validation.leeway = ASSERTION_CLOCK_LEEWAY_SECONDS;
     let claims = decode::<Claims>(token, key, &validation)
         .map_err(|_| AssertionError::Invalid)?
         .claims;
@@ -200,6 +221,12 @@ pub(super) fn parse_https(value: &str) -> Option<Url> {
         && url.query().is_none()
         && url.fragment().is_none())
     .then_some(url)
+}
+
+fn fetch_failure_is_cooling_down(last_failure: Option<Instant>, now: Instant) -> bool {
+    last_failure.is_some_and(|failed_at| {
+        now.saturating_duration_since(failed_at) < JWKS_FETCH_FAILURE_COOLDOWN
+    })
 }
 
 fn should_refresh_jwks(cache: Option<&(Instant, JwkSet)>, kid: &str, now: Instant) -> bool {
@@ -343,6 +370,21 @@ mod tests {
             Some(&(now, jwks)),
             "kid-1",
             now + JWKS_CACHE_AGE
+        ));
+    }
+
+    #[test]
+    fn failed_jwks_fetch_is_not_retried_during_cooldown() {
+        let now = Instant::now();
+        assert!(!fetch_failure_is_cooling_down(None, now));
+        assert!(fetch_failure_is_cooling_down(Some(now), now));
+        assert!(fetch_failure_is_cooling_down(
+            Some(now),
+            now + JWKS_FETCH_FAILURE_COOLDOWN - Duration::from_secs(1)
+        ));
+        assert!(!fetch_failure_is_cooling_down(
+            Some(now),
+            now + JWKS_FETCH_FAILURE_COOLDOWN
         ));
     }
 }

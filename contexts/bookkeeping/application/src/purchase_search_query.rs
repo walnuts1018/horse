@@ -145,4 +145,20 @@ pub trait PurchaseSearchQuery: Send + Sync {
     ) -> Pin<
         Box<dyn Future<Output = Result<PurchaseProjection, PurchaseSearchQueryError>> + Send + 'a>,
     >;
+
+    /// 複数世帯にまたがる複数購入を一括で取得する。
+    /// 個別取得をIDごとに繰り返すとノード解決がクエリ数に比例して遅くなるため、まとめて読み込む。
+    /// 取得できない購入は結果に含めない。
+    fn purchases_by_ids<'a>(
+        &'a self,
+        actor_id: Uuid,
+        household_ids: &'a [Uuid],
+        purchase_ids: &'a [Uuid],
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<Vec<PurchaseProjection>, PurchaseSearchQueryError>>
+                + Send
+                + 'a,
+        >,
+    >;
 }
