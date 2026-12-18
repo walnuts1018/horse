@@ -221,8 +221,7 @@ pub async fn persist_update_budget(
                 budget::EndDateChange::Unchanged => row.5,
                 budget::EndDateChange::Set(value) => value,
             };
-            budget::validate_dates(starts, ends)
-                .map_err(PolicyPersistenceError::InvalidBudget)?;
+            budget::validate_dates(starts, ends).map_err(PolicyPersistenceError::InvalidBudget)?;
             let revision = expected.next()?.value();
             diesel::insert_into(versions::budget_versions)
                 .values((
@@ -239,28 +238,20 @@ pub async fn persist_update_budget(
                 ))
                 .execute(conn)
                 .await?;
-            let (
-                latest_category,
-                latest_name,
-                latest_amount,
-                latest_starts,
-                latest_ends,
-            ) = versions::budget_versions
-                .filter(versions::household_id.eq(row.0))
-                .filter(versions::budget_id.eq(id))
-                .order_by((
-                    versions::effective_from.desc(),
-                    versions::revision.desc(),
-                ))
-                .select((
-                    versions::category_id,
-                    versions::name,
-                    versions::amount_yen,
-                    versions::starts_on,
-                    versions::ends_on,
-                ))
-                .first::<(Option<Uuid>, String, i64, NaiveDate, Option<NaiveDate>)>(conn)
-                .await?;
+            let (latest_category, latest_name, latest_amount, latest_starts, latest_ends) =
+                versions::budget_versions
+                    .filter(versions::household_id.eq(row.0))
+                    .filter(versions::budget_id.eq(id))
+                    .order_by((versions::effective_from.desc(), versions::revision.desc()))
+                    .select((
+                        versions::category_id,
+                        versions::name,
+                        versions::amount_yen,
+                        versions::starts_on,
+                        versions::ends_on,
+                    ))
+                    .first::<(Option<Uuid>, String, i64, NaiveDate, Option<NaiveDate>)>(conn)
+                    .await?;
             diesel::update(
                 budgets::budgets
                     .filter(budgets::id.eq(id))

@@ -443,10 +443,7 @@ pub async fn load_allocation_rule_projections(
         )>(&mut *conn)
         .await?;
 
-    let rules_by_id: HashMap<_, _> = rule_rows
-        .iter()
-        .map(|row| (row.0, row))
-        .collect();
+    let rules_by_id: HashMap<_, _> = rule_rows.iter().map(|row| (row.0, row)).collect();
     if rules_by_id.len() != rule_ids.iter().copied().collect::<BTreeSet<_>>().len() {
         return Err(AllocationRuleProjectionError::RuleNotFound);
     }
@@ -514,28 +511,27 @@ pub async fn load_allocation_rule_projections(
         .into_iter()
         .collect();
     type ConceptRow = (String, String, Option<Uuid>, bool, i64);
-    let concepts_by_id: HashMap<(Uuid, Uuid), ConceptRow> =
-        if concept_ids.is_empty() {
-            HashMap::new()
-        } else {
-            public::product_concepts::table
-                .filter(public::product_concepts::household_id.eq_any(&household_ids))
-                .filter(public::product_concepts::id.eq_any(&concept_ids))
-                .select((
-                    public::product_concepts::household_id,
-                    public::product_concepts::id,
-                    public::product_concepts::name,
-                    public::product_concepts::normalized_name,
-                    public::product_concepts::category_id,
-                    public::product_concepts::archived,
-                    public::product_concepts::revision,
-                ))
-                .load::<(Uuid, Uuid, String, String, Option<Uuid>, bool, i64)>(&mut *conn)
-                .await?
-                .into_iter()
-                .map(|(h, id, name, norm, cat, arch, rev)| ((h, id), (name, norm, cat, arch, rev)))
-                .collect()
-        };
+    let concepts_by_id: HashMap<(Uuid, Uuid), ConceptRow> = if concept_ids.is_empty() {
+        HashMap::new()
+    } else {
+        public::product_concepts::table
+            .filter(public::product_concepts::household_id.eq_any(&household_ids))
+            .filter(public::product_concepts::id.eq_any(&concept_ids))
+            .select((
+                public::product_concepts::household_id,
+                public::product_concepts::id,
+                public::product_concepts::name,
+                public::product_concepts::normalized_name,
+                public::product_concepts::category_id,
+                public::product_concepts::archived,
+                public::product_concepts::revision,
+            ))
+            .load::<(Uuid, Uuid, String, String, Option<Uuid>, bool, i64)>(&mut *conn)
+            .await?
+            .into_iter()
+            .map(|(h, id, name, norm, cat, arch, rev)| ((h, id), (name, norm, cat, arch, rev)))
+            .collect()
+    };
 
     let direct_variant_ids: Vec<Uuid> = rule_rows
         .iter()
@@ -655,7 +651,12 @@ pub async fn load_allocation_rule_projections(
         .filter(weights::household_id.eq_any(&household_ids))
         .filter(weights::rule_id.eq_any(rule_ids))
         .order_by((pools::name.asc(), pools::id.asc()))
-        .select((weights::rule_id, weights::pool_id, pools::name, weights::weight))
+        .select((
+            weights::rule_id,
+            weights::pool_id,
+            pools::name,
+            weights::weight,
+        ))
         .load::<(Uuid, Uuid, String, i64)>(&mut *conn)
         .await?;
     let mut allocations_by_rule: HashMap<Uuid, Vec<AllocationProjection>> = HashMap::new();

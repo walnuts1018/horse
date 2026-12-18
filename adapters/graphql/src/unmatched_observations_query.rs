@@ -241,8 +241,9 @@ fn observation_from_projection(
     let occurred_at = row.occurred_at.map(DateTime::from);
     let amount_yen = Long(row.amount_yen.unwrap_or_default());
     if let Some(purchase_id) = row.confirmed_purchase_id {
-        let Some(crate::ledger_entry::Node::Purchase(purchase)) =
-            purchase_nodes.get(&("Purchase".to_owned(), purchase_id)).cloned()
+        let Some(crate::ledger_entry::Node::Purchase(purchase)) = purchase_nodes
+            .get(&("Purchase".to_owned(), purchase_id))
+            .cloned()
         else {
             return Err(crate::internal_error(
                 "confirmed observation purchase not found",

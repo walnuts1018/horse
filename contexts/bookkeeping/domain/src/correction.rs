@@ -300,11 +300,9 @@ mod tests {
             .unwrap()
             .into_open()
             .unwrap();
-        let allocations = AllocationShares::new(vec![AllocationWeight::new(
-            PoolId::new("pool-1").unwrap(),
-            1,
-        )
-        .unwrap()])
+        let allocations = AllocationShares::new(vec![
+            AllocationWeight::new(PoolId::new("pool-1").unwrap(), 1).unwrap(),
+        ])
         .unwrap();
         let result = decide_correct_purchase(CorrectionCommand {
             purchase: PostedPurchaseReference(PurchaseId::new("purchase-1").unwrap()),

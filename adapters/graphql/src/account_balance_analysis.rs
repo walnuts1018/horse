@@ -116,8 +116,7 @@ pub async fn resolve_account_balance_analysis(
         .await
         .map_err(map_query_error)?;
 
-    let resolved_sources =
-        resolve_sources_batch(ctx, household_id, &analysis.changes).await?;
+    let resolved_sources = resolve_sources_batch(ctx, household_id, &analysis.changes).await?;
 
     let mut edges = Vec::with_capacity(analysis.changes.len());
     for change in analysis.changes {

@@ -157,272 +157,264 @@ pub async fn persist_record_transfer_in_transaction(
         use public::journals::dsl as journals;
         use public::ledger_entries::dsl as ledger;
 
-        household_postgres::household_access::lock_household_for_update(
-            &mut *conn,
-            household_id,
-        )
-        .await?
-        .then_some(())
-        .ok_or(RecordTransferPersistenceError::HouseholdNotFound)?;
+        household_postgres::household_access::lock_household_for_update(&mut *conn, household_id)
+            .await?
+            .then_some(())
+            .ok_or(RecordTransferPersistenceError::HouseholdNotFound)?;
         validate_active_members(
             &mut *conn,
+            household_id,
+            actor_id,
+            from_member_id,
+            to_member_id,
+        )
+        .await?;
+        let inserted = diesel::insert_into(idem::idempotency_records)
+            .values((
+                idem::household_id.eq(household_id),
+                idem::operation.eq(OPERATION),
+                idem::key.eq(&input.idempotency_key),
+                idem::request_fingerprint.eq(input.request_fingerprint.to_vec()),
+                idem::resource_kind.eq("ledger_entry"),
+                idem::resource_id.eq(ledger_entry_id),
+            ))
+            .on_conflict((idem::household_id, idem::operation, idem::key))
+            .do_nothing()
+            .returning(idem::resource_id)
+            .get_result::<Uuid>(&mut *conn)
+            .await
+            .optional()?;
+        if inserted.is_none() {
+            let (fingerprint, resource_kind, resource_id) = idem::idempotency_records
+                .filter(idem::household_id.eq(household_id))
+                .filter(idem::operation.eq(OPERATION))
+                .filter(idem::key.eq(&input.idempotency_key))
+                .select((
+                    idem::request_fingerprint,
+                    idem::resource_kind,
+                    idem::resource_id,
+                ))
+                .first::<(Vec<u8>, String, Uuid)>(&mut *conn)
+                .await?;
+            if fingerprint.as_slice() != input.request_fingerprint
+                || resource_kind != "ledger_entry"
+            {
+                return Err(RecordTransferPersistenceError::IdempotencyConflict);
+            }
+            let existing_transfer_id = ledger::ledger_entries
+                .filter(ledger::household_id.eq(household_id))
+                .filter(ledger::id.eq(resource_id))
+                .select(ledger::source_id)
+                .first::<Uuid>(&mut *conn)
+                .await?;
+            validate_statement_replay(
+                evidence,
+                &mut *conn,
+                household_id,
+                existing_transfer_id,
+                &input,
+            )
+            .await?;
+            let (saved_journal_id, saved_transfer_id) = ledger::ledger_entries
+                .filter(ledger::household_id.eq(household_id))
+                .filter(ledger::id.eq(resource_id))
+                .select((ledger::journal_id, ledger::source_id))
+                .first::<(Uuid, Uuid)>(&mut *conn)
+                .await?;
+            let saved_transfer_id = public::transfers::table
+                .filter(public::transfers::household_id.eq(household_id))
+                .filter(public::transfers::id.eq(saved_transfer_id))
+                .select(public::transfers::id)
+                .first::<Uuid>(&mut *conn)
+                .await?;
+            let saved_journal_id = journals::journals
+                .filter(journals::household_id.eq(household_id))
+                .filter(journals::id.eq(saved_journal_id))
+                .select(journals::id)
+                .first::<Uuid>(&mut *conn)
+                .await?;
+            return Ok(PersistedTransfer {
+                transfer_id: saved_transfer_id.to_string(),
+                journal_id: saved_journal_id.to_string(),
+                ledger_entry_id: resource_id.to_string(),
+            });
+        }
+
+        ensure_open_period(&mut *conn, household_id, period_start).await?;
+        let payment_pool_kind = validate_transfer_accounts(
+            &mut *conn,
+            household_id,
+            from_member_id,
+            to_member_id,
+            &decision,
+            policy,
+        )
+        .await?;
+        validate_settlement_adjustments(&decision, payment_pool_kind)?;
+        validate_members_and_references(
+            &mut *conn,
+            household_id,
+            actor_id,
+            from_member_id,
+            to_member_id,
+            &decision,
+        )
+        .await?;
+        if let Some(loan_id) = loan_id {
+            validate_repayment(
+                &mut *conn,
+                household_id,
+                loan_id,
+                from_member_id,
+                to_member_id,
+                amount,
+            )
+            .await?;
+        }
+        let statement_decision = prepare_statement_transfer(
+            &mut *conn,
+            StatementTransferContext {
                 household_id,
                 actor_id,
-                from_member_id,
-                to_member_id,
-            )
-            .await?;
-            let inserted = diesel::insert_into(idem::idempotency_records)
-                .values((
-                    idem::household_id.eq(household_id),
-                    idem::operation.eq(OPERATION),
-                    idem::key.eq(&input.idempotency_key),
-                    idem::request_fingerprint.eq(input.request_fingerprint.to_vec()),
-                    idem::resource_kind.eq("ledger_entry"),
-                    idem::resource_id.eq(ledger_entry_id),
-                ))
-                .on_conflict((idem::household_id, idem::operation, idem::key))
-                .do_nothing()
-                .returning(idem::resource_id)
-                .get_result::<Uuid>(&mut *conn)
-                .await
-                .optional()?;
-            if inserted.is_none() {
-                let (fingerprint, resource_kind, resource_id) = idem::idempotency_records
-                    .filter(idem::household_id.eq(household_id))
-                    .filter(idem::operation.eq(OPERATION))
-                    .filter(idem::key.eq(&input.idempotency_key))
-                    .select((
-                        idem::request_fingerprint,
-                        idem::resource_kind,
-                        idem::resource_id,
-                    ))
-                    .first::<(Vec<u8>, String, Uuid)>(&mut *conn)
-                    .await?;
-                if fingerprint.as_slice() != input.request_fingerprint
-                    || resource_kind != "ledger_entry"
-                {
-                    return Err(RecordTransferPersistenceError::IdempotencyConflict);
-                }
-                let existing_transfer_id = ledger::ledger_entries
-                    .filter(ledger::household_id.eq(household_id))
-                    .filter(ledger::id.eq(resource_id))
-                    .select(ledger::source_id)
-                    .first::<Uuid>(&mut *conn)
-                    .await?;
-                validate_statement_replay(
-                    evidence,
-                    &mut *conn,
-                    household_id,
-                    existing_transfer_id,
-                    &input,
-                )
-                .await?;
-                let (saved_journal_id, saved_transfer_id) = ledger::ledger_entries
-                    .filter(ledger::household_id.eq(household_id))
-                    .filter(ledger::id.eq(resource_id))
-                    .select((ledger::journal_id, ledger::source_id))
-                    .first::<(Uuid, Uuid)>(&mut *conn)
-                    .await?;
-                let saved_transfer_id = public::transfers::table
-                    .filter(public::transfers::household_id.eq(household_id))
-                    .filter(public::transfers::id.eq(saved_transfer_id))
-                    .select(public::transfers::id)
-                    .first::<Uuid>(&mut *conn)
-                    .await?;
-                let saved_journal_id = journals::journals
-                    .filter(journals::household_id.eq(household_id))
-                    .filter(journals::id.eq(saved_journal_id))
-                    .select(journals::id)
-                    .first::<Uuid>(&mut *conn)
-                    .await?;
-                return Ok(PersistedTransfer {
-                    transfer_id: saved_transfer_id.to_string(),
-                    journal_id: saved_journal_id.to_string(),
-                    ledger_entry_id: resource_id.to_string(),
-                });
-            }
-
-            ensure_open_period(&mut *conn, household_id, period_start).await?;
-            let payment_pool_kind = validate_transfer_accounts(
-                &mut *conn,
-                household_id,
-                from_member_id,
-                to_member_id,
-                &decision,
-                policy,
-            )
-            .await?;
-            validate_settlement_adjustments(&decision, payment_pool_kind)?;
-            validate_members_and_references(
-                &mut *conn,
-                household_id,
-                actor_id,
-                from_member_id,
-                to_member_id,
-                &decision,
-            )
-            .await?;
-            if let Some(loan_id) = loan_id {
-                validate_repayment(
-                    &mut *conn,
-                    household_id,
-                    loan_id,
-                    from_member_id,
-                    to_member_id,
-                    amount,
-                )
-                .await?;
-            }
-            let statement_decision = prepare_statement_transfer(
-                &mut *conn,
-                StatementTransferContext {
-                    household_id,
-                    actor_id,
-                    ledger_entry_id,
-                    occurred_at: input.occurred_at,
-                    amount,
-                    decision: &decision,
-                    input: &input,
-                    evidence,
-                },
-            )
-            .await?;
-
-            diesel::insert_into(journals::journals)
-                .values((
-                    journals::id.eq(journal_id),
-                    journals::household_id.eq(household_id),
-                    journals::source_kind.eq("transfer"),
-                    journals::source_id.eq(transfer_id),
-                    journals::idempotency_key.eq(&input.idempotency_key),
-                    journals::occurred_at.eq(input.occurred_at),
-                    journals::created_by.eq(actor_id),
-                    journals::created_at.eq(now),
-                ))
-                .execute(&mut *conn)
-                .await?;
-            for line in decision.journal.entries() {
-                let line_no = i32::try_from(line.line_no).map_err(|_| {
-                    RecordTransferPersistenceError::NumericOutOfRange("journal line_no")
-                })?;
-                let line_amount = line.amount.value();
-                let (account_id, pool_id, member_id) = match &line.target {
-                    JournalTarget::Account(id) => {
-                        (Some(parse_uuid(id.as_str(), "account_id")?), None, None)
-                    }
-                    JournalTarget::Pool(id) => {
-                        (None, Some(parse_uuid(id.as_str(), "pool_id")?), None)
-                    }
-                    JournalTarget::Member(id) => {
-                        (None, None, Some(parse_uuid(id.as_str(), "member_id")?))
-                    }
-                    JournalTarget::Clearing => (None, None, None),
-                };
-                diesel::insert_into(public::journal_entries::table)
-                    .values((
-                        public::journal_entries::household_id.eq(household_id),
-                        public::journal_entries::journal_id.eq(journal_id),
-                        public::journal_entries::line_no.eq(line_no),
-                        public::journal_entries::account_id.eq(account_id),
-                        public::journal_entries::pool_id.eq(pool_id),
-                        public::journal_entries::member_id.eq(member_id),
-                        public::journal_entries::debit_yen.eq(if line.side == PostingSide::Debit {
-                            line_amount
-                        } else {
-                            0
-                        }),
-                        public::journal_entries::credit_yen.eq(
-                            if line.side == PostingSide::Credit {
-                                line_amount
-                            } else {
-                                0
-                            },
-                        ),
-                        public::journal_entries::memo.eq(line.memo),
-                    ))
-                    .execute(&mut *conn)
-                    .await?;
-            }
-            diesel::insert_into(public::transfers::table)
-                .values((
-                    public::transfers::id.eq(transfer_id),
-                    public::transfers::household_id.eq(household_id),
-                    public::transfers::journal_id.eq(journal_id),
-                    public::transfers::from_member_id.eq(from_member_id),
-                    public::transfers::to_member_id.eq(to_member_id),
-                    public::transfers::kind.eq(decision.kind.as_str()),
-                    public::transfers::amount_yen.eq(amount),
-                    public::transfers::description.eq(&decision.description),
-                    public::transfers::payment_account_id.eq(payment_account_id),
-                    public::transfers::loan_id.eq(loan_id),
-                    public::transfers::created_by.eq(actor_id),
-                    public::transfers::created_at.eq(now),
-                ))
-                .execute(&mut *conn)
-                .await?;
-            diesel::insert_into(ledger::ledger_entries)
-                .values((
-                    ledger::id.eq(ledger_entry_id),
-                    ledger::household_id.eq(household_id),
-                    ledger::journal_id.eq(journal_id),
-                    ledger::source_kind.eq("transfer"),
-                    ledger::source_id.eq(transfer_id),
-                    ledger::occurred_at.eq(input.occurred_at),
-                    ledger::description.eq(&decision.description),
-                    ledger::amount_yen.eq(amount),
-                    ledger::created_at.eq(now),
-                ))
-                .execute(&mut *conn)
-                .await?;
-            if let Some(statement) = statement_decision {
-                insert_statement_confirmation(
-                    evidence,
-                    &mut *conn,
-                    household_id,
-                    actor_id,
-                    transfer_id,
-                    statement,
-                )
-                .await?;
-            }
-            for adjustment in &decision.settlement_adjustments {
-                diesel::insert_into(public::settlement_adjustments::table)
-                    .values((
-                        public::settlement_adjustments::id.eq(Uuid::new_v4()),
-                        public::settlement_adjustments::household_id.eq(household_id),
-                        public::settlement_adjustments::period_start.eq(period_start),
-                        public::settlement_adjustments::member_id.eq(parse_uuid(
-                            adjustment.member_id.as_str(),
-                            "adjustment member_id",
-                        )?),
-                        public::settlement_adjustments::source_kind.eq(decision.kind.as_str()),
-                        public::settlement_adjustments::source_id.eq(transfer_id),
-                        public::settlement_adjustments::amount_yen.eq(adjustment.amount_yen),
-                        public::settlement_adjustments::created_at.eq(now),
-                    ))
-                    .execute(&mut *conn)
-                    .await?;
-            }
-            horse_postgres_common::insert_ui_change(
-                &mut *conn,
-                household_id,
                 ledger_entry_id,
-                i64::try_from(decision.event.revision).map_err(|_| {
-                    RecordTransferPersistenceError::NumericOutOfRange("event revision")
-                })?,
+                occurred_at: input.occurred_at,
+                amount,
+                decision: &decision,
+                input: &input,
+                evidence,
+            },
+        )
+        .await?;
+
+        diesel::insert_into(journals::journals)
+            .values((
+                journals::id.eq(journal_id),
+                journals::household_id.eq(household_id),
+                journals::source_kind.eq("transfer"),
+                journals::source_id.eq(transfer_id),
+                journals::idempotency_key.eq(&input.idempotency_key),
+                journals::occurred_at.eq(input.occurred_at),
+                journals::created_by.eq(actor_id),
+                journals::created_at.eq(now),
+            ))
+            .execute(&mut *conn)
+            .await?;
+        for line in decision.journal.entries() {
+            let line_no = i32::try_from(line.line_no).map_err(|_| {
+                RecordTransferPersistenceError::NumericOutOfRange("journal line_no")
+            })?;
+            let line_amount = line.amount.value();
+            let (account_id, pool_id, member_id) = match &line.target {
+                JournalTarget::Account(id) => {
+                    (Some(parse_uuid(id.as_str(), "account_id")?), None, None)
+                }
+                JournalTarget::Pool(id) => (None, Some(parse_uuid(id.as_str(), "pool_id")?), None),
+                JournalTarget::Member(id) => {
+                    (None, None, Some(parse_uuid(id.as_str(), "member_id")?))
+                }
+                JournalTarget::Clearing => (None, None, None),
+            };
+            diesel::insert_into(public::journal_entries::table)
+                .values((
+                    public::journal_entries::household_id.eq(household_id),
+                    public::journal_entries::journal_id.eq(journal_id),
+                    public::journal_entries::line_no.eq(line_no),
+                    public::journal_entries::account_id.eq(account_id),
+                    public::journal_entries::pool_id.eq(pool_id),
+                    public::journal_entries::member_id.eq(member_id),
+                    public::journal_entries::debit_yen.eq(if line.side == PostingSide::Debit {
+                        line_amount
+                    } else {
+                        0
+                    }),
+                    public::journal_entries::credit_yen.eq(if line.side == PostingSide::Credit {
+                        line_amount
+                    } else {
+                        0
+                    }),
+                    public::journal_entries::memo.eq(line.memo),
+                ))
+                .execute(&mut *conn)
+                .await?;
+        }
+        diesel::insert_into(public::transfers::table)
+            .values((
+                public::transfers::id.eq(transfer_id),
+                public::transfers::household_id.eq(household_id),
+                public::transfers::journal_id.eq(journal_id),
+                public::transfers::from_member_id.eq(from_member_id),
+                public::transfers::to_member_id.eq(to_member_id),
+                public::transfers::kind.eq(decision.kind.as_str()),
+                public::transfers::amount_yen.eq(amount),
+                public::transfers::description.eq(&decision.description),
+                public::transfers::payment_account_id.eq(payment_account_id),
+                public::transfers::loan_id.eq(loan_id),
+                public::transfers::created_by.eq(actor_id),
+                public::transfers::created_at.eq(now),
+            ))
+            .execute(&mut *conn)
+            .await?;
+        diesel::insert_into(ledger::ledger_entries)
+            .values((
+                ledger::id.eq(ledger_entry_id),
+                ledger::household_id.eq(household_id),
+                ledger::journal_id.eq(journal_id),
+                ledger::source_kind.eq("transfer"),
+                ledger::source_id.eq(transfer_id),
+                ledger::occurred_at.eq(input.occurred_at),
+                ledger::description.eq(&decision.description),
+                ledger::amount_yen.eq(amount),
+                ledger::created_at.eq(now),
+            ))
+            .execute(&mut *conn)
+            .await?;
+        if let Some(statement) = statement_decision {
+            insert_statement_confirmation(
+                evidence,
+                &mut *conn,
+                household_id,
                 actor_id,
-                Utc::now(),
-                bookkeeping_application::ui_changes::transfer_recorded(
-                    decision.event.changed_fields.iter().copied(),
-                ),
+                transfer_id,
+                statement,
             )
             .await?;
-            Ok(PersistedTransfer {
-                transfer_id: transfer_id.to_string(),
-                journal_id: journal_id.to_string(),
-                ledger_entry_id: ledger_entry_id.to_string(),
-            })
+        }
+        for adjustment in &decision.settlement_adjustments {
+            diesel::insert_into(public::settlement_adjustments::table)
+                .values((
+                    public::settlement_adjustments::id.eq(Uuid::new_v4()),
+                    public::settlement_adjustments::household_id.eq(household_id),
+                    public::settlement_adjustments::period_start.eq(period_start),
+                    public::settlement_adjustments::member_id.eq(parse_uuid(
+                        adjustment.member_id.as_str(),
+                        "adjustment member_id",
+                    )?),
+                    public::settlement_adjustments::source_kind.eq(decision.kind.as_str()),
+                    public::settlement_adjustments::source_id.eq(transfer_id),
+                    public::settlement_adjustments::amount_yen.eq(adjustment.amount_yen),
+                    public::settlement_adjustments::created_at.eq(now),
+                ))
+                .execute(&mut *conn)
+                .await?;
+        }
+        horse_postgres_common::insert_ui_change(
+            &mut *conn,
+            household_id,
+            ledger_entry_id,
+            i64::try_from(decision.event.revision)
+                .map_err(|_| RecordTransferPersistenceError::NumericOutOfRange("event revision"))?,
+            actor_id,
+            Utc::now(),
+            bookkeeping_application::ui_changes::transfer_recorded(
+                decision.event.changed_fields.iter().copied(),
+            ),
+        )
+        .await?;
+        Ok(PersistedTransfer {
+            transfer_id: transfer_id.to_string(),
+            journal_id: journal_id.to_string(),
+            ledger_entry_id: ledger_entry_id.to_string(),
+        })
     }
 }
 

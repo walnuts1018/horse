@@ -201,7 +201,8 @@ fn funding_schedule_amount(
                     )
                     .ok_or(ClosePeriodError::InvalidFundingSchedule)?;
             }
-            let mut total = crate::Yen::new(0).map_err(|_| ClosePeriodError::FundingAmountOverflow)?;
+            let mut total =
+                crate::Yen::new(0).map_err(|_| ClosePeriodError::FundingAmountOverflow)?;
             let schedule_amount = crate::Yen::new(schedule.amount_yen)
                 .map_err(|_| ClosePeriodError::FundingAmountOverflow)?;
             while occurrence < period_end_day

@@ -679,9 +679,7 @@ async fn list_documents(
         },
         None => None,
     };
-    use horse_postgres_common::schema::public::{
-        household_members, source_documents,
-    };
+    use horse_postgres_common::schema::public::{household_members, source_documents};
     let mut pooled = match state.pool.get().await {
         Ok(pooled) => pooled,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -718,8 +716,8 @@ async fn list_documents(
             .replace('\\', "\\\\")
             .replace('%', "\\%")
             .replace('_', "\\_");
-        documents_query =
-            documents_query.filter(source_documents::original_filename.ilike(format!("%{escaped}%")));
+        documents_query = documents_query
+            .filter(source_documents::original_filename.ilike(format!("%{escaped}%")));
     }
     if let Some((cursor_created_at, cursor_id)) = cursor {
         documents_query = documents_query.filter(
@@ -821,8 +819,16 @@ async fn list_documents(
         .into_iter()
         .map(|(id, sha256, mime_type, source_kind, name, created_at)| {
             let has_evidence = batch.evidence_doc_ids.contains(&id);
-            let confirmations = batch.confirmations_by_doc.get(&id).cloned().unwrap_or_default();
-            let attachments = batch.attachments_by_doc.get(&id).cloned().unwrap_or_default();
+            let confirmations = batch
+                .confirmations_by_doc
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+            let attachments = batch
+                .attachments_by_doc
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
             let attachment_parent = batch.parent_by_doc.get(&id).cloned();
             json!({
                 "id": id,
@@ -951,8 +957,8 @@ async fn load_document_list_batch(
         transfer_id,
     ) in confirmation_rows
     {
-        let resolved_purchase =
-            purchase_id.or_else(|| correction_id.and_then(|id| corrections_by_id.get(&id).copied()));
+        let resolved_purchase = purchase_id
+            .or_else(|| correction_id.and_then(|id| corrections_by_id.get(&id).copied()));
         let mut confirmation = json!({
             "sourceReference": source_reference,
             "purchaseId": resolved_purchase.map(|id| id.to_string()).unwrap_or_default(),
@@ -969,7 +975,10 @@ async fn load_document_list_batch(
         if let Some(id) = transfer_id {
             confirmation["transferId"] = json!(id);
         }
-        confirmations_by_doc.entry(doc_id).or_default().push(confirmation);
+        confirmations_by_doc
+            .entry(doc_id)
+            .or_default()
+            .push(confirmation);
     }
 
     let attachment_rows = source_document_attachments::table
@@ -1019,12 +1028,15 @@ async fn load_document_list_batch(
         if doc_id_set.contains(&parent_id)
             && let Some(child_name) = doc_names.get(&child_id)
         {
-            attachments_by_doc.entry(parent_id).or_default().push(json!({
-                "id": child_id,
-                "name": child_name,
-                "filename": filename,
-                "mimeType": mime_type
-            }));
+            attachments_by_doc
+                .entry(parent_id)
+                .or_default()
+                .push(json!({
+                    "id": child_id,
+                    "name": child_name,
+                    "filename": filename,
+                    "mimeType": mime_type
+                }));
         }
         if doc_id_set.contains(&child_id)
             && !parent_by_doc.contains_key(&child_id)
@@ -2782,14 +2794,8 @@ async fn events(
             }
         }
 
-        if let Some((
-            event_cursor,
-            event_type,
-            entity_id,
-            revision,
-            changed_fields,
-            created_at,
-        )) = state.pending.pop_front()
+        if let Some((event_cursor, event_type, entity_id, revision, changed_fields, created_at)) =
+            state.pending.pop_front()
         {
             let event = json!({
                 "cursor": event_cursor,
@@ -3261,9 +3267,18 @@ mod reconciliation_tests {
     fn document_content_sets_security_headers_and_sanitizes_disposition_and_mime() {
         use axum::http::header;
         let pdf = super::build_document_content_response(b"%PDF-1.7".to_vec(), "application/pdf");
-        assert_eq!(pdf.headers().get(header::CONTENT_TYPE).unwrap(), "application/pdf");
-        assert_eq!(pdf.headers().get(header::CONTENT_DISPOSITION).unwrap(), "inline");
-        assert_eq!(pdf.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+        assert_eq!(
+            pdf.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/pdf"
+        );
+        assert_eq!(
+            pdf.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+            "inline"
+        );
+        assert_eq!(
+            pdf.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+            "nosniff"
+        );
         assert_eq!(
             pdf.headers().get("content-security-policy").unwrap(),
             "default-src 'none'; sandbox"
@@ -3275,21 +3290,30 @@ mod reconciliation_tests {
 
         let csv = super::build_document_content_response(b"a,b\n".to_vec(), "text/csv");
         assert_eq!(csv.headers().get(header::CONTENT_TYPE).unwrap(), "text/csv");
-        assert_eq!(csv.headers().get(header::CONTENT_DISPOSITION).unwrap(), "attachment");
+        assert_eq!(
+            csv.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+            "attachment"
+        );
 
         let html = super::build_document_content_response(b"<script>".to_vec(), "text/html");
         assert_eq!(
             html.headers().get(header::CONTENT_TYPE).unwrap(),
             "application/octet-stream"
         );
-        assert_eq!(html.headers().get(header::CONTENT_DISPOSITION).unwrap(), "attachment");
+        assert_eq!(
+            html.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+            "attachment"
+        );
 
         let svg = super::build_document_content_response(b"<svg/>".to_vec(), "image/svg+xml");
         assert_eq!(
             svg.headers().get(header::CONTENT_TYPE).unwrap(),
             "application/octet-stream"
         );
-        assert_eq!(svg.headers().get(header::CONTENT_DISPOSITION).unwrap(), "attachment");
+        assert_eq!(
+            svg.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+            "attachment"
+        );
 
         assert_eq!(
             super::document_mime("statement.csv", "text/csv", b"a,b\n"),

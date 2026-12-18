@@ -337,7 +337,8 @@ async fn load_evidence(
             .filter(|(_, left_at)| left_at.is_none_or(|left| left > period_start_at))
             .map(|(member_id, _)| *member_id)
             .collect();
-        let mut latest_schedules = BTreeMap::<(Uuid, Uuid), (Uuid, i64, &str, NaiveDate, Option<NaiveDate>)>::new();
+        let mut latest_schedules =
+            BTreeMap::<(Uuid, Uuid), (Uuid, i64, &str, NaiveDate, Option<NaiveDate>)>::new();
         for (
             schedule_household,
             id,
@@ -360,19 +361,19 @@ async fn load_evidence(
             }
             latest_schedules.insert(
                 (*member, *pool),
-                (*id, *amount, cadence.as_str(), *schedule_start, *schedule_end),
+                (
+                    *id,
+                    *amount,
+                    cadence.as_str(),
+                    *schedule_start,
+                    *schedule_end,
+                ),
             );
         }
-        for ((member, pool), (id, amount, cadence, schedule_start, schedule_end)) in latest_schedules
+        for ((member, pool), (id, amount, cadence, schedule_start, schedule_end)) in
+            latest_schedules
         {
-            let yen = schedule_amount(
-                *start,
-                end,
-                amount,
-                cadence,
-                schedule_start,
-                schedule_end,
-            )?;
+            let yen = schedule_amount(*start, end, amount, cadence, schedule_start, schedule_end)?;
             if yen > 0 {
                 let key = (*household, period.clone());
                 let total = schedule_totals

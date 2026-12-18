@@ -71,8 +71,9 @@ pub async fn graphql_ledger(
         let id = row.id;
         let node = match row.source_kind.as_str() {
             "purchase" | "PURCHASE" => {
-                let Some(ledger_entry::Node::Purchase(purchase)) =
-                    purchase_nodes.get(&("Purchase".to_owned(), row.source_id)).cloned()
+                let Some(ledger_entry::Node::Purchase(purchase)) = purchase_nodes
+                    .get(&("Purchase".to_owned(), row.source_id))
+                    .cloned()
                 else {
                     return Err(Error::new("not found"));
                 };
@@ -90,8 +91,9 @@ pub async fn graphql_ledger(
                 let purchase_id = row.source_purchase_id.ok_or_else(|| {
                     crate::internal_error("correction ledger entry has no source purchase")
                 })?;
-                let Some(ledger_entry::Node::Purchase(purchase)) =
-                    purchase_nodes.get(&("Purchase".to_owned(), purchase_id)).cloned()
+                let Some(ledger_entry::Node::Purchase(purchase)) = purchase_nodes
+                    .get(&("Purchase".to_owned(), purchase_id))
+                    .cloned()
                 else {
                     return Err(Error::new("not found"));
                 };

@@ -76,8 +76,10 @@ pub fn is_unique_violation(error: &diesel::result::Error) -> bool {
 pub fn is_retryable_serialization_or_deadlock(error: &diesel::result::Error) -> bool {
     match error {
         diesel::result::Error::DatabaseError(kind, info) => {
-            matches!(kind, diesel::result::DatabaseErrorKind::SerializationFailure)
-                || info.message().contains("deadlock detected")
+            matches!(
+                kind,
+                diesel::result::DatabaseErrorKind::SerializationFailure
+            ) || info.message().contains("deadlock detected")
                 || info.message().contains("could not serialize")
         }
         _ => false,

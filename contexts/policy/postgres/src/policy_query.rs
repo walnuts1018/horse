@@ -818,7 +818,9 @@ async fn budget_period_projections(
             .await?;
         let missing_item_ids: Vec<Uuid> = purchase_corrections
             .iter()
-            .filter_map(|(_, _, item_id, _)| (*item_id).filter(|id| !item_categories.contains_key(id)))
+            .filter_map(|(_, _, item_id, _)| {
+                (*item_id).filter(|id| !item_categories.contains_key(id))
+            })
             .collect();
         if !missing_item_ids.is_empty() {
             let missing_items = items::purchase_items

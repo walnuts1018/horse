@@ -10,7 +10,9 @@ use cross_context_application::financial_mutations::{
 use diesel_async::AsyncConnection;
 use uuid::Uuid;
 
-use crate::{PgPool, evidence_operations::EvidencePostgresOperations, evidence_workflows, policy_data};
+use crate::{
+    PgPool, evidence_operations::EvidencePostgresOperations, evidence_workflows, policy_data,
+};
 
 struct TxErr(FinancialMutationError);
 

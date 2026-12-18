@@ -488,9 +488,7 @@ mod tests {
             let mut state = hub.state.lock().unwrap();
             let tx = &mut state.drafts.get_mut(&slow_id).unwrap().tx;
             while tx
-                .try_send(SharedPurchaseDraftChange {
-                    cursor: "0".into(),
-                })
+                .try_send(SharedPurchaseDraftChange { cursor: "0".into() })
                 .is_ok()
             {}
         }
@@ -500,31 +498,60 @@ mod tests {
         }
         #[async_trait::async_trait]
         impl SubscriptionQuery for DraftQuery {
-            async fn session_is_valid(&self, _: Uuid, _: [u8; 32]) -> std::result::Result<bool, String> {
+            async fn session_is_valid(
+                &self,
+                _: Uuid,
+                _: [u8; 32],
+            ) -> std::result::Result<bool, String> {
                 Ok(true)
             }
-            async fn household_access(&self, _: Uuid, _: Uuid) -> std::result::Result<bool, String> {
+            async fn household_access(
+                &self,
+                _: Uuid,
+                _: Uuid,
+            ) -> std::result::Result<bool, String> {
                 Ok(true)
             }
             async fn latest_purchase_cursor(&self, _: Uuid) -> std::result::Result<i64, String> {
                 Ok(0)
             }
-            async fn purchase_events(&self, _: Vec<(Uuid, i64)>) -> std::result::Result<Vec<PurchaseEvent>, String> {
+            async fn purchase_events(
+                &self,
+                _: Vec<(Uuid, i64)>,
+            ) -> std::result::Result<Vec<PurchaseEvent>, String> {
                 Ok(vec![])
             }
-            async fn purchase_id_for_item(&self, _: Uuid) -> std::result::Result<Option<Uuid>, String> {
+            async fn purchase_id_for_item(
+                &self,
+                _: Uuid,
+            ) -> std::result::Result<Option<Uuid>, String> {
                 Ok(None)
             }
-            async fn purchase_snapshot(&self, _: Uuid, _: Uuid) -> std::result::Result<Option<PurchaseSnapshot>, String> {
+            async fn purchase_snapshot(
+                &self,
+                _: Uuid,
+                _: Uuid,
+            ) -> std::result::Result<Option<PurchaseSnapshot>, String> {
                 Ok(None)
             }
-            async fn shared_draft_revision(&self, _: Uuid, _: i64) -> std::result::Result<Option<i64>, String> {
+            async fn shared_draft_revision(
+                &self,
+                _: Uuid,
+                _: i64,
+            ) -> std::result::Result<Option<i64>, String> {
                 Ok(Some(5))
             }
-            async fn shared_draft_is_accessible(&self, _: Uuid, _: Uuid) -> std::result::Result<bool, String> {
+            async fn shared_draft_is_accessible(
+                &self,
+                _: Uuid,
+                _: Uuid,
+            ) -> std::result::Result<bool, String> {
                 Ok(true)
             }
-            async fn shared_draft_revisions(&self, _: Vec<(Uuid, i64)>) -> std::result::Result<HashMap<Uuid, i64>, String> {
+            async fn shared_draft_revisions(
+                &self,
+                _: Vec<(Uuid, i64)>,
+            ) -> std::result::Result<HashMap<Uuid, i64>, String> {
                 Ok(HashMap::from([(self.draft_id, 5)]))
             }
         }
