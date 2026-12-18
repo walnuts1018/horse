@@ -26,7 +26,6 @@ pub mod purchase_edit_mutations;
 pub mod purchase_mutations;
 pub mod purchase_node_batch_query;
 pub mod purchase_search_query;
-pub mod record_repayment;
 pub mod record_transfer;
 pub mod settlement_preview;
 pub mod settlement_query;

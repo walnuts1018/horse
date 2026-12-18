@@ -5,11 +5,7 @@ use uuid::Uuid;
 
 use bookkeeping_application::{
     AccountId, MemberId,
-    record_repayment::{
-        Loan as RepaymentLoan, LoanId as RepaymentLoanId, PoolKind as RepaymentPoolKind,
-        RepaymentSource,
-    },
-    record_transfer::{PoolKind as TransferPoolKind, TransferAccount},
+    record_transfer::{LoanBasis, LoanId, PoolKind as TransferPoolKind, TransferAccount},
 };
 use bookkeeping_domain::{
     AccountingPeriod, OpenAccountingPeriod, PoolId, PositiveYen, YearMonth, Yen,
@@ -48,10 +44,9 @@ pub struct TransferCommandContext {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepaymentCommandContext {
     pub accounting_period: OpenAccountingPeriod,
-    pub loan: RepaymentLoan,
-    pub repaid_so_far: Yen,
-    pub source: Option<RepaymentSource>,
-    pub destination_account: Option<AccountId>,
+    pub loan: LoanBasis,
+    pub payment_account: Option<TransferAccount>,
+    pub destination_account: Option<TransferAccount>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,14 +175,15 @@ pub async fn load_repayment_command_context_with_conn(
     let principal =
         PositiveYen::new(principal).map_err(|_| FinancialCommandContextError::InvalidLoan)?;
     let repaid = Yen::new(repaid).map_err(|_| FinancialCommandContextError::InvalidLoan)?;
-    let loan = RepaymentLoan {
-        id: RepaymentLoanId::new(loan_id.to_string())
+    let loan = LoanBasis {
+        id: LoanId::new(loan_id.to_string())
             .map_err(|_| FinancialCommandContextError::InvalidLoan)?,
-        lender: MemberId::new(lender_id.to_string())
+        lender_id: MemberId::new(lender_id.to_string())
             .map_err(|_| FinancialCommandContextError::InvalidLoan)?,
-        borrower: MemberId::new(borrower_id.to_string())
+        borrower_id: MemberId::new(borrower_id.to_string())
             .map_err(|_| FinancialCommandContextError::InvalidLoan)?,
-        principal,
+        principal_yen: principal,
+        repaid_yen: repaid,
     };
     let source_account = load_account_details_with_conn(
         conn,
@@ -205,34 +201,28 @@ pub async fn load_repayment_command_context_with_conn(
         policy,
     )
     .await?;
-    let source: Option<RepaymentSource> = source_account
-        .map(
-            |(account_id, pool_id, kind)| -> Result<RepaymentSource, FinancialCommandContextError> {
-                let pool_kind = match kind.as_str() {
-                    "PERSONAL" => Ok(RepaymentPoolKind::Personal),
-                    "SHARED" => Ok(RepaymentPoolKind::Shared),
-                    _ => Err(FinancialCommandContextError::InvalidPoolKind(kind)),
-                }?;
-                Ok(RepaymentSource {
-                    account_id: AccountId::new(account_id.to_string())
-                        .map_err(|_| FinancialCommandContextError::InvalidLoan)?,
-                    pool_id: PoolId::new(pool_id.to_string())
-                        .map_err(|_| FinancialCommandContextError::InvalidLoan)?,
-                    pool_kind,
-                })
-            },
-        )
-        .transpose()?;
-    let destination_account = destination_account
-        .map(|(id, _, _)| AccountId::new(id.to_string()))
+    let to_transfer_account = |row: Option<(Uuid, Uuid, String)>| -> Result<Option<TransferAccount>, FinancialCommandContextError> {
+        row.map(|(account_id, pool_id, kind)| {
+            let pool_kind = match kind.as_str() {
+                "PERSONAL" => Ok(TransferPoolKind::Personal),
+                "SHARED" => Ok(TransferPoolKind::Shared),
+                _ => Err(FinancialCommandContextError::InvalidPoolKind(kind)),
+            }?;
+            Ok(TransferAccount {
+                id: AccountId::new(account_id.to_string())
+                    .map_err(|_| FinancialCommandContextError::InvalidLoan)?,
+                pool_id: PoolId::new(pool_id.to_string())
+                    .map_err(|_| FinancialCommandContextError::InvalidLoan)?,
+                pool_kind,
+            })
+        })
         .transpose()
-        .map_err(|_| FinancialCommandContextError::InvalidLoan)?;
+    };
     Ok(RepaymentCommandContext {
         accounting_period,
         loan,
-        repaid_so_far: repaid,
-        source,
-        destination_account,
+        payment_account: to_transfer_account(source_account)?,
+        destination_account: to_transfer_account(destination_account)?,
     })
 }
 

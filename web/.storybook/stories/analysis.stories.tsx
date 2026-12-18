@@ -21,7 +21,7 @@ function month(variables: Variables, field: "from" | "to") {
   return typeof value === "string" && /^\d{4}-\d{2}$/.test(value) ? value : "2026-12";
 }
 
-function analysisFixtures(populated: boolean) {
+function analysisFixtures(populated: boolean, failFirstPriceRequest = false) {
   const dining = storyHousehold.categories[0] ?? { id: "food", name: "食費" };
   const essentials = storyHousehold.categories[1] ?? { id: "daily", name: "日用品" };
   const viewerName =
@@ -164,27 +164,31 @@ function analysisFixtures(populated: boolean) {
           ),
         };
       },
-      AnalysisPurchasePriceObservationsQuery: (variables: Variables) => ({
-        purchasePriceObservations:
-          populated &&
-          Array.isArray(variables.itemIds) &&
-          variables.itemIds.includes(milkItemId)
-            ? [
-                {
-                  itemId: milkItemId,
-                  occurredAt: `${month(variables, "to")}-10T07:00:00Z`,
-                  amountYen: 270,
-                  remainingRefundableAmountYen: 270,
-                  effectiveUnitPriceNumeratorYen: "270",
-                  effectiveUnitPriceDenominator: "1",
-                  printedUnitPriceYen: 270,
-                  printedUnitPriceQuantityNumerator: "1",
-                  printedUnitPriceQuantityDenominator: "1",
-                  printedUnitPriceUnit: "本",
-                },
-              ]
-            : [],
-      }),
+      AnalysisPurchasePriceObservationsQuery: (variables: Variables) => {
+        if (failFirstPriceRequest) {
+          failFirstPriceRequest = false;
+          throw new Error("Storybook: price request failed");
+        }
+        return {
+          purchasePriceObservations:
+            populated && Array.isArray(variables.itemIds) && variables.itemIds.includes(milkItemId)
+              ? [
+                  {
+                    itemId: milkItemId,
+                    occurredAt: `${month(variables, "to")}-10T07:00:00Z`,
+                    amountYen: 270,
+                    remainingRefundableAmountYen: 270,
+                    effectiveUnitPriceNumeratorYen: "270",
+                    effectiveUnitPriceDenominator: "1",
+                    printedUnitPriceYen: 270,
+                    printedUnitPriceQuantityNumerator: "1",
+                    printedUnitPriceQuantityDenominator: "1",
+                    printedUnitPriceUnit: "本",
+                  },
+                ]
+              : [],
+        };
+      },
       AnalysisEvidenceQuery: (variables: Variables) => {
         const occurredAt = `${month(variables, "to")}-10T07:00:00Z`;
         const observation = {
@@ -256,6 +260,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const WithActivity: Story = { beforeEach: () => analysisFixtures(true) };
+export const PriceRetry: Story = { beforeEach: () => analysisFixtures(true, true) };
 export const Empty: Story = {
   args: { household: { ...storyHousehold, id: "story-empty-analysis" } },
   beforeEach: () => analysisFixtures(false),

@@ -11,7 +11,6 @@ mod money;
 mod period;
 mod purchase;
 pub mod purchase_commands;
-pub mod record_repayment;
 pub mod record_transfer;
 pub mod review;
 mod settlement;
@@ -69,11 +68,6 @@ pub use purchase::{
     PaymentFundingSnapshot, PoolAllocation, PostPurchaseCommand, PostPurchaseDecision,
     PostPurchaseError, PostingTarget, Purchase, PurchaseEvent, PurchaseId, PurchaseItem,
     PurchaseLifecycle, PurchasePostingMemo, SettlementPolicy, Side, decide_post_purchase,
-};
-pub use record_repayment::{
-    Loan as RepaymentLoan, LoanId as RepaymentLoanId, PoolKind as RepaymentPoolKind,
-    RecordRepaymentCommand, RecordRepaymentDecision, RepaymentError, RepaymentEvent,
-    RepaymentJournalLine, RepaymentSettlementAdjustment, RepaymentSource, decide_record_repayment,
 };
 pub use record_transfer::{
     JournalLine as TransferJournalLine, JournalTarget as TransferJournalTarget,

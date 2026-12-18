@@ -9,6 +9,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.table caption {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-align: start;
+}
+
 .table :is(th, td) {
   padding: 0.625rem 0.375rem;
   border-bottom: 1px solid var(--line);
@@ -31,6 +37,16 @@
   margin-top: 0.25rem;
   color: var(--muted);
   font-weight: normal;
+}
+
+.table a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.table a:hover {
+  text-decoration-thickness: 2px;
 }
 
 .message,

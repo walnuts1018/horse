@@ -1,7 +1,7 @@
 use crate::{PgPool, evidence_operations::EvidencePostgresOperations};
 use bookkeeping_application::workflow_failure::{WorkflowFailure, WorkflowRejection};
 use bookkeeping_postgres::{
-    account_income, account_movement, correct_purchase, record_repayment, record_transfer,
+    account_income, account_movement, correct_purchase, record_transfer, statement_transfer,
     statement_transfer,
 };
 use chrono::{DateTime, Utc};
@@ -171,31 +171,6 @@ pub async fn find_record_transfer_replay(
         .map_err(map_transfer_error)
 }
 
-pub async fn persist_record_repayment(
-    pool: &PgPool,
-    input: record_repayment::PersistRecordRepayment,
-    decision: bookkeeping_domain::record_repayment::RecordRepaymentDecision,
-) -> Result<
-    record_repayment::PersistedRepayment,
-    WorkflowFailure<WorkflowRejection, record_repayment::RecordRepaymentPersistenceError>,
-> {
-    record_repayment::persist_record_repayment(pool, input, decision, &EvidencePostgresOperations)
-        .await
-        .map_err(map_repayment_error)
-}
-
-pub async fn find_record_repayment_replay(
-    pool: &PgPool,
-    input: &record_repayment::FindRecordRepaymentReplay,
-) -> Result<
-    Option<String>,
-    WorkflowFailure<WorkflowRejection, record_repayment::RecordRepaymentPersistenceError>,
-> {
-    record_repayment::find_record_repayment_replay(pool, input, &EvidencePostgresOperations)
-        .await
-        .map_err(map_repayment_error)
-}
-
 pub(crate) fn map_transfer_error(
     error: record_transfer::RecordTransferPersistenceError,
 ) -> WorkflowFailure<WorkflowRejection, record_transfer::RecordTransferPersistenceError> {
@@ -219,35 +194,6 @@ pub(crate) fn map_transfer_error(
         | E::InvalidAccountKind
         | E::AccountWithoutPool
         | E::AccountOwnershipMismatch
-        | E::SourceIsNotBankStatement
-        | E::StatementExtractionUnavailable
-        | E::StatementDoesNotMatchTransfer
-        | E::InvalidDecision => WorkflowFailure::Decision(WorkflowRejection::InvalidInput),
-        error => WorkflowFailure::Infrastructure(error),
-    }
-}
-
-pub(crate) fn map_repayment_error(
-    error: record_repayment::RecordRepaymentPersistenceError,
-) -> WorkflowFailure<WorkflowRejection, record_repayment::RecordRepaymentPersistenceError> {
-    use record_repayment::RecordRepaymentPersistenceError as E;
-    match error {
-        E::IdempotencyConflict | E::AccountingPeriodClosed | E::StatementAlreadyConfirmed => {
-            WorkflowFailure::Conflict
-        }
-        E::HouseholdNotFound
-        | E::LoanNotFound
-        | E::MemberNotFound
-        | E::SourceDocumentNotFound
-        | E::StatementReferenceNotFound => WorkflowFailure::NotFound,
-        E::InvalidUuid(_)
-        | E::InvalidPeriod
-        | E::InvalidIdempotencyKey
-        | E::NumericOutOfRange(_)
-        | E::LoanDirectionMismatch
-        | E::RepaymentExceedsOutstanding
-        | E::AccountNotFound
-        | E::InvalidAccountKind
         | E::SourceIsNotBankStatement
         | E::StatementExtractionUnavailable
         | E::StatementDoesNotMatchTransfer

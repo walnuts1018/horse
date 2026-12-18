@@ -1,0 +1,26 @@
+import { expect, test } from "@playwright/test";
+
+test("品目の単価取得に失敗しても、支出内訳を残して単価だけを再取得できる", async ({ page }) => {
+  const story = encodeURIComponent("画面-支出内訳--price-retry");
+  await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+  await page.getByRole("combobox", { name: "集計", exact: true }).selectOption("item", {
+    timeout: 10_000,
+  });
+
+  const price = page.getByRole("region", { name: "品目別の価格" });
+  await expect(price.getByRole("columnheader", { name: "平均購入額" })).toBeVisible();
+  await expect(price.getByRole("row", { name: /牛乳/ })).toContainText("270");
+
+  const metric = price.getByRole("combobox", { name: "比較する価格" });
+  await metric.selectOption("effective");
+  await expect(price.getByRole("alert")).toHaveText("単価を取得できませんでした。");
+  await expect(page.getByRole("heading", { name: "支出内訳" })).toBeVisible();
+  await expect(metric).toHaveValue("effective");
+
+  await price.getByRole("button", { name: "単価を再取得" }).click();
+  await expect(price.getByRole("columnheader", { name: "初回" })).toBeVisible();
+  await expect(price.getByRole("columnheader", { name: "最新" })).toBeVisible();
+  await expect(price.getByRole("row", { name: /牛乳/ })).toContainText("270");
+  await metric.selectOption("printed");
+  await expect(price.getByRole("row", { name: /牛乳/ })).toContainText("印字単価");
+});

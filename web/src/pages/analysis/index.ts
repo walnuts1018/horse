@@ -1,1 +1,2 @@
 export { AnalysisPage } from "./ui/analysis-page";
+export { parseAnalysisSearch, type AnalysisSearch } from "./model/analysis-search";

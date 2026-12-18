@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { fetchQuery, useRelayEnvironment } from "react-relay";
 
 import type { AnalysisPurchasePriceObservationsQuery } from "../../../shared/api";
@@ -33,10 +33,12 @@ export function ItemPricePanel({
   rows,
   itemMetric,
   setItemMetric,
+  renderItemName = (name) => name,
 }: PriceScope & {
   rows: ReadonlyMap<string, AnalyticsRow>;
   itemMetric: ItemMetric;
   setItemMetric: (metric: ItemMetric) => void;
+  renderItemName?: (name: string) => ReactNode;
 }) {
   const headingId = useId();
   const itemIds = useMemo(() => topPriceItemIDs(rows.values()), [rows]);
@@ -68,7 +70,8 @@ export function ItemPricePanel({
       {items.length === 0 ? (
         <p className={styles.message}>この期間に比較できる品目はありません。</p>
       ) : itemMetric === "amount" ? (
-        <table className={styles.table} aria-label="支出額上位5品目の平均購入額">
+        <table className={styles.table}>
+          <caption>支出額上位5品目</caption>
           <thead>
             <tr>
               <th scope="col">品目</th>
@@ -79,7 +82,7 @@ export function ItemPricePanel({
           <tbody>
             {items.map(({ id, name, amount, count }) => (
               <tr key={id}>
-                <th scope="row">{name}</th>
+                <th scope="row">{renderItemName(name)}</th>
                 <td>{yen(Math.round(amount / Math.max(1, count)))}</td>
                 <td>{count}件</td>
               </tr>
@@ -95,6 +98,7 @@ export function ItemPricePanel({
           itemIds={itemIds}
           items={items}
           metric={itemMetric}
+          renderItemName={renderItemName}
         />
       )}
     </section>
@@ -108,10 +112,12 @@ function UnitPriceResults({
   itemIds,
   items,
   metric,
+  renderItemName,
 }: PriceScope & {
   itemIds: string[];
   items: AnalyticsRow[];
   metric: Exclude<ItemMetric, "amount">;
+  renderItemName: (name: string) => ReactNode;
 }) {
   const environment = useRelayEnvironment();
   const [attempt, setAttempt] = useState(0);
@@ -130,11 +136,18 @@ function UnitPriceResults({
     return () => subscription.unsubscribe();
   }, [attempt, environment, from, householdId, itemIds, to]);
 
-  if (!result) return <p className={styles.message} role="status">単価を取得中…</p>;
+  if (!result)
+    return (
+      <p className={styles.message} role="status">
+        単価を取得中…
+      </p>
+    );
   if (result.kind === "error") {
     return (
       <div>
-        <p className={styles.message} role="alert">単価を取得できませんでした。</p>
+        <p className={styles.message} role="alert">
+          単価を取得できませんでした。
+        </p>
         <button
           className="button button-outline"
           type="button"
@@ -150,10 +163,8 @@ function UnitPriceResults({
   }
 
   return (
-    <table
-      className={styles.table}
-      aria-label={`支出額上位5品目の${metric === "effective" ? "実効単価" : "印字単価"}`}
-    >
+    <table className={styles.table}>
+      <caption>支出額上位5品目</caption>
       <thead>
         <tr>
           <th scope="col">品目</th>
@@ -172,8 +183,10 @@ function UnitPriceResults({
               return (
                 <tr key={label}>
                   <th scope="row">
-                    {name}
-                    <small>{label}・{points.length}件</small>
+                    {renderItemName(name)}
+                    <small>
+                      {label}・{points.length}件
+                    </small>
                   </th>
                   <td>{formatPrice(first.value)}</td>
                   <td>{formatPrice(latest.value)}</td>
@@ -182,7 +195,7 @@ function UnitPriceResults({
             })}
             {(unknownCount > 0 || series.length === 0) && (
               <tr>
-                <th scope="row">{name}</th>
+                <th scope="row">{renderItemName(name)}</th>
                 <td colSpan={2} className={styles.note}>
                   {unknownCount > 0 ? `単価不明 ${unknownCount}件` : "単価の記録なし"}
                 </td>

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 
 import type { Household } from "../../../shared/api";
+import type { AnalysisSearch } from "../model/analysis-search";
 import type { AnalyticsRow } from "../model/purchase-analytics";
 
 import { useHouseholdLedger } from "../../../entities/ledger";
@@ -34,22 +35,45 @@ const sorted = <T,>(values: T[], compare: (left: T, right: T) => number): T[] =>
   // oxlint-disable-next-line unicorn/no-array-sort
   return [...values].sort(compare);
 };
-export function AnalysisPage({ household }: { household: Household }) {
-  const period = useAnalysisPeriod();
-  const {
-    annual,
-    setAnnual,
-    annualYear,
-    setAnnualYear,
-    currentMonth,
-    dimension,
-    setDimension,
-    itemMetric,
-    setItemMetric,
-    periodLength,
-    setPeriodLength,
-    months,
-  } = period;
+type RenderItemLink = (name: string, fromMonth: string, toMonth: string) => ReactNode;
+
+export function AnalysisPage({
+  household,
+  search,
+  onSearchChange,
+  renderItemLink,
+}: {
+  household: Household;
+  search?: AnalysisSearch;
+  onSearchChange?: (update: AnalysisSearch) => void;
+  renderItemLink?: RenderItemLink;
+}) {
+  const period = useAnalysisPeriod(search, onSearchChange);
+  return (
+    <div className="analysis-page">
+      <AnalysisControls {...period} />
+      <Suspense fallback={<p role="status">支出を集計中…</p>}>
+        <AnalysisResults
+          key={household.id}
+          household={household}
+          period={period}
+          renderItemLink={renderItemLink}
+        />
+      </Suspense>
+    </div>
+  );
+}
+
+function AnalysisResults({
+  household,
+  period,
+  renderItemLink,
+}: {
+  household: Household;
+  period: ReturnType<typeof useAnalysisPeriod>;
+  renderItemLink?: RenderItemLink;
+}) {
+  const { annual, annualYear, currentMonth, dimension, itemMetric, months, update } = period;
   const ledger = useHouseholdLedger(household.id, 100);
   const {
     entries: ledgerEntries,
@@ -220,18 +244,7 @@ export function AnalysisPage({ household }: { household: Household }) {
   );
 
   return (
-    <div className="analysis-page">
-      <AnalysisControls
-        annual={annual}
-        setAnnual={setAnnual}
-        annualYear={annualYear}
-        setAnnualYear={setAnnualYear}
-        currentMonth={currentMonth}
-        periodLength={periodLength}
-        setPeriodLength={setPeriodLength}
-        dimension={dimension}
-        setDimension={setDimension}
-      />
+    <>
       {loadError && <InlineError message={loadError} />}
       <AnalysisSummary
         annual={annual}
@@ -248,7 +261,10 @@ export function AnalysisPage({ household }: { household: Household }) {
           to={finalMonth}
           rows={purchaseAnalytics.rows.item}
           itemMetric={itemMetric}
-          setItemMetric={setItemMetric}
+          setItemMetric={(price) => update({ price })}
+          renderItemName={
+            renderItemLink && ((name) => renderItemLink(name, startMonth, finalMonth))
+          }
         />
       )}
       <AnalysisBudgetPanel budgetPeriods={budgetPeriods} household={household} />
@@ -278,6 +294,6 @@ export function AnalysisPage({ household }: { household: Household }) {
         rows={rows}
         hasUnattributedPurchases={hasUnattributedPurchases}
       />
-    </div>
+    </>
   );
 }

@@ -9,10 +9,7 @@ import type {
 } from "../../../shared/api";
 import type { Dimension } from "./purchase-analytics";
 
-import {
-  analysisDashboardQuery,
-  analysisRecurringExpensesFragment,
-} from "../api/operations";
+import { analysisDashboardQuery, analysisRecurringExpensesFragment } from "../api/operations";
 import { aggregatePurchaseAnalytics } from "./purchase-analytics";
 
 export function useAnalysisData(

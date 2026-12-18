@@ -1,10 +1,6 @@
 use bookkeeping_domain::{
     AccountingPeriod, MemberId, PositiveYen, YearMonth, Yen,
-    record_repayment::{
-        Loan as RepaymentLoan, LoanId as RepaymentLoanId, RecordRepaymentCommand, RepaymentSource,
-        decide_record_repayment,
-    },
-    record_transfer::{RecordTransferCommand, TransferBase, decide_record_transfer},
+    record_transfer::{LoanBasis, LoanId, RecordTransferCommand, TransferBase, decide_record_transfer},
 };
 use bookkeeping_postgres::{
     evidence_port::{
@@ -12,7 +8,6 @@ use bookkeeping_postgres::{
         InsertConfirmation, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
         SourceReferenceQuery,
     },
-    record_repayment::{PersistRecordRepayment, persist_record_repayment},
     record_transfer::{PersistRecordTransfer, persist_record_transfer},
     schema::public,
     settlement_preview::{
@@ -247,27 +242,30 @@ async fn transfer_and_repayment_persist_journals_and_idempotency_keys() {
     .await
     .unwrap();
 
-    let repayment_decision = decide_record_repayment(RecordRepaymentCommand {
-        loan: RepaymentLoan {
-            id: RepaymentLoanId::new(loan.transfer_id.clone()).unwrap(),
-            lender: lender.clone(),
-            borrower: borrower.clone(),
-            principal: PositiveYen::new(20_000).unwrap(),
+    let repayment_decision = decide_record_transfer(RecordTransferCommand::Repayment {
+        base: TransferBase {
+            actor_id: borrower.clone(),
+            from_member_id: borrower.clone(),
+            to_member_id: lender.clone(),
+            amount: PositiveYen::new(5_000).unwrap(),
+            description: "Repayment".to_owned(),
+            accounting_period: period,
+            payment_account: None,
+            destination_account: None,
         },
-        repaid_so_far: Yen::new(0).unwrap(),
-        from_member: borrower.clone(),
-        to_member: lender.clone(),
-        amount: PositiveYen::new(5_000).unwrap(),
-        accounting_period: period,
-        source: None::<RepaymentSource>,
-        destination_account: None,
-        description: "Repayment".to_owned(),
+        loan: LoanBasis {
+            id: LoanId::new(loan.transfer_id.clone()).unwrap(),
+            lender_id: lender.clone(),
+            borrower: borrower.clone(),
+            principal_yen: PositiveYen::new(20_000).unwrap(),
+            repaid_yen: Yen::new(0).unwrap(),
+        },
     })
     .unwrap();
     let repayment_key = "transfer-repayment-persistence";
-    let repayment = persist_record_repayment(
+    let repayment = persist_record_transfer(
         &pool,
-        PersistRecordRepayment {
+        PersistRecordTransfer {
             household_id: household_id.to_string(),
             actor_id: borrower_id.to_string(),
             occurred_at,

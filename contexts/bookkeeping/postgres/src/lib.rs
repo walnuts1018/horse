@@ -35,7 +35,6 @@ pub mod purchase_analytics_query;
 pub mod purchase_corrections;
 pub mod purchase_defaults_query;
 pub mod purchase_node_batch_query;
-pub mod record_repayment;
 pub mod record_transfer;
 pub mod save_purchase_item_edits;
 pub mod settlement_preview;

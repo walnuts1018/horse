@@ -1,11 +1,10 @@
 use bookkeeping_domain::{
     AccountingPeriod, MemberId, PositiveYen, YearMonth, Yen,
     create_account::{CreateAccountCommand, OpeningBalance},
-    record_repayment::{
-        Loan as RepaymentLoan, LoanId as RepaymentLoanId, PoolKind as RepaymentPoolKind,
-        RecordRepaymentCommand, RepaymentSource, decide_record_repayment,
+    record_transfer::{
+        LoanBasis, LoanId, PoolKind as TransferPoolKind, RecordTransferCommand, TransferAccount,
+        TransferBase, decide_record_transfer,
     },
-    record_transfer::{RecordTransferCommand, TransferBase, decide_record_transfer},
 };
 use bookkeeping_postgres::{
     account_balance_analysis::account_balance_analysis_for_period,
@@ -17,7 +16,6 @@ use bookkeeping_postgres::{
     },
     loan_balance_query,
     monthly_spending_query::monthly_category_spending,
-    record_repayment::{PersistRecordRepayment, persist_record_repayment},
     record_transfer::{PersistRecordTransfer, persist_record_transfer},
     schema::public,
     settlement_preview::{
@@ -308,30 +306,33 @@ async fn shared_account_repayment_balances_journal_reduces_balance_and_adjusts_l
     .await
     .unwrap();
 
-    let decision = decide_record_repayment(RecordRepaymentCommand {
-        loan: RepaymentLoan {
-            id: RepaymentLoanId::new(loan.transfer_id.clone()).unwrap(),
-            lender,
-            borrower,
-            principal: PositiveYen::new(20_000).unwrap(),
+    let decision = decide_record_transfer(RecordTransferCommand::Repayment {
+        base: TransferBase {
+            actor_id: borrower.clone(),
+            from_member_id: MemberId::new(borrower_id.to_string()).unwrap(),
+            to_member_id: MemberId::new(lender_id.to_string()).unwrap(),
+            amount: PositiveYen::new(5_000).unwrap(),
+            description: "Shared repayment".to_owned(),
+            accounting_period: period,
+            payment_account: Some(TransferAccount {
+                id: bookkeeping_domain::AccountId::new(account.id.clone()).unwrap(),
+                pool_id: bookkeeping_domain::PoolId::new(pool_id.to_string()).unwrap(),
+                pool_kind: TransferPoolKind::Shared,
+            }),
+            destination_account: None,
         },
-        repaid_so_far: Yen::new(0).unwrap(),
-        from_member: MemberId::new(borrower_id.to_string()).unwrap(),
-        to_member: MemberId::new(lender_id.to_string()).unwrap(),
-        amount: PositiveYen::new(5_000).unwrap(),
-        accounting_period: period,
-        source: Some(RepaymentSource {
-            account_id: bookkeeping_domain::AccountId::new(account.id.clone()).unwrap(),
-            pool_id: bookkeeping_domain::PoolId::new(pool_id.to_string()).unwrap(),
-            pool_kind: RepaymentPoolKind::Shared,
-        }),
-        destination_account: None,
-        description: "Shared repayment".to_owned(),
+        loan: LoanBasis {
+            id: LoanId::new(loan.transfer_id.clone()).unwrap(),
+            lender_id: lender,
+            borrower_id: borrower,
+            principal_yen: PositiveYen::new(20_000).unwrap(),
+            repaid_yen: Yen::new(0).unwrap(),
+        },
     })
     .unwrap();
-    let repayment = persist_record_repayment(
+    let repayment = persist_record_transfer(
         &pool,
-        PersistRecordRepayment {
+        PersistRecordTransfer {
             household_id: household_id.to_string(),
             actor_id: borrower_id.to_string(),
             occurred_at,

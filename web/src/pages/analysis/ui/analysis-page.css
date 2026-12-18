@@ -330,30 +330,6 @@
   padding: 18px 20px;
 }
 
-.analysis-page .price-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 38px;
-  border-top: 1px solid var(--surface-subtle);
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.analysis-page .price-row strong {
-  color: var(--muted);
-}
-
-.analysis-page .price-row small {
-  color: var(--muted);
-}
-
-.analysis-page .price-row .price-change {
-  grid-column: 1 / -1;
-  padding-bottom: 8px;
-}
-
 .analysis-page .burden-panel {
   margin-top: 14px;
 }

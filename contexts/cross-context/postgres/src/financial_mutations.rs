@@ -168,7 +168,7 @@ impl FinancialMutationsHandler for PostgresFinancialMutations {
                 if !locked {
                     return Err(TxErr(FinancialMutationError::NotFound));
                 }
-                let replay_input = bookkeeping_postgres::record_repayment::FindRecordRepaymentReplay {
+                let replay_input = bookkeeping_postgres::record_transfer::FindRecordTransferReplay {
                     household_id: command.household_id.to_string(),
                     actor_id: command.actor_id.to_string(),
                     from_member_id: command.from_member_id.to_string(),
@@ -179,13 +179,13 @@ impl FinancialMutationsHandler for PostgresFinancialMutations {
                     source_reference: command.source_reference.clone(),
                     source_account_id: command.source_account_id.map(|id| id.to_string()),
                 };
-                let replay = bookkeeping_postgres::record_repayment::find_record_repayment_replay_with_conn(
+                let replay = bookkeeping_postgres::record_transfer::find_record_transfer_replay_with_conn(
                     conn,
                     &replay_input,
                     &EvidencePostgresOperations,
                 )
                 .await
-                .map_err(|err| TxErr(map_repayment_failure(evidence_workflows::map_repayment_error(err))))?;
+                .map_err(|err| TxErr(map_transfer_failure(evidence_workflows::map_transfer_error(err))))?;
                 if let Some(ledger_entry_id) = replay {
                     return parse_result_id(ledger_entry_id).map_err(TxErr);
                 }
@@ -212,30 +212,33 @@ impl FinancialMutationsHandler for PostgresFinancialMutations {
                     })?;
                 let amount = PositiveYen::new(command.amount_yen)
                     .map_err(|_| TxErr(FinancialMutationError::InvalidInput))?;
-                let decision = bookkeeping_application::record_repayment::decide_record_repayment(
-                    bookkeeping_application::record_repayment::RecordRepaymentCommand {
+                let base = bookkeeping_application::record_transfer::TransferBase {
+                    actor_id: member_id(command.actor_id).map_err(TxErr)?,
+                    from_member_id: member_id(command.from_member_id).map_err(TxErr)?,
+                    to_member_id: member_id(command.to_member_id).map_err(TxErr)?,
+                    amount,
+                    description: command.description,
+                    accounting_period: context.accounting_period,
+                    payment_account: context.payment_account,
+                    destination_account: context.destination_account,
+                };
+                let decision = bookkeeping_application::record_transfer::decide_record_transfer(
+                    bookkeeping_application::record_transfer::RecordTransferCommand::Repayment {
+                        base,
                         loan: context.loan,
-                        repaid_so_far: context.repaid_so_far,
-                        from_member: member_id(command.from_member_id).map_err(TxErr)?,
-                        to_member: member_id(command.to_member_id).map_err(TxErr)?,
-                        amount,
-                        accounting_period: context.accounting_period,
-                        source: context.source,
-                        destination_account: context.destination_account,
-                        description: command.description,
                     },
                 )
                 .map_err(|error| {
                     TxErr(match error {
-                        bookkeeping_application::record_repayment::RepaymentError::AccountingPeriodClosed => {
+                        bookkeeping_application::record_transfer::RecordTransferError::AccountingPeriodClosed => {
                             FinancialMutationError::Conflict
                         }
                         _ => FinancialMutationError::InvalidInput,
                     })
                 })?;
-                let result = bookkeeping_postgres::record_repayment::persist_record_repayment_in_transaction(
+                let result = bookkeeping_postgres::record_transfer::persist_record_transfer_in_transaction(
                     conn,
-                    bookkeeping_postgres::record_repayment::PersistRecordRepayment {
+                    bookkeeping_postgres::record_transfer::PersistRecordTransfer {
                         household_id: command.household_id.to_string(),
                         actor_id: command.actor_id.to_string(),
                         occurred_at: command.occurred_at,
@@ -249,7 +252,7 @@ impl FinancialMutationsHandler for PostgresFinancialMutations {
                     &EvidencePostgresOperations,
                 )
                 .await
-                .map_err(|err| TxErr(map_repayment_failure(evidence_workflows::map_repayment_error(err))))?;
+                .map_err(|err| TxErr(map_transfer_failure(evidence_workflows::map_transfer_error(err))))?;
                 parse_result_id(result.ledger_entry_id).map_err(TxErr)
             })
             .await
@@ -287,24 +290,6 @@ fn map_transfer_failure(
     error: WorkflowFailure<
         WorkflowRejection,
         bookkeeping_postgres::record_transfer::RecordTransferPersistenceError,
-    >,
-) -> FinancialMutationError {
-    match error {
-        WorkflowFailure::NotFound => FinancialMutationError::NotFound,
-        WorkflowFailure::Conflict => FinancialMutationError::Conflict,
-        WorkflowFailure::Decision(WorkflowRejection::InvalidInput) => {
-            FinancialMutationError::InvalidInput
-        }
-        WorkflowFailure::Infrastructure(error) => {
-            FinancialMutationError::Infrastructure(format!("{error:?}"))
-        }
-    }
-}
-
-fn map_repayment_failure(
-    error: WorkflowFailure<
-        WorkflowRejection,
-        bookkeeping_postgres::record_repayment::RecordRepaymentPersistenceError,
     >,
 ) -> FinancialMutationError {
     match error {

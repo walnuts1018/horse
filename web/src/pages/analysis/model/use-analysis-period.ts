@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { Dimension, ItemMetric } from "./purchase-analytics";
+import type { AnalysisSearch } from "./analysis-search";
 
 import { japanMonth } from "../../../shared/lib";
 
@@ -20,29 +20,28 @@ export function exclusiveMonthEnd(month: string) {
   return `${endYear}-${String(endMonth).padStart(2, "0")}-01T00:00:00+09:00`;
 }
 
-export function useAnalysisPeriod() {
+export function useAnalysisPeriod(
+  search?: AnalysisSearch,
+  onSearchChange?: (update: AnalysisSearch) => void,
+) {
   const [currentMonth] = useState(() => japanMonth(new Date()));
-  const [periodLength, setPeriodLength] = useState(6);
-  const [annual, setAnnual] = useState(false);
-  const [annualYear, setAnnualYear] = useState(Number(currentMonth.slice(0, 4)));
-  const [dimension, setDimension] = useState<Dimension>("category");
-  const [itemMetric, setItemMetric] = useState<ItemMetric>("amount");
-  const months = annual
-    ? monthRange(`${annualYear}-12`, 12)
-    : monthRange(currentMonth, periodLength);
+  const [localSearch, setLocalSearch] = useState<AnalysisSearch>({});
+  const filters = search ?? localSearch;
+  const update =
+    onSearchChange ?? ((next) => setLocalSearch((previous) => ({ ...previous, ...next })));
+  const period = filters.period ?? 6;
+  const annual = period === "annual";
+  const annualYear = filters.year ?? Number(currentMonth.slice(0, 4));
+  const months = annual ? monthRange(`${annualYear}-12`, 12) : monthRange(currentMonth, period);
 
   return {
     annual,
-    setAnnual,
     annualYear,
-    setAnnualYear,
     currentMonth,
-    dimension,
-    setDimension,
-    itemMetric,
-    setItemMetric,
-    periodLength,
-    setPeriodLength,
+    period,
+    dimension: filters.dimension ?? "category",
+    itemMetric: filters.price ?? "amount",
+    update,
     months,
   };
 }
