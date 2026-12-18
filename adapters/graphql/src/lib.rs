@@ -195,7 +195,6 @@ pub fn schema(ports: Ports) -> Schema {
         .limit_depth(12)
         .limit_complexity(500)
         .limit_directives(16)
-        .limit_recursive_depth(4)
         .data(ports.account_balances_query)
         .data(ports.create_account)
         .data(ports.set_card_last4)
