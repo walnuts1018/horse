@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
 
+test("日本時間の月初に発生した入金を当月の履歴に表示する", async ({ page }) => {
+  await page.goto("/iframe.html?id=pages-analysis-ledger--recent-activity&viewMode=story");
+  const funding = page.getByRole("listitem").filter({ hasText: "共用プールへの入金" });
+  await expect(funding.locator("time")).toHaveText("2026-06-01");
+});
+
 test("品目の単価取得に失敗しても、支出内訳を残して単価だけを再取得できる", async ({ page }) => {
   const story = encodeURIComponent("画面-支出内訳--price-retry");
   await page.goto(`/iframe.html?id=${story}&viewMode=story`);

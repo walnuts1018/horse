@@ -43,6 +43,18 @@ type TransferCandidateNode =
   StatementTransferCandidatesQuery$data["ledger"]["edges"][number]["node"];
 type AccountMovementNode = AccountMovementsQuery$data["accountMovements"]["edges"][number]["node"];
 type AccountIncomeNode = AccountIncomesQuery$data["accountIncomes"]["edges"][number]["node"];
+type CandidateMode = Exclude<LinkMode, "purchase_evidence" | "purchase_correction">;
+type CandidatePageInfo = { endCursor: string | null | undefined; hasNextPage: boolean };
+
+function appendCandidates<T extends { id: string }>(
+  current: T[],
+  next: T[],
+  after: string | undefined,
+) {
+  if (!after) return next;
+  const existing = new Set(current.map(({ id }) => id));
+  return [...current, ...next.filter(({ id }) => !existing.has(id))];
+}
 
 const LINK_MODE_OPTIONS: ReadonlyArray<{ value: LinkMode; label: string }> = [
   { value: "purchase_evidence", label: "既存購入へ証憑紐付け" },
@@ -89,20 +101,20 @@ export function ObservationLinker({
   const [sourceAccountId, setSourceAccountId] = useState(() => household.accounts[0]?.id ?? "");
 
   const [refundCorrections, setRefundCorrections] = useState<RefundCorrectionNode[]>([]);
-  const [refundLoaded, setRefundLoaded] = useState(false);
   const [selectedRefundCorrectionId, setSelectedRefundCorrectionId] = useState("");
 
   const [transferCandidates, setTransferCandidates] = useState<TransferCandidateNode[]>([]);
-  const [transferLoaded, setTransferLoaded] = useState(false);
   const [selectedTransferId, setSelectedTransferId] = useState("");
 
   const [movementCandidates, setMovementCandidates] = useState<AccountMovementNode[]>([]);
-  const [movementLoaded, setMovementLoaded] = useState(false);
   const [selectedMovementId, setSelectedMovementId] = useState("");
 
   const [incomeCandidates, setIncomeCandidates] = useState<AccountIncomeNode[]>([]);
-  const [incomeLoaded, setIncomeLoaded] = useState(false);
   const [selectedIncomeId, setSelectedIncomeId] = useState("");
+  const [candidateLoading, setCandidateLoading] = useState(false);
+  const [candidatePages, setCandidatePages] = useState<
+    Partial<Record<CandidateMode, CandidatePageInfo>>
+  >({});
 
   const { mutate: correctPurchaseFromStatement } = useCorrectPurchaseFromStatementMutation();
   const { mutate: linkRefundCorrection } = useLinkStatementRefundCorrectionMutation();
@@ -125,7 +137,7 @@ export function ObservationLinker({
     onDirtyChange(observationId, false);
   };
 
-  const loadCandidatesForMode = async (targetMode: LinkMode) => {
+  const loadCandidatesForMode = async (targetMode: LinkMode, after?: string) => {
     if (targetMode === "purchase_evidence" || targetMode === "purchase_correction") {
       if (purchases.length > 0 || loading) return;
       setLoading(true);
@@ -148,98 +160,92 @@ export function ObservationLinker({
       return;
     }
 
-    if (targetMode === "refund_correction" && !refundLoaded) {
-      setLoading(true);
-      setError("");
-      try {
+    if (loading || candidateLoading || (!after && candidatePages[targetMode])) return;
+    if (after) setCandidateLoading(true);
+    else setLoading(true);
+    setError("");
+    try {
+      const variables = { householdId: household.id, first: 50, after };
+      let pageInfo: CandidatePageInfo;
+      if (targetMode === "refund_correction") {
         const result = await fetchQuery<StatementRefundCorrectionsQuery>(
           relayEnvironment,
           statementRefundCorrectionsQuery,
           {
-            householdId: household.id,
+            ...variables,
             sourceDocumentId: observation.documentId,
             sourceReference: observation.sourceReference,
-            first: 50,
           },
           { fetchPolicy: "network-only" },
         ).toPromise();
-        setRefundCorrections(
-          result?.statementRefundCorrections.edges.map(({ node }) => node) ?? [],
+        if (!result) throw new Error("返金訂正候補を読み込めませんでした");
+        const page = result.statementRefundCorrections;
+        pageInfo = page.pageInfo;
+        setRefundCorrections((current) =>
+          appendCandidates(
+            current,
+            page.edges.map(({ node }) => node),
+            after,
+          ),
         );
-        setRefundLoaded(true);
-      } catch (reason) {
-        setError(errorMessage(reason));
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    if (targetMode === "transfer" && !transferLoaded) {
-      setLoading(true);
-      setError("");
-      try {
+      } else if (targetMode === "transfer") {
         const result = await fetchQuery<StatementTransferCandidatesQuery>(
           relayEnvironment,
           statementTransferCandidatesQuery,
-          { householdId: household.id, first: 50 },
+          variables,
           { fetchPolicy: "network-only" },
         ).toPromise();
-        setTransferCandidates(
-          result?.ledger.edges
-            .map(({ node }) => node)
-            .filter(
-              (node) =>
-                node.__typename === "LoanTransferLedgerEntry" ||
-                node.__typename === "RepaymentTransferLedgerEntry",
-            ) ?? [],
-        );
-        setTransferLoaded(true);
-      } catch (reason) {
-        setError(errorMessage(reason));
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    if (targetMode === "account_movement" && !movementLoaded) {
-      setLoading(true);
-      setError("");
-      try {
+        if (!result) throw new Error("送金・返済候補を読み込めませんでした");
+        pageInfo = result.ledger.pageInfo;
+        const transfers = result.ledger.edges
+          .map(({ node }) => node)
+          .filter(
+            (node) =>
+              node.__typename === "LoanTransferLedgerEntry" ||
+              node.__typename === "RepaymentTransferLedgerEntry",
+          );
+        setTransferCandidates((current) => appendCandidates(current, transfers, after));
+      } else if (targetMode === "account_movement") {
         const result = await fetchQuery<AccountMovementsQuery>(
           relayEnvironment,
           accountMovementsQuery,
-          { householdId: household.id, first: 50 },
+          variables,
           { fetchPolicy: "network-only" },
         ).toPromise();
-        setMovementCandidates(result?.accountMovements.edges.map(({ node }) => node) ?? []);
-        setMovementLoaded(true);
-      } catch (reason) {
-        setError(errorMessage(reason));
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    if (targetMode === "account_income" && !incomeLoaded) {
-      setLoading(true);
-      setError("");
-      try {
+        if (!result) throw new Error("口座移動候補を読み込めませんでした");
+        const page = result.accountMovements;
+        pageInfo = page.pageInfo;
+        setMovementCandidates((current) =>
+          appendCandidates(
+            current,
+            page.edges.map(({ node }) => node),
+            after,
+          ),
+        );
+      } else {
         const result = await fetchQuery<AccountIncomesQuery>(
           relayEnvironment,
           accountIncomesQuery,
-          { householdId: household.id, first: 50 },
+          variables,
           { fetchPolicy: "network-only" },
         ).toPromise();
-        setIncomeCandidates(result?.accountIncomes.edges.map(({ node }) => node) ?? []);
-        setIncomeLoaded(true);
-      } catch (reason) {
-        setError(errorMessage(reason));
-      } finally {
-        setLoading(false);
+        if (!result) throw new Error("外部入金候補を読み込めませんでした");
+        const page = result.accountIncomes;
+        pageInfo = page.pageInfo;
+        setIncomeCandidates((current) =>
+          appendCandidates(
+            current,
+            page.edges.map(({ node }) => node),
+            after,
+          ),
+        );
       }
+      setCandidatePages((current) => ({ ...current, [targetMode]: pageInfo }));
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      if (after) setCandidateLoading(false);
+      else setLoading(false);
     }
   };
 
@@ -378,7 +384,7 @@ export function ObservationLinker({
   };
 
   const canConfirm = (() => {
-    if (pending || loading) return false;
+    if (pending || loading || candidateLoading) return false;
     switch (mode) {
       case "purchase_evidence":
         return Boolean(selectedPurchaseId);
@@ -393,6 +399,11 @@ export function ObservationLinker({
       case "account_income":
         return Boolean(selectedIncomeId && sourceAccountId);
     }
+  })();
+  const nextCandidateCursor = (() => {
+    if (mode === "purchase_evidence" || mode === "purchase_correction") return null;
+    const page = candidatePages[mode];
+    return page?.hasNextPage ? page.endCursor : null;
   })();
 
   return (
@@ -412,7 +423,7 @@ export function ObservationLinker({
             <span>照合方法</span>
             <select
               value={mode}
-              disabled={pending}
+              disabled={pending || loading || candidateLoading}
               onChange={(event) => {
                 if (isLinkMode(event.target.value)) changeMode(event.target.value);
               }}
@@ -425,7 +436,7 @@ export function ObservationLinker({
             </select>
           </label>
           {loading ? (
-            <span>読み込み中</span>
+            <output>読み込み中</output>
           ) : (
             <>
               {mode === "purchase_evidence" && matches.length > 0 && (
@@ -620,6 +631,16 @@ export function ObservationLinker({
                     ))}
                   </select>
                 </label>
+              )}
+              {nextCandidateCursor && (
+                <button
+                  className="button button-soft"
+                  type="button"
+                  disabled={pending || candidateLoading}
+                  onClick={() => void loadCandidatesForMode(mode, nextCandidateCursor)}
+                >
+                  {candidateLoading ? "読み込み中" : "紐付け候補をさらに読み込む"}
+                </button>
               )}
               <button
                 className="button button-primary"

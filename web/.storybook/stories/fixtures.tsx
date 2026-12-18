@@ -112,9 +112,11 @@ const fixtureGraphqlRequest = z.object({
 
 export function mockStoryApi({
   graphql = {},
+  graphqlEvents,
   http,
 }: {
   graphql?: Record<string, GraphqlResolver>;
+  graphqlEvents?: () => ReadableStream<Uint8Array>;
   http?: (request: Request) => Response | Promise<Response> | undefined;
 } = {}) {
   const originalFetch = globalThis.fetch;
@@ -133,7 +135,7 @@ export function mockStoryApi({
     }
 
     if (request.headers.get("accept") === "text/event-stream") {
-      return new Response("event: complete\n\n", {
+      return new Response(graphqlEvents?.() ?? "event: complete\n\n", {
         headers: { "content-type": "text/event-stream" },
       });
     }

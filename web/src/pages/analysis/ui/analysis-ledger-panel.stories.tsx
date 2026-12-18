@@ -10,7 +10,7 @@ const entries: LedgerEntry[] = [
   {
     id: "funding-1",
     kind: "FUNDING",
-    occurredAt: "2026-06-04T10:00:00Z",
+    occurredAt: "2026-05-31T15:00:00Z",
     description: "共用プールへの入金",
     amountYen: 30_000,
     currency: "JPY",

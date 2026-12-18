@@ -74,6 +74,7 @@ function SharedPurchaseDraftEditor({
   const savedPayloadRef = useRef(initialPayload);
   const revisionRef = useRef(record.revision);
   const inFlight = useRef(false);
+  const deferredServerDraft = useRef<{ revision: number; apply: () => void } | null>(null);
   const paused = useRef(false);
   const [conflictRecord, setConflictRecord] = useState<SharedPurchaseDraftRecord | null>(null);
   const conflictRecordRef = useRef<SharedPurchaseDraftRecord | null>(null);
@@ -136,57 +137,41 @@ function SharedPurchaseDraftEditor({
         if (result.draft.revision < remoteRevisionRef.current) return;
         remoteRevisionRef.current = result.draft.revision;
         revisionRef.current = result.draft.revision;
-        if (result.conflict) {
-          const serverPayload = encodeSharedPurchaseDraft(
-            decodeSharedPurchaseDraft(result.draft.payload),
-          );
-          if (serverPayload === payload) {
-            savedPayloadRef.current = payload;
-            if (latestPayloadRef.current === payload) {
-              clearSharedPurchaseDraftRecovery(record.id, household.id, payload);
-              setRecoveryError("");
-            } else {
-              rebaseSharedPurchaseDraftRecovery(
-                record.id,
-                household.id,
-                latestPayloadRef.current,
-                recoveryBaseRevisionRef.current,
-                result.draft.revision,
-              );
-            }
-            recoveryBaseRevisionRef.current = result.draft.revision;
-            setSyncStatus("saved");
-            if (latestPayloadRef.current === payload) onUnsavedChanges(false);
-            return;
-          }
+        if (
+          result.conflict &&
+          encodeSharedPurchaseDraft(decodeSharedPurchaseDraft(result.draft.payload)) !== payload
+        ) {
           paused.current = true;
           conflictRecordRef.current = result.draft;
           setConflictRecord(result.draft);
           setSyncStatus("conflict");
           onUnsavedChanges(true);
-        } else {
-          savedPayloadRef.current = payload;
-          if (latestPayloadRef.current === payload) {
-            clearSharedPurchaseDraftRecovery(record.id, household.id, payload);
-            setRecoveryError("");
-          } else {
-            rebaseSharedPurchaseDraftRecovery(
-              record.id,
-              household.id,
-              latestPayloadRef.current,
-              recoveryBaseRevisionRef.current,
-              result.draft.revision,
-            );
-            recoveryBaseRevisionRef.current = result.draft.revision;
-          }
-          setSyncStatus("saved");
-          if (latestPayloadRef.current === payload) onUnsavedChanges(false);
+          return;
         }
+        savedPayloadRef.current = payload;
+        if (latestPayloadRef.current === payload) {
+          clearSharedPurchaseDraftRecovery(record.id, household.id, payload);
+          setRecoveryError("");
+          onUnsavedChanges(false);
+        } else {
+          rebaseSharedPurchaseDraftRecovery(
+            record.id,
+            household.id,
+            latestPayloadRef.current,
+            recoveryBaseRevisionRef.current,
+            result.draft.revision,
+          );
+        }
+        recoveryBaseRevisionRef.current = result.draft.revision;
+        setSyncStatus("saved");
       } catch (reason) {
         setSyncError(reason instanceof Error ? reason.message : "共有下書きを保存できません");
         setSyncStatus("error");
       } finally {
         inFlight.current = false;
+        const deferred = deferredServerDraft.current;
+        deferredServerDraft.current = null;
+        deferred?.apply();
       }
     },
     [household.id, onUnsavedChanges, record.id],
@@ -202,8 +187,18 @@ function SharedPurchaseDraftEditor({
   }, [latestPayload, recoveryInitialized, savePayload, syncStatus]);
 
   const receiveServerDraft = useCallback(
-    (serverDraft: SharedPurchaseDraftRecord) => {
-      if (serverDraft.revision < remoteRevisionRef.current) return;
+    function receive(serverDraft: SharedPurchaseDraftRecord) {
+      if (serverDraft.revision <= remoteRevisionRef.current) return;
+      // 保存結果より先に通知が届くことがあるため、保存済みリビジョンが確定してから競合を判定する。
+      if (inFlight.current) {
+        if (serverDraft.revision > (deferredServerDraft.current?.revision ?? -1)) {
+          deferredServerDraft.current = {
+            revision: serverDraft.revision,
+            apply: () => receive(serverDraft),
+          };
+        }
+        return;
+      }
       remoteRevisionRef.current = serverDraft.revision;
       revisionRef.current = serverDraft.revision;
       const serverPayload = encodeSharedPurchaseDraft(
@@ -224,7 +219,7 @@ function SharedPurchaseDraftEditor({
         onUnsavedChanges(false);
         return;
       }
-      if (latestPayloadRef.current === savedPayloadRef.current && !inFlight.current) {
+      if (latestPayloadRef.current === savedPayloadRef.current) {
         savedPayloadRef.current = serverPayload;
         latestPayloadRef.current = serverPayload;
         clearSharedPurchaseDraftRecovery(record.id, household.id, serverPayload);
@@ -297,11 +292,12 @@ function SharedPurchaseDraftEditor({
       });
       setRecoveryError(recovered ? "" : "共有下書きを端末に保存できません");
       setLatestPayload(payload);
-      if (payload !== savedPayloadRef.current) onUnsavedChanges(true);
+      if (payload !== savedPayloadRef.current || paused.current || inFlight.current)
+        onUnsavedChanges(true);
       else {
         clearSharedPurchaseDraftRecovery(record.id, household.id, payload);
         recoveryBaseRevisionRef.current = revisionRef.current;
-        if (!paused.current && !inFlight.current) onUnsavedChanges(false);
+        onUnsavedChanges(false);
       }
     },
     [household.id, onUnsavedChanges, record.id],

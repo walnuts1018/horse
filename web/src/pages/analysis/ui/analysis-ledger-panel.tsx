@@ -1,5 +1,6 @@
 import type { LedgerEntry } from "../../../shared/api";
 
+import { japanMonth } from "../../../shared/lib";
 import { formatTokyoDate } from "../model/format-tokyo-date";
 import { yen } from "../model/format-yen";
 
@@ -32,13 +33,11 @@ export function AnalysisLedgerPanel({
   const firstMonth = months[0] ?? "";
   const lastMonth = months[months.length - 1] ?? firstMonth;
   const history = entries
-    .filter(
-      (entry) =>
-        entry.kind !== "PURCHASE" &&
-        ledgerKindLabels[entry.kind] !== undefined &&
-        entry.occurredAt.slice(0, 7) >= firstMonth &&
-        entry.occurredAt.slice(0, 7) <= lastMonth,
-    )
+    .filter((entry) => {
+      if (entry.kind === "PURCHASE" || ledgerKindLabels[entry.kind] === undefined) return false;
+      const month = japanMonth(new Date(entry.occurredAt));
+      return month >= firstMonth && month <= lastMonth;
+    })
     .slice(0, 6);
 
   return (

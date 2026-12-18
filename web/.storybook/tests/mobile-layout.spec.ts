@@ -12,6 +12,30 @@ const storyIndex = z.object({
   ),
 });
 
+test("月別支出グラフの棒とラベルがスマホ幅で縦にはみ出さない", async ({ page }) => {
+  const story = encodeURIComponent("画面-支出内訳--with-activity");
+  await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+  const chart = page.getByRole("region", { name: "月別の支出グラフ" });
+  const column = chart.locator(".category-month-column").first();
+  await expect(column).toBeVisible();
+
+  const layout = await column.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const amount = element.querySelector("b")!.getBoundingClientRect();
+    const stack = element.querySelector(".category-stack")!;
+    const segments = Array.from(stack.children, (segment) =>
+      Number.parseFloat(getComputedStyle(segment).height),
+    );
+    return {
+      topOverflow: bounds.top - amount.top,
+      stackHeight: Number.parseFloat(getComputedStyle(stack).height),
+      segmentHeight: segments.reduce((total, height) => total + height, 0),
+    };
+  });
+  expect(layout.topOverflow).toBeLessThanOrEqual(0);
+  expect(layout.stackHeight).toBe(layout.segmentHeight);
+});
+
 test("全画面のストーリーがスマホ幅で横にはみ出さずに表示される", async ({ page, request }) => {
   const indexResponse = await request.get("/index.json");
   expect(indexResponse.ok()).toBeTruthy();

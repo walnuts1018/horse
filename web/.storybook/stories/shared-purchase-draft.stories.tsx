@@ -17,7 +17,7 @@ import {
   StorySurface,
 } from "./fixtures";
 
-type State = "populated" | "empty" | "notFound" | "conflict" | "saveFailure";
+type State = "populated" | "empty" | "notFound" | "conflict" | "saveFailure" | "notification";
 const draftIdFor = (state: State) => `settings-story-draft-${state}`;
 
 const emptyDraft: PurchaseDraft = {
@@ -65,7 +65,7 @@ function setupDraft(state: State) {
     createdAt: "2026-12-18T09:30:00Z",
     updatedAt: "2026-12-18T09:35:00Z",
   };
-  if (state === "saveFailure" || state === "conflict") {
+  if (state === "saveFailure" || state === "conflict" || state === "notification") {
     writeSharedPurchaseDraftRecovery({
       draftId: id,
       householdId: storyHousehold.id,
@@ -74,15 +74,37 @@ function setupDraft(state: State) {
     });
   }
   let failNextSave = state === "saveFailure";
+  let notify: ((revision: number) => void) | undefined;
+  let finishFirstSave: (() => void) | undefined;
   const resetApi = mockStoryApi({
+    graphqlEvents:
+      state === "notification"
+        ? () =>
+            new ReadableStream({
+              start(controller) {
+                notify = (revision) => {
+                  const payload = JSON.stringify({
+                    data: { sharedPurchaseDraftChanges: { cursor: String(revision) } },
+                  });
+                  controller.enqueue(new TextEncoder().encode(`event: next\ndata: ${payload}\n\n`));
+                };
+              },
+            })
+        : undefined,
     graphql: {
-      SharedPurchaseDraftQuery: () => ({
-        sharedPurchaseDraft: state === "notFound" ? null : record,
-      }),
+      SharedPurchaseDraftQuery: () => {
+        if (finishFirstSave) {
+          // 再取得した内容をエディターに反映するまで、最初の保存結果を返さない。
+          const finish = finishFirstSave;
+          finishFirstSave = undefined;
+          requestAnimationFrame(() => requestAnimationFrame(finish));
+        }
+        return { sharedPurchaseDraft: state === "notFound" ? null : record };
+      },
       PurchaseHistoryQuery: () => ({ purchases: { edges: [] } }),
       PurchaseDefaultsQuery: () => ({ purchaseDefaults: [] }),
       ProductSuggestionsQuery: () => ({ productSuggestions: [] }),
-      UpdateSharedPurchaseDraftMutation: (variables) => {
+      UpdateSharedPurchaseDraftMutation: async (variables) => {
         if (failNextSave) {
           failNextSave = false;
           return {
@@ -95,6 +117,12 @@ function setupDraft(state: State) {
         }
         if (typeof variables.payload === "string") {
           record = { ...record, revision: record.revision + 1, payload: variables.payload };
+        }
+        if (state === "notification" && record.revision === 2) {
+          await new Promise<void>((resolve) => {
+            finishFirstSave = resolve;
+            window.addEventListener("story:draft-notification", () => notify?.(2), { once: true });
+          });
         }
         return {
           updateSharedPurchaseDraft: {
@@ -152,3 +180,4 @@ export const SaveFailure: Story = {
   args: { state: "saveFailure" },
   globals: { viewport: { value: "narrow", isRotated: false } },
 };
+export const OwnSaveNotification: Story = { args: { state: "notification" } };

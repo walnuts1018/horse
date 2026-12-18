@@ -5,6 +5,7 @@ import type { AnalysisSearch } from "../model/analysis-search";
 import type { AnalyticsRow } from "../model/purchase-analytics";
 
 import { useHouseholdLedger } from "../../../entities/ledger";
+import { japanMonth } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { useAnalysisData } from "../model/use-analysis-data";
 import { useAnalysisEvidence } from "../model/use-analysis-evidence";
@@ -52,7 +53,7 @@ export function AnalysisPage({
   return (
     <div className="analysis-page">
       <AnalysisControls {...period} />
-      <Suspense fallback={<p role="status">支出を集計中…</p>}>
+      <Suspense fallback={<output>支出を集計中…</output>}>
         <AnalysisResults
           key={household.id}
           household={household}
@@ -84,7 +85,7 @@ function AnalysisResults({
   } = ledger;
   const startMonth = months[0] ?? currentMonth;
   const hasOlderLedgerEntry = ledgerEntries.some(
-    (entry) => entry.occurredAt.slice(0, 7) < startMonth,
+    (entry) => japanMonth(new Date(entry.occurredAt)) < startMonth,
   );
   const ledgerHistoryComplete = hasOlderLedgerEntry || !hasMoreLedgerEntries;
   const ledgerScopeKey = `${household.id}:${startMonth}`;

@@ -10,8 +10,7 @@
 }
 
 .analysis-page .summary-card h2 {
-  font:
-    700 21px var(--font-amount);
+  font: 700 21px var(--font-amount);
   color: var(--text-secondary);
   margin: 9px 0 4px;
   letter-spacing: -0.04em;
@@ -556,7 +555,7 @@
     font-size: 12px;
   }
 
-  .analysis-page .category-stack {
+  .analysis-page .category-month-column > .category-stack {
     height: 107px;
   }
 
@@ -571,6 +570,10 @@
 
   .analysis-page .category-positive {
     height: 84px;
+  }
+
+  .analysis-page .category-negative {
+    height: 22px;
   }
 }
 
