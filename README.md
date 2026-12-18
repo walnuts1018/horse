@@ -1,7 +1,6 @@
 # Horse
 
 複数人で購入・負担・資金移動・精算を共有する家計プラットフォーム。
-仕様は[plan.md](plan.md)、完成要件と検証状況は[完成要件と検証](docs/completion-audit.md)を参照する。
 
 ## 構成
 
@@ -12,7 +11,7 @@
 - ZITADELのAuthorization Code+PKCEと、HttpOnly CookieのDBセッション。
 - infraリポジトリのArgoCDとEnvoy Gatewayによるkurumiへの配置。
 
-ライブラリ選定はpiccaを基準とする。フロントエンドの対象ブラウザーは[ブラウザー対応方針](docs/browser-support.md)に定める。
+ライブラリ選定はpiccaを基準とする。
 
 ## 開発環境
 

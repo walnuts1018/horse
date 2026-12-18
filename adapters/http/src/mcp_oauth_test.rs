@@ -77,30 +77,33 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
     );
     assert_eq!(metadata["scopes_supported"], json!([READ_SCOPE]));
 
-    let call = |method: &str, params: Value, bearer: Option<&str>| {
-        let mut request = Request::builder()
-            .method("POST")
-            .uri("/mcp")
-            .header(header::HOST, "horse.example")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json, text/event-stream")
-            .header("mcp-protocol-version", "2025-06-18");
-        if let Some(bearer) = bearer {
-            request = request.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
-        }
-        app.clone().oneshot(
-            request
-                .body(Body::from(
-                    json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string(),
-                ))
-                .unwrap(),
-        )
-    };
+    let call =
+        |method: &str, params: Value, bearer: Option<&str>, protocol_version: Option<&str>| {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::HOST, "horse.example")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream");
+            if let Some(protocol_version) = protocol_version {
+                request = request.header("mcp-protocol-version", protocol_version);
+            }
+            let mut message = json!({"jsonrpc":"2.0","method":method,"params":params});
+            if method != "notifications/initialized" {
+                message["id"] = json!(1);
+            }
+            if let Some(bearer) = bearer {
+                request = request.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
+            }
+            app.clone()
+                .oneshot(request.body(Body::from(message.to_string())).unwrap())
+        };
     let call_context = |token, arguments| {
         call(
             "tools/call",
             json!({"name": CONTEXT_TOOL, "arguments":arguments}),
             token,
+            Some("2025-06-18"),
         )
     };
     let absent = call_context(None, json!({})).await.unwrap();
@@ -135,33 +138,77 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{token}");
     }
-    let result = read_response(call("initialize", json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}), fixtures["valid"].as_str()).await.unwrap()).await;
-    assert_eq!(result["result"]["serverInfo"]["name"], "horse");
-    let result = read_response(
-        call("tools/list", json!({}), fixtures["valid"].as_str())
+    for protocol_version in ["2025-06-18", "2025-11-25"] {
+        let response = call(
+            "initialize",
+            json!({
+                "protocolVersion": protocol_version,
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            }),
+            fixtures["valid"].as_str(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!response.headers().contains_key("mcp-session-id"));
+        let result = read_response(response).await;
+        assert_eq!(result["result"]["serverInfo"]["name"], "horse");
+        assert_eq!(result["result"]["protocolVersion"], protocol_version);
+
+        let response = call(
+            "notifications/initialized",
+            json!({}),
+            fixtures["valid"].as_str(),
+            Some(protocol_version),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        assert!(
+            to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let result = read_response(
+            call(
+                "tools/list",
+                json!({}),
+                fixtures["valid"].as_str(),
+                Some(protocol_version),
+            )
             .await
             .unwrap(),
-    )
-    .await;
-    assert_eq!(
-        result["result"]["tools"][0]["_meta"]["securitySchemes"],
-        json!([{"type":"oauth2","scopes":[READ_SCOPE]}])
-    );
-    for (token, name) in [
-        ("valid", "First household"),
-        ("valid_second", "Second household"),
-    ] {
-        let result = read_response(
-            call_context(fixtures[token].as_str(), json!({}))
-                .await
-                .unwrap(),
         )
         .await;
-        let result = result["result"]["structuredContent"]["households"]
-            .as_array()
-            .unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0]["name"], name);
+        assert_eq!(
+            result["result"]["tools"][0]["_meta"]["securitySchemes"],
+            json!([{"type":"oauth2","scopes":[READ_SCOPE]}])
+        );
+
+        for (token, name) in [
+            ("valid", "First household"),
+            ("valid_second", "Second household"),
+        ] {
+            let result = read_response(
+                call(
+                    "tools/call",
+                    json!({"name": CONTEXT_TOOL, "arguments": {}}),
+                    fixtures[token].as_str(),
+                    Some(protocol_version),
+                )
+                .await
+                .unwrap(),
+            )
+            .await;
+            let result = result["result"]["structuredContent"]["households"]
+                .as_array()
+                .unwrap();
+            assert_eq!(result.len(), 1);
+            assert_eq!(result[0]["name"], name);
+        }
     }
     let result = read_response(
         call_context(
