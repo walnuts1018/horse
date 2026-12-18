@@ -11,7 +11,8 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const page = appPageFromPath(pathname);
   const currentRoute = useRef({ householdId, page });
-  const purchaseCreatePreviousPage = useRef<AppPage>("home");
+  // 購入作成画面から戻る先。new/draft を保存すると「戻る」が同じ画面へループするため除外する。
+  const purchaseCreatePreviousPage = useRef<Exclude<AppPage, "new" | "draft">>("home");
 
   useLayoutEffect(() => {
     currentRoute.current = { householdId, page };
@@ -53,7 +54,9 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
   const navigateToPage = useCallback(
     (nextPage: AppPage) => {
       if (page === nextPage) return;
-      if (nextPage === "new" && page !== "new") purchaseCreatePreviousPage.current = page;
+      if (nextPage === "new" && page !== "new" && page !== "draft") {
+        purchaseCreatePreviousPage.current = page;
+      }
       if (householdId) navigateToHouseholdPage(householdId, nextPage);
     },
     [page, householdId, navigateToHouseholdPage],
@@ -62,7 +65,7 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
   const getCurrentPage = useCallback(() => currentRoute.current.page, []);
   const getCurrentHouseholdId = useCallback(() => currentRoute.current.householdId, []);
   const onNavigateToPurchase = useCallback(() => {
-    if (page !== "new") purchaseCreatePreviousPage.current = page;
+    if (page !== "new" && page !== "draft") purchaseCreatePreviousPage.current = page;
   }, [page]);
   const onBackFromPurchase = useCallback(
     () => navigateToPage(purchaseCreatePreviousPage.current),

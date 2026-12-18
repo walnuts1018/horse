@@ -354,14 +354,17 @@ export function App() {
   const sidebarContent = (
     <>
       <div className="sidebar-top">
-        <Link
-          className="brand"
-          to="/households/$householdId"
-          params={{ householdId: householdId ?? "" }}
-        >
-          <span className="brand-mark">h</span>
-          <span>Horse</span>
-        </Link>
+        {householdId ? (
+          <Link className="brand" to="/households/$householdId" params={{ householdId }}>
+            <span className="brand-mark">h</span>
+            <span>Horse</span>
+          </Link>
+        ) : (
+          <span className="brand">
+            <span className="brand-mark">h</span>
+            <span>Horse</span>
+          </span>
+        )}
         {isMobileViewport && (
           <Dialog.Close
             className="icon-button close-menu"
@@ -630,6 +633,7 @@ export function App() {
           </div>
         </main>
         {notice && <Notice message={notice.message} kind={notice.kind} />}
+        {householdId && (
         <nav className="mobile-dock" aria-label="モバイルメニュー">
           <Link
             className={page === "home" ? "dock-active" : ""}
@@ -680,6 +684,7 @@ export function App() {
             <span>設定</span>
           </Link>
         </nav>
+        )}
         <Dialog.Root
           open={createOpen}
           onOpenChange={(open) => {
@@ -810,6 +815,15 @@ function NavItem({
     | "/households/$householdId/settings";
   householdId: string;
 }) {
+  // 世帯が未確定のまま遷移すると /households//ledger のような壊れたURLになるため、リンクにしない。
+  if (!householdId) {
+    return (
+      <span className="nav-item" aria-disabled="true">
+        {icon}
+        <span>{label}</span>
+      </span>
+    );
+  }
   return (
     <Link
       className={`nav-item ${active ? "nav-active" : ""}`}

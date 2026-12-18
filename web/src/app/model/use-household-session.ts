@@ -92,7 +92,8 @@ export function useHouseholdSession({
       .catch((reason: unknown) => {
         if (!active) return;
         const err = toError(reason);
-        if (err instanceof ApiError && err.status === 401) {
+        // GraphQLのUNAUTHENTICATEDはHTTP 200で返るため、statusだけでなくcodeも見る。
+        if (err instanceof ApiError && (err.status === 401 || err.code === "UNAUTHENTICATED")) {
           clearOfflineDraftScope();
           setError("ログインして家計簿を開く");
         } else setError(err.message || "データを読み込めませんでした");
