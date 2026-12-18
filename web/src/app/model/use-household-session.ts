@@ -34,7 +34,9 @@ export function useHouseholdSession({
   const householdRefreshSequence = useRef(0);
   const loadingHouseholdId = useRef<string | undefined>(undefined);
   const householdsRef = useRef<HouseholdSummary[]>([]);
-  householdsRef.current = households;
+  useEffect(() => {
+    householdsRef.current = households;
+  }, [households]);
   const hasRequestedHousehold = households.some((item) => item.id === householdId);
   const householdLoading = Boolean(
     householdId &&

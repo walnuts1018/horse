@@ -39,9 +39,10 @@ export function useLinkStatementTransferMutation() {
   return useTypedGraphqlMutation<
     LinkStatementTransferMutation,
     {
-      linkStatementTransfer: NonNullable<
-        LinkStatementTransferMutation$data["linkStatementTransfer"]["result"]
-      >;
+      linkStatementTransfer: Extract<
+        LinkStatementTransferMutation$data["linkStatementTransfer"],
+        { readonly result: unknown }
+      >["result"];
     }
   >(linkStatementTransferMutation, ({ linkStatementTransfer }) => ({
     linkStatementTransfer: readLedgerMutationResult(
@@ -55,9 +56,10 @@ export function useLinkStatementAccountMovementMutation() {
   return useTypedGraphqlMutation<
     LinkStatementAccountMovementMutation,
     {
-      linkStatementAccountMovement: NonNullable<
-        LinkStatementAccountMovementMutation$data["linkStatementAccountMovement"]["result"]
-      >;
+      linkStatementAccountMovement: Extract<
+        LinkStatementAccountMovementMutation$data["linkStatementAccountMovement"],
+        { readonly result: unknown }
+      >["result"];
     }
   >(linkStatementAccountMovementMutation, ({ linkStatementAccountMovement }) => ({
     linkStatementAccountMovement: readLedgerMutationResult(
@@ -71,9 +73,10 @@ export function useLinkStatementAccountIncomeMutation() {
   return useTypedGraphqlMutation<
     LinkStatementAccountIncomeMutation,
     {
-      linkStatementAccountIncome: NonNullable<
-        LinkStatementAccountIncomeMutation$data["linkStatementAccountIncome"]["result"]
-      >;
+      linkStatementAccountIncome: Extract<
+        LinkStatementAccountIncomeMutation$data["linkStatementAccountIncome"],
+        { readonly result: unknown }
+      >["result"];
     }
   >(linkStatementAccountIncomeMutation, ({ linkStatementAccountIncome }) => ({
     linkStatementAccountIncome: readLedgerMutationResult(

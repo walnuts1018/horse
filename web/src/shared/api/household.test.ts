@@ -33,7 +33,9 @@ describe("Relay environment and SSE subscription", () => {
         },
       },
     });
-    const fullBytes = new TextEncoder().encode(`event: next\ndata: ${payload}\n\nevent: complete\n\n`);
+    const fullBytes = new TextEncoder().encode(
+      `event: next\ndata: ${payload}\n\nevent: complete\n\n`,
+    );
     const fragmented: Uint8Array[] = [];
     for (let i = 0; i < fullBytes.length; i += 2) {
       fragmented.push(fullBytes.slice(i, i + 2));
@@ -52,6 +54,7 @@ describe("Relay environment and SSE subscription", () => {
         .getNetwork()
         .execute(
           {
+            cacheID: "PurchaseChangesSubscription",
             id: null,
             name: "PurchaseChangesSubscription",
             operationKind: "subscription",
@@ -69,7 +72,7 @@ describe("Relay environment and SSE subscription", () => {
             completedCount += 1;
             resolve();
           },
-          error(error) {
+          error(error: unknown) {
             errored = error;
             resolve();
           },
@@ -104,6 +107,7 @@ describe("Relay environment and SSE subscription", () => {
       .getNetwork()
       .execute(
         {
+          cacheID: "TestSub",
           id: null,
           name: "TestSub",
           operationKind: "subscription",

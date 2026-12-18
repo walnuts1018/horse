@@ -38,4 +38,6 @@ export type {
   PurchaseChangesSubscription,
   PurchaseCorrectionsPaginationQuery,
   PurchaseListFragment$key,
+  StatementRefundCorrectionsQuery,
+  StatementRefundCorrectionsQuery$data,
 } from "../../shared/api";

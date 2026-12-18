@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { fetchQuery, useRelayEnvironment } from "react-relay";
 
 import type { PurchaseDefaultsQuery } from "../../../shared/api";
+
 import {
   initialPurchaseDefaultsFromHistory,
   merchantsFromHistory,

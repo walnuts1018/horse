@@ -192,55 +192,58 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       items: node.items.map(mapPurchaseItem),
     };
   });
-  const loadCorrections = useCallback(async (purchaseId: string, after?: string) => {
-    const requestVersion = correctionVersions.current.get(purchaseId) ?? 0;
-    const requestId = `${purchaseId}:${requestVersion}:${after ?? "first"}`;
-    if (loadingCorrectionPages.current.has(requestId)) return;
-    loadingCorrectionPages.current.add(requestId);
-    setCorrectionPages((current) => ({
-      ...current,
-      [purchaseId]: { ...current[purchaseId], loading: true, error: "" },
-    }));
-    try {
-      const result = await fetchQuery<PurchaseCorrectionsPaginationQuery>(
-        relayEnvironment,
-        purchaseCorrectionsPaginationQuery,
-        { purchaseId, first: 50, after: after ?? null },
-        { fetchPolicy: "network-only" },
-      ).toPromise();
-      if (!result) throw new Error("購入の訂正履歴を取得できませんでした");
-      if ((correctionVersions.current.get(purchaseId) ?? 0) !== requestVersion) return;
-      const connection = result.purchaseCorrections;
-      const corrections = connection.edges.map(({ node }) => toPurchaseCorrection(node));
-      setCorrectionPages((current) => {
-        const previous = current[purchaseId];
-        return {
-          ...current,
-          [purchaseId]: {
-            corrections: after ? [...(previous?.corrections ?? []), ...corrections] : corrections,
-            after: connection.pageInfo.endCursor ?? null,
-            hasNextPage: connection.pageInfo.hasNextPage,
-            loading: false,
-            error: "",
-          },
-        };
-      });
-    } catch (error) {
-      if ((correctionVersions.current.get(purchaseId) ?? 0) !== requestVersion) return;
+  const loadCorrections = useCallback(
+    async (purchaseId: string, after?: string) => {
+      const requestVersion = correctionVersions.current.get(purchaseId) ?? 0;
+      const requestId = `${purchaseId}:${requestVersion}:${after ?? "first"}`;
+      if (loadingCorrectionPages.current.has(requestId)) return;
+      loadingCorrectionPages.current.add(requestId);
       setCorrectionPages((current) => ({
         ...current,
-        [purchaseId]: {
-          corrections: current[purchaseId]?.corrections ?? [],
-          after: current[purchaseId]?.after ?? null,
-          hasNextPage: current[purchaseId]?.hasNextPage ?? false,
-          loading: false,
-          error: error instanceof Error ? error.message : "購入の訂正履歴を取得できませんでした",
-        },
+        [purchaseId]: { ...current[purchaseId], loading: true, error: "" },
       }));
-    } finally {
-      loadingCorrectionPages.current.delete(requestId);
-    }
-  }, []);
+      try {
+        const result = await fetchQuery<PurchaseCorrectionsPaginationQuery>(
+          relayEnvironment,
+          purchaseCorrectionsPaginationQuery,
+          { purchaseId, first: 50, after: after ?? null },
+          { fetchPolicy: "network-only" },
+        ).toPromise();
+        if (!result) throw new Error("購入の訂正履歴を取得できませんでした");
+        if ((correctionVersions.current.get(purchaseId) ?? 0) !== requestVersion) return;
+        const connection = result.purchaseCorrections;
+        const corrections = connection.edges.map(({ node }) => toPurchaseCorrection(node));
+        setCorrectionPages((current) => {
+          const previous = current[purchaseId];
+          return {
+            ...current,
+            [purchaseId]: {
+              corrections: after ? [...(previous?.corrections ?? []), ...corrections] : corrections,
+              after: connection.pageInfo.endCursor ?? null,
+              hasNextPage: connection.pageInfo.hasNextPage,
+              loading: false,
+              error: "",
+            },
+          };
+        });
+      } catch (error) {
+        if ((correctionVersions.current.get(purchaseId) ?? 0) !== requestVersion) return;
+        setCorrectionPages((current) => ({
+          ...current,
+          [purchaseId]: {
+            corrections: current[purchaseId]?.corrections ?? [],
+            after: current[purchaseId]?.after ?? null,
+            hasNextPage: current[purchaseId]?.hasNextPage ?? false,
+            loading: false,
+            error: error instanceof Error ? error.message : "購入の訂正履歴を取得できませんでした",
+          },
+        }));
+      } finally {
+        loadingCorrectionPages.current.delete(requestId);
+      }
+    },
+    [relayEnvironment],
+  );
   const refresh = useCallback(() => {
     setMoreErrorState(null);
     const sequence = ++refreshSequence.current;
@@ -284,17 +287,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
           });
       },
     });
-  }, [
-    data.purchases.syncCursor,
-    first,
-    hasNext,
-    isLoadingNext,
-    loadNext,
-    refresh,
-    refreshError,
-    relayEnvironment,
-    requestKey,
-  ]);
+  }, [first, hasNext, isLoadingNext, loadNext, refresh, refreshError, requestKey]);
 
   useEffect(() => {
     const subscription = requestSubscription<PurchaseChangesSubscription>(relayEnvironment, {
@@ -325,7 +318,13 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         subscriptionRefreshTimer.current = null;
       }
     };
-  }, [data.purchases.syncCursor, householdId, membershipFilters, relayEnvironment, scheduleRefresh]);
+  }, [
+    data.purchases.syncCursor,
+    householdId,
+    membershipFilters,
+    relayEnvironment,
+    scheduleRefresh,
+  ]);
 
   useEffect(() => {
     if (options.loadAll && hasNext && !isLoadingNext && !displayedMoreError) {

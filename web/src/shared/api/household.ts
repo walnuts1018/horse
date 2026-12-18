@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commitMutation, useRelayEnvironment } from "react-relay";
 import {
   Environment,
@@ -663,7 +663,9 @@ export function useTypedGraphqlMutation<TOperation extends MutationParameters, T
 ) {
   const relayEnvironment = useRelayEnvironment();
   const readResultRef = useRef(readResult);
-  readResultRef.current = readResult;
+  useEffect(() => {
+    readResultRef.current = readResult;
+  }, [readResult]);
   const inFlightRef = useRef(0);
   const [inFlightCount, setInFlightCount] = useState(0);
   const mutate = useCallback(

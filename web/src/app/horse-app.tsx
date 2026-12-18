@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
   AlertCircle,
@@ -68,6 +68,7 @@ function getServerMobileViewport(): null {
 }
 
 export function App() {
+  const navigate = useNavigate();
   const returnTo = useRouterState({
     select: (state) => `${state.location.pathname}${state.location.searchStr}`,
   });

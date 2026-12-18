@@ -122,9 +122,10 @@ export function useLinkStatementRefundCorrectionMutation() {
   return useTypedGraphqlMutation<
     LinkStatementRefundCorrectionMutation,
     {
-      linkStatementRefundCorrection: NonNullable<
-        LinkStatementRefundCorrectionMutation$data["linkStatementRefundCorrection"]["result"]
-      >;
+      linkStatementRefundCorrection: Extract<
+        LinkStatementRefundCorrectionMutation$data["linkStatementRefundCorrection"],
+        { readonly result: unknown }
+      >["result"];
     }
   >(linkStatementRefundCorrectionMutation, ({ linkStatementRefundCorrection }) => ({
     linkStatementRefundCorrection: readMutationResult(

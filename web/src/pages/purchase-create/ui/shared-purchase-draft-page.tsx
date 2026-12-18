@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchQuery, requestSubscription, useLazyLoadQuery, useRelayEnvironment } from "react-relay";
+import {
+  fetchQuery,
+  requestSubscription,
+  useLazyLoadQuery,
+  useRelayEnvironment,
+} from "react-relay";
 
 import {
   type Household,
@@ -248,29 +253,32 @@ function SharedPurchaseDraftEditor({
     const subscription = requestSubscription<SharedPurchaseDraftChangesSubscription>(
       relayEnvironment,
       {
-      subscription: sharedPurchaseDraftChangesSubscription,
-      variables: { id: record.id, after: String(record.revision) },
-      onNext: () => {
-        fetchQuery<SharedPurchaseDraftQuery>(
-          relayEnvironment,
-          sharedPurchaseDraftQuery,
-          { id: record.id },
-          {
-            fetchPolicy: "network-only",
-          },
-        ).subscribe({
-          next: (data) => {
-            if (active && data.sharedPurchaseDraft) receiveServerDraft(data.sharedPurchaseDraft);
-          },
-          error: (reason: unknown) => {
-            if (!active) return;
-            setSyncError(reason instanceof Error ? reason.message : "共有下書きを再取得できません");
-            setSyncStatus((status) => (status === "conflict" ? status : "error"));
-          },
-        });
+        subscription: sharedPurchaseDraftChangesSubscription,
+        variables: { id: record.id, after: String(record.revision) },
+        onNext: () => {
+          fetchQuery<SharedPurchaseDraftQuery>(
+            relayEnvironment,
+            sharedPurchaseDraftQuery,
+            { id: record.id },
+            {
+              fetchPolicy: "network-only",
+            },
+          ).subscribe({
+            next: (data) => {
+              if (active && data.sharedPurchaseDraft) receiveServerDraft(data.sharedPurchaseDraft);
+            },
+            error: (reason: unknown) => {
+              if (!active) return;
+              setSyncError(
+                reason instanceof Error ? reason.message : "共有下書きを再取得できません",
+              );
+              setSyncStatus((status) => (status === "conflict" ? status : "error"));
+            },
+          });
+        },
+        onError: () => {},
       },
-      onError: () => {},
-    });
+    );
     return () => {
       active = false;
       subscription.dispose();

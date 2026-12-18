@@ -235,27 +235,7 @@ export type {
   LinkStatementRefundCorrectionMutation,
   LinkStatementRefundCorrectionMutation$data,
 } from "./__generated__/LinkStatementRefundCorrectionMutation.graphql";
-export type {
-  LinkStatementTransferMutation,
-  LinkStatementTransferMutation$data,
-} from "./__generated__/LinkStatementTransferMutation.graphql";
-export type {
-  LinkStatementAccountMovementMutation,
-  LinkStatementAccountMovementMutation$data,
-} from "./__generated__/LinkStatementAccountMovementMutation.graphql";
-export type {
-  LinkStatementAccountIncomeMutation,
-  LinkStatementAccountIncomeMutation$data,
-} from "./__generated__/LinkStatementAccountIncomeMutation.graphql";
-export type {
-  StatementTransferCandidatesQuery,
-  StatementTransferCandidatesQuery$data,
-} from "./__generated__/StatementTransferCandidatesQuery.graphql";
-export type {
-  AccountMovementsQuery,
-  AccountMovementsQuery$data,
-} from "./__generated__/AccountMovementsQuery.graphql";
-export type {
-  AccountIncomesQuery,
-  AccountIncomesQuery$data,
-} from "./__generated__/AccountIncomesQuery.graphql";
+export type { LinkStatementTransferMutation$data } from "./__generated__/LinkStatementTransferMutation.graphql";
+export type { LinkStatementAccountMovementMutation$data } from "./__generated__/LinkStatementAccountMovementMutation.graphql";
+export type { LinkStatementAccountIncomeMutation$data } from "./__generated__/LinkStatementAccountIncomeMutation.graphql";
+export type { StatementTransferCandidatesQuery$data } from "./__generated__/StatementTransferCandidatesQuery.graphql";
