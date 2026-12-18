@@ -1,4 +1,10 @@
-import { useBlocker, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import {
+  useBlocker,
+  useNavigate,
+  useParams,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
 import { useCallback, useLayoutEffect, useRef } from "react";
 
 import { useConfirm } from "../../shared/ui";
@@ -7,15 +13,16 @@ import { hasSameNavigationTarget, type UnsavedChangesRegistry } from "../househo
 
 export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesRegistry) {
   const navigate = useNavigate({ from: "/" });
+  const router = useRouter();
   const params = useParams({ strict: false });
   const householdId = "householdId" in params ? params.householdId : undefined;
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const page = appPageFromPath(pathname);
   const currentRoute = useRef({ householdId, page });
-  // 購入作成画面から戻る先。new/draft を保存すると「戻る」が同じ画面へループするため除外する。
-  const purchaseCreatePreviousPage = useRef<Exclude<AppPage, "new" | "draft">>("home");
+  const purchaseReturn = useRef<{ householdId: string; href: string } | null>(null);
 
   useLayoutEffect(() => {
+    if (currentRoute.current.householdId !== householdId) purchaseReturn.current = null;
     currentRoute.current = { householdId, page };
   }, [householdId, page]);
 
@@ -55,26 +62,31 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
     [navigate],
   );
 
+  const onNavigateToPurchase = useCallback(() => {
+    if (householdId && page !== "new" && page !== "draft") {
+      purchaseReturn.current = { householdId, href: router.state.location.href };
+    }
+  }, [householdId, page, router]);
+
   const navigateToPage = useCallback(
     (nextPage: AppPage) => {
-      if (page === nextPage) return;
-      if (nextPage === "new" && page !== "new" && page !== "draft") {
-        purchaseCreatePreviousPage.current = page;
-      }
-      if (householdId) navigateToHouseholdPage(householdId, nextPage);
+      if (page === nextPage || !householdId) return;
+      if (nextPage === "new") onNavigateToPurchase();
+      navigateToHouseholdPage(householdId, nextPage);
     },
-    [page, householdId, navigateToHouseholdPage],
+    [page, householdId, navigateToHouseholdPage, onNavigateToPurchase],
   );
 
   const getCurrentPage = useCallback(() => currentRoute.current.page, []);
   const getCurrentHouseholdId = useCallback(() => currentRoute.current.householdId, []);
-  const onNavigateToPurchase = useCallback(() => {
-    if (page !== "new" && page !== "draft") purchaseCreatePreviousPage.current = page;
-  }, [page]);
-  const onBackFromPurchase = useCallback(
-    () => navigateToPage(purchaseCreatePreviousPage.current),
-    [navigateToPage],
-  );
+  const onBackFromPurchase = useCallback(() => {
+    const origin = purchaseReturn.current;
+    if (origin && origin.householdId === householdId) {
+      void navigate({ href: origin.href });
+    } else {
+      navigateToPage("home");
+    }
+  }, [householdId, navigate, navigateToPage]);
 
   return {
     householdId,
