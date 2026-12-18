@@ -173,21 +173,45 @@ pub struct MatchRecurringExpenseCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecurringExpenseDecision {
+pub struct CreateRecurringExpenseDecision {
     pub actor_id: RecurringExpenseActorId,
     pub id: RecurringExpenseId,
-    pub household_id: Option<RecurringExpenseHouseholdId>,
-    pub expected_revision: Option<RecurringExpenseRevision>,
-    pub name: Option<String>,
-    pub merchant: Option<String>,
-    pub amount_yen: Option<RecurringExpenseAmountYen>,
+    pub household_id: RecurringExpenseHouseholdId,
+    pub name: String,
+    pub merchant: String,
+    pub amount_yen: RecurringExpenseAmountYen,
     pub category_id: Option<RecurringExpenseCategoryId>,
     pub payment_account_id: Option<RecurringExpensePaymentAccountId>,
-    pub cadence: Option<Cadence>,
-    pub starts_on: Option<NaiveDate>,
-    pub next_due_on: Option<NaiveDate>,
-    pub ends_on: Option<Option<NaiveDate>>,
-    pub archived: Option<bool>,
+    pub cadence: Cadence,
+    pub starts_on: NaiveDate,
+    pub next_due_on: NaiveDate,
+    pub ends_on: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateRecurringExpenseDecision {
+    pub actor_id: RecurringExpenseActorId,
+    pub id: RecurringExpenseId,
+    pub household_id: RecurringExpenseHouseholdId,
+    pub expected_revision: RecurringExpenseRevision,
+    pub name: String,
+    pub merchant: String,
+    pub amount_yen: RecurringExpenseAmountYen,
+    pub category_id: Option<RecurringExpenseCategoryId>,
+    pub payment_account_id: Option<RecurringExpensePaymentAccountId>,
+    pub cadence: Cadence,
+    pub starts_on: NaiveDate,
+    pub next_due_on: NaiveDate,
+    pub ends_on: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveRecurringExpenseDecision {
+    pub actor_id: RecurringExpenseActorId,
+    pub id: RecurringExpenseId,
+    pub household_id: RecurringExpenseHouseholdId,
+    pub expected_revision: RecurringExpenseRevision,
+    pub archived: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,7 +285,7 @@ pub fn next_due_on(
 
 pub fn decide_create(
     command: CreateRecurringExpenseCommand,
-) -> Result<RecurringExpenseDecision, RecurringExpenseError> {
+) -> Result<CreateRecurringExpenseDecision, RecurringExpenseError> {
     let fields = validate_fields(
         command.name,
         command.merchant,
@@ -271,27 +295,25 @@ pub fn decide_create(
         &command.cadence,
     )?;
     validate_dates(command.starts_on, command.next_due_on, command.ends_on)?;
-    Ok(RecurringExpenseDecision {
+    Ok(CreateRecurringExpenseDecision {
         actor_id: command.actor_id,
         id: command.id,
-        household_id: Some(command.household_id),
-        expected_revision: None,
-        name: Some(fields.name),
-        merchant: Some(fields.merchant),
-        amount_yen: Some(fields.amount_yen),
+        household_id: command.household_id,
+        name: fields.name,
+        merchant: fields.merchant,
+        amount_yen: fields.amount_yen,
         category_id: fields.category_id,
         payment_account_id: fields.payment_account_id,
-        cadence: Some(fields.cadence),
-        starts_on: Some(command.starts_on),
-        next_due_on: Some(command.next_due_on),
-        ends_on: Some(command.ends_on),
-        archived: None,
+        cadence: fields.cadence,
+        starts_on: command.starts_on,
+        next_due_on: command.next_due_on,
+        ends_on: command.ends_on,
     })
 }
 
 pub fn decide_update(
     command: UpdateRecurringExpenseCommand,
-) -> Result<RecurringExpenseDecision, RecurringExpenseError> {
+) -> Result<UpdateRecurringExpenseDecision, RecurringExpenseError> {
     let expected_revision = RecurringExpenseRevision::try_from(command.expected_revision)?;
     let fields = validate_fields(
         command.name,
@@ -302,43 +324,33 @@ pub fn decide_update(
         &command.cadence,
     )?;
     validate_dates(command.starts_on, command.next_due_on, command.ends_on)?;
-    Ok(RecurringExpenseDecision {
+    Ok(UpdateRecurringExpenseDecision {
         actor_id: command.actor_id,
         id: command.id,
-        household_id: Some(command.household_id),
-        expected_revision: Some(expected_revision),
-        name: Some(fields.name),
-        merchant: Some(fields.merchant),
-        amount_yen: Some(fields.amount_yen),
+        household_id: command.household_id,
+        expected_revision,
+        name: fields.name,
+        merchant: fields.merchant,
+        amount_yen: fields.amount_yen,
         category_id: fields.category_id,
         payment_account_id: fields.payment_account_id,
-        cadence: Some(fields.cadence),
-        starts_on: Some(command.starts_on),
-        next_due_on: Some(command.next_due_on),
-        ends_on: Some(command.ends_on),
-        archived: None,
+        cadence: fields.cadence,
+        starts_on: command.starts_on,
+        next_due_on: command.next_due_on,
+        ends_on: command.ends_on,
     })
 }
 
 pub fn decide_archive(
     command: ArchiveRecurringExpenseCommand,
-) -> Result<RecurringExpenseDecision, RecurringExpenseError> {
+) -> Result<ArchiveRecurringExpenseDecision, RecurringExpenseError> {
     let expected_revision = RecurringExpenseRevision::try_from(command.expected_revision)?;
-    Ok(RecurringExpenseDecision {
+    Ok(ArchiveRecurringExpenseDecision {
         actor_id: command.actor_id,
         id: command.id,
-        household_id: Some(command.household_id),
-        expected_revision: Some(expected_revision),
-        name: None,
-        merchant: None,
-        amount_yen: None,
-        category_id: None,
-        payment_account_id: None,
-        cadence: None,
-        starts_on: None,
-        next_due_on: None,
-        ends_on: None,
-        archived: Some(command.archived),
+        household_id: command.household_id,
+        expected_revision,
+        archived: command.archived,
     })
 }
 

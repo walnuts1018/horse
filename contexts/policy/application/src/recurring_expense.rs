@@ -57,15 +57,15 @@ pub trait RecurringExpenseOperations {
     fn classify_error(error: Self::Error) -> super::WorkflowFailure;
     async fn persist_create(
         &mut self,
-        decision: RecurringExpenseDecision,
+        decision: CreateRecurringExpenseDecision,
     ) -> Result<RecurringExpense, Self::Error>;
     async fn persist_update(
         &mut self,
-        decision: RecurringExpenseDecision,
+        decision: UpdateRecurringExpenseDecision,
     ) -> Result<RecurringExpense, Self::Error>;
     async fn persist_archive(
         &mut self,
-        decision: RecurringExpenseDecision,
+        decision: ArchiveRecurringExpenseDecision,
     ) -> Result<RecurringExpense, Self::Error>;
     async fn persist_match(
         &mut self,

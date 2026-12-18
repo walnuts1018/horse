@@ -460,45 +460,24 @@ async fn insert_budget_snapshot(
 
 pub async fn persist_create_recurring_expense(
     pool: &PgPool,
-    decision: recurring_expense::RecurringExpenseDecision,
+    decision: recurring_expense::CreateRecurringExpenseDecision,
 ) -> Result<recurring_expense::RecurringExpense, PolicyPersistenceError> {
-    let change =
-        policy_application::ui_changes::recurring_expense_changed(decision.archived.is_some());
+    let change = policy_application::ui_changes::recurring_expense_changed(false);
     let actor = decision.actor_id.value();
     let id = decision.id.value();
-    let household = decision
-        .household_id
-        .as_ref()
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?
-        .value();
+    let household = decision.household_id.value();
     let category = decision.category_id.as_ref().map(|value| value.value());
     let account = decision
         .payment_account_id
         .as_ref()
         .map(|value| value.value());
-    let name = decision
-        .name
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
-    let merchant = decision
-        .merchant
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
-    let amount = decision
-        .amount_yen
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?
-        .value();
-    let cadence = decision
-        .cadence
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?
-        .as_str();
-    let starts = decision
-        .starts_on
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
-    let due = decision
-        .next_due_on
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
-    let ends = decision
-        .ends_on
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
+    let name = decision.name;
+    let merchant = decision.merchant;
+    let amount = decision.amount_yen.value();
+    let cadence = decision.cadence.as_str();
+    let starts = decision.starts_on;
+    let due = decision.next_due_on;
+    let ends = decision.ends_on;
     let mut pooled = pool
         .get()
         .await
@@ -580,7 +559,7 @@ pub async fn persist_create_recurring_expense(
                     payment_account_id: account.map(|value| {
                         recurring_expense::RecurringExpensePaymentAccountId::from_persisted(value)
                     }),
-                    cadence: decision.cadence.unwrap(),
+                    cadence: decision.cadence,
                     starts_on: starts,
                     next_due_on: due,
                     ends_on: ends,
@@ -594,16 +573,11 @@ pub async fn persist_create_recurring_expense(
 
 pub async fn persist_update_recurring_expense(
     pool: &PgPool,
-    decision: recurring_expense::RecurringExpenseDecision,
+    decision: recurring_expense::UpdateRecurringExpenseDecision,
 ) -> Result<recurring_expense::RecurringExpense, PolicyPersistenceError> {
-    let change =
-        policy_application::ui_changes::recurring_expense_changed(decision.archived.is_some());
+    let change = policy_application::ui_changes::recurring_expense_changed(false);
     let actor = decision.actor_id.value();
-    let household = decision
-        .household_id
-        .as_ref()
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?
-        .value();
+    let household = decision.household_id.value();
     let id = decision.id.value();
     let mut pooled = pool
         .get()
@@ -652,9 +626,7 @@ pub async fn persist_update_recurring_expense(
                     .optional()?
                     .ok_or(PolicyPersistenceError::RecurringExpenseNotFound)?;
                 require_member(conn, row.0, actor).await?;
-                let expected = decision
-                    .expected_revision
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
+                let expected = decision.expected_revision;
                 if row.11 != expected.value() {
                     return Err(PolicyPersistenceError::Conflict);
                 }
@@ -689,28 +661,13 @@ pub async fn persist_update_recurring_expense(
                         return Err(PolicyPersistenceError::AccountNotFound);
                     }
                 }
-                let name = decision
-                    .name
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
-                let merchant = decision
-                    .merchant
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
-                let amount = decision
-                    .amount_yen
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?
-                    .value();
-                let cadence = decision
-                    .cadence
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
-                let starts = decision
-                    .starts_on
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
-                let due = decision
-                    .next_due_on
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
-                let ends = decision
-                    .ends_on
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
+                let name = decision.name;
+                let merchant = decision.merchant;
+                let amount = decision.amount_yen.value();
+                let cadence = decision.cadence;
+                let starts = decision.starts_on;
+                let due = decision.next_due_on;
+                let ends = decision.ends_on;
                 let revision = expected.next()?;
                 let revision_value = revision.value();
                 diesel::update(
@@ -763,16 +720,11 @@ pub async fn persist_update_recurring_expense(
 
 pub async fn persist_archive_recurring_expense(
     pool: &PgPool,
-    decision: recurring_expense::RecurringExpenseDecision,
+    decision: recurring_expense::ArchiveRecurringExpenseDecision,
 ) -> Result<recurring_expense::RecurringExpense, PolicyPersistenceError> {
-    let change =
-        policy_application::ui_changes::recurring_expense_changed(decision.archived.is_some());
+    let change = policy_application::ui_changes::recurring_expense_changed(true);
     let actor = decision.actor_id.value();
-    let household = decision
-        .household_id
-        .as_ref()
-        .ok_or(PolicyPersistenceError::InvalidWorkflow)?
-        .value();
+    let household = decision.household_id.value();
     let id = decision.id.value();
     let mut pooled = pool
         .get()
@@ -818,15 +770,11 @@ pub async fn persist_archive_recurring_expense(
                     .optional()?
                     .ok_or(PolicyPersistenceError::RecurringExpenseNotFound)?;
                 require_member(conn, row.0, actor).await?;
-                let expected = decision
-                    .expected_revision
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
+                let expected = decision.expected_revision;
                 if row.11 != expected.value() {
                     return Err(PolicyPersistenceError::Conflict);
                 }
-                let archived = decision
-                    .archived
-                    .ok_or(PolicyPersistenceError::InvalidWorkflow)?;
+                let archived = decision.archived;
                 let revision = expected.next()?;
                 let revision_value = revision.value();
                 diesel::update(
@@ -1113,21 +1061,21 @@ impl recurring_expense::RecurringExpenseOperations for PolicyOperations<'_> {
 
     async fn persist_create(
         &mut self,
-        decision: recurring_expense::RecurringExpenseDecision,
+        decision: recurring_expense::CreateRecurringExpenseDecision,
     ) -> Result<recurring_expense::RecurringExpense, Self::Error> {
         persist_create_recurring_expense(self.pool, decision).await
     }
 
     async fn persist_update(
         &mut self,
-        decision: recurring_expense::RecurringExpenseDecision,
+        decision: recurring_expense::UpdateRecurringExpenseDecision,
     ) -> Result<recurring_expense::RecurringExpense, Self::Error> {
         persist_update_recurring_expense(self.pool, decision).await
     }
 
     async fn persist_archive(
         &mut self,
-        decision: recurring_expense::RecurringExpenseDecision,
+        decision: recurring_expense::ArchiveRecurringExpenseDecision,
     ) -> Result<recurring_expense::RecurringExpense, Self::Error> {
         persist_archive_recurring_expense(self.pool, decision).await
     }

@@ -17,12 +17,13 @@ pub use create_pool::{
 };
 pub use ids::{ActorId, HouseholdId};
 pub use recurring_expense::{
-    ArchiveRecurringExpenseCommand, CURRENCY, Cadence, CreateRecurringExpenseCommand,
-    MatchRecurringExpenseCommand, MatchRecurringExpenseDecision, RecurringExpense,
-    RecurringExpenseActorId, RecurringExpenseAmountYen, RecurringExpenseCategoryId,
-    RecurringExpenseDecision, RecurringExpenseError, RecurringExpenseHouseholdId,
-    RecurringExpenseId, RecurringExpensePaymentAccountId, RecurringExpensePurchaseId,
-    RecurringExpenseRevision, UpdateRecurringExpenseCommand,
+    ArchiveRecurringExpenseCommand, ArchiveRecurringExpenseDecision, CURRENCY, Cadence,
+    CreateRecurringExpenseCommand, CreateRecurringExpenseDecision, MatchRecurringExpenseCommand,
+    MatchRecurringExpenseDecision, RecurringExpense, RecurringExpenseActorId,
+    RecurringExpenseAmountYen, RecurringExpenseCategoryId, RecurringExpenseError,
+    RecurringExpenseHouseholdId, RecurringExpenseId, RecurringExpensePaymentAccountId,
+    RecurringExpensePurchaseId, RecurringExpenseRevision, UpdateRecurringExpenseCommand,
+    UpdateRecurringExpenseDecision,
 };
 pub use set_allocation_rule::{
     AllocationCategoryId, AllocationPoolId, AllocationProductConceptId, AllocationProductVariantId,
