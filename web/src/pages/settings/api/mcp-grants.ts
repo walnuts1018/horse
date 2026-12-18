@@ -3,6 +3,7 @@ import { fetchQuery, graphql } from "react-relay";
 import {
   commitGraphQLMutation,
   getRelayEnvironment,
+  type McpClientCandidatesQuery,
   type McpGrantsQuery,
   MutationUserError,
   type RevokeMcpGrantMutation,
@@ -16,6 +17,15 @@ const grantsQuery = graphql`
       ownerMemberId
       clientId
       scopes
+    }
+  }
+`;
+
+const candidatesQuery = graphql`
+  query McpClientCandidatesQuery($householdId: ID!) {
+    mcpClientCandidates(householdId: $householdId) {
+      clientId
+      lastSeenAt
     }
   }
 `;
@@ -56,7 +66,21 @@ const revokeGrantMutation = graphql`
 `;
 
 export type McpGrant = NonNullable<McpGrantsQuery["response"]["mcpGrants"]>[number];
+export type McpClientCandidate = NonNullable<
+  McpClientCandidatesQuery["response"]["mcpClientCandidates"]
+>[number];
 export type McpGrantInput = SetMcpGrantMutation["variables"]["input"];
+
+export async function readMcpClientCandidates(householdId: string) {
+  const result = await fetchQuery<McpClientCandidatesQuery>(
+    getRelayEnvironment(),
+    candidatesQuery,
+    { householdId },
+    { fetchPolicy: "network-only" },
+  ).toPromise();
+  if (!result) throw new Error("接続したアプリを取得できませんでした。");
+  return result.mcpClientCandidates;
+}
 
 export async function readMcpGrants(householdId: string) {
   const result = await fetchQuery<McpGrantsQuery>(

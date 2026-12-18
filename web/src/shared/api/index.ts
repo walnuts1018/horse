@@ -1,5 +1,6 @@
 export * from "./household";
 export type { McpGrantsQuery } from "./__generated__/McpGrantsQuery.graphql";
+export type { McpClientCandidatesQuery } from "./__generated__/McpClientCandidatesQuery.graphql";
 export type { RevokeMcpGrantMutation } from "./__generated__/RevokeMcpGrantMutation.graphql";
 export type { SetMcpGrantMutation } from "./__generated__/SetMcpGrantMutation.graphql";
 export type { ReviewPurchaseMutation } from "./__generated__/ReviewPurchaseMutation.graphql";

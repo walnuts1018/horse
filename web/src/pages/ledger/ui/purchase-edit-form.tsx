@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { Plus, X } from "lucide-react";
 
 import type { Household, Purchase } from "../../../shared/api";
@@ -21,6 +23,7 @@ export function PurchaseEditForm({
   onCancel,
   onSave,
   saveState,
+  children,
 }: {
   purchase: Purchase;
   draft: PurchaseDraft;
@@ -30,6 +33,7 @@ export function PurchaseEditForm({
   onCancel: () => void;
   onSave: (purchase: Purchase) => void | Promise<void>;
   saveState: "unsaved" | "saving" | "saved" | "conflict";
+  children: ReactNode;
 }) {
   const saveStateLabel = {
     unsaved: "未保存の変更があります",
@@ -38,6 +42,9 @@ export function PurchaseEditForm({
     conflict: "競合があります。最新の記録を確認してください",
   }[saveState];
 
+  const remainingPayment =
+    purchaseDraftTotalYen(purchase, itemDrafts) -
+    draft.paymentAllocations.reduce((total, payment) => total + Number(payment.amountYen || 0), 0);
   return (
     <form
       className="purchase-edit-form"
@@ -52,17 +59,23 @@ export function PurchaseEditForm({
       >
         {saveStateLabel}
       </output>
-      <input
-        aria-label="店名"
-        value={draft.merchant}
-        onChange={(event) => onChange({ ...draft, merchant: event.target.value })}
-      />
-      <input
-        aria-label={draft.datePrecision === "DATE_ONLY" ? "購入日" : "購入日時"}
-        type={draft.datePrecision === "DATE_ONLY" ? "date" : "datetime-local"}
-        value={draft.occurredAt}
-        onChange={(event) => onChange({ ...draft, occurredAt: event.target.value })}
-      />
+      <label>
+        店名
+        <input
+          value={draft.merchant}
+          onChange={(event) => onChange({ ...draft, merchant: event.target.value })}
+        />
+      </label>
+      <label>
+        {draft.datePrecision === "DATE_ONLY" ? "購入日" : "購入日時"}
+        <input
+          type={draft.datePrecision === "DATE_ONLY" ? "date" : "datetime-local"}
+          value={draft.occurredAt}
+          onChange={(event) => onChange({ ...draft, occurredAt: event.target.value })}
+          required
+        />
+      </label>
+      {children}
       <div className="purchase-edit-payments">
         <b>決済内訳</b>
         {draft.paymentAllocations.map((payment, index) => (
@@ -126,7 +139,11 @@ export function PurchaseEditForm({
               ...draft,
               paymentAllocations: [
                 ...draft.paymentAllocations,
-                { key: crypto.randomUUID(), paymentAccountId: "", amountYen: "" },
+                {
+                  key: crypto.randomUUID(),
+                  paymentAccountId: "",
+                  amountYen: remainingPayment > 0 ? String(remainingPayment) : "",
+                },
               ],
             })
           }
@@ -134,16 +151,7 @@ export function PurchaseEditForm({
           <Plus size={14} />
           決済元を追加
         </button>
-        <small>
-          差額{" "}
-          {yen(
-            purchaseDraftTotalYen(purchase, itemDrafts) -
-              draft.paymentAllocations.reduce(
-                (total, currentPayment) => total + Number(currentPayment.amountYen || 0),
-                0,
-              ),
-          )}
-        </small>
+        <small>差額 {yen(remainingPayment)}</small>
       </div>
       <div className="edit-actions">
         <button

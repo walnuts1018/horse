@@ -1,11 +1,15 @@
 use async_graphql::{Request, Variables};
 use horse_graphql_api::{Actor, Schema, encode_household_id};
+use horse_postgres_common::PgPool;
 use rmcp::{ErrorData, model::CallToolResult};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::HouseholdContext;
+
+#[path = "mcp_read_store.rs"]
+mod store;
 
 pub(super) struct ReadTool {
     pub name: &'static str,
@@ -20,9 +24,12 @@ pub(super) enum ReadParameters {
     Purchase,
     Observations,
     Settlement,
+    Items,
+    DuplicateCandidates,
+    Pending,
 }
 
-pub(super) const READ_TOOLS: [ReadTool; 5] = [
+pub(super) const READ_TOOLS: [ReadTool; 8] = [
     ReadTool {
         name: "get_household_context",
         description: "List households granted to this client, or supply household_id for its members, spending accounts, pools, categories, and default allocation.",
@@ -47,6 +54,21 @@ pub(super) const READ_TOOLS: [ReadTool; 5] = [
         name: "get_settlement",
         description: "Read the confirmed settlement and, for an open month, the draft-inclusive figures and differences.",
         parameters: ReadParameters::Settlement,
+    },
+    ReadTool {
+        name: "search_items",
+        description: "Find line items by a literal, case-insensitive partial name and read their categories and allocations.",
+        parameters: ReadParameters::Items,
+    },
+    ReadTool {
+        name: "find_duplicate_candidates",
+        description: "Always call before writing. Compare existing purchases and observations by local date, JPY amount, and merchant; inspect their evidence and decide whether to link or create. Results do not determine duplicates.",
+        parameters: ReadParameters::DuplicateCandidates,
+    },
+    ReadTool {
+        name: "list_pending_reviews",
+        description: "Count pending purchases, independently pending items in confirmed purchases, and pending transfers. Source group totals can overlap when evidence comes from multiple sources.",
+        parameters: ReadParameters::Pending,
     },
 ];
 
@@ -80,6 +102,29 @@ impl ReadParameters {
             ),
             Self::Observations => (
                 json!({ "household_id": household, "after": cursor, "first": page_size }),
+                json!(["household_id"]),
+            ),
+            Self::Items => (
+                json!({
+                    "household_id": household,
+                    "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+                    "after": { "type": "string", "format": "uuid" },
+                    "first": page_size,
+                }),
+                json!(["household_id", "name"]),
+            ),
+            Self::DuplicateCandidates => (
+                json!({
+                    "household_id": household,
+                    "date": { "type": "string", "format": "date", "description": "Calendar date in Asia/Tokyo" },
+                    "amount_yen": { "type": "integer", "minimum": 0 },
+                    "merchant": { "type": "string", "minLength": 1, "maxLength": 200 },
+                    "first": page_size,
+                }),
+                json!(["household_id", "date", "amount_yen", "merchant"]),
+            ),
+            Self::Pending => (
+                json!({ "household_id": household }),
                 json!(["household_id"]),
             ),
             Self::Settlement => (
@@ -149,6 +194,31 @@ struct SettlementArguments {
     period: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemArguments {
+    household_id: Uuid,
+    name: String,
+    after: Option<Uuid>,
+    first: Option<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DuplicateArguments {
+    household_id: Uuid,
+    date: chrono::NaiveDate,
+    amount_yen: i64,
+    merchant: String,
+    first: Option<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HouseholdArguments {
+    household_id: Uuid,
+}
+
 const HOUSEHOLD_QUERY: &str = "query($id: ID!) {
     household(id: $id) {
         name
@@ -203,6 +273,7 @@ fragment McpSettlementLine on SettlementLine {
 
 pub(super) async fn execute(
     schema: &Schema,
+    pool: &PgPool,
     households: &[HouseholdContext],
     parameters: ReadParameters,
     input: Option<Map<String, Value>>,
@@ -323,6 +394,30 @@ pub(super) async fn execute(
             .await?;
             json!({ "observations": data["unmatchedObservations"] })
         }
+        ReadParameters::Items => {
+            let args: ItemArguments = arguments(input)?;
+            let entry = household(args.household_id)?;
+            let name = search_term(&args.name)?;
+            let first = i64::from(page_limit(args.first, None)?);
+            store::items(pool, entry, name, args.after, first).await?
+        }
+        ReadParameters::DuplicateCandidates => {
+            let args: DuplicateArguments = arguments(input)?;
+            let entry = household(args.household_id)?;
+            let merchant = search_term(&args.merchant)?;
+            let first = i64::from(page_limit(args.first, None)?);
+            if args.amount_yen < 0 {
+                return Err(ErrorData::invalid_params(
+                    "amount_yen must be non-negative.",
+                    None,
+                ));
+            }
+            store::duplicates(pool, entry, args.date, args.amount_yen, merchant, first).await?
+        }
+        ReadParameters::Pending => {
+            let args: HouseholdArguments = arguments(input)?;
+            store::pending(pool, household(args.household_id)?).await?
+        }
         ReadParameters::Settlement => {
             let args: SettlementArguments = arguments(input)?;
             let entry = household(args.household_id)?;
@@ -349,6 +444,17 @@ pub(super) async fn execute(
         }
     };
     Ok(CallToolResult::structured(payload))
+}
+
+fn search_term(value: &str) -> Result<&str, ErrorData> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > 200 {
+        return Err(ErrorData::invalid_params(
+            "Use a search term between 1 and 200 characters.",
+            None,
+        ));
+    }
+    Ok(value)
 }
 
 fn arguments<T: serde::de::DeserializeOwned>(input: Value) -> Result<T, ErrorData> {

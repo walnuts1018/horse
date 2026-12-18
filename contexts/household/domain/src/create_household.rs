@@ -19,6 +19,14 @@ impl From<Uuid> for ActorId {
 pub struct HouseholdName(String);
 
 impl HouseholdName {
+    pub fn new(value: &str) -> Result<Self, CreateHouseholdError> {
+        let name = value.trim();
+        if name.is_empty() || name.len() > 120 {
+            return Err(CreateHouseholdError::InvalidName);
+        }
+        Ok(Self(name.to_owned()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -57,10 +65,7 @@ pub enum CreateHouseholdError {
 pub fn decide_create_household(
     command: CreateHouseholdCommand,
 ) -> Result<CreateHouseholdDecision, CreateHouseholdError> {
-    let name = command.name.trim();
-    if name.is_empty() || name.len() > 120 {
-        return Err(CreateHouseholdError::InvalidName);
-    }
+    let name = HouseholdName::new(&command.name)?;
     if command.member_names.len() > 12 {
         return Err(CreateHouseholdError::TooManyMembers);
     }
@@ -75,7 +80,7 @@ pub fn decide_create_household(
 
     Ok(CreateHouseholdDecision {
         actor_id: command.actor_id,
-        name: HouseholdName(name.to_owned()),
+        name,
         member_names,
     })
 }

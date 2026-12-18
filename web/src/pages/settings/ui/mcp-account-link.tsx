@@ -37,6 +37,7 @@ export function McpAccountLink({
       await queryClient.cancelQueries({ queryKey: linkKey });
       queryClient.setQueryData(linkKey, false);
       queryClient.removeQueries({ queryKey: ["mcp-grants"] });
+      queryClient.removeQueries({ queryKey: ["mcp-client-candidates"] });
     },
   });
   const pending = start.isPending || start.isSuccess || unlink.isPending;

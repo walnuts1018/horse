@@ -33,7 +33,7 @@ mod read_tools;
 pub use oauth::McpOAuth;
 use oauth::{OAuthError, READ_SCOPE};
 
-struct ReadOnlyHorse(horse_graphql_api::Schema);
+struct ReadOnlyHorse(horse_graphql_api::Schema, PgPool);
 
 #[derive(Clone, Serialize)]
 struct HouseholdContext {
@@ -90,11 +90,15 @@ impl ServerHandler for ReadOnlyHorse {
             .and_then(|parts| parts.extensions.get::<AuthorizedHouseholds>())
             .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
 
-        Ok(
-            read_tools::execute(&self.0, &households.0, tool.parameters, request.arguments)
-                .await?
-                .into(),
+        Ok(read_tools::execute(
+            &self.0,
+            &self.1,
+            &households.0,
+            tool.parameters,
+            request.arguments,
         )
+        .await?
+        .into())
     }
 }
 
@@ -132,8 +136,9 @@ pub(crate) fn router(
         .with_legacy_session_mode(false)
         .with_json_response(true)
         .with_max_request_body_bytes(64 * 1024);
+    let read_pool = pool.clone();
     let service = StreamableHttpService::new(
-        move || Ok(ReadOnlyHorse(schema.clone())),
+        move || Ok(ReadOnlyHorse(schema.clone(), read_pool.clone())),
         Arc::new(NeverSessionManager::default()),
         config,
     );
@@ -188,7 +193,20 @@ async fn authenticate(State(state): State<McpState>, mut request: Request, next:
     };
     let households = match granted_households(&state.pool, &identity).await {
         Ok(households) if !households.is_empty() => households,
-        Ok(_) => return StatusCode::FORBIDDEN.into_response(),
+        Ok(_) => {
+            let identity = OAuthIdentity {
+                issuer: &identity.issuer,
+                subject: &identity.subject,
+                client_id: &identity.client_id,
+            };
+            if mcp_grants::observe_client(&state.pool, &identity)
+                .await
+                .is_err()
+            {
+                tracing::warn!("MCP client observation unavailable");
+            }
+            return StatusCode::FORBIDDEN.into_response();
+        }
         Err(_) => {
             tracing::warn!("MCP household authorization unavailable");
             return StatusCode::SERVICE_UNAVAILABLE.into_response();

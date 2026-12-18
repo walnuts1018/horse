@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_graphql::{Context, Enum, ID, InputObject, Result, SimpleObject, Union};
 use household_application::mcp_grants::{
-    GrantedScopes, McpGrant, McpGrantAdminPort, McpGrantError,
+    GrantedScopes, McpClientCandidate, McpGrant, McpGrantAdminPort, McpGrantError,
 };
 use uuid::Uuid;
 
@@ -42,6 +42,22 @@ impl From<McpGrant> for McpGrantObject {
             client_id: grant.client_id,
             scopes,
             granted_at: grant.granted_at.into(),
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+#[graphql(name = "McpClientCandidate")]
+pub struct McpClientCandidateObject {
+    client_id: String,
+    last_seen_at: crate::DateTime,
+}
+
+impl From<McpClientCandidate> for McpClientCandidateObject {
+    fn from(candidate: McpClientCandidate) -> Self {
+        Self {
+            client_id: candidate.client_id,
+            last_seen_at: candidate.last_seen_at.into(),
         }
     }
 }
@@ -110,6 +126,22 @@ pub async fn list(ctx: &Context<'_>, household_id: ID) -> Result<Option<Vec<McpG
         return Ok(None);
     };
     match admin.list(actor.0, household_id).await {
+        Ok(rows) => Ok(Some(rows.into_iter().map(Into::into).collect())),
+        Err(McpGrantError::BadInput | McpGrantError::NotFound) => Ok(None),
+        Err(error) => Err(internal_error(error)),
+    }
+}
+
+pub async fn list_candidates(
+    ctx: &Context<'_>,
+    household_id: ID,
+) -> Result<Option<Vec<McpClientCandidateObject>>> {
+    let actor = actor(ctx)?;
+    let household_id = decode_household_id(&household_id)?;
+    let Some(admin) = ctx.data::<McpGrantAdmin>()? else {
+        return Ok(None);
+    };
+    match admin.list_candidates(actor.0, household_id).await {
         Ok(rows) => Ok(Some(rows.into_iter().map(Into::into).collect())),
         Err(McpGrantError::BadInput | McpGrantError::NotFound) => Ok(None),
         Err(error) => Err(internal_error(error)),

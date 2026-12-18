@@ -9,6 +9,7 @@ import {
   type Household,
 } from "../../../shared/api";
 import { isOneOf } from "../../../shared/lib/guard";
+import { maximumOpeningBalanceYen } from "../model/account-settings";
 
 import styles from "./settings-page.module.css";
 
@@ -194,12 +195,22 @@ export function ManageAccountSettings({
             初期残高(円)
             <input
               type="number"
-              step="1"
+              inputMode="numeric"
+              min={0}
+              max={maximumOpeningBalanceYen}
+              step={1}
+              aria-invalid={model.openingBalanceInvalid}
+              aria-describedby={model.openingBalanceInvalid ? "opening-balance-error" : undefined}
               value={model.openingBalanceYen}
               onChange={(event) => model.setOpeningBalanceYen(event.target.value)}
             />
+            {model.openingBalanceInvalid && (
+              <small className="inline-error" id="opening-balance-error">
+                0円以上、{yen(maximumOpeningBalanceYen)}以下の整数を入力してください
+              </small>
+            )}
           </label>
-          {model.openingBalanceYen && (
+          {model.hasOpeningBalance && (
             <label>
               初期残高の基準日
               <input
