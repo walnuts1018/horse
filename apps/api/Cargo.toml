@@ -11,7 +11,6 @@ catalog-postgres = { path = "../../contexts/catalog/postgres" }
 cross-context-postgres = { path = "../../contexts/cross-context/postgres" }
 evidence-postgres = { path = "../../contexts/evidence/postgres" }
 horse-observability = { path = "../../platform/observability" }
-horse-extraction-queue = { path = "../../adapters/extraction-queue" }
 horse-graphql-api = { path = "../../adapters/graphql" }
 horse-http-api = { path = "../../adapters/http" }
 horse-object-storage = { path = "../../adapters/object-storage" }
