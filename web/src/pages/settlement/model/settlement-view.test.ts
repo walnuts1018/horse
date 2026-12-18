@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { settlementFundingDue } from "./settlement-view";
+import { parseSettlementYen, settlementFundingDue } from "./settlement-view";
 
 describe("settlementFundingDue", () => {
   it("sums required deposits without canceling credits", () => {
@@ -10,4 +10,15 @@ describe("settlementFundingDue", () => {
   it("returns zero when all balances are credits or settled", () => {
     expect(settlementFundingDue([{ amountDueYen: -500 }, { amountDueYen: 0 }])).toBe(0);
   });
+});
+
+describe("parseSettlementYen", () => {
+  it("accepts whole yen with either digit width", () => {
+    expect(parseSettlementYen("１２５０")).toBe(1250);
+  });
+
+  it.each(["1.5", "-100", "1e3", "1,20", "", "0", "1000000000001"])(
+    "rejects %s without turning it into another amount",
+    (amount) => expect(parseSettlementYen(amount)).toBeNull(),
+  );
 });

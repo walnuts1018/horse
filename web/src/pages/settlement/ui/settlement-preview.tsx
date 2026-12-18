@@ -1,12 +1,15 @@
 import { Link } from "@tanstack/react-router";
-import { Wallet } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 
-import type { Household } from "../../../shared/api";
 import type { SettlementEvidence, SettlementWithEvidence } from "../api/read-settlement";
 import type { FundingIntent } from "../model/pending-ledger-mutations";
 
+import { isSharedPool, type Household } from "../../../shared/api";
+import { japanMonth } from "../../../shared/lib";
 import {
   formatSettlementYen,
+  normalizeSettlementYen,
+  parseSettlementYen,
   settlementFundingDue,
   settlementPeriodLabel,
 } from "../model/settlement-view";
@@ -14,9 +17,9 @@ import {
 export function SettlementPreview({
   household,
   settlement,
-  period,
   totalDue,
   pending,
+  canRecordFunding,
   pendingFunding,
   fundingSourceAccounts,
   fundingAmounts,
@@ -31,9 +34,9 @@ export function SettlementPreview({
 }: {
   household: Household;
   settlement: SettlementWithEvidence | null;
-  period: string;
   totalDue: number;
   pending: boolean;
+  canRecordFunding: boolean;
   pendingFunding: Partial<Record<string, FundingIntent>>;
   fundingSourceAccounts: Record<string, string>;
   fundingAmounts: Partial<Record<string, string>>;
@@ -46,20 +49,24 @@ export function SettlementPreview({
   onRecordFunding: (memberId: string) => void;
   onRestoreFunding: (memberId: string) => void;
 }) {
-  const sharedPoolIds = new Set(
-    household.pools
-      .filter(
-        (pool) => pool.__typename === "SharedPool" || pool.__typename === "UnconfiguredSharedPool",
-      )
-      .map((pool) => pool.id),
-  );
-
+  const poolsById = new Map(household.pools.map((pool) => [pool.id, pool]));
+  const destinationAccounts = household.accounts.filter((account) => {
+    const pool = poolsById.get(account.poolId ?? "");
+    return account.kind !== "CARD" && pool !== undefined && isSharedPool(pool);
+  });
   const reference = settlement?.__typename === "OpenSettlement" ? settlement.pendingPreview : null;
-  const referenceDue = reference ? settlementFundingDue(reference.lines) : 0;
-  const closed = settlement?.__typename === "ClosedSettlement";
+  const referenceDue = reference ? settlementFundingDue(reference.lines) : totalDue;
   const differences = reference?.differences.filter(
     ({ amountDueDifferenceYen }) => amountDueDifferenceYen !== 0,
   );
+  const showReference = referenceDue !== totalDue || Boolean(differences?.length);
+  const closed = settlement?.__typename === "ClosedSettlement";
+  const depositControls =
+    canRecordFunding && settlement?.lines.some((line) => line.amountDueYen > 0);
+  const retries = household.members.flatMap((member) => {
+    const intent = pendingFunding[member.id];
+    return intent ? [{ member, intent }] : [];
+  });
   const memberNames = new Map(
     [...(reference?.lines ?? []), ...(settlement?.lines ?? [])].map(({ memberId, memberName }) => [
       memberId,
@@ -68,248 +75,212 @@ export function SettlementPreview({
   );
 
   return (
-    <>
-      <section className="panel settlement-hero" aria-label="精算の合計">
-        <header className="settlement-total-heading">
-          <h2>次回の入金</h2>
-          <small>{closed ? "締め済み" : `${settlementPeriodLabel(period)}分`}</small>
-        </header>
-        <dl className="settlement-totals">
-          <div>
-            <dt>{closed ? "確定額" : "確認済みの会計のみ"}</dt>
-            <dd>{settlement ? formatSettlementYen(totalDue) : "—"}</dd>
-          </div>
-          {!closed && (
-            <div>
-              <dt>未確認分を含む参考額</dt>
-              <dd>{reference ? formatSettlementYen(referenceDue) : "—"}</dd>
-            </div>
-          )}
-        </dl>
-        {!closed && (
-          <div className="settlement-total-detail">
-            <span>
-              {reference ? `差額 ${formatSettlementYen(referenceDue - totalDue)}` : "計算中"}
-            </span>
-            {differences && differences.length > 0 && (
-              <details className="settlement-disclosure">
-                <summary className="settlement-disclosure-summary">メンバー別の差額</summary>
-                <dl className="settlement-breakdown">
-                  {differences.map(({ memberId, amountDueDifferenceYen }) => (
-                    <div key={memberId}>
-                      <dt>{memberNames.get(memberId) ?? "メンバー"}</dt>
-                      <dd>{formatSettlementYen(amountDueDifferenceYen)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
-            )}
-          </div>
-        )}
-      </section>
-      <section className="panel settlement-panel">
-        <div className="panel-heading">
-          <div>
-            <span className="eyebrow">メンバー別</span>
-            <h2>入金予定</h2>
-          </div>
-          <span className="period-chip">
-            {settlement?.__typename === "ClosedSettlement" ? "締め済み" : "未締め"}
-          </span>
+    <section className="panel settlement-statement" aria-labelledby="settlement-due">
+      <div className="settlement-summary">
+        <div className="settlement-summary-heading">
+          <h2 id="settlement-due">{closed ? "確定入金額" : "入金残高"}</h2>
+          {closed && <span className="settlement-state">締め済み</span>}
         </div>
-        <details className="settlement-disclosure">
-          <summary className="settlement-disclosure-summary">
-            共通入金先:{" "}
-            {household.accounts.find((account) => account.id === fundingDestinationAccountId)
-              ?.name ?? "未指定"}
-          </summary>
-          <label className="settlement-account-select">
-            <span>共通入金先</span>
-            <select
-              value={fundingDestinationAccountId}
-              disabled={pending || Object.keys(pendingFunding).length > 0}
-              onChange={(event) => onFundingDestinationChange(event.target.value)}
-            >
-              <option value="">未指定</option>
-              {household.accounts
-                .filter(
-                  (account) =>
-                    account.poolId != null &&
-                    sharedPoolIds.has(account.poolId) &&
-                    account.kind !== "CARD",
-                )
-                .map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
+        <p className="settlement-number settlement-number-total">
+          {settlement ? formatSettlementYen(totalDue) : "—"}
+        </p>
+        {showReference && (
+          <details className="settlement-reference">
+            <summary>
+              <span>未確認込み</span>
+              <b className="settlement-number">{formatSettlementYen(referenceDue)}</b>
+              <ChevronDown size={16} aria-hidden="true" />
+            </summary>
+            {Boolean(differences?.length) && (
+              <dl className="settlement-breakdown">
+                {differences?.map(({ memberId, amountDueDifferenceYen }) => (
+                  <div key={memberId}>
+                    <dt>{memberNames.get(memberId) ?? "メンバー"}</dt>
+                    <dd>{formatSettlementYen(amountDueDifferenceYen)}</dd>
+                  </div>
                 ))}
-            </select>
-          </label>
-        </details>
-        {!settlement ? (
-          <div className="skeleton-list">
-            <i />
-            <i />
-          </div>
-        ) : settlement.lines.length === 0 ? (
-          <div className="empty-state compact">
-            <Wallet />
-            <span>精算する入金はありません</span>
-          </div>
-        ) : (
-          settlement.lines.map((line) => {
-            const pendingIntent = pendingFunding[line.memberId];
-            return (
-              <div className="settlement-line" key={line.memberId}>
-                <div className="profile-avatar">{line.memberName.slice(0, 1)}</div>
-                <div className="settlement-person">
-                  <b>{line.memberName}</b>
-                  <dl className="settlement-breakdown">
-                    <div>
-                      <dt>今月予定</dt>
-                      <dd>{formatSettlementYen(line.scheduledYen)}</dd>
-                    </div>
-                    <div>
-                      <dt>前月残高</dt>
-                      <dd>{formatSettlementYen(line.priorBalanceYen)}</dd>
-                    </div>
-                    <div>
-                      <dt>月次調整</dt>
-                      <dd>{formatSettlementYen(line.monthlyAdjustmentYen)}</dd>
-                    </div>
-                    <div>
-                      <dt>入金済み</dt>
-                      <dd>{formatSettlementYen(line.paidYen)}</dd>
-                    </div>
-                    <div>
-                      <dt>立替充当</dt>
-                      <dd>{formatSettlementYen(line.advanceCreditYen)}</dd>
-                    </div>
-                  </dl>
-                  <details className="settlement-disclosure">
-                    <summary className="settlement-disclosure-summary">根拠を表示</summary>
-                    <ul className="settlement-evidence-list">
-                      {line.evidence.map((evidence: SettlementEvidence) => (
-                        <li key={`${evidence.kind}:${evidence.sourceId}`}>
-                          <span>{evidence.label || evidence.kind}</span>
-                          <b>{formatSettlementYen(evidence.amountYen)}</b>
-                          {evidence.purchaseId && (
-                            <Link
-                              to="/households/$householdId/ledger"
-                              params={{ householdId: household.id }}
-                              search={(previous) => ({
-                                ...previous,
-                                purchaseId: evidence.purchaseId ?? "",
-                              })}
-                            >
-                              購入を見る
-                            </Link>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                </div>
-                <div className="settlement-amount">
-                  <b className={line.amountDueYen < 0 ? "settlement-credit" : undefined}>
-                    {formatSettlementYen(line.amountDueYen)}
-                  </b>
-                  <small>次回精算残高</small>
-                  <details className="settlement-disclosure">
-                    <summary className="settlement-disclosure-summary">
-                      {household.accounts.find(
-                        (account) => account.id === fundingSourceAccounts[line.memberId],
-                      )?.name ?? "口座外"}
-                      {" → "}
-                      {household.accounts.find(
-                        (account) => account.id === fundingDestinationAccountId,
-                      )?.name ?? "未指定"}
-                    </summary>
-                    <label className="settlement-account-select">
-                      <span>拠出元</span>
-                      <select
-                        value={fundingSourceAccounts[line.memberId] ?? ""}
-                        disabled={pending || Boolean(pendingIntent)}
-                        onChange={(event) =>
-                          onFundingSourceChange(line.memberId, event.target.value)
-                        }
-                      >
-                        <option value="">口座外</option>
-                        {household.accounts
-                          .filter((account) => {
-                            const pool = household.pools.find(
-                              (candidate) => candidate.id === account.poolId,
-                            );
-                            return (
-                              pool?.__typename === "PersonalPool" &&
-                              pool.ownerMemberId === line.memberId
-                            );
-                          })
-                          .map((account) => (
-                            <option key={account.id} value={account.id}>
-                              {account.name}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                  </details>
-                  {line.amountDueYen > 0 ? (
-                    <label className="settlement-account-select">
-                      <span>今回の入金額</span>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={1}
-                        max={1_000_000_000_000}
-                        step={1}
-                        value={fundingAmounts[line.memberId] ?? String(line.amountDueYen)}
-                        disabled={pending || Boolean(pendingIntent)}
-                        aria-label={`${line.memberName}の今回の入金額`}
-                        onChange={(event) =>
-                          onFundingAmountChange(line.memberId, event.target.value)
-                        }
-                      />
-                    </label>
-                  ) : (
-                    <p className="settlement-no-funding">
-                      {line.amountDueYen < 0
-                        ? `過払い・控除 ${formatSettlementYen(Math.abs(line.amountDueYen))}`
-                        : "今回の入金はありません"}
-                    </p>
-                  )}
-                  <button
-                    className="text-button"
-                    type="button"
-                    disabled={pending || (line.amountDueYen <= 0 && !pendingIntent)}
-                    onClick={() => onRecordFunding(line.memberId)}
-                  >
-                    {pendingIntent
-                      ? `入金を再試行 (${formatSettlementYen(pendingIntent.input.amountYen)})`
-                      : (fundingAmounts[line.memberId] ?? String(line.amountDueYen)) ===
-                          String(line.amountDueYen)
-                        ? "予定額を入金"
-                        : "変更額を入金"}
-                  </button>
-                  {((fundingSourceAccounts[line.memberId] ?? "") !==
-                    (savedFundingSourceAccounts[line.memberId] ?? "") ||
-                    fundingDestinationAccountId !== savedFundingDestinationAccountId ||
-                    (fundingAmounts[line.memberId] != null &&
-                      fundingAmounts[line.memberId] !== String(line.amountDueYen))) && (
-                    <button
-                      className="text-button"
-                      type="button"
-                      disabled={pending}
-                      onClick={() => onRestoreFunding(line.memberId)}
-                    >
-                      入力を戻す
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })
+              </dl>
+            )}
+          </details>
         )}
-      </section>
-    </>
+      </div>
+      {retries.length > 0 && (
+        <ul className="settlement-retries" aria-label="未送信の入金">
+          {retries.map(({ member, intent }) => (
+            <li key={member.id}>
+              <div>
+                <b>{member.displayName}</b>
+                <span>{settlementPeriodLabel(japanMonth(new Date(intent.input.occurredAt)))}</span>
+              </div>
+              <b className="settlement-number">{formatSettlementYen(intent.input.amountYen)}</b>
+              <button
+                className="button button-soft"
+                type="button"
+                disabled={pending}
+                onClick={() => onRecordFunding(member.id)}
+              >
+                入金を再試行
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {depositControls && destinationAccounts.length > 0 && (
+        <label className="settlement-account-select settlement-destination">
+          <span>入金先</span>
+          <select
+            value={fundingDestinationAccountId}
+            disabled={pending || retries.length > 0}
+            onChange={(event) => onFundingDestinationChange(event.currentTarget.value)}
+          >
+            <option value="">共用プール</option>
+            {destinationAccounts.map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {settlement && settlement.lines.length > 0 && (
+        <ul className="settlement-members" aria-label="メンバー別入金残高">
+          {settlement.lines.map((line) => {
+            const due = line.amountDueYen;
+            const amount = fundingAmounts[line.memberId] ?? String(due);
+            const validAmount = parseSettlementYen(amount) !== null;
+            const sourceAccount = fundingSourceAccounts[line.memberId] ?? "";
+            const sourceAccounts = household.accounts.filter((account) => {
+              const pool = poolsById.get(account.poolId ?? "");
+              return pool?.__typename === "PersonalPool" && pool.ownerMemberId === line.memberId;
+            });
+            const editable = canRecordFunding && due > 0 && !pendingFunding[line.memberId];
+            const dirty =
+              amount !== String(due) ||
+              sourceAccount !== (savedFundingSourceAccounts[line.memberId] ?? "") ||
+              fundingDestinationAccountId !== savedFundingDestinationAccountId;
+            const components = [
+              ["今月予定", line.scheduledYen],
+              ["前月残高", line.priorBalanceYen],
+              ["月次調整", line.monthlyAdjustmentYen],
+              ["入金済み", line.paidYen],
+              ["立替充当", line.advanceCreditYen],
+            ] as const;
+
+            return (
+              <li key={line.memberId}>
+                <details className="settlement-member">
+                  <summary>
+                    <b>{line.memberName}</b>
+                    <span className="settlement-member-amount">
+                      {due < 0 && <small>控除</small>}
+                      {editable && <small className="settlement-member-action">入金</small>}
+                      <b className="settlement-number">{formatSettlementYen(Math.abs(due))}</b>
+                    </span>
+                    <ChevronDown size={16} aria-hidden="true" />
+                  </summary>
+                  <div className="settlement-member-detail">
+                    {editable && (
+                      <form
+                        className="settlement-funding-form"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (!pending && validAmount) onRecordFunding(line.memberId);
+                        }}
+                      >
+                        {sourceAccounts.length > 0 && (
+                          <label className="settlement-account-select">
+                            <span>支払元</span>
+                            <select
+                              value={sourceAccount}
+                              disabled={pending}
+                              onChange={(event) =>
+                                onFundingSourceChange(line.memberId, event.currentTarget.value)
+                              }
+                            >
+                              <option value="">口座外</option>
+                              {sourceAccounts.map((account) => (
+                                <option key={account.id} value={account.id}>
+                                  {account.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        <label className="settlement-account-select">
+                          <span>入金額</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            required
+                            value={amount}
+                            aria-invalid={amount !== "" && !validAmount}
+                            disabled={pending}
+                            onChange={(event) =>
+                              onFundingAmountChange(
+                                line.memberId,
+                                normalizeSettlementYen(event.currentTarget.value),
+                              )
+                            }
+                          />
+                        </label>
+                        <div className="settlement-funding-actions">
+                          {dirty && (
+                            <button
+                              className="button button-soft"
+                              type="button"
+                              disabled={pending}
+                              onClick={() => onRestoreFunding(line.memberId)}
+                            >
+                              入力を戻す
+                            </button>
+                          )}
+                          <button
+                            className="button button-primary"
+                            type="submit"
+                            disabled={pending || !validAmount}
+                          >
+                            入金を記録
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                    <dl className="settlement-breakdown">
+                      {components.map(([label, amountYen]) => (
+                        <div key={label}>
+                          <dt>{label}</dt>
+                          <dd>{formatSettlementYen(amountYen)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {line.evidence.length > 0 && (
+                      <ul className="settlement-evidence-list" aria-label="関連明細">
+                        {line.evidence.map((evidence: SettlementEvidence) => (
+                          <li key={`${evidence.kind}:${evidence.sourceId}`}>
+                            {evidence.purchaseId ? (
+                              <Link
+                                to="/households/$householdId/ledger"
+                                params={{ householdId: household.id }}
+                                search={{ purchaseId: evidence.purchaseId, viewMode: "purchases" }}
+                              >
+                                {evidence.label || "購入"}
+                              </Link>
+                            ) : (
+                              <span>{evidence.label || evidence.kind}</span>
+                            )}
+                            <b className="settlement-number">
+                              {formatSettlementYen(evidence.amountYen)}
+                            </b>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </details>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

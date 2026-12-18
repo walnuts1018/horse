@@ -1,5 +1,3 @@
-import { ArrowDownLeft, ArrowLeftRight } from "lucide-react";
-
 import type { Household, LedgerEntry } from "../../../shared/api";
 
 import { InlineError } from "../../../shared/ui";
@@ -32,45 +30,35 @@ export function SettlementLedger({
     ["FUNDING", "TRANSFER", "ADVANCE", "LOAN", "REPAYMENT", "GIFT"].includes(entry.kind),
   );
 
+  if (!ledgerEntries.length && !hasNextPage && !error) return null;
+
   return (
     <>
       <div className="section-heading">
-        <div>
-          <span className="eyebrow">資金の記録</span>
-          <h2>入金・送金</h2>
-        </div>
+        <h2>入出金履歴</h2>
       </div>
       <section className="panel ledger-panel">
-        {ledgerEntries.length === 0 ? (
-          <div className="empty-state compact">
-            <ArrowLeftRight />
-            <span>記録はありません</span>
-          </div>
-        ) : (
-          ledgerEntries.map((entry) => (
-            <div className="funding-entry" key={entry.id}>
-              <span className="funding-icon">
-                <ArrowDownLeft />
-              </span>
-              <div>
-                <b>{entry.description}</b>
-                <small>{ledgerKindLabels[entry.kind] ?? "送金"}</small>
-                {entry.fromMemberId && entry.toMemberId && (
-                  <small>
-                    {household.members.find((member) => member.id === entry.fromMemberId)
-                      ?.displayName ?? "送金元"}
-                    から
-                    {household.members.find((member) => member.id === entry.toMemberId)
-                      ?.displayName ?? "送金先"}
-                    へ
-                  </small>
-                )}
-                <small>{new Date(entry.occurredAt).toLocaleDateString("ja-JP")}</small>
-              </div>
-              <strong>{formatSettlementYen(entry.amountYen)}</strong>
+        {ledgerEntries.map((entry) => (
+          <div className="funding-entry" key={entry.id}>
+            <div>
+              <b>{entry.description || ledgerKindLabels[entry.kind] || "送金"}</b>
+              {entry.fromMemberId && entry.toMemberId && (
+                <small>
+                  {household.members.find((member) => member.id === entry.fromMemberId)
+                    ?.displayName ?? "送金元"}
+                  から
+                  {household.members.find((member) => member.id === entry.toMemberId)
+                    ?.displayName ?? "送金先"}
+                  へ
+                </small>
+              )}
+              <small>
+                {new Date(entry.occurredAt).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo" })}
+              </small>
             </div>
-          ))
-        )}
+            <strong>{formatSettlementYen(entry.amountYen)}</strong>
+          </div>
+        ))}
         {error && <InlineError message={error} />}
         {hasNextPage && (
           <button className="text-button" type="button" disabled={loadingMore} onClick={onLoadMore}>

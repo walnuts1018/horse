@@ -9,14 +9,7 @@ import {
   saveTransferIntent,
   type TransferIntent,
 } from "./pending-ledger-mutations";
-import { formatSettlementYen } from "./settlement-view";
-
-const ledgerKindLabels: Record<string, string> = {
-  FUNDING: "入金",
-  ADVANCE: "立て替え",
-  LOAN: "貸付",
-  GIFT: "贈与",
-};
+import { parseSettlementYen } from "./settlement-view";
 
 export function useSettlementTransfer({
   household,
@@ -95,14 +88,10 @@ export function useSettlementTransfer({
       if (existingIntent?.input.kind === "REPAYMENT") {
         throw new Error("貸付残高から返済を再試行してください");
       }
-      const amountYen = Number(transferAmount);
+      const amountYen = existingIntent?.input.amountYen ?? parseSettlementYen(transferAmount);
       if (
-        !existingIntent &&
-        (!transferFrom ||
-          !transferTo ||
-          transferFrom === transferTo ||
-          !Number.isSafeInteger(amountYen) ||
-          amountYen < 1)
+        amountYen === null ||
+        (!existingIntent && (!transferFrom || !transferTo || transferFrom === transferTo))
       ) {
         return;
       }
@@ -136,15 +125,7 @@ export function useSettlementTransfer({
       setTransferDestinationAccountId("");
       setTransferOpen(false);
       setHasUnsavedTransfer(false);
-      const fromName = household.members.find(
-        (member) => member.id === intent.input.fromMemberId,
-      )?.displayName;
-      const toName = household.members.find(
-        (member) => member.id === intent.input.toMemberId,
-      )?.displayName;
-      setSuccess(
-        `${fromName ?? "メンバー"}から${toName ?? "メンバー"}への${formatSettlementYen(intent.input.amountYen)}の${ledgerKindLabels[intent.input.kind]}を記録しました`,
-      );
+      setSuccess("送金を記録しました");
       await onRecorded();
     } catch (reason) {
       setError(errorMessage(reason));

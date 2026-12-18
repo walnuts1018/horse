@@ -1,4 +1,3 @@
-import { Check, Plus, Wallet } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { makeIdempotencyKey, type Household, type LoanBalance } from "../../../shared/api";
@@ -12,13 +11,12 @@ import {
   saveTransferIntent,
   type TransferIntent,
 } from "../model/pending-ledger-mutations";
+import {
+  formatSettlementYen as yen,
+  normalizeSettlementYen,
+  parseSettlementYen,
+} from "../model/settlement-view";
 
-const yen = (amount = 0) =>
-  new Intl.NumberFormat("ja-JP", {
-    style: "currency",
-    currency: "JPY",
-    maximumFractionDigits: 0,
-  }).format(amount);
 const currentTimestamp = () => new Date().toISOString();
 
 export function SettlementLoans({
@@ -59,11 +57,9 @@ export function SettlementLoans({
   const request = useRef(0);
   const openLoans = loans.filter((loan) => loan.balanceYen > 0);
   const selectedLoan = openLoans.find((loan) => loan.id === selectedLoanId);
-  const parsedAmount = Number(amount);
+  const parsedAmount = parseSettlementYen(amount) ?? 0;
   const invalidAmount =
-    !Number.isSafeInteger(parsedAmount) ||
-    parsedAmount < 1 ||
-    (selectedLoan !== undefined && parsedAmount > selectedLoan.balanceYen);
+    parsedAmount < 1 || (selectedLoan !== undefined && parsedAmount > selectedLoan.balanceYen);
 
   const load = useCallback(async () => {
     const requestedRefreshSignal = refreshSignal;
@@ -227,18 +223,13 @@ export function SettlementLoans({
   return (
     <section className="panel loan-panel">
       <div className="panel-heading">
-        <div>
-          <span className="eyebrow">貸付と返済</span>
-          <h2>貸付残高</h2>
-        </div>
-        <span className="count-badge">{openLoans.length}</span>
+        <h2>貸付残高</h2>
         <button
           className="button button-soft"
           type="button"
           disabled={!canRecordLoan}
           onClick={onRecordLoan}
         >
-          <Plus size={15} />
           貸付を記録
         </button>
       </div>
@@ -261,16 +252,15 @@ export function SettlementLoans({
         </div>
       ) : loans.length === 0 ? (
         <div className="empty-state compact">
-          <Wallet />
-          <span>貸付記録はありません</span>
+          <span>貸付なし</span>
         </div>
       ) : (
         loans.map((loan) => (
           <div className="loan-balance-row" key={loan.id}>
             <div>
               <b>
-                {memberName(loan.borrowerMemberId, "借主")} →{" "}
-                {memberName(loan.lenderMemberId, "貸主")}
+                {memberName(loan.lenderMemberId, "貸主")} →{" "}
+                {memberName(loan.borrowerMemberId, "借主")}
               </b>
               <small>
                 元本 {yen(loan.principalYen)} · 返済済み {yen(loan.repaidYen)}
@@ -325,21 +315,7 @@ export function SettlementLoans({
             </select>
           </label>
           <label>
-            借主
-            <input
-              value={selectedLoan ? memberName(selectedLoan.borrowerMemberId, "借主") : ""}
-              readOnly
-            />
-          </label>
-          <label>
-            貸主
-            <input
-              value={selectedLoan ? memberName(selectedLoan.lenderMemberId, "貸主") : ""}
-              readOnly
-            />
-          </label>
-          <label>
-            資金元口座
+            支払元
             <select
               value={paymentAccountId}
               disabled={pending || Boolean(pendingIntent)}
@@ -357,7 +333,7 @@ export function SettlementLoans({
             </select>
           </label>
           <label>
-            入金先口座
+            入金先
             <select
               value={destinationAccountId}
               disabled={pending || Boolean(pendingIntent)}
@@ -382,10 +358,9 @@ export function SettlementLoans({
               inputMode="numeric"
               value={amount}
               disabled={pending || Boolean(pendingIntent)}
-              max={selectedLoan?.balanceYen}
-              aria-invalid={Boolean(selectedLoan && parsedAmount > selectedLoan.balanceYen)}
+              aria-invalid={amount !== "" && invalidAmount}
               onChange={(event) => {
-                setAmount(event.target.value.replace(/\D/g, ""));
+                setAmount(normalizeSettlementYen(event.currentTarget.value));
                 setHasUnsavedForm(true);
               }}
               required
@@ -423,8 +398,7 @@ export function SettlementLoans({
               (!pendingIntent && invalidAmount)
             }
           >
-            <Check size={16} />
-            {pendingIntent ? "同じ返済を再試行" : "返済を保存"}
+            {pendingIntent ? "再試行" : "返済を記録"}
           </button>
         </form>
       )}

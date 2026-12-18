@@ -1,12 +1,14 @@
 import { AlertDialog } from "@base-ui/react/alert-dialog";
-import { startTransition, useRef, useState } from "react";
+import { useRef, useState, useTransition } from "react";
 
 import { MutationUserError, type Purchase } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
 import { reviewPurchase, type ReviewPurchaseCommand } from "../api/review-purchase";
 
 type Decision = "CONFIRM" | "REJECT";
-type ReviewCommand = Omit<ReviewPurchaseCommand, "idempotencyKey">;
+type ReviewCommand = Omit<ReviewPurchaseCommand, "idempotencyKey" | "decision"> & {
+  decision: Decision;
+};
 type ReviewConfirmation = {
   command: ReviewCommand;
   title: string;
@@ -22,10 +24,14 @@ export function PurchaseReviewActions({
   purchase,
   disabled,
   onReviewed,
+  refreshError,
+  refreshing,
 }: {
   purchase: Purchase;
   disabled: boolean;
   onReviewed: () => void | Promise<void>;
+  refreshError: string;
+  refreshing: boolean;
 }) {
   const attempt = useRef<ReviewAttempt | null>(null);
   const busy = useRef(false);
@@ -34,15 +40,19 @@ export function PurchaseReviewActions({
   const returnFocus = useRef<HTMLElement | null>(null);
   const [confirmation, setConfirmation] = useState<ReviewConfirmation | null>(null);
   const [pending, setPending] = useState(false);
+  const [refreshTransitionPending, startRefreshTransition] = useTransition();
   const [staleRevision, setStaleRevision] = useState<number | null>(null);
   const [message, setMessage] = useState("");
-  const [reviewed, setReviewed] = useState(false);
+  const [reviewed, setReviewed] = useState<Decision | null>(null);
   const unknownPayment = purchase.status === "DRAFT" && purchase.paymentAllocations.length === 0;
   const stale = staleRevision === purchase.revision;
-  const actionsDisabled = disabled || pending || reviewed || stale;
+  const actionsDisabled = disabled || pending || reviewed !== null || stale;
+  const reloading = refreshing || refreshTransitionPending;
+  const showReload = stale || (reviewed !== null && (reloading || Boolean(refreshError)));
+  const feedbackMessage = pending ? "保存中…" : message;
 
   const refresh = () => {
-    startTransition(async () => {
+    startRefreshTransition(async () => {
       try {
         await onReviewed();
       } catch (error) {
@@ -63,13 +73,12 @@ export function PurchaseReviewActions({
     setMessage("");
     try {
       await reviewPurchase({ ...command, idempotencyKey: attempt.current.idempotencyKey });
-      setReviewed(true);
-      setMessage(decision === "CONFIRM" ? "確認済みにしました。" : "却下しました。");
+      setReviewed(decision);
       refresh();
     } catch (error) {
       if (error instanceof MutationUserError && error.code === "CONFLICT") {
         setStaleRevision(purchase.revision);
-        setMessage("会計を変更できませんでした。最新の内容を読み込み、確認してください。");
+        setMessage("会計を更新できませんでした。");
       } else {
         setMessage(errorMessage(error));
       }
@@ -113,7 +122,9 @@ export function PurchaseReviewActions({
       aria-label="会計の確認"
     >
       <div className="purchase-review-buttons">
-        <span>未確認</span>
+        <span aria-live="polite">
+          {reviewed === "CONFIRM" ? "確認済み" : reviewed === "REJECT" ? "却下済み" : "未確認"}
+        </span>
         <button
           className="button button-primary"
           type="button"
@@ -132,11 +143,20 @@ export function PurchaseReviewActions({
         </button>
       </div>
       <output ref={feedback} tabIndex={-1} className="purchase-review-feedback">
-        {pending ? "保存中…" : message || (unknownPayment ? "支払い方法は未設定です。" : "")}
+        {feedbackMessage}
+        {showReload && refreshError && <span>一覧を更新できませんでした。</span>}
       </output>
-      {stale && (
-        <button className="text-button purchase-review-reload" type="button" onClick={refresh}>
-          最新の内容を読み込む
+      {showReload && (
+        <button
+          className="text-button purchase-review-reload"
+          type="button"
+          disabled={reloading}
+          onClick={() => {
+            feedback.current?.focus({ preventScroll: true });
+            refresh();
+          }}
+        >
+          {reloading ? "読み込み中…" : "一覧を再読み込み"}
         </button>
       )}
       <AlertDialog.Root

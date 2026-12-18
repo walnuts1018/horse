@@ -1,4 +1,4 @@
-import { Check, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Household } from "../../../shared/api";
@@ -11,7 +11,7 @@ import { useSettlementLoanState } from "../model/settlement-loan-state";
 import { useSettlementPeriod } from "../model/settlement-period";
 import { useSettlementPeriodClose } from "../model/settlement-period-close";
 import { useSettlementTransfer } from "../model/settlement-transfer";
-import { settlementTotalDue } from "../model/settlement-view";
+import { parseSettlementYen, settlementTotalDue } from "../model/settlement-view";
 import { SettlementCloseConfirmation } from "./settlement-close-confirmation";
 import { SettlementFeedback } from "./settlement-feedback";
 import { SettlementLedger } from "./settlement-ledger";
@@ -43,6 +43,7 @@ export function SettlementPage({
   const loanState = useSettlementLoanState({ setSuccess, reload: load });
   const funding = useSettlementFunding({
     household,
+    period,
     settlement,
     setPending,
     setError,
@@ -80,18 +81,12 @@ export function SettlementPage({
     reload: load,
   });
   const totalDue = settlementTotalDue(settlement);
-  const parsedTransferAmount = Number(transfer.transferAmount);
   const hasPendingTransfer = transfer.hasPendingTransfer || loanState.hasPendingRepayment;
-  const invalidTransferAmount =
-    !Number.isSafeInteger(parsedTransferAmount) || parsedTransferAmount < 1;
+  const invalidTransferAmount = parseSettlementYen(transfer.transferAmount) === null;
   return (
     <>
       <div className="page-heading">
-        <div>
-          <span className="eyebrow">入金と立て替え</span>
-          <h1>精算</h1>
-          <p>次回の入金額と未精算の記録</p>
-        </div>
+        <h1>精算</h1>
         <SettlementPeriodPicker
           period={period}
           onChange={(nextPeriod) => {
@@ -109,7 +104,7 @@ export function SettlementPage({
       <SettlementPreview
         household={household}
         settlement={settlement}
-        period={period}
+        canRecordFunding={funding.canRecordFunding}
         totalDue={totalDue}
         pending={pending}
         pendingFunding={funding.pendingFunding}
@@ -128,29 +123,29 @@ export function SettlementPage({
         onRecordFunding={(memberId) => void funding.record(memberId)}
         onRestoreFunding={funding.restore}
       />
-      <section className="panel settlement-panel">
+      <div className="settlement-panel">
         <div className="settlement-actions">
-          <button
-            className="button button-soft"
-            type="button"
-            disabled={!settlement || pending || settlement.__typename === "ClosedSettlement"}
-            onClick={() => {
-              periodClose.setConfirmationOpen(true);
-            }}
-          >
-            <Check size={16} />
-            期間を締める
-          </button>
+          {settlement?.__typename === "OpenSettlement" && !periodClose.confirmationOpen && (
+            <button
+              className="button button-soft"
+              type="button"
+              disabled={pending}
+              onClick={() => periodClose.setConfirmationOpen(true)}
+            >
+              月を締める
+            </button>
+          )}
           <button
             className="button button-primary"
             type="button"
-            disabled={loanState.hasPendingRepayment}
+            aria-expanded={transfer.transferOpen}
+            disabled={pending || loanState.hasPendingRepayment || household.members.length < 2}
             onClick={() => {
               transfer.toggle(loanState.hasPendingRepayment);
             }}
           >
-            <Plus size={16} />
-            送金を記録
+            {!transfer.transferOpen && <Plus size={16} aria-hidden="true" />}
+            {transfer.transferOpen ? "入力を閉じる" : "送金を記録"}
           </button>
         </div>
         {periodClose.confirmationOpen && settlement?.__typename === "OpenSettlement" && (
@@ -209,7 +204,7 @@ export function SettlementPage({
             }}
           />
         )}
-      </section>
+      </div>
       <SettlementLoans
         household={household}
         refreshSignal={loanState.refreshSignal}

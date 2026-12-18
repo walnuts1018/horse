@@ -152,6 +152,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
   });
   const requestKey = JSON.stringify(variables);
   const activeRequestKey = useRef(requestKey);
+  const refreshSequence = useRef(0);
   const { data, hasNext, isLoadingNext, loadNext, refetch } = usePaginationFragment<
     PurchasesQuery,
     PurchaseListFragment$key
@@ -161,12 +162,14 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     message: string;
   } | null>(null);
   const moreError = moreErrorState?.requestKey === requestKey ? moreErrorState.message : "";
-  const [refreshErrorState, setRefreshErrorState] = useState<{
+  const [refreshState, setRefreshState] = useState<{
     requestKey: string;
-    message: string;
+    pending: boolean;
+    error: string;
   } | null>(null);
-  const refreshError =
-    refreshErrorState?.requestKey === requestKey ? refreshErrorState.message : "";
+  const currentRefresh = refreshState?.requestKey === requestKey ? refreshState : null;
+  const refreshError = currentRefresh?.error ?? "";
+  const refreshing = currentRefresh?.pending ?? false;
   const displayedMoreError = moreError || refreshError;
   useEffect(() => {
     activeRequestKey.current = requestKey;
@@ -239,16 +242,21 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
   }, []);
   const refresh = useCallback(() => {
     setMoreErrorState(null);
-    setRefreshErrorState(null);
+    const sequence = ++refreshSequence.current;
+    setRefreshState({ requestKey, pending: true, error: "" });
     refetch(variables, {
       fetchPolicy: "network-only",
       onComplete: (error) => {
-        if (activeRequestKey.current !== requestKey) return;
-        if (error)
-          setRefreshErrorState({
-            requestKey,
-            message: error.message || "購入履歴を取得できませんでした",
-          });
+        if (activeRequestKey.current !== requestKey || refreshSequence.current !== sequence) return;
+        setRefreshState(
+          error
+            ? {
+                requestKey,
+                pending: false,
+                error: error.message || "購入履歴を取得できませんでした",
+              }
+            : null,
+        );
       },
     });
   }, [refetch, requestKey, variables]);
@@ -320,6 +328,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     loadingMore: isLoadingNext,
     moreError: displayedMoreError,
     refreshError,
+    refreshing,
     hasNextPage: hasNext,
     totalCount: data.purchases.totalCount,
     correctionPages,

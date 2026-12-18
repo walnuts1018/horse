@@ -1,6 +1,3 @@
-import { Check } from "lucide-react";
-import { useState } from "react";
-
 import type { OpenSettlement } from "../../../shared/api";
 
 import { formatSettlementYen, settlementPeriodLabel } from "../model/settlement-view";
@@ -20,7 +17,6 @@ export function SettlementCloseConfirmation({
   onClose: () => void;
   onConfirm: () => void;
 }) {
-  const [accepted, setAccepted] = useState(false);
   const periodLabel = settlementPeriodLabel(period);
 
   return (
@@ -35,14 +31,6 @@ export function SettlementCloseConfirmation({
           <b>{formatSettlementYen(line.amountDueYen)}</b>
         </div>
       ))}
-      <label className="settlement-close-accept">
-        <input
-          type="checkbox"
-          checked={accepted}
-          onChange={(event) => setAccepted(event.target.checked)}
-        />
-        {periodLabel}分を{formatSettlementYen(totalDue)}で確定する
-      </label>
       <div className="settlement-actions">
         <button className="button button-soft" type="button" disabled={pending} onClick={onClose}>
           戻る
@@ -50,11 +38,10 @@ export function SettlementCloseConfirmation({
         <button
           className="button button-primary"
           type="button"
-          disabled={pending || !accepted}
+          disabled={pending}
           onClick={onConfirm}
         >
-          <Check size={16} />
-          確定する
+          確定
         </button>
       </div>
     </section>

@@ -19,3 +19,16 @@ export function formatSettlementYen(amount = 0): string {
     maximumFractionDigits: 0,
   }).format(amount);
 }
+
+const maxYen = 1_000_000_000_000;
+
+export function normalizeSettlementYen(value: string): string {
+  return value.replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - "０".charCodeAt(0)));
+}
+
+export function parseSettlementYen(value: string): number | null {
+  const digits = normalizeSettlementYen(value).trim();
+  if (!/^\d+$/.test(digits)) return null;
+  const amount = Number(digits);
+  return Number.isSafeInteger(amount) && amount > 0 && amount <= maxYen ? amount : null;
+}

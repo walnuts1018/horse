@@ -785,6 +785,10 @@
   padding-block-start: 4px;
 }
 
+.purchase-review-feedback span {
+  display: block;
+}
+
 .purchase-review-backdrop {
   position: fixed;
   z-index: 1100;

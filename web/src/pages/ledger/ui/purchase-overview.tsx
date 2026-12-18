@@ -1,3 +1,5 @@
+import type { Ref } from "react";
+
 import { ChevronDown, ChevronRight } from "lucide-react";
 
 import type { Purchase } from "../../../shared/api";
@@ -13,6 +15,7 @@ export function PurchaseOverview({
   selectionDisabled,
   onSelect,
   onToggle,
+  toggleRef,
 }: {
   purchase: Purchase;
   amount: string;
@@ -22,6 +25,7 @@ export function PurchaseOverview({
   selectionDisabled: boolean;
   onSelect: (withRange: boolean) => void;
   onToggle: () => void;
+  toggleRef?: Ref<HTMLButtonElement>;
 }) {
   const merchant = purchase.merchant || "店舗未入力";
   const state =
@@ -50,6 +54,7 @@ export function PurchaseOverview({
         />
       </label>
       <button
+        ref={toggleRef}
         className="purchase-overview-toggle"
         type="button"
         aria-expanded={expanded}

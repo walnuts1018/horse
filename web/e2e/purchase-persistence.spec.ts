@@ -239,15 +239,16 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   await page.getByRole("button", { name: "買い物を追加" }).first().click();
   await expect(page.getByRole("heading", { name: "買い物を追加" })).toBeVisible();
   await page.getByRole("combobox", { name: "店名" }).fill("E2Eスーパー");
-  await page.getByRole("combobox", { name: "決済元を検索 1" }).fill("E2E銀行");
-  await page.getByRole("option", { name: "E2E銀行" }).click();
-  await page.getByLabel("品名").last().fill("りんご");
-  await page.getByLabel("金額").last().fill("198");
+  await page.getByRole("button", { name: /^日時・決済/ }).click();
+  await page.getByRole("combobox", { name: "決済元 1" }).selectOption({ label: "E2E銀行" });
+  await page.getByRole("button", { name: /^日時・決済/ }).click();
+  await page.getByLabel("品名", { exact: true }).first().fill("りんご");
+  await page.getByLabel("金額", { exact: true }).first().fill("198");
   await page.getByRole("button", { name: "品目を追加" }).click();
-  await page.getByLabel("品名").last().fill("牛乳");
-  await page.getByLabel("金額").last().fill("238");
+  await page.getByLabel("品名", { exact: true }).first().fill("牛乳");
+  await page.getByLabel("金額", { exact: true }).first().fill("238");
   await page.getByRole("button", { name: "品目を追加" }).click();
-  await expect(page.getByText(/^2品目/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "品目 2" })).toBeVisible();
   const saveButton = page.getByRole("button", { name: "保存して送信" });
   await expect(saveButton).toBeEnabled();
   const responsePromise = page.waitForResponse(
@@ -297,6 +298,43 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   await page.getByRole("combobox", { name: "単位" }).selectOption({ label: "品目" });
   await expect(page.getByText("りんご").first()).toBeVisible();
   await expect(page.getByText("牛乳").first()).toBeVisible();
+  const ledgerType = await graphql(
+    request,
+    `
+      query {
+        ledger: __type(name: "LedgerEntry") {
+          possibleTypes {
+            kind
+            name
+          }
+        }
+      }
+    `,
+    z.object({
+      ledger: z.object({
+        possibleTypes: z.array(z.object({ kind: z.string(), name: z.string() })),
+      }),
+    }),
+  );
+  expect(ledgerType.ledger.possibleTypes.filter((type) => type.kind !== "OBJECT")).toEqual([]);
+  expect(ledgerType.ledger.possibleTypes.map((type) => type.name)).toEqual(
+    expect.arrayContaining([
+      "AdvanceTransferLedgerEntry",
+      "LoanTransferLedgerEntry",
+      "RepaymentTransferLedgerEntry",
+      "GiftTransferLedgerEntry",
+    ]),
+  );
+  await page.goto(`/households/${householdId}`);
+  await expect(page.getByText("おかえりなさい")).toHaveCount(0);
+  await expect(
+    page.getByRole("navigation").getByRole("link", { name: "分析", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: /月の支出/ }).click();
+  await expect(page.getByRole("heading", { name: "支出内訳", exact: true })).toBeVisible();
+  await page.goto(`/households/${householdId}/settlement`);
+  await expect(page.getByRole("heading", { name: "精算", exact: true })).toBeVisible();
+
   expect(pageErrors).toEqual([]);
   expect(failedGraphqlRequests).toEqual([]);
   expect(cancelledSubscriptions.length).toBeGreaterThan(0);

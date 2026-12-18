@@ -59,6 +59,8 @@ export function LedgerPurchasesList({
   correctionPages,
   loadCorrections,
   refresh,
+  refreshError,
+  refreshing,
   highlightedEvidenceItem,
   setHighlightedEvidenceItem,
   filtersActive,
@@ -78,6 +80,8 @@ export function LedgerPurchasesList({
   correctionPages: PurchaseQueryState["correctionPages"];
   loadCorrections: PurchaseQueryState["loadCorrections"];
   refresh: () => void | Promise<void>;
+  refreshError: string;
+  refreshing: boolean;
   highlightedEvidenceItem: string | null;
   setHighlightedEvidenceItem: (itemId: string | null) => void;
   filtersActive: boolean;
@@ -87,14 +91,18 @@ export function LedgerPurchasesList({
   loadMore: () => void;
   onAdd: () => void;
 }) {
-  const purchaseRowRefs = useRef(new Map<string, HTMLDivElement>());
+  const expandedToggle = useRef<HTMLButtonElement>(null);
   const expanded = filters.purchaseId || null;
   const { evidence: purchaseEvidence, error: evidenceError } = usePurchaseEvidence(expanded);
-  const purchaseCount = purchases.length;
+  const visibleExpanded = purchases.some(({ id }) => id === expanded) ? expanded : null;
   useEffect(() => {
-    if (!expanded || purchaseCount === 0) return;
-    purchaseRowRefs.current.get(expanded)?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [expanded, purchaseCount]);
+    if (!visibleExpanded) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    expandedToggle.current?.scrollIntoView({
+      behavior: reduceMotion ? "instant" : "smooth",
+      block: "nearest",
+    });
+  }, [visibleExpanded]);
   const {
     catalog,
     correctionTarget,
@@ -116,7 +124,7 @@ export function LedgerPurchasesList({
   return (
     <>
       <section className="panel ledger-list">
-        {filtersActive && loadingMore ? (
+        {purchases.length === 0 && loadingMore ? (
           <div className="skeleton-list">
             <i />
             <i />
@@ -133,16 +141,13 @@ export function LedgerPurchasesList({
           purchases.map((purchase) => (
             <div
               key={purchase.id}
-              ref={(node) => {
-                if (node) purchaseRowRefs.current.set(purchase.id, node);
-                else purchaseRowRefs.current.delete(purchase.id);
-              }}
               className={`ledger-entry ${expanded === purchase.id ? "ledger-expanded" : ""}`}
             >
               <PurchaseOverview
                 purchase={purchase}
                 amount={yen(purchase.totalYen)}
                 expanded={expanded === purchase.id}
+                toggleRef={visibleExpanded === purchase.id ? expandedToggle : undefined}
                 detailsId={`ledger-purchase-detail-${purchase.id}`}
                 selected={purchaseBulkEdit.selectedPurchases.has(purchase.id)}
                 selectionDisabled={
@@ -205,6 +210,8 @@ export function LedgerPurchasesList({
                         bulkPending
                       }
                       onReviewed={refresh}
+                      refreshError={refreshError}
+                      refreshing={refreshing}
                     />
                   )}
                   {purchase.status === "DRAFT" &&
@@ -397,8 +404,13 @@ export function LedgerPurchasesList({
       {moreError && <InlineError message={moreError} />}
       {moreError && !hasNextPage && (
         <div className={styles.more}>
-          <button className="button button-soft" type="button" onClick={refresh}>
-            取得を再試行
+          <button
+            className="button button-soft"
+            type="button"
+            disabled={refreshing}
+            onClick={refresh}
+          >
+            {refreshing ? "読み込み中" : "取得を再試行"}
           </button>
         </div>
       )}
@@ -407,10 +419,10 @@ export function LedgerPurchasesList({
           <button
             className="button button-soft"
             type="button"
-            disabled={loadingMore}
+            disabled={loadingMore || refreshing}
             onClick={loadMore}
           >
-            {loadingMore
+            {loadingMore || refreshing
               ? "読み込み中"
               : filtersActive
                 ? "検索結果をさらに読み込む"
@@ -423,10 +435,10 @@ export function LedgerPurchasesList({
           <button
             className="button button-soft"
             type="button"
-            disabled={loadingMore}
+            disabled={loadingMore || refreshing}
             onClick={loadMore}
           >
-            {loadingMore ? "読み込み中" : "取得を再試行"}
+            {loadingMore || refreshing ? "読み込み中" : "取得を再試行"}
           </button>
         </div>
       )}

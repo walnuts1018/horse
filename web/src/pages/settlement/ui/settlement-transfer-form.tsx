@@ -1,17 +1,15 @@
 import type { SubmitEvent } from "react";
 
-import { Check } from "lucide-react";
-
 import type { Household } from "../../../shared/api";
 
-import { isOneOf } from "../../../shared/lib";
+import { normalizeSettlementYen } from "../model/settlement-view";
 
 import "./settlement-transfer-form.css";
 
 const transferActions = [
-  { kind: "ADVANCE", label: "立て替えた", detail: "あとで精算するお金" },
-  { kind: "LOAN", label: "お金を貸した", detail: "返してもらうお金" },
-  { kind: "GIFT", label: "お金をあげた", detail: "返してもらわないお金" },
+  { kind: "ADVANCE", label: "立替" },
+  { kind: "LOAN", label: "貸付" },
+  { kind: "GIFT", label: "贈与" },
 ] as const;
 
 export function SettlementTransferForm({
@@ -58,9 +56,9 @@ export function SettlementTransferForm({
   return (
     <form className="transfer-form settlement-transfer-entry-form" onSubmit={onSubmit}>
       <fieldset className="transfer-kind">
-        <legend>どんな送金ですか？</legend>
+        <legend>種類</legend>
         <div className="transfer-kind-options">
-          {transferActions.map(({ kind, label, detail }) => (
+          {transferActions.map(({ kind, label }) => (
             <label className="transfer-kind-option" key={kind}>
               <input
                 type="radio"
@@ -68,16 +66,9 @@ export function SettlementTransferForm({
                 value={kind}
                 checked={transferKind === kind}
                 disabled={pending || hasPendingTransfer}
-                onChange={(event) => {
-                  if (isOneOf(event.target.value, ["ADVANCE", "LOAN", "GIFT"] as const)) {
-                    onKindChange(event.target.value);
-                  }
-                }}
+                onChange={() => onKindChange(kind)}
               />
-              <span>
-                <strong>{label}</strong>
-                <small>{detail}</small>
-              </span>
+              <span>{label}</span>
             </label>
           ))}
         </div>
@@ -111,7 +102,7 @@ export function SettlementTransferForm({
         </select>
       </label>
       <label>
-        資金元口座
+        支払元
         <select
           value={transferPaymentAccountId}
           disabled={pending || hasPendingTransfer}
@@ -126,7 +117,7 @@ export function SettlementTransferForm({
         </select>
       </label>
       <label>
-        入金先口座
+        入金先
         <select
           value={transferDestinationAccountId}
           disabled={pending || hasPendingTransfer}
@@ -148,7 +139,8 @@ export function SettlementTransferForm({
           inputMode="numeric"
           value={transferAmount}
           disabled={pending || hasPendingTransfer}
-          onChange={(event) => onAmountChange(event.target.value.replace(/\D/g, ""))}
+          aria-invalid={transferAmount !== "" && invalidTransferAmount}
+          onChange={(event) => onAmountChange(normalizeSettlementYen(event.currentTarget.value))}
           required
         />
       </label>
@@ -170,8 +162,7 @@ export function SettlementTransferForm({
           invalidTransferAmount
         }
       >
-        <Check size={16} />
-        {hasPendingTransfer ? "同じ送金を再試行" : "保存"}
+        {hasPendingTransfer ? "再試行" : "送金を記録"}
       </button>
     </form>
   );

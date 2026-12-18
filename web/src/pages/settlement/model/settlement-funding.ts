@@ -16,11 +16,12 @@ import {
   saveFundingIntent,
   type FundingIntent,
 } from "./pending-ledger-mutations";
-import { formatSettlementYen } from "./settlement-view";
+import { parseSettlementYen } from "./settlement-view";
 
 export function useSettlementFunding({
   household,
   settlement,
+  period,
   setPending,
   setError,
   setSuccess,
@@ -28,12 +29,14 @@ export function useSettlementFunding({
 }: {
   household: Household;
   settlement: Settlement | null;
+  period: string;
   setPending: (pending: boolean) => void;
   setError: (error: string) => void;
   setSuccess: (success: string) => void;
   onRecorded: () => Promise<void>;
 }) {
   const [initialAccountDefaults] = useState(() => getValidFundingAccountDefaults(household));
+  const [currentMonth, setCurrentMonth] = useState(() => japanMonth(new Date()));
   const [pendingFunding, setPendingFunding] = useState<Record<string, FundingIntent>>({});
   const [fundingAmounts, setFundingAmounts] = useState<Partial<Record<string, string>>>({});
   const [fundingSourceAccounts, setFundingSourceAccounts] = useState<Record<string, string>>(
@@ -48,6 +51,15 @@ export function useSettlementFunding({
   const [savedFundingDestinationAccountId, setSavedFundingDestinationAccountId] = useState(
     initialAccountDefaults.destinationAccountId,
   );
+  useEffect(() => {
+    const updateMonth = () => setCurrentMonth(japanMonth(new Date()));
+    const timer = window.setInterval(updateMonth, 60_000);
+    document.addEventListener("visibilitychange", updateMonth);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateMonth);
+    };
+  }, []);
   const hasUnsavedFunding =
     household.members.some(
       (member) =>
@@ -95,23 +107,28 @@ export function useSettlementFunding({
       setError(errorMessage(reason));
       return;
     }
-    if (!existingIntent && (!line || line.amountDueYen <= 0)) return;
-    const amountText = fundingAmounts[memberId] ?? String(line?.amountDueYen ?? 0);
-    const amountYen = existingIntent?.input.amountYen ?? Number(amountText);
-    const sourceAccountId = fundingSourceAccounts[memberId] ?? "";
-    const destinationAccountId = fundingDestinationAccountId;
+    const occurredAt = new Date();
     if (
       !existingIntent &&
-      (!Number.isSafeInteger(amountYen) || amountYen <= 0 || amountYen > 1_000_000_000_000)
+      (settlement?.__typename !== "OpenSettlement" ||
+        japanMonth(occurredAt) !== period ||
+        !line ||
+        line.amountDueYen <= 0)
     ) {
-      setError("今回の入金額には1円以上の整数を入力してください");
+      return;
+    }
+    const amountText = fundingAmounts[memberId] ?? String(line?.amountDueYen ?? 0);
+    const amountYen = existingIntent?.input.amountYen ?? parseSettlementYen(amountText);
+    const sourceAccountId = fundingSourceAccounts[memberId] ?? "";
+    const destinationAccountId = fundingDestinationAccountId;
+    if (amountYen === null) {
+      setError("入金額を確認してください");
       return;
     }
     setPending(true);
     setError("");
     setSuccess("");
     try {
-      if (amountYen <= 0 && !existingIntent) return;
       const idempotencyKey = makeIdempotencyKey();
       let intent = existingIntent;
       if (!intent) {
@@ -124,7 +141,7 @@ export function useSettlementFunding({
             idempotencyKey,
             poolId: fundingTarget.poolId,
             amountYen,
-            occurredAt: new Date().toISOString(),
+            occurredAt: occurredAt.toISOString(),
             ...(sourceAccountId ? { sourceAccountId } : {}),
             ...(fundingTarget.destinationAccountId
               ? { destinationAccountId: fundingTarget.destinationAccountId }
@@ -159,10 +176,7 @@ export function useSettlementFunding({
         },
         destinationAccountId: intent.input.destinationAccountId ?? "",
       });
-      const memberName = household.members.find((member) => member.id === memberId)?.displayName;
-      setSuccess(
-        `${memberName ?? "メンバー"}の入金${formatSettlementYen(intent.input.amountYen)}を${japanMonth(new Date(intent.input.occurredAt))}分として記録しました`,
-      );
+      setSuccess("入金を記録しました");
       await onRecorded();
     } catch (reason) {
       setError(errorMessage(reason));
@@ -185,6 +199,10 @@ export function useSettlementFunding({
   };
 
   return {
+    canRecordFunding:
+      settlement?.__typename === "OpenSettlement" &&
+      currentMonth === period &&
+      household.pools.some(isSharedPool),
     fundingDestinationAccountId,
     fundingAmounts,
     fundingSourceAccounts,
