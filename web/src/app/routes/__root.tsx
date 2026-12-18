@@ -2,7 +2,7 @@ import { HeadContent, Scripts, createRootRoute } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { RelayEnvironmentProvider } from "react-relay";
 
-import { createRelayEnvironment } from "../../shared/api";
+import { getRelayEnvironment } from "../../shared/api";
 import { QueryProvider } from "../data/query-provider";
 import { App } from "../horse-app";
 
@@ -32,7 +32,8 @@ export const Route = createRootRoute({
 });
 
 function Root() {
-  const [relayEnvironment] = useState(() => createRelayEnvironment());
+  // API層が使うモジュールシングルトンと同じEnvironmentを共有しないと、キャッシュ更新が別Storeに分断される。
+  const [relayEnvironment] = useState(() => getRelayEnvironment());
 
   useEffect(() => {
     if (import.meta.env.PROD && "serviceWorker" in navigator) {
