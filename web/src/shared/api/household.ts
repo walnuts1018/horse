@@ -697,7 +697,7 @@ export function useTypedGraphqlMutation<TOperation extends MutationParameters, T
             onCompleted: (response, errors) => {
               finish();
               if (errors?.length) {
-                reject(new ApiError(errors[0].message));
+                reject(new ApiError(errors[0]?.message ?? "GraphQLエラーが発生しました"));
                 return;
               }
               try {

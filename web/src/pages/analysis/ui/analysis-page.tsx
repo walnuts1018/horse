@@ -58,11 +58,12 @@ export function AnalysisPage({ household }: { household: Household }) {
     moreError: ledgerError,
     loadMore: loadMoreLedgerEntries,
   } = ledger;
+  const startMonth = months[0] ?? currentMonth;
   const hasOlderLedgerEntry = ledgerEntries.some(
-    (entry) => entry.occurredAt.slice(0, 7) < months[0],
+    (entry) => entry.occurredAt.slice(0, 7) < startMonth,
   );
   const ledgerHistoryComplete = hasOlderLedgerEntry || !hasMoreLedgerEntries;
-  const ledgerScopeKey = `${household.id}:${months[0]}`;
+  const ledgerScopeKey = `${household.id}:${startMonth}`;
   const [autoLedgerState, setAutoLedgerState] = useState({
     key: ledgerScopeKey,
     pages: 0,
@@ -98,7 +99,7 @@ export function AnalysisPage({ household }: { household: Household }) {
     loadingMoreLedgerEntries,
     loadMoreLedgerEntries,
   ]);
-  const finalMonth = months[months.length - 1];
+  const finalMonth = months[months.length - 1] ?? startMonth;
   const {
     purchaseAnalytics,
     itemPriceObservations,
@@ -108,8 +109,8 @@ export function AnalysisPage({ household }: { household: Household }) {
     budgetPeriods,
     recurringExpenses,
     recurringError,
-  } = useAnalysisData(household.id, months[0], finalMonth, dimension, itemMetric);
-  const evidence = useAnalysisEvidence(household.id, months[0], finalMonth);
+  } = useAnalysisData(household.id, startMonth, finalMonth, dimension, itemMetric);
+  const evidence = useAnalysisEvidence(household.id, startMonth, finalMonth);
 
   const categories = sorted(
     Array.from(

@@ -49,7 +49,7 @@ export function useHouseholdSession({
       ? householdLoadErrorState.message
       : "";
   const redirectHouseholdId =
-    households.length > 0 && !hasRequestedHousehold ? households[0].id : undefined;
+    !hasRequestedHousehold ? households[0]?.id : undefined;
 
   const loadHousehold = useCallback((id: string, clearError = true) => {
     const requestSequence = ++householdRequestSequence.current;

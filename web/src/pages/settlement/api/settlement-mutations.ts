@@ -29,7 +29,7 @@ function commitSettlementMutation<TOperation extends MutationParameters>(
       variables,
       onCompleted: (response, errors) => {
         if (errors?.length) {
-          reject(new Error(errors[0].message));
+          reject(new Error(errors[0]?.message ?? "GraphQLエラーが発生しました"));
           return;
         }
         const result = readResult(response);

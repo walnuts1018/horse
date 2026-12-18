@@ -11,7 +11,7 @@ import {
 } from "../model/purchase-analytics";
 
 const format = (value: string) => {
-  const [numerator, denominator] = value.split("/");
+  const [numerator = "0", denominator] = value.split("/");
   return denominator ? formatExactYen(numerator, denominator) : yen(Number(value));
 };
 export function ItemPricePanel({
@@ -76,10 +76,10 @@ export function ItemPricePanel({
                 <>
                   <strong>{yen(Math.round(row.amount / Math.max(1, row.count)))}</strong>
                   <small>{row.count}件</small>
-                  {prices.length > 1 && (
+                  {prices.length > 1 && prices[0] && prices[prices.length - 1] && (
                     <small className="price-change">
-                      初回購入額 {yen(Number(prices[0].remainingRefundableAmountYen))}、最新購入額{" "}
-                      {yen(Number(prices[prices.length - 1].remainingRefundableAmountYen))}
+                      初回購入額 {yen(prices[0]!.remainingRefundableAmountYen)}、最新購入額{" "}
+                      {yen(prices[prices.length - 1]!.remainingRefundableAmountYen)}
                     </small>
                   )}
                 </>
@@ -88,6 +88,7 @@ export function ItemPricePanel({
                   {trend?.series.map((series) => {
                     const first = series.points[0];
                     const last = series.points[series.points.length - 1];
+                    if (!first || !last) return null;
                     return (
                       <small className="price-change" key={series.label}>
                         {series.label}: {format(first.value)} → {format(last.value)} ·{" "}

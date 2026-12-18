@@ -21,7 +21,7 @@ export function commitGraphQLMutation<TOperation extends MutationParameters, TRe
       variables,
       onCompleted: (response, errors) => {
         if (errors?.length) {
-          reject(new Error(errors[0].message));
+          reject(new Error(errors[0]?.message ?? "GraphQLエラーが発生しました"));
           return;
         }
         try {

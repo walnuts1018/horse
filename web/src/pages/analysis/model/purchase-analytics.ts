@@ -18,17 +18,17 @@ export type PurchaseAnalyticsEntry = {
   id: string;
   name: string;
   period: string;
-  amountYen: string;
+  amountYen: number;
   count: number;
 };
 export type ItemPriceObservation = {
   itemId: string;
   occurredAt: string;
-  amountYen: string;
-  remainingRefundableAmountYen: string;
-  effectiveUnitPriceNumeratorYen: string | null | undefined;
+  amountYen: number;
+  remainingRefundableAmountYen: number;
+  effectiveUnitPriceNumeratorYen: number | null | undefined;
   effectiveUnitPriceDenominator: string | null | undefined;
-  printedUnitPriceYen: string | null | undefined;
+  printedUnitPriceYen: number | null | undefined;
   printedUnitPriceQuantityNumerator: string | null | undefined;
   printedUnitPriceQuantityDenominator: string | null | undefined;
   printedUnitPriceUnit: string | null | undefined;
@@ -148,7 +148,7 @@ export function itemPriceSeries(
       }
       key = `printed:${observation.printedUnitPriceQuantityNumerator}/${observation.printedUnitPriceQuantityDenominator}:${observation.printedUnitPriceUnit}`;
       label = `印字単価 · ${observation.printedUnitPriceQuantityNumerator}/${observation.printedUnitPriceQuantityDenominator}${observation.printedUnitPriceUnit}`;
-      value = observation.printedUnitPriceYen;
+      value = String(observation.printedUnitPriceYen);
     }
     const current = series.get(key) ?? { label, points: [] };
     current.points.push({ occurredAt: observation.occurredAt, value });

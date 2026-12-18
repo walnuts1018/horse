@@ -8,8 +8,10 @@ const PRODUCT_RECORD_TYPES = new Set([
 ]);
 
 export function invalidateProductQueries() {
-  getRelayEnvironment().commitUpdate((store) => {
-    for (const id of store.getRecordIDs()) {
+  const environment = getRelayEnvironment();
+  const recordIDs = environment.getStore().getSource().getRecordIDs();
+  environment.commitUpdate((store) => {
+    for (const id of recordIDs) {
       const record = store.get(id);
       if (!record) continue;
       if (

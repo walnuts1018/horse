@@ -29,8 +29,8 @@ export function AnalysisLedgerPanel({
   onLoadMore?: () => void;
   error: string;
 }) {
-  const firstMonth = months[0];
-  const lastMonth = months[months.length - 1];
+  const firstMonth = months[0] ?? "";
+  const lastMonth = months[months.length - 1] ?? firstMonth;
   const history = entries
     .filter(
       (entry) =>

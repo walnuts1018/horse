@@ -51,7 +51,7 @@ export function createHousehold(
       variables: { input },
       onCompleted: (response, errors) => {
         if (errors?.length) {
-          reject(new ApiError(errors[0].message));
+          reject(new ApiError(errors[0]?.message ?? "GraphQLエラーが発生しました"));
           return;
         }
         const result = response.createHousehold;
@@ -86,7 +86,7 @@ export function acceptHouseholdInvitation(
       variables: { input },
       onCompleted: (response, errors) => {
         if (errors?.length) {
-          reject(new ApiError(errors[0].message));
+          reject(new ApiError(errors[0]?.message ?? "GraphQLエラーが発生しました"));
           return;
         }
         const result = response.acceptHouseholdInvitation;

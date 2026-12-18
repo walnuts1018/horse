@@ -5,7 +5,7 @@ import type { Dimension, ItemMetric } from "./purchase-analytics";
 import { japanMonth } from "../../../shared/lib";
 
 const monthRange = (current: string, count: number) => {
-  const [year, month] = current.split("-").map(Number);
+  const [year = 0, month = 1] = current.split("-").map(Number);
   const endIndex = year * 12 + month - 1;
   return Array.from({ length: count }, (_, index) => {
     const serial = endIndex - count + index + 1;
@@ -14,7 +14,7 @@ const monthRange = (current: string, count: number) => {
 };
 
 export function exclusiveMonthEnd(month: string) {
-  const [year, monthNumber] = month.split("-").map(Number);
+  const [year = 0, monthNumber = 1] = month.split("-").map(Number);
   const endYear = year + Math.floor(monthNumber / 12);
   const endMonth = (monthNumber % 12) + 1;
   return `${endYear}-${String(endMonth).padStart(2, "0")}-01T00:00:00+09:00`;
