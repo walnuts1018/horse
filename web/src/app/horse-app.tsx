@@ -1,4 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
@@ -375,52 +376,42 @@ export function App() {
         )}
       </div>
       {activeHousehold && (
-        <button
-          className="household-switch"
-          ref={householdSwitchRef}
-          type="button"
-          onClick={() => setHouseholdMenu((open) => !open)}
-          aria-expanded={householdMenuOpen}
-          aria-controls="household-menu"
-        >
-          <span className="household-name">
-            <b>{activeHousehold.name}</b>
-          </span>
-          <ChevronDown size={15} aria-hidden="true" />
-        </button>
-      )}
-      {householdMenuOpen && (
-        <div className="household-menu" id="household-menu">
-          {households.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-current={item.id === activeHousehold?.id ? "true" : undefined}
-              onClick={() => {
-                selectHousehold(item.id);
-                setHouseholdMenu(false);
-              }}
-            >
-              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
-                {item.name}
-              </span>
-              {item.id === activeHousehold?.id && <Check size={14} aria-hidden="true" />}
-            </button>
-          ))}
-          <div className="household-menu-divider" />
-          <button
-            className="household-menu-create"
-            type="button"
-            onClick={() => {
-              setHouseholdMenu(false);
-              createHouseholdCompleted.current = false;
-              setCreateOpen(true);
-            }}
-          >
-            <Plus size={15} aria-hidden="true" />
-            <span>家計簿を追加</span>
-          </button>
-        </div>
+        <MenuPrimitive.Root open={householdMenuOpen} onOpenChange={setHouseholdMenu}>
+          <MenuPrimitive.Trigger className="household-switch" ref={householdSwitchRef}>
+            <span className="household-name">
+              <b>{activeHousehold.name}</b>
+            </span>
+            <ChevronDown size={15} aria-hidden="true" />
+          </MenuPrimitive.Trigger>
+          <MenuPrimitive.Portal>
+            <MenuPrimitive.Positioner className="floating-positioner" sideOffset={4}>
+              <MenuPrimitive.Popup className="household-menu">
+                {households.map((item) => (
+                  <MenuPrimitive.Item
+                    key={item.id}
+                    className="household-option"
+                    aria-current={item.id === activeHousehold.id ? "true" : undefined}
+                    onClick={() => selectHousehold(item.id)}
+                  >
+                    <span className="household-menu-label">{item.name}</span>
+                    {item.id === activeHousehold.id && <Check size={14} aria-hidden="true" />}
+                  </MenuPrimitive.Item>
+                ))}
+                <MenuPrimitive.Separator className="household-menu-divider" />
+                <MenuPrimitive.Item
+                  className="household-menu-create"
+                  onClick={() => {
+                    createHouseholdCompleted.current = false;
+                    setCreateOpen(true);
+                  }}
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  <span>家計簿を追加</span>
+                </MenuPrimitive.Item>
+              </MenuPrimitive.Popup>
+            </MenuPrimitive.Positioner>
+          </MenuPrimitive.Portal>
+        </MenuPrimitive.Root>
       )}
       {activeHousehold && (
         <Link

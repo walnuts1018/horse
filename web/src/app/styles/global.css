@@ -406,8 +406,10 @@ a {
   color: var(--ink);
 }
 
-.button-outline:hover:not(:disabled) {
-  background: var(--surface-subtle);
+@media (hover: hover) {
+  .button-outline:hover:not(:disabled) {
+    background: var(--surface-subtle);
+  }
 }
 
 .button-danger-outline {
@@ -451,8 +453,10 @@ a {
   cursor: pointer;
 }
 
-.text-button:hover:not(:disabled) {
-  background: var(--accent-wash);
+@media (hover: hover) {
+  .text-button:hover:not(:disabled) {
+    background: var(--accent-wash);
+  }
 }
 
 .icon-button {
@@ -640,18 +644,18 @@ a {
 }
 
 .household-menu {
-  position: relative;
   display: grid;
   gap: 4px;
-  margin: -6px 0 10px;
+  min-width: 220px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--paper);
   padding: 6px;
   box-shadow: var(--shadow-lg);
+  outline: none;
 }
 
-.household-menu button {
+.household-menu [role="menuitem"] {
   display: flex;
   align-items: center;
   min-height: 40px;
@@ -663,10 +667,20 @@ a {
   text-align: left;
   font-size: 14px;
   cursor: pointer;
+  outline: none;
 }
 
-.household-menu button:hover {
+.household-menu [role="menuitem"]:hover,
+.household-menu [role="menuitem"][data-highlighted] {
   background: var(--accent-wash);
+}
+
+.household-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .household-menu-divider {
@@ -717,9 +731,11 @@ a {
   flex: none;
 }
 
-.nav-item:hover {
-  background: var(--surface-muted);
-  color: var(--ink);
+@media (hover: hover) {
+  .nav-item:hover {
+    background: var(--surface-muted);
+    color: var(--ink);
+  }
 }
 
 .nav-active {
@@ -1587,14 +1603,6 @@ a {
 @media (width <= 380px) {
   .page-content {
     --page-gutter: 12px;
-  }
-}
-
-@media (hover: none) {
-  .nav-item:hover:not(:active),
-  .button-outline:hover:not(:disabled),
-  .text-button:hover:not(:disabled) {
-    background: transparent;
   }
 }
 

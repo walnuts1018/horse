@@ -224,7 +224,7 @@ export function ManageAccountSettings({
           )}
           <button
             type="submit"
-            className={`button ${styles.formSubmit}`}
+            className={`button button-primary ${styles.formSubmit}`}
             disabled={model.pending || !model.canAddAccount}
           >
             <Plus size={15} />

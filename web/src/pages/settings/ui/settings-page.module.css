@@ -50,7 +50,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 0 9px;
-  color: var(--muted);
+  color: var(--ink);
   background: var(--paper);
   font-size: 14px;
 }
@@ -164,15 +164,19 @@
 
 .matchControls {
   display: flex;
+  flex-wrap: wrap;
   flex-basis: 100%;
   align-items: center;
   gap: 8px;
   padding: 0 0 10px;
 }
 
-.matchControls select {
-  flex: 1;
+.matchControls > * {
+  flex: 1 1 180px;
   min-width: 0;
+}
+
+.matchControls select {
   min-height: 40px;
 }
 
@@ -192,8 +196,9 @@
 }
 
 .settingRow b {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .settingRow small {
