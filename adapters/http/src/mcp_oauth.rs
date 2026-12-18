@@ -6,11 +6,11 @@ use std::{
 
 use jsonwebtoken::{
     Algorithm, DecodingKey, Validation, decode, decode_header,
-    jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
+    jwk::{AlgorithmParameters, EllipticCurve, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
 };
 use serde::Deserialize;
 use tokio::sync::Mutex;
-use url::Url;
+use url::{Host, Url};
 
 const JWKS_CACHE_AGE: Duration = Duration::from_secs(300);
 const MAX_JWKS_BYTES: usize = 128 * 1024;
@@ -23,6 +23,7 @@ struct Config {
     pub issuer: String,
     pub resource: Url,
     pub metadata: Url,
+    pub backend_host: String,
     jwks_url: Url,
     client: reqwest::Client,
     cache: Mutex<Option<(Instant, JwkSet)>>,
@@ -42,6 +43,7 @@ struct AccessTokenClaims {
     scope: Option<String>,
     client_id: Option<String>,
     azp: Option<String>,
+    cnf: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +77,19 @@ impl Audience {
 }
 
 impl McpOAuth {
-    pub fn new(public_origin: &str, issuer: &str, jwks_url: &str) -> Result<Self, Error> {
+    pub fn new(
+        public_origin: &str,
+        issuer: &str,
+        jwks_url: &str,
+        backend_host: &str,
+    ) -> Result<Self, Error> {
+        let backend_host = Host::parse(backend_host)
+            .ok()
+            .filter(
+                |host| !matches!(host, Host::Domain(name) if name.is_empty() || name.contains('*')),
+            )
+            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Invalid MCP backend hostname"))?
+            .to_string();
         let parse = |value| {
             parse_https(value)
                 .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Invalid MCP OAuth HTTPS URL"))
@@ -92,7 +106,7 @@ impl McpOAuth {
         if jwks_url.origin() != issuer_url.origin() {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
-                "MCP JWKS must be hosted by the Horse OIDC issuer",
+                "MCP JWKS must be hosted by the MCP OAuth issuer",
             ));
         }
         resource.set_path("/mcp");
@@ -108,6 +122,7 @@ impl McpOAuth {
             issuer: issuer.to_owned(),
             resource,
             metadata,
+            backend_host,
             jwks_url,
             client,
             cache: Mutex::new(None),
@@ -120,6 +135,9 @@ impl McpOAuth {
     pub(crate) fn resource(&self) -> &Url {
         &self.0.resource
     }
+    pub(crate) fn backend_host(&self) -> &str {
+        &self.0.backend_host
+    }
     pub(crate) fn metadata(&self) -> &Url {
         &self.0.metadata
     }
@@ -131,7 +149,7 @@ impl McpOAuth {
         let header = decode_header(token).map_err(|_| OAuthError::InvalidToken)?;
         let kid = header.kid.as_deref().ok_or(OAuthError::InvalidToken)?;
         if kid.is_empty()
-            || header.alg != Algorithm::RS256
+            || header.alg != Algorithm::ES256
             || header.crit.is_some()
             || !header.typ.as_deref().is_some_and(|value| {
                 value.eq_ignore_ascii_case("at+jwt")
@@ -160,11 +178,11 @@ impl McpOAuth {
                 .filter(|key| key.common.key_id.as_deref() == Some(kid));
             let key = keys.next().ok_or(OAuthError::InvalidToken)?;
             if keys.next().is_some()
-                || !matches!(key.algorithm, AlgorithmParameters::RSA(_))
+                || !matches!(&key.algorithm, AlgorithmParameters::EllipticCurve(params) if params.curve == EllipticCurve::P256)
                 || key
                     .common
                     .key_algorithm
-                    .is_some_and(|value| value != KeyAlgorithm::RS256)
+                    .is_some_and(|value| value != KeyAlgorithm::ES256)
                 || key
                     .common
                     .public_key_use
@@ -210,7 +228,7 @@ fn verify_claims(
     issuer: &str,
     resource: &str,
 ) -> Result<VerifiedOAuthIdentity, OAuthError> {
-    let mut validation = Validation::new(Algorithm::RS256);
+    let mut validation = Validation::new(Algorithm::ES256);
     validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
     validation.set_issuer(&[issuer]);
     validation.set_audience(&[resource]);
@@ -219,7 +237,7 @@ fn verify_claims(
     let claims = decode::<AccessTokenClaims>(token, key, &validation)
         .map_err(|_| OAuthError::InvalidToken)?
         .claims;
-    if !claims.aud.matches_exactly(resource) || claims.sub.is_empty() {
+    if !claims.aud.matches_exactly(resource) || claims.sub.is_empty() || claims.cnf.is_some() {
         return Err(OAuthError::InvalidToken);
     }
     let client_id = match (claims.client_id, claims.azp) {

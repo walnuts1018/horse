@@ -102,7 +102,18 @@ impl McpGrantAdmin {
 
         let mut conn = self.pool.get().await.map_err(pool_error)?;
         conn.transaction(async |conn| {
-            let subject = lock_owner_subject(conn, actor_id, household_id).await?;
+            lock_owner(conn, actor_id, household_id).await?;
+            let subject = sql_query(
+                "SELECT subject FROM mcp_oauth_subject_links \
+                 WHERE issuer = $1 AND member_id = $2 FOR SHARE",
+            )
+            .bind::<Text, _>(&self.issuer)
+            .bind::<SqlUuid, _>(actor_id)
+            .get_result::<LinkedSubject>(conn)
+            .await
+            .optional()?
+            .ok_or(McpGrantAdminError::NotFound)?
+            .subject;
             sql_query(
                 "INSERT INTO mcp_oauth_grants \
                  (id, household_id, issuer, subject, client_id, owner_member_id, can_read, \
@@ -138,7 +149,7 @@ impl McpGrantAdmin {
     ) -> Result<Vec<McpGrant>, McpGrantAdminError> {
         let mut conn = self.pool.get().await.map_err(pool_error)?;
         conn.transaction(async |conn| {
-            lock_owner_subject(conn, actor_id, household_id).await?;
+            lock_owner(conn, actor_id, household_id).await?;
             sql_query(
                 "SELECT id, owner_member_id, client_id, can_read, can_write_pending, \
                         can_write_document, granted_at \
@@ -163,7 +174,7 @@ impl McpGrantAdmin {
     ) -> Result<(), McpGrantAdminError> {
         let mut conn = self.pool.get().await.map_err(pool_error)?;
         conn.transaction(async |conn| {
-            lock_owner_subject(conn, actor_id, household_id).await?;
+            lock_owner(conn, actor_id, household_id).await?;
             let updated = sql_query(
                 "UPDATE mcp_oauth_grants SET revoked_at = COALESCE(revoked_at, clock_timestamp()) \
                  WHERE id = $1 AND household_id = $2 AND issuer = $3",
@@ -255,39 +266,31 @@ fn valid_identifier(value: &str) -> bool {
 }
 
 #[derive(QueryableByName)]
-struct OwnerSubject {
+struct LinkedSubject {
     #[diesel(sql_type = Text)]
-    oidc_subject: String,
+    subject: String,
 }
 
-async fn lock_owner_subject(
+async fn lock_owner(
     conn: &mut AsyncPgConnection,
     actor_id: Uuid,
     household_id: Uuid,
-) -> Result<String, McpGrantAdminError> {
+) -> Result<(), McpGrantAdminError> {
     if !crate::household_access::lock_household_for_share(conn, household_id).await? {
         return Err(McpGrantAdminError::NotFound);
     }
-
-    // OAuthトークンの主体とCookieで確認した会員を一致させるため、許可するsubjectは入力ではなく会員の登録情報から取得する。
-    let subject = sql_query(
-        "SELECT m.oidc_subject FROM household_members hm \
-         JOIN members m ON m.id = hm.member_id \
-         WHERE hm.household_id = $1 AND hm.member_id = $2 \
-           AND hm.role = 'OWNER' AND hm.left_at IS NULL \
-         FOR SHARE OF hm",
+    sql_query(
+        "SELECT member_id AS actor_id FROM household_members \
+         WHERE household_id = $1 AND member_id = $2 AND role = 'OWNER' AND left_at IS NULL \
+         FOR SHARE",
     )
     .bind::<SqlUuid, _>(household_id)
     .bind::<SqlUuid, _>(actor_id)
-    .get_result::<OwnerSubject>(conn)
+    .get_result::<Actor>(conn)
     .await
     .optional()?
-    .ok_or(McpGrantAdminError::NotFound)?
-    .oidc_subject;
-    if !valid_identifier(&subject) {
-        return Err(McpGrantAdminError::InvalidInput);
-    }
-    Ok(subject)
+    .ok_or(McpGrantAdminError::NotFound)?;
+    Ok(())
 }
 
 #[derive(QueryableByName)]
@@ -309,13 +312,14 @@ pub async fn authorize(
     // 所属を変更する処理は所属行の更新後に許可を失効させる。MCP操作と失効を直列化し、ロックの逆順を避けるため、MCPも同一トランザクションで所属行を先にロックする。
     let owner = sql_query(
         "SELECT hm.member_id AS actor_id FROM household_members hm \
-         JOIN members m ON m.id = hm.member_id \
-         WHERE hm.household_id = $1 AND m.oidc_subject = $2 \
+         JOIN mcp_oauth_subject_links l ON l.member_id = hm.member_id \
+         WHERE hm.household_id = $1 AND l.subject = $2 AND l.issuer = $3 \
            AND hm.role = 'OWNER' AND hm.left_at IS NULL \
-         FOR SHARE OF hm",
+         FOR SHARE OF hm, l",
     )
     .bind::<SqlUuid, _>(household_id)
     .bind::<Text, _>(identity.subject)
+    .bind::<Text, _>(identity.issuer)
     .get_result::<Actor>(conn)
     .await
     .optional()?;
@@ -355,9 +359,9 @@ pub async fn list_authorized(
          FROM mcp_oauth_grants g \
          JOIN households h ON h.id = g.household_id \
          JOIN household_members hm ON hm.household_id = g.household_id AND hm.member_id = g.owner_member_id \
-         JOIN members m ON m.id = hm.member_id \
+         JOIN mcp_oauth_subject_links l ON l.member_id = hm.member_id AND l.issuer = g.issuer AND l.subject = g.subject \
          WHERE g.issuer = $1 AND g.subject = $2 AND g.client_id = $3 AND g.revoked_at IS NULL \
-           AND m.oidc_subject = g.subject AND hm.role = 'OWNER' AND hm.left_at IS NULL \
+           AND hm.role = 'OWNER' AND hm.left_at IS NULL \
            AND CASE $4 WHEN 'horse:read' THEN g.can_read \
                        WHEN 'horse:write_pending' THEN g.can_write_pending \
                        WHEN 'horse:write_document' THEN g.can_write_document \

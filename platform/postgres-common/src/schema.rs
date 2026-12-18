@@ -412,6 +412,14 @@ pub mod public {
     }
 
     diesel::table! {
+        mcp_oauth_subject_links (issuer, subject) {
+            issuer -> Text,
+            subject -> Text,
+            member_id -> Uuid,
+        }
+    }
+
+    diesel::table! {
         members (id) {
             id -> Uuid,
             oidc_subject -> Text,
@@ -926,6 +934,7 @@ pub mod public {
     diesel::joinable!(idempotency_records -> households (household_id));
     diesel::joinable!(journals -> households (household_id));
     diesel::joinable!(ledger_entries -> households (household_id));
+    diesel::joinable!(mcp_oauth_subject_links -> members (member_id));
     diesel::joinable!(oidc_sessions -> members (member_id));
     diesel::joinable!(pools -> households (household_id));
     diesel::joinable!(product_concepts -> households (household_id));
@@ -964,6 +973,7 @@ pub mod public {
         journals,
         ledger_entries,
         mcp_oauth_grants,
+        mcp_oauth_subject_links,
         members,
         oidc_sessions,
         oidc_states,

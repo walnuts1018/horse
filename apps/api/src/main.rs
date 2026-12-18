@@ -38,22 +38,20 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         },
     )
     .await?;
-    let mcp_oauth = match env::var("MCP_OAUTH_JWKS_URL") {
-        Ok(jwks) if auth.is_some() => Some(horse_http_api::McpOAuth::new(
-            &public_origin,
-            &oidc_issuer,
-            &jwks,
-        )?),
-        Ok(_) => return Err("MCP OAuth requires the configured Horse OIDC issuer".into()),
-        Err(env::VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
+    let (mcp_issuer, mcp_oauth) = match configured_mcp_oauth(auth.is_some(), &oidc_issuer) {
+        Ok(Some((issuer, oauth))) => (Some(issuer), Some(oauth)),
+        Ok(None) => (None, None),
+        Err(error) => {
+            tracing::warn!(%error, "Invalid MCP OAuth configuration; the MCP routes are disabled");
+            (None, None)
+        }
     };
     let graphql_schema = schema(
         horse_graphql_api::Ports {
-            mcp_grant_admin: mcp_oauth.as_ref().map(|_| {
+            mcp_grant_admin: mcp_issuer.map(|issuer| {
                 Arc::new(household_postgres::mcp_grants::McpGrantAdmin::new(
                     pool.clone(),
-                    oidc_issuer.clone(),
+                    issuer,
                 )) as _
             }),
             account_history_query: Arc::new(
@@ -339,5 +337,38 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
+    }
+}
+
+fn configured_mcp_oauth(
+    web_login_configured: bool,
+    web_issuer: &str,
+) -> std::io::Result<Option<(String, horse_http_api::McpOAuth)>> {
+    let read = |name| optional_env(name).map_err(std::io::Error::other);
+    match (
+        read("MCP_OAUTH_ISSUER_URL")?,
+        read("MCP_OAUTH_JWKS_URL")?,
+        read("MCP_PUBLIC_ORIGIN")?,
+        read("MCP_BACKEND_HOST")?,
+    ) {
+        (None, None, None, None) => Ok(None),
+        (Some(issuer), Some(jwks), Some(origin), Some(backend_host))
+            if web_login_configured && issuer != web_issuer =>
+        {
+            let oauth = horse_http_api::McpOAuth::new(&origin, &issuer, &jwks, &backend_host)?;
+            Ok(Some((issuer, oauth)))
+        }
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "MCP OAuth requires a separate issuer, its JWKS URL, the MCP public origin, the routed backend hostname, and configured Web login",
+        )),
+    }
+}
+
+fn optional_env(name: &str) -> Result<Option<String>, env::VarError> {
+    match env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error),
     }
 }

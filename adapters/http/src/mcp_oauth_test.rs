@@ -22,7 +22,7 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
         insert_into(members::table)
             .values((
                 members::id.eq(member_id),
-                members::oidc_subject.eq(subject),
+                members::oidc_subject.eq(format!("zitadel-{subject}")),
                 members::display_name.eq(subject),
             ))
             .execute(&mut conn)
@@ -43,6 +43,15 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
             .await
             .unwrap();
         diesel::sql_query(
+            "INSERT INTO mcp_oauth_subject_links (issuer, subject, member_id) VALUES ($1, $2, $3)",
+        )
+        .bind::<diesel::sql_types::Text, _>("https://id.example/realms/households")
+        .bind::<diesel::sql_types::Text, _>(subject)
+        .bind::<diesel::sql_types::Uuid, _>(member_id)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        diesel::sql_query(
             "INSERT INTO mcp_oauth_grants (id, household_id, issuer, subject, client_id, owner_member_id, can_read, can_write_pending, can_write_document) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, true, false, false)",
         )
         .bind::<diesel::sql_types::Uuid, _>(household_id)
@@ -62,6 +71,7 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
         "https://horse.example",
         "https://id.example/realms/households",
         "https://id.example/realms/households/certs",
+        "horse-api.horse.svc.cluster.local",
     )
     .unwrap();
     oauth::with_test_keys(
@@ -90,27 +100,48 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
     );
     assert_eq!(metadata["scopes_supported"], json!([READ_SCOPE]));
 
-    let call =
-        |method: &str, params: Value, bearer: Option<&str>, protocol_version: Option<&str>| {
-            let mut request = Request::builder()
-                .method("POST")
-                .uri("/mcp")
-                .header(header::HOST, "horse.example")
-                .header(header::CONTENT_TYPE, "application/json")
-                .header(header::ACCEPT, "application/json, text/event-stream");
-            if let Some(protocol_version) = protocol_version {
-                request = request.header("mcp-protocol-version", protocol_version);
-            }
-            let mut message = json!({"jsonrpc":"2.0","method":method,"params":params});
-            if method != "notifications/initialized" {
-                message["id"] = json!(1);
-            }
-            if let Some(bearer) = bearer {
-                request = request.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
-            }
-            app.clone()
-                .oneshot(request.body(Body::from(message.to_string())).unwrap())
-        };
+    let call_host = |method: &str,
+                     params: Value,
+                     bearer: Option<&str>,
+                     protocol_version: Option<&str>,
+                     host: &str| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header(header::HOST, host)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream");
+        if let Some(protocol_version) = protocol_version {
+            request = request.header("mcp-protocol-version", protocol_version);
+        }
+        let mut message = json!({"jsonrpc":"2.0","method":method,"params":params});
+        if method != "notifications/initialized" {
+            message["id"] = json!(1);
+        }
+        if let Some(bearer) = bearer {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
+        }
+        app.clone()
+            .oneshot(request.body(Body::from(message.to_string())).unwrap())
+    };
+    let call = |method, params, bearer, protocol_version| {
+        call_host(method, params, bearer, protocol_version, "horse.example")
+    };
+    for (host, status) in [
+        ("horse-api.horse.svc.cluster.local:8080", StatusCode::OK),
+        ("unexpected.example", StatusCode::FORBIDDEN),
+    ] {
+        let response = call_host(
+            "tools/list",
+            json!({}),
+            fixtures["valid"].as_str(),
+            Some("2025-06-18"),
+            host,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), status, "{host}");
+    }
     let call_context = |token, arguments| {
         call(
             "tools/call",
@@ -135,6 +166,8 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
     for token in [
         "id_token",
         "wrong_issuer",
+        "wrong_algorithm",
+        "bound_token",
         "wrong_audience",
         "extra_audience",
         "expired",

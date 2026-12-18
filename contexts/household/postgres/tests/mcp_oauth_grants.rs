@@ -73,7 +73,7 @@ async fn mcp_permissions_follow_client_scope_household_and_current_ownership() {
     let client_id = "muse-client";
     let identity = OAuthIdentity {
         issuer,
-        subject: "owner",
+        subject: "authplane-opaque-owner",
         client_id,
     };
     let scopes = GrantedScopes {
@@ -96,6 +96,19 @@ async fn mcp_permissions_follow_client_scope_household_and_current_ownership() {
             .is_empty()
     );
 
+    assert!(matches!(
+        admin.set_grant(owner, first_id, client_id, scopes).await,
+        Err(McpGrantAdminError::NotFound)
+    ));
+    diesel::sql_query(
+        "INSERT INTO mcp_oauth_subject_links (issuer, subject, member_id) VALUES ($1, $2, $3)",
+    )
+    .bind::<diesel::sql_types::Text, _>(issuer)
+    .bind::<diesel::sql_types::Text, _>(identity.subject)
+    .bind::<diesel::sql_types::Uuid, _>(owner)
+    .execute(&mut conn)
+    .await
+    .unwrap();
     let grant = admin
         .set_grant(owner, first_id, client_id, scopes)
         .await
@@ -133,7 +146,7 @@ async fn mcp_permissions_follow_client_scope_household_and_current_ownership() {
                 ..identity
             },
             OAuthIdentity {
-                subject: "member",
+                subject: "owner",
                 ..identity
             },
             OAuthIdentity {

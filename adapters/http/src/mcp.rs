@@ -125,8 +125,11 @@ pub(crate) fn router(pool: PgPool, oauth: Option<McpOAuth>) -> Router {
         .resource()
         .host_str()
         .expect("MCP resource has a host");
+    // Agent Routerは転送時にHostを内部接続先に書き換えるため、既知の内部名も許可する。
+    let allowed_hosts =
+        [host, oauth.backend_host()].map(|host| host.trim_start_matches('[').trim_end_matches(']'));
     let config = StreamableHttpServerConfig::default()
-        .with_allowed_hosts([host.trim_start_matches('[').trim_end_matches(']')])
+        .with_allowed_hosts(allowed_hosts)
         .enforce_origin_validation()
         .with_legacy_session_mode(false)
         .with_json_response(true)
