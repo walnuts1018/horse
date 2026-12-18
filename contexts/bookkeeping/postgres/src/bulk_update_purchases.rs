@@ -96,6 +96,10 @@ pub async fn persist_bulk_update_purchases<
             if authorize(actor_role.as_deref(), Operation::FinancialData).is_err() {
                 return Err(BulkUpdatePurchasesPersistenceError::MemberNotFound);
             }
+            let household_exists = household_postgres::household_access::lock_household_for_share(&mut *conn, household_id).await?;
+            if !household_exists {
+                return Err(BulkUpdatePurchasesPersistenceError::HouseholdMismatch);
+            }
 
             let mut period_starts = BTreeSet::new();
             for (id, _, occurred_at) in &observed {
@@ -137,10 +141,6 @@ pub async fn persist_bulk_update_purchases<
                 if status != "OPEN" {
                     return Err(BulkUpdatePurchasesPersistenceError::AccountingPeriodClosed);
                 }
-            }
-            let household_exists = household_postgres::household_access::lock_household_for_share(&mut *conn, household_id).await?;
-            if !household_exists {
-                return Err(BulkUpdatePurchasesPersistenceError::HouseholdMismatch);
             }
 
             let locked = crate::purchase_edit_gate::editable_purchases()

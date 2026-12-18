@@ -94,24 +94,16 @@ pub async fn allocation_rules(
     } else {
         &selected[..selected.len().min(page_size)]
     };
-    let mut page_rows = page_slice.iter().map(|row| row.0).collect::<Vec<_>>();
-    if backward {
-        page_rows.reverse();
-    }
+    let page_rows = page_slice.iter().map(|row| row.0).collect::<Vec<_>>();
     let has_previous_page = backward && has_extra_rows || !backward && after_id.is_some();
     let has_next_page = if backward {
         before_id.is_some()
     } else {
         has_extra_rows
     };
-    let mut rows = Vec::with_capacity(page_rows.len());
-    for id in page_rows {
-        rows.push(
-            projection::load_allocation_rule_projection(pool, actor_id, id)
-                .await
-                .map_err(AllocationRulesQueryError::Projection)?,
-        );
-    }
+    let rows = projection::load_allocation_rule_projections(pool, actor_id, &page_rows)
+        .await
+        .map_err(AllocationRulesQueryError::Projection)?;
     Ok(AllocationRulesPage {
         rows,
         total_count,

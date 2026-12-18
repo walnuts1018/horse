@@ -119,8 +119,36 @@ async fn persist_set_card_last4_inner(
         .transaction::<PersistedSetCardLast4, SetCardLast4PersistenceError, _>(async move |conn| {
             use public::accounts::dsl as accounts;
 
+            let household_id = accounts::accounts
+                .filter(accounts::id.eq(account_id))
+                .select(accounts::household_id)
+                .first::<Uuid>(conn)
+                .await
+                .optional()?
+                .ok_or(SetCardLast4PersistenceError::AccountNotFound)?;
+
+            if !household_postgres::household_access::lock_household_for_update(
+                &mut *conn,
+                household_id,
+            )
+            .await?
+            {
+                return Err(SetCardLast4PersistenceError::AccountNotFound);
+            }
+
+            let actor_role = household_postgres::household_access::active_member_role(
+                &mut *conn,
+                household_id,
+                actor_id,
+            )
+            .await?;
+            if authorize(actor_role.as_deref(), Operation::FinancialData).is_err() {
+                return Err(SetCardLast4PersistenceError::AccountNotFound);
+            }
+
             let row = accounts::accounts
                 .filter(accounts::id.eq(account_id))
+                .filter(accounts::household_id.eq(household_id))
                 .for_update()
                 .select((
                     accounts::household_id,
@@ -133,14 +161,6 @@ async fn persist_set_card_last4_inner(
                 .await
                 .optional()?
                 .ok_or(SetCardLast4PersistenceError::AccountNotFound)?;
-
-            let actor_role = household_postgres::household_access::active_member_role(
-                &mut *conn, row.0, actor_id,
-            )
-            .await?;
-            if authorize(actor_role.as_deref(), Operation::FinancialData).is_err() {
-                return Err(SetCardLast4PersistenceError::AccountNotFound);
-            }
 
             let decision = decide_set_card_last4(SetCardLast4Command {
                 actor_id: actor_id.to_string(),
@@ -166,14 +186,6 @@ async fn persist_set_card_last4_inner(
                 .execute(&mut *conn)
                 .await?;
                 if updated != 1 {
-                    return Err(SetCardLast4PersistenceError::AccountNotFound);
-                }
-
-                if !household_postgres::household_access::lock_household_for_update(
-                    &mut *conn, row.0,
-                )
-                .await?
-                {
                     return Err(SetCardLast4PersistenceError::AccountNotFound);
                 }
 

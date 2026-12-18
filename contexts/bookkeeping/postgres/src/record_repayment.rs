@@ -89,6 +89,23 @@ pub async fn persist_record_repayment(
     decision: RecordRepaymentDecision,
     evidence: &impl EvidenceOperations,
 ) -> Result<PersistedRepayment, RecordRepaymentPersistenceError> {
+    let mut pooled = pool
+        .get()
+        .await
+        .map_err(|error| RecordRepaymentPersistenceError::Pool(error.to_string()))?;
+    (*pooled)
+        .transaction::<PersistedRepayment, RecordRepaymentPersistenceError, _>(async |conn| {
+            persist_record_repayment_in_transaction(conn, input, decision, evidence).await
+        })
+        .await
+}
+
+pub async fn persist_record_repayment_in_transaction(
+    conn: &mut diesel_async::AsyncPgConnection,
+    input: PersistRecordRepayment,
+    decision: RecordRepaymentDecision,
+    evidence: &impl EvidenceOperations,
+) -> Result<PersistedRepayment, RecordRepaymentPersistenceError> {
     if input.idempotency_key.is_empty() || input.idempotency_key.len() > 200 {
         return Err(RecordRepaymentPersistenceError::InvalidIdempotencyKey);
     }
@@ -119,35 +136,36 @@ pub async fn persist_record_repayment(
     }
     validate_decision(&decision)?;
     validate_statement_input(&input)?;
+    let payment_account_id = decision
+        .journal_lines
+        .iter()
+        .find(|line| line.side == Side::Credit && line.memo == "Transfer source account")
+        .and_then(|line| line.account_id.as_ref())
+        .map(|id| parse_uuid(id.as_str(), "payment_account_id"))
+        .transpose()?;
     let transfer_id = Uuid::new_v4();
     let journal_id = Uuid::new_v4();
     let ledger_entry_id = Uuid::new_v4();
     let amount = decision.amount.value();
 
-    let mut pooled = pool
-        .get()
-        .await
-        .map_err(|error| RecordRepaymentPersistenceError::Pool(error.to_string()))?;
-    (*pooled)
-        .transaction::<PersistedRepayment, RecordRepaymentPersistenceError, _>(async |conn| {
-            use public::idempotency_records::dsl as idem;
-            use public::journals::dsl as journals;
-            use public::ledger_entries::dsl as ledger;
+    {
+        use public::idempotency_records::dsl as idem;
+        use public::journals::dsl as journals;
+        use public::ledger_entries::dsl as ledger;
 
-            ensure_open_period(
-                &mut *conn,
-                household_id,
-                period_start,
-                decision.accounting_period.revision(),
-            )
-            .await?;
-            if !household_postgres::household_access::household_exists(&mut *conn, household_id)
-                .await?
-            {
-                return Err(RecordRepaymentPersistenceError::HouseholdNotFound);
-            }
-            validate_active_members(&mut *conn, household_id, actor_id, &decision).await?;
-            let inserted = diesel::insert_into(idem::idempotency_records)
+        ensure_open_period(
+            &mut *conn,
+            household_id,
+            period_start,
+            decision.accounting_period.revision(),
+        )
+        .await?;
+        if !household_postgres::household_access::household_exists(&mut *conn, household_id).await?
+        {
+            return Err(RecordRepaymentPersistenceError::HouseholdNotFound);
+        }
+        validate_active_members(&mut *conn, household_id, actor_id, &decision).await?;
+        let inserted = diesel::insert_into(idem::idempotency_records)
                 .values((
                     idem::household_id.eq(household_id),
                     idem::operation.eq(OPERATION),
@@ -287,6 +305,7 @@ pub async fn persist_record_repayment(
                     public::transfers::amount_yen.eq(amount),
                     public::transfers::description.eq(&decision.description),
                     public::transfers::loan_id.eq(Some(loan_id)),
+                    public::transfers::payment_account_id.eq(payment_account_id),
                     public::transfers::created_by.eq(actor_id),
                     public::transfers::created_at.eq(now),
                 ))
@@ -352,12 +371,23 @@ pub async fn persist_record_repayment(
                 journal_id: journal_id.to_string(),
                 ledger_entry_id: ledger_entry_id.to_string(),
             })
-        })
-        .await
+    }
 }
 
 pub async fn find_record_repayment_replay(
     pool: &PgPool,
+    input: &FindRecordRepaymentReplay,
+    evidence: &impl EvidenceOperations,
+) -> Result<Option<String>, RecordRepaymentPersistenceError> {
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| RecordRepaymentPersistenceError::Pool(error.to_string()))?;
+    find_record_repayment_replay_with_conn(&mut conn, input, evidence).await
+}
+
+pub async fn find_record_repayment_replay_with_conn(
+    conn: &mut diesel_async::AsyncPgConnection,
     input: &FindRecordRepaymentReplay,
     evidence: &impl EvidenceOperations,
 ) -> Result<Option<String>, RecordRepaymentPersistenceError> {
@@ -378,12 +408,8 @@ pub async fn find_record_repayment_replay(
         source_reference: input.source_reference.clone(),
         source_account_id: input.source_account_id.clone(),
     })?;
-    let mut conn = pool
-        .get()
-        .await
-        .map_err(|error| RecordRepaymentPersistenceError::Pool(error.to_string()))?;
     let actor_role =
-        household_postgres::household_access::active_member_role(&mut conn, household_id, actor_id)
+        household_postgres::household_access::active_member_role(&mut *conn, household_id, actor_id)
             .await?
             .ok_or(RecordRepaymentPersistenceError::MemberNotFound)?;
     horse_authorization::authorize(
@@ -393,7 +419,7 @@ pub async fn find_record_repayment_replay(
     .map_err(|_| RecordRepaymentPersistenceError::MemberNotFound)?;
     for member_id in [actor_id, from_member_id, to_member_id] {
         household_postgres::household_access::active_member_role(
-            &mut conn,
+            &mut *conn,
             household_id,
             member_id,
         )
@@ -437,7 +463,7 @@ pub async fn find_record_repayment_replay(
     };
     validate_statement_replay(
         evidence,
-        &mut conn,
+        conn,
         household_id,
         transfer_id,
         &replay_input,

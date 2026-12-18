@@ -74,29 +74,45 @@ pub async fn close_period(
     })?;
     let (period_start, period_end) =
         period_bounds(year_month).map_err(classify_persistence_error)?;
-    let mut pooled = pool.get().await.map_err(|error| {
-        classify_persistence_error(ClosePeriodPersistenceError::Pool(error.to_string()))
-    })?;
+    const MAX_ATTEMPTS: u32 = 4;
     let period = period.to_owned();
-    let transaction_result = pooled
-        .build_transaction()
-        .serializable()
-        .run(async |conn| {
-            let mut operations = PgClosePeriodOperations {
-                conn,
-                household_id,
-                period_start,
-                period_end,
-                period: period.clone(),
-                expected_revision,
-                actor_id,
-                policy,
-            };
-            close_period_workflow(&mut operations)
-                .await
-                .map_err(TransactionError::Workflow)
-        })
-        .await;
+    let mut attempt = 0_u32;
+    let transaction_result = loop {
+        let mut pooled = pool.get().await.map_err(|error| {
+            classify_persistence_error(ClosePeriodPersistenceError::Pool(error.to_string()))
+        })?;
+        let period_arg = period.clone();
+        let policy_ref = &mut *policy;
+        let result = pooled
+            .build_transaction()
+            .serializable()
+            .run(async |conn| {
+                let mut operations = PgClosePeriodOperations {
+                    conn,
+                    household_id,
+                    period_start,
+                    period_end,
+                    period: period_arg,
+                    expected_revision,
+                    actor_id,
+                    policy: policy_ref,
+                };
+                close_period_workflow(&mut operations)
+                    .await
+                    .map_err(TransactionError::Workflow)
+            })
+            .await;
+        match result {
+            Err(TransactionError::Database(ref err))
+                if attempt + 1 < MAX_ATTEMPTS
+                    && horse_postgres_common::is_retryable_serialization_or_deadlock(err) =>
+            {
+                attempt += 1;
+                horse_postgres_common::sleep_retry_backoff(attempt).await;
+            }
+            other => break other,
+        }
+    };
     match transaction_result {
         Ok(result) => Ok(result),
         Err(TransactionError::Workflow(error)) => Err(match error {

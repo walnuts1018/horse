@@ -66,6 +66,63 @@ where
         .await
 }
 
+pub fn is_unique_violation(error: &diesel::result::Error) -> bool {
+    matches!(
+        error,
+        diesel::result::Error::DatabaseError(diesel::result::DatabaseErrorKind::UniqueViolation, _)
+    )
+}
+
+pub fn is_retryable_serialization_or_deadlock(error: &diesel::result::Error) -> bool {
+    match error {
+        diesel::result::Error::DatabaseError(kind, info) => {
+            matches!(kind, diesel::result::DatabaseErrorKind::SerializationFailure)
+                || info.message().contains("deadlock detected")
+                || info.message().contains("could not serialize")
+        }
+        _ => false,
+    }
+}
+
+pub async fn sleep_retry_backoff(attempt: u32) {
+    let jitter_ms = u64::from(Uuid::now_v7().as_bytes()[15] % 15);
+    let backoff_ms = 15_u64.saturating_mul(1_u64 << attempt.min(6)) + jitter_ms;
+    tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+}
+
+pub async fn with_serializable_retry<T, E>(
+    pool: &PgPool,
+    mut operation: impl for<'connection> FnMut(
+        &'connection mut AsyncPgConnection,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<T, TransactionError<E>>> + Send + 'connection>,
+    > + Send,
+) -> Result<T, TransactionError<E>>
+where
+    T: Send,
+    E: Send,
+{
+    const MAX_ATTEMPTS: u32 = 4;
+    let mut attempt = 0_u32;
+    loop {
+        let mut pooled = pool.get().await.map_err(TransactionError::Pool)?;
+        let result = pooled
+            .build_transaction()
+            .serializable()
+            .run(async |conn| operation(conn).await)
+            .await;
+        match result {
+            Err(TransactionError::Database(ref err))
+                if attempt + 1 < MAX_ATTEMPTS && is_retryable_serialization_or_deadlock(err) =>
+            {
+                attempt += 1;
+                sleep_retry_backoff(attempt).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 pub async fn connect(database_url: impl Into<String>) -> Result<PgPool, PoolError> {
     let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(database_url.into());
     Pool::builder().build(manager).await

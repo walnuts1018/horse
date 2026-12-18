@@ -9,7 +9,7 @@ pub use budget::{
     ArchiveBudgetCommand, ArchiveBudgetDecision, Budget, BudgetActorId, BudgetAmountYen,
     BudgetCategoryId, BudgetError, BudgetHouseholdId, BudgetId, BudgetName, BudgetReconstitution,
     BudgetRevision, CreateBudgetCommand, CreateBudgetDecision, EndDateChange, UpdateBudgetCommand,
-    UpdateBudgetDecision,
+    UpdateBudgetDecision, validate_dates,
 };
 use chrono::NaiveDate;
 pub use create_pool::{

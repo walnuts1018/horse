@@ -668,6 +668,8 @@ async fn budget_projections(
     let household_by_purchase = purchases.into_iter().collect::<HashMap<_, _>>();
     let mut actuals: HashMap<(Uuid, Option<Uuid>), i64> = HashMap::new();
     let mut item_categories = HashMap::new();
+    let period_start = start.with_timezone(&tokyo()).date_naive();
+    let period_end = end.with_timezone(&tokyo()).date_naive();
     if !purchase_ids.is_empty() {
         let purchase_items = items::purchase_items
             .filter(items::purchase_id.eq_any(&purchase_ids))
@@ -687,27 +689,40 @@ async fn budget_projections(
             }
             item_categories.insert(item_id, category_id);
         }
-        let purchase_corrections = corrections::purchase_corrections
-            .filter(corrections::purchase_id.eq_any(&purchase_ids))
-            .select((
-                corrections::purchase_id,
-                corrections::item_id,
-                corrections::amount_delta_yen,
-            ))
-            .load::<(Uuid, Option<Uuid>, i64)>(conn)
+    }
+    let purchase_corrections = corrections::purchase_corrections
+        .inner_join(purchases::purchases.on(purchases::id.eq(corrections::purchase_id)))
+        .filter(corrections::household_id.eq_any(&household_ids))
+        .filter(purchases::status.eq("POSTED"))
+        .filter(corrections::effective_period_start.ge(period_start))
+        .filter(corrections::effective_period_start.lt(period_end))
+        .select((
+            corrections::household_id,
+            corrections::item_id,
+            corrections::amount_delta_yen,
+        ))
+        .load::<(Uuid, Option<Uuid>, i64)>(conn)
+        .await?;
+    let missing_item_ids: Vec<Uuid> = purchase_corrections
+        .iter()
+        .filter_map(|(_, item_id, _)| (*item_id).filter(|id| !item_categories.contains_key(id)))
+        .collect();
+    if !missing_item_ids.is_empty() {
+        let missing_items = items::purchase_items
+            .filter(items::id.eq_any(&missing_item_ids))
+            .select((items::id, items::category_id))
+            .load::<(Uuid, Option<Uuid>)>(conn)
             .await?;
-        for (purchase_id, item_id, amount) in purchase_corrections {
-            let household = household_by_purchase[&purchase_id];
-            add_actual(&mut actuals, (household, None), amount)?;
-            if let Some(category) =
-                item_id.and_then(|id| item_categories.get(&id).copied().flatten())
-            {
-                add_actual(&mut actuals, (household, Some(category)), amount)?;
-            }
+        for (item_id, category_id) in missing_items {
+            item_categories.insert(item_id, category_id);
         }
     }
-    let period_start = start.with_timezone(&tokyo()).date_naive();
-    let period_end = end.with_timezone(&tokyo()).date_naive();
+    for (household, item_id, amount) in purchase_corrections {
+        add_actual(&mut actuals, (household, None), amount)?;
+        if let Some(category) = item_id.and_then(|id| item_categories.get(&id).copied().flatten()) {
+            add_actual(&mut actuals, (household, Some(category)), amount)?;
+        }
+    }
     rows.into_iter()
         .map(|row| {
             let applies_to_period =
@@ -784,23 +799,44 @@ async fn budget_period_projections(
                 }
                 item_categories.insert(item_id, category_id);
             }
-            let purchase_corrections = corrections::purchase_corrections
-                .filter(corrections::purchase_id.eq_any(&purchase_ids))
-                .select((
-                    corrections::purchase_id,
-                    corrections::item_id,
-                    corrections::amount_delta_yen,
-                ))
-                .load::<(Uuid, Option<Uuid>, i64)>(conn)
+        }
+        let start_naive = start.with_timezone(&tokyo()).date_naive();
+        let end_naive = end.with_timezone(&tokyo()).date_naive();
+        let purchase_corrections = corrections::purchase_corrections
+            .inner_join(purchases::purchases.on(purchases::id.eq(corrections::purchase_id)))
+            .filter(corrections::household_id.eq_any(&household_ids))
+            .filter(purchases::status.eq("POSTED"))
+            .filter(corrections::effective_period_start.ge(start_naive))
+            .filter(corrections::effective_period_start.lt(end_naive))
+            .select((
+                corrections::household_id,
+                corrections::effective_period_start,
+                corrections::item_id,
+                corrections::amount_delta_yen,
+            ))
+            .load::<(Uuid, NaiveDate, Option<Uuid>, i64)>(conn)
+            .await?;
+        let missing_item_ids: Vec<Uuid> = purchase_corrections
+            .iter()
+            .filter_map(|(_, _, item_id, _)| (*item_id).filter(|id| !item_categories.contains_key(id)))
+            .collect();
+        if !missing_item_ids.is_empty() {
+            let missing_items = items::purchase_items
+                .filter(items::id.eq_any(&missing_item_ids))
+                .select((items::id, items::category_id))
+                .load::<(Uuid, Option<Uuid>)>(conn)
                 .await?;
-            for (purchase_id, item_id, amount) in purchase_corrections {
-                let (household, month) = household_month_by_purchase[&purchase_id];
-                add_period_actual(&mut actuals, (month, household, None), amount)?;
-                if let Some(category_id) =
-                    item_id.and_then(|id| item_categories.get(&id).copied().flatten())
-                {
-                    add_period_actual(&mut actuals, (month, household, Some(category_id)), amount)?;
-                }
+            for (item_id, category_id) in missing_items {
+                item_categories.insert(item_id, category_id);
+            }
+        }
+        for (household, effective_period_start, item_id, amount) in purchase_corrections {
+            let month = month_start(effective_period_start);
+            add_period_actual(&mut actuals, (month, household, None), amount)?;
+            if let Some(category_id) =
+                item_id.and_then(|id| item_categories.get(&id).copied().flatten())
+            {
+                add_period_actual(&mut actuals, (month, household, Some(category_id)), amount)?;
             }
         }
     }

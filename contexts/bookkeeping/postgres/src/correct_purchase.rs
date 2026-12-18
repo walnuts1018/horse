@@ -905,6 +905,10 @@ async fn persist_correct_purchase_in_transaction(
     use public::ledger_entries::dsl as ledger;
     use public::purchases::dsl as purchases;
 
+    household_postgres::household_access::lock_household_for_update(&mut *conn, household_id)
+        .await?
+        .then_some(())
+        .ok_or(DieselError::NotFound)?;
     let period_dates = std::collections::BTreeSet::from([original_period, effective_period]);
     let locked_periods =
         crate::period_lock::ensure_and_lock_periods(&mut *conn, household_id, &period_dates)
@@ -1174,10 +1178,6 @@ async fn persist_correct_purchase_in_transaction(
         .execute(&mut *conn)
         .await?;
 
-    household_postgres::household_access::lock_household_for_update(&mut *conn, household_id)
-        .await?
-        .then_some(())
-        .ok_or(DieselError::NotFound)?;
     horse_postgres_common::insert_ui_change(
         &mut *conn,
         household_id,

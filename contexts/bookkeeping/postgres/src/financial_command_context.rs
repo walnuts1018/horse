@@ -80,6 +80,18 @@ pub async fn load_transfer_command_context(
     input: TransferCommandContextInput,
     policy: &mut impl crate::policy_data::PolicyData,
 ) -> Result<TransferCommandContext, FinancialCommandContextError> {
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| FinancialCommandContextError::Pool(error.to_string()))?;
+    load_transfer_command_context_with_conn(&mut conn, input, policy).await
+}
+
+pub async fn load_transfer_command_context_with_conn(
+    conn: &mut diesel_async::AsyncPgConnection,
+    input: TransferCommandContextInput,
+    policy: &mut impl crate::policy_data::PolicyData,
+) -> Result<TransferCommandContext, FinancialCommandContextError> {
     let TransferCommandContextInput {
         household_id,
         from_member_id,
@@ -88,17 +100,17 @@ pub async fn load_transfer_command_context(
         destination_account_id,
         occurred_at,
     } = input;
-    let (_, accounting_period) = load_period(pool, household_id, occurred_at).await?;
-    let payment_account = load_transfer_account(
-        pool,
+    let (_, accounting_period) = load_period_with_conn(conn, household_id, occurred_at).await?;
+    let payment_account = load_transfer_account_with_conn(
+        conn,
         household_id,
         from_member_id,
         payment_account_id,
         policy,
     )
     .await?;
-    let destination_account = load_transfer_account(
-        pool,
+    let destination_account = load_transfer_account_with_conn(
+        conn,
         household_id,
         to_member_id,
         destination_account_id,
@@ -117,6 +129,18 @@ pub async fn load_repayment_command_context(
     input: RepaymentCommandContextInput,
     policy: &mut impl crate::policy_data::PolicyData,
 ) -> Result<RepaymentCommandContext, FinancialCommandContextError> {
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| FinancialCommandContextError::Pool(error.to_string()))?;
+    load_repayment_command_context_with_conn(&mut conn, input, policy).await
+}
+
+pub async fn load_repayment_command_context_with_conn(
+    conn: &mut diesel_async::AsyncPgConnection,
+    input: RepaymentCommandContextInput,
+    policy: &mut impl crate::policy_data::PolicyData,
+) -> Result<RepaymentCommandContext, FinancialCommandContextError> {
     let RepaymentCommandContextInput {
         household_id,
         loan_id,
@@ -126,15 +150,12 @@ pub async fn load_repayment_command_context(
         to_member_id,
         occurred_at,
     } = input;
-    let (_, accounting_period) = load_period(pool, household_id, occurred_at).await?;
-    let mut conn = pool
-        .get()
-        .await
-        .map_err(|error| FinancialCommandContextError::Pool(error.to_string()))?;
+    let (_, accounting_period) = load_period_with_conn(conn, household_id, occurred_at).await?;
     let loan_row = public::transfers::table
         .filter(public::transfers::household_id.eq(household_id))
         .filter(public::transfers::id.eq(loan_id))
         .filter(public::transfers::kind.eq("LOAN"))
+        .for_update()
         .select((
             public::transfers::from_member_id,
             public::transfers::to_member_id,
@@ -168,16 +189,16 @@ pub async fn load_repayment_command_context(
             .map_err(|_| FinancialCommandContextError::InvalidLoan)?,
         principal,
     };
-    let source_account = load_account_details(
-        pool,
+    let source_account = load_account_details_with_conn(
+        conn,
         household_id,
         from_member_id,
         payment_account_id,
         policy,
     )
     .await?;
-    let destination_account = load_account_details(
-        pool,
+    let destination_account = load_account_details_with_conn(
+        conn,
         household_id,
         to_member_id,
         destination_account_id,
@@ -215,8 +236,8 @@ pub async fn load_repayment_command_context(
     })
 }
 
-async fn load_period(
-    pool: &PgPool,
+async fn load_period_with_conn(
+    conn: &mut diesel_async::AsyncPgConnection,
     household_id: Uuid,
     occurred_at: DateTime<Utc>,
 ) -> Result<(NaiveDate, OpenAccountingPeriod), FinancialCommandContextError> {
@@ -227,11 +248,7 @@ async fn load_period(
         .date_naive()
         .with_day(1)
         .ok_or(FinancialCommandContextError::InvalidTokyoOffset)?;
-    let mut conn = pool
-        .get()
-        .await
-        .map_err(|error| FinancialCommandContextError::Pool(error.to_string()))?;
-    if !household_postgres::household_access::household_exists(&mut conn, household_id).await? {
+    if !household_postgres::household_access::household_exists(conn, household_id).await? {
         return Err(FinancialCommandContextError::HouseholdNotFound);
     }
     let persisted_period = public::accounting_periods::table
@@ -276,15 +293,16 @@ async fn load_period(
     Ok((period_start, accounting_period))
 }
 
-async fn load_transfer_account(
-    pool: &PgPool,
+async fn load_transfer_account_with_conn(
+    conn: &mut diesel_async::AsyncPgConnection,
     household_id: Uuid,
     owner_member_id: Uuid,
     account_id: Option<Uuid>,
     policy: &mut impl crate::policy_data::PolicyData,
 ) -> Result<Option<TransferAccount>, FinancialCommandContextError> {
     let Some((id, pool_id, kind)) =
-        load_account_details(pool, household_id, owner_member_id, account_id, policy).await?
+        load_account_details_with_conn(conn, household_id, owner_member_id, account_id, policy)
+            .await?
     else {
         return Ok(None);
     };
@@ -303,8 +321,8 @@ async fn load_transfer_account(
     }))
 }
 
-async fn load_account_details(
-    pool: &PgPool,
+async fn load_account_details_with_conn(
+    conn: &mut diesel_async::AsyncPgConnection,
     household_id: Uuid,
     owner_member_id: Uuid,
     account_id: Option<Uuid>,
@@ -313,10 +331,6 @@ async fn load_account_details(
     let Some(account_id) = account_id else {
         return Ok(None);
     };
-    let mut conn = pool
-        .get()
-        .await
-        .map_err(|error| FinancialCommandContextError::Pool(error.to_string()))?;
     let (kind, maybe_pool_id) = public::accounts::table
         .filter(public::accounts::household_id.eq(household_id))
         .filter(public::accounts::id.eq(account_id))
@@ -340,7 +354,7 @@ async fn load_account_details(
     if pool_kind == "PERSONAL" {
         let owner = if let Some(version) = funding_version {
             policy
-                .pool_funding_owner(&mut conn, household_id, pool_id, version)
+                .pool_funding_owner(conn, household_id, pool_id, version)
                 .await?
         } else {
             None

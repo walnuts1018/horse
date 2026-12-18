@@ -170,6 +170,14 @@ pub async fn persist_bulk_delete_purchase_items<
                 if authorize(actor_role.as_deref(), Operation::FinancialData).is_err() {
                     return Err(BulkDeletePurchaseItemsPersistenceError::MemberNotFound);
                 }
+                if !household_postgres::household_access::lock_household_for_share(
+                    &mut *conn,
+                    household_id,
+                )
+                .await?
+                {
+                    return Err(BulkDeletePurchaseItemsPersistenceError::HouseholdMismatch);
+                }
                 let period_dates = periods_to_lock.iter().copied().collect::<Vec<_>>();
                 for period in &period_dates {
                     diesel::insert_into(periods::accounting_periods)
@@ -189,14 +197,6 @@ pub async fn persist_bulk_delete_purchase_items<
                     .await?;
                 if locked_periods.len() != period_dates.len() || locked_periods.iter().any(|(_, status)| status != "OPEN") {
                     return Err(BulkDeletePurchaseItemsPersistenceError::AccountingPeriodClosed);
-                }
-                if !household_postgres::household_access::lock_household_for_share(
-                    &mut *conn,
-                    household_id,
-                )
-                .await?
-                {
-                    return Err(BulkDeletePurchaseItemsPersistenceError::HouseholdMismatch);
                 }
 
                 let mut locked_purchases = BTreeMap::new();

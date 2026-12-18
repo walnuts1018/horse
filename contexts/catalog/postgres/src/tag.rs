@@ -45,6 +45,7 @@ pub enum TagPersistenceError {
     HouseholdNotFound,
     TagNotFound,
     RevisionConflict,
+    UniqueConflict,
     CorruptStoredData,
 }
 
@@ -92,7 +93,14 @@ pub async fn persist_create_tag(
                     tags::revision.eq(decision.revision.as_i64()),
                 ))
                 .execute(&mut *conn)
-                .await?;
+                .await
+                .map_err(|err| {
+                    if horse_postgres_common::is_unique_violation(&err) {
+                        TagPersistenceError::UniqueConflict
+                    } else {
+                        TagPersistenceError::Database(err)
+                    }
+                })?;
 
             insert_ui_change(
                 conn,
@@ -175,7 +183,14 @@ pub async fn persist_update_tag(
                     tags::revision,
                 ))
                 .get_result::<(Uuid, Uuid, String, bool, i64)>(&mut *conn)
-                .await?;
+                .await
+                .map_err(|err| {
+                    if horse_postgres_common::is_unique_violation(&err) {
+                        TagPersistenceError::UniqueConflict
+                    } else {
+                        TagPersistenceError::Database(err)
+                    }
+                })?;
 
             record_event(conn, updated.1, updated.0, actor_id, new_revision, change).await?;
 
@@ -248,7 +263,14 @@ pub async fn persist_set_tag_archived(
                     tags::revision,
                 ))
                 .get_result::<(Uuid, Uuid, String, bool, i64)>(&mut *conn)
-                .await?;
+                .await
+                .map_err(|err| {
+                    if horse_postgres_common::is_unique_violation(&err) {
+                        TagPersistenceError::UniqueConflict
+                    } else {
+                        TagPersistenceError::Database(err)
+                    }
+                })?;
 
             record_event(conn, updated.1, updated.0, actor_id, new_revision, change).await?;
 
@@ -323,7 +345,9 @@ fn map_workflow_failure(
         TagPersistenceError::HouseholdNotFound | TagPersistenceError::TagNotFound => {
             WorkflowFailure::NotFound
         }
-        TagPersistenceError::RevisionConflict => WorkflowFailure::Conflict,
+        TagPersistenceError::RevisionConflict | TagPersistenceError::UniqueConflict => {
+            WorkflowFailure::Conflict
+        }
         error @ (TagPersistenceError::Pool(_)
         | TagPersistenceError::Database(_)
         | TagPersistenceError::CorruptStoredData) => WorkflowFailure::Infrastructure(error),

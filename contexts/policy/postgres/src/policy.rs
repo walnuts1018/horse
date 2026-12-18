@@ -221,23 +221,9 @@ pub async fn persist_update_budget(
                 budget::EndDateChange::Unchanged => row.5,
                 budget::EndDateChange::Set(value) => value,
             };
+            budget::validate_dates(starts, ends)
+                .map_err(PolicyPersistenceError::InvalidBudget)?;
             let revision = expected.next()?.value();
-            diesel::update(
-                budgets::budgets
-                    .filter(budgets::id.eq(id))
-                    .filter(budgets::household_id.eq(row.0)),
-            )
-            .set((
-                budgets::category_id.eq(category),
-                budgets::name.eq(&name),
-                budgets::amount_yen.eq(amount),
-                budgets::starts_on.eq(starts),
-                budgets::ends_on.eq(ends),
-                budgets::revision.eq(revision),
-                budgets::updated_at.eq(now),
-            ))
-            .execute(conn)
-            .await?;
             diesel::insert_into(versions::budget_versions)
                 .values((
                     versions::budget_id.eq(id),
@@ -253,6 +239,44 @@ pub async fn persist_update_budget(
                 ))
                 .execute(conn)
                 .await?;
+            let (
+                latest_category,
+                latest_name,
+                latest_amount,
+                latest_starts,
+                latest_ends,
+            ) = versions::budget_versions
+                .filter(versions::household_id.eq(row.0))
+                .filter(versions::budget_id.eq(id))
+                .order_by((
+                    versions::effective_from.desc(),
+                    versions::revision.desc(),
+                ))
+                .select((
+                    versions::category_id,
+                    versions::name,
+                    versions::amount_yen,
+                    versions::starts_on,
+                    versions::ends_on,
+                ))
+                .first::<(Option<Uuid>, String, i64, NaiveDate, Option<NaiveDate>)>(conn)
+                .await?;
+            diesel::update(
+                budgets::budgets
+                    .filter(budgets::id.eq(id))
+                    .filter(budgets::household_id.eq(row.0)),
+            )
+            .set((
+                budgets::category_id.eq(latest_category),
+                budgets::name.eq(&latest_name),
+                budgets::amount_yen.eq(latest_amount),
+                budgets::starts_on.eq(latest_starts),
+                budgets::ends_on.eq(latest_ends),
+                budgets::revision.eq(revision),
+                budgets::updated_at.eq(now),
+            ))
+            .execute(conn)
+            .await?;
             record_event(conn, row.0, id, change, revision, actor).await?;
             Ok(budget::Budget::reconstitute(
                 budget::BudgetReconstitution {
@@ -928,6 +952,9 @@ pub async fn persist_match_recurring_expense(
                 if row.11 || row.12 != decision.expected_revision.value() {
                     return Err(PolicyPersistenceError::Conflict);
                 }
+                if row.10.is_some_and(|end| row.9 > end) {
+                    return Err(PolicyPersistenceError::Conflict);
+                }
                 let purchase_status = purchases::purchases
                     .filter(purchases::id.eq(purchase_id))
                     .filter(purchases::household_id.eq(household))
@@ -959,11 +986,19 @@ pub async fn persist_match_recurring_expense(
                         matches::matched_by.eq(actor),
                     ))
                     .execute(conn)
-                    .await?;
+                    .await
+                    .map_err(|err| {
+                        if horse_postgres_common::is_unique_violation(&err) {
+                            PolicyPersistenceError::Conflict
+                        } else {
+                            PolicyPersistenceError::Database(err)
+                        }
+                    })?;
                 let cadence = recurring_expense::Cadence::parse(&row.7)
                     .map_err(|_| PolicyPersistenceError::InvalidWorkflow)?;
                 let next_due = recurring_expense::next_due_on(row.8, row.9, cadence)
                     .map_err(|_| PolicyPersistenceError::InvalidWorkflow)?;
+                let next_archived = row.11 || row.10.is_some_and(|end| next_due > end);
                 let revision =
                     recurring_expense::RecurringExpenseRevision::try_from(row.12)?.next()?;
                 let revision_value = revision.value();
@@ -974,6 +1009,7 @@ pub async fn persist_match_recurring_expense(
                 )
                 .set((
                     expenses::next_due_on.eq(next_due),
+                    expenses::archived.eq(next_archived),
                     expenses::revision.eq(revision_value),
                     expenses::updated_at.eq(now),
                 ))
@@ -999,7 +1035,7 @@ pub async fn persist_match_recurring_expense(
                     starts_on: row.8,
                     next_due_on: next_due,
                     ends_on: row.10,
-                    archived: row.11,
+                    archived: next_archived,
                     revision,
                 })
             },

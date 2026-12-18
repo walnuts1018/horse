@@ -132,7 +132,7 @@ pub async fn funding_schedules(
     } else {
         &selected[..selected.len().min(page_size)]
     };
-    let mut rows = page_slice
+    let rows = page_slice
         .iter()
         .map(|row| PersistedFundingSchedule {
             id: row.id.to_string(),
@@ -147,9 +147,6 @@ pub async fn funding_schedules(
             created_at: row.created_at,
         })
         .collect::<Vec<_>>();
-    if backward {
-        rows.reverse();
-    }
     Ok(FundingSchedulesPage {
         rows,
         total_count,

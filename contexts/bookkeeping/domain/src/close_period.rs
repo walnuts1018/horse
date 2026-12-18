@@ -201,20 +201,22 @@ fn funding_schedule_amount(
                     )
                     .ok_or(ClosePeriodError::InvalidFundingSchedule)?;
             }
-            let mut total = 0_i64;
+            let mut total = crate::Yen::new(0).map_err(|_| ClosePeriodError::FundingAmountOverflow)?;
+            let schedule_amount = crate::Yen::new(schedule.amount_yen)
+                .map_err(|_| ClosePeriodError::FundingAmountOverflow)?;
             while occurrence < period_end_day
                 && schedule
                     .ends_on_day
                     .is_none_or(|ends_on| occurrence <= ends_on)
             {
                 total = total
-                    .checked_add(schedule.amount_yen)
-                    .ok_or(ClosePeriodError::FundingAmountOverflow)?;
+                    .checked_add(schedule_amount)
+                    .map_err(|_| ClosePeriodError::FundingAmountOverflow)?;
                 occurrence = occurrence
                     .checked_add(7)
                     .ok_or(ClosePeriodError::InvalidFundingSchedule)?;
             }
-            Ok(total)
+            Ok(total.value())
         }
     }
 }
@@ -532,5 +534,27 @@ mod tests {
         assert_eq!(decisions.len(), 1);
         assert_eq!(decisions[0].schedule_id, "month-end");
         assert_eq!(decisions[0].amount_yen, 30);
+    }
+
+    #[test]
+    fn weekly_funding_obligations_reject_totals_exceeding_max_yen() {
+        let member_id = MemberId::new("member-1").unwrap();
+        let error = decide_funding_obligations(
+            1,
+            32,
+            vec![FundingScheduleInput {
+                id: "weekly-overflow".into(),
+                member_id,
+                pool_id: "pool".into(),
+                amount_yen: crate::MAX_YEN / 2,
+                cadence: FundingCadence::Weekly,
+                starts_on_day: 1,
+                ends_on_day: None,
+                active: true,
+                created_at_micros: 1,
+            }],
+        )
+        .unwrap_err();
+        assert_eq!(error, ClosePeriodError::FundingAmountOverflow);
     }
 }

@@ -139,7 +139,7 @@ pub fn decide_correct_purchase(
             return Err(CorrectPurchaseError::EffectivePeriodMismatch);
         }
         AccountingPeriodStatus::Closed
-            if command.effective_period.year_month() == command.original_period.year_month() =>
+            if command.effective_period.year_month() <= command.original_period.year_month() =>
         {
             return Err(CorrectPurchaseError::EffectivePeriodMismatch);
         }
@@ -286,4 +286,42 @@ fn gcd(mut left: u64, mut right: u64) -> u64 {
 
 fn next_line_no(current_count: usize) -> Result<u32, CorrectPurchaseError> {
     u32::try_from(current_count + 1).map_err(|_| CorrectPurchaseError::JournalLineCountOverflow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AllocationWeight, YearMonth};
+
+    #[test]
+    fn closed_period_correction_rejects_earlier_open_period() {
+        let original = AccountingPeriod::closed(YearMonth::new(2026, 3).unwrap(), 1).unwrap();
+        let earlier = AccountingPeriod::open(YearMonth::new(2026, 2).unwrap(), 1)
+            .unwrap()
+            .into_open()
+            .unwrap();
+        let allocations = AllocationShares::new(vec![AllocationWeight::new(
+            PoolId::new("pool-1").unwrap(),
+            1,
+        )
+        .unwrap()])
+        .unwrap();
+        let result = decide_correct_purchase(CorrectionCommand {
+            purchase: PostedPurchaseReference(PurchaseId::new("purchase-1").unwrap()),
+            target: CorrectionTarget::Purchase,
+            amount_delta: SignedYenDelta::new(-100).unwrap(),
+            reason: "修正".to_owned(),
+            original_period: original,
+            effective_period: earlier,
+            purchase_refundable: Yen::new(1000).unwrap(),
+            item_refundable: None,
+            saved_allocations: allocations,
+            requested_allocations: None,
+            payments: vec![CorrectionPayment {
+                account_id: AccountId::new("acc-1").unwrap(),
+                amount: PositiveYen::new(100).unwrap(),
+            }],
+        });
+        assert_eq!(result, Err(CorrectPurchaseError::EffectivePeriodMismatch));
+    }
 }

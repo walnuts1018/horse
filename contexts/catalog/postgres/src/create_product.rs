@@ -43,6 +43,7 @@ pub enum CreateProductPersistenceError {
     MemberNotFound,
     CategoryNotFound,
     ConceptNotFound,
+    UniqueConflict,
 }
 
 pub async fn create_concept(
@@ -125,6 +126,7 @@ fn map_workflow_failure(
         | CreateProductPersistenceError::MemberNotFound
         | CreateProductPersistenceError::CategoryNotFound
         | CreateProductPersistenceError::ConceptNotFound => WorkflowFailure::NotFound,
+        CreateProductPersistenceError::UniqueConflict => WorkflowFailure::Conflict,
         error @ (CreateProductPersistenceError::Pool(_)
         | CreateProductPersistenceError::Database(_)) => WorkflowFailure::Infrastructure(error),
     }
@@ -207,7 +209,14 @@ async fn persist_create_concept(
                     concepts::category_id.eq(concept.category_id),
                 ))
                 .execute(&mut *conn)
-                .await?;
+                .await
+                .map_err(|err| {
+                    if horse_postgres_common::is_unique_violation(&err) {
+                        CreateProductPersistenceError::UniqueConflict
+                    } else {
+                        CreateProductPersistenceError::Database(err)
+                    }
+                })?;
 
             insert_ui_change(
                 conn,
@@ -308,7 +317,14 @@ async fn persist_create_variant(
                     variants::barcode.eq(variant.barcode.as_deref()),
                 ))
                 .execute(&mut *conn)
-                .await?;
+                .await
+                .map_err(|err| {
+                    if horse_postgres_common::is_unique_violation(&err) {
+                        CreateProductPersistenceError::UniqueConflict
+                    } else {
+                        CreateProductPersistenceError::Database(err)
+                    }
+                })?;
 
             insert_ui_change(
                 conn,

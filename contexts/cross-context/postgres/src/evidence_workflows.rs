@@ -44,7 +44,7 @@ pub async fn load_repayment_command_context(
         .map_err(map_financial_context_error)
 }
 
-fn map_financial_context_error(
+pub(crate) fn map_financial_context_error(
     error: crate::policy_data::FinancialCommandContextError,
 ) -> WorkflowFailure<WorkflowRejection, crate::policy_data::FinancialCommandContextError> {
     use crate::policy_data::FinancialCommandContextError as E;
@@ -196,7 +196,7 @@ pub async fn find_record_repayment_replay(
         .map_err(map_repayment_error)
 }
 
-fn map_transfer_error(
+pub(crate) fn map_transfer_error(
     error: record_transfer::RecordTransferPersistenceError,
 ) -> WorkflowFailure<WorkflowRejection, record_transfer::RecordTransferPersistenceError> {
     use record_transfer::RecordTransferPersistenceError as E;
@@ -227,7 +227,7 @@ fn map_transfer_error(
     }
 }
 
-fn map_repayment_error(
+pub(crate) fn map_repayment_error(
     error: record_repayment::RecordRepaymentPersistenceError,
 ) -> WorkflowFailure<WorkflowRejection, record_repayment::RecordRepaymentPersistenceError> {
     use record_repayment::RecordRepaymentPersistenceError as E;

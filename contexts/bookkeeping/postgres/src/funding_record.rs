@@ -517,7 +517,7 @@ async fn persist_record_funding_in_transaction(
             journals::source_id.eq(ledger_entry_id),
             journals::idempotency_key.eq(&input.idempotency_key),
             journals::occurred_at.eq(input.occurred_at),
-            journals::created_by.eq(member_id),
+            journals::created_by.eq(actor_id),
             journals::created_at.eq(now),
         ))
         .execute(&mut *conn)

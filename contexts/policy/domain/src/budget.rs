@@ -316,7 +316,7 @@ impl TryFrom<i64> for BudgetAmountYen {
         }
     }
 }
-fn validate_dates(starts: NaiveDate, ends: Option<NaiveDate>) -> Result<(), BudgetError> {
+pub fn validate_dates(starts: NaiveDate, ends: Option<NaiveDate>) -> Result<(), BudgetError> {
     if ends.is_some_and(|end| end < starts) {
         Err(BudgetError::InvalidDateRange)
     } else {

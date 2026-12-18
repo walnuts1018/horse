@@ -90,6 +90,24 @@ pub async fn persist_record_transfer(
     evidence: &impl EvidenceOperations,
     policy: &mut impl super::settlement_preview::PolicySettlementData,
 ) -> Result<PersistedTransfer, RecordTransferPersistenceError> {
+    let mut pooled = pool
+        .get()
+        .await
+        .map_err(|error| RecordTransferPersistenceError::Pool(error.to_string()))?;
+    (*pooled)
+        .transaction::<PersistedTransfer, RecordTransferPersistenceError, _>(async |conn| {
+            persist_record_transfer_in_transaction(conn, input, decision, evidence, policy).await
+        })
+        .await
+}
+
+pub async fn persist_record_transfer_in_transaction(
+    conn: &mut diesel_async::AsyncPgConnection,
+    input: PersistRecordTransfer,
+    decision: RecordTransferDecision,
+    evidence: &impl EvidenceOperations,
+    policy: &mut impl super::settlement_preview::PolicySettlementData,
+) -> Result<PersistedTransfer, RecordTransferPersistenceError> {
     if input.idempotency_key.is_empty() || input.idempotency_key.len() > 200 {
         return Err(RecordTransferPersistenceError::InvalidIdempotencyKey);
     }
@@ -134,25 +152,20 @@ pub async fn persist_record_transfer(
     let journal_id = Uuid::new_v4();
     let ledger_entry_id = Uuid::new_v4();
     let amount = decision.amount.value();
-    let mut pooled = pool
-        .get()
-        .await
-        .map_err(|error| RecordTransferPersistenceError::Pool(error.to_string()))?;
-    (*pooled)
-        .transaction::<PersistedTransfer, RecordTransferPersistenceError, _>(async |conn| {
-            use public::idempotency_records::dsl as idem;
-            use public::journals::dsl as journals;
-            use public::ledger_entries::dsl as ledger;
+    {
+        use public::idempotency_records::dsl as idem;
+        use public::journals::dsl as journals;
+        use public::ledger_entries::dsl as ledger;
 
-            household_postgres::household_access::lock_household_for_update(
-                &mut *conn,
-                household_id,
-            )
-            .await?
-            .then_some(())
-            .ok_or(RecordTransferPersistenceError::HouseholdNotFound)?;
-            validate_active_members(
-                &mut *conn,
+        household_postgres::household_access::lock_household_for_update(
+            &mut *conn,
+            household_id,
+        )
+        .await?
+        .then_some(())
+        .ok_or(RecordTransferPersistenceError::HouseholdNotFound)?;
+        validate_active_members(
+            &mut *conn,
                 household_id,
                 actor_id,
                 from_member_id,
@@ -410,12 +423,23 @@ pub async fn persist_record_transfer(
                 journal_id: journal_id.to_string(),
                 ledger_entry_id: ledger_entry_id.to_string(),
             })
-        })
-        .await
+    }
 }
 
 pub async fn find_record_transfer_replay(
     pool: &PgPool,
+    input: &FindRecordTransferReplay,
+    evidence: &impl EvidenceOperations,
+) -> Result<Option<String>, RecordTransferPersistenceError> {
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| RecordTransferPersistenceError::Pool(error.to_string()))?;
+    find_record_transfer_replay_with_conn(&mut conn, input, evidence).await
+}
+
+pub async fn find_record_transfer_replay_with_conn(
+    conn: &mut diesel_async::AsyncPgConnection,
     input: &FindRecordTransferReplay,
     evidence: &impl EvidenceOperations,
 ) -> Result<Option<String>, RecordTransferPersistenceError> {
@@ -436,12 +460,8 @@ pub async fn find_record_transfer_replay(
         },
         TransferKind::Loan,
     )?;
-    let mut conn = pool
-        .get()
-        .await
-        .map_err(|error| RecordTransferPersistenceError::Pool(error.to_string()))?;
     validate_active_members(
-        &mut conn,
+        &mut *conn,
         household_id,
         actor_id,
         from_member_id,
@@ -475,7 +495,7 @@ pub async fn find_record_transfer_replay(
         .await?;
     validate_statement_replay(
         evidence,
-        &mut conn,
+        conn,
         household_id,
         transfer_id,
         &PersistRecordTransfer {

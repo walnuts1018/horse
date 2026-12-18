@@ -268,12 +268,6 @@ async fn load_evidence(
     use public::transfers::dsl as transfers;
 
     let mut result = EvidenceByPeriod::new();
-    let periods = starts
-        .keys()
-        .map(|(_, period)| period.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
     let obligation_rows = obligations::funding_obligations
         .filter(obligations::household_id.eq_any(households))
         .filter(obligations::period_start.ge(min_start))
@@ -308,12 +302,42 @@ async fn load_evidence(
     let schedule_rows = policy
         .schedules_overlapping(conn, households, min_start, max_end)
         .await?;
+    let mut members_by_household = BTreeMap::<Uuid, Vec<(Uuid, Option<DateTime<Utc>>)>>::new();
+    for &household in households {
+        let members = policy
+            .household_members_for_settlement(conn, household)
+            .await?
+            .into_iter()
+            .map(|(member_id, _, left_at)| (member_id, left_at))
+            .collect();
+        members_by_household.insert(household, members);
+    }
+    let tokyo = chrono::FixedOffset::east_opt(9 * 3600)
+        .ok_or(SettlementQueryPersistenceError::InvalidDate)?;
     let mut schedule_totals = BTreeMap::<((Uuid, String), Uuid, Uuid), i64>::new();
     for ((household, period), start) in starts {
         if closed_keys.contains(&(*household, period.clone())) {
             continue;
         }
         let end = next_month(*start)?;
+        let last_day = end
+            .pred_opt()
+            .ok_or(SettlementQueryPersistenceError::InvalidDate)?;
+        let period_start_at = start
+            .and_hms_opt(0, 0, 0)
+            .ok_or(SettlementQueryPersistenceError::InvalidDate)?
+            .and_local_timezone(tokyo)
+            .single()
+            .ok_or(SettlementQueryPersistenceError::InvalidDate)?
+            .with_timezone(&Utc);
+        let participants: BTreeSet<Uuid> = members_by_household
+            .get(household)
+            .into_iter()
+            .flatten()
+            .filter(|(_, left_at)| left_at.is_none_or(|left| left > period_start_at))
+            .map(|(member_id, _)| *member_id)
+            .collect();
+        let mut latest_schedules = BTreeMap::<(Uuid, Uuid), (Uuid, i64, &str, NaiveDate, Option<NaiveDate>)>::new();
         for (
             schedule_household,
             id,
@@ -327,24 +351,32 @@ async fn load_evidence(
         ) in &schedule_rows
         {
             if *schedule_household != *household
+                || !participants.contains(member)
                 || *schedule_start >= end
-                || schedule_end.is_some_and(|date| date < *start)
+                || schedule_end.is_some_and(|date| date < last_day)
                 || (!*active && schedule_end.is_none())
             {
                 continue;
             }
+            latest_schedules.insert(
+                (*member, *pool),
+                (*id, *amount, cadence.as_str(), *schedule_start, *schedule_end),
+            );
+        }
+        for ((member, pool), (id, amount, cadence, schedule_start, schedule_end)) in latest_schedules
+        {
             let yen = schedule_amount(
                 *start,
                 end,
-                *amount,
+                amount,
                 cadence,
-                *schedule_start,
-                *schedule_end,
+                schedule_start,
+                schedule_end,
             )?;
             if yen > 0 {
                 let key = (*household, period.clone());
                 let total = schedule_totals
-                    .entry((key.clone(), *member, *pool))
+                    .entry((key.clone(), member, pool))
                     .or_default();
                 *total = total
                     .checked_add(yen)
@@ -603,7 +635,6 @@ async fn load_evidence(
                 ))
         });
     }
-    let _ = periods;
     Ok(result)
 }
 
