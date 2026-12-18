@@ -148,12 +148,15 @@ fn decode_uuid_payload(type_name: &str, payload: &[u8]) -> Result<Uuid> {
 }
 
 fn decode_unmatched_payload(payload: &[u8]) -> Result<(Uuid, String)> {
-    let separator = payload
-        .iter()
-        .position(|byte| *byte == 0)
-        .ok_or_else(|| Error::new("invalid UnmatchedObservation node ID payload"))?;
-    let (document_bytes, rest) = payload.split_at(separator);
-    let rest = &rest[1..];
+    // UUIDのバイト列には0x00が含まれ得るため、区切りを探索せずUUIDの固定長で分割する。
+    // 16バイトのバイナリ形式と、旧形式の36バイト文字列表現の両方を受け付ける。
+    let (document_bytes, rest) = if payload.len() >= 17 && payload[16] == 0 {
+        (&payload[..16], &payload[17..])
+    } else if payload.len() >= 37 && payload[36] == 0 {
+        (&payload[..36], &payload[37..])
+    } else {
+        return Err(Error::new("invalid UnmatchedObservation node ID payload"));
+    };
     let document_id = match document_bytes.len() {
         16 => Uuid::from_slice(document_bytes),
         36 => Uuid::parse_str(
@@ -740,4 +743,26 @@ pub(crate) fn encode_global_node_id(type_name: &str, id: Uuid) -> ID {
     payload.push(b':');
     payload.extend_from_slice(id.as_bytes());
     ID(URL_SAFE_NO_PAD.encode(payload))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_unmatched_payload;
+    use crate::unmatched_observations_query::encode_node_id;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use uuid::Uuid;
+
+    #[test]
+    fn unmatched_node_ids_round_trip_when_the_uuid_contains_zero_bytes() {
+        // 先頭付近に0x00を含むUUIDでも、区切り探索ではなく固定長で分割できることを確かめる。
+        let document_id = Uuid::from_bytes([0, 1, 2, 0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        let global_id = encode_node_id(document_id, "receipt/2026-01").unwrap();
+        let bytes = URL_SAFE_NO_PAD.decode(global_id.as_str()).unwrap();
+        let payload = &bytes["UnmatchedObservation:".len()..];
+
+        let (decoded_id, reference) = decode_unmatched_payload(payload).unwrap();
+
+        assert_eq!(decoded_id, document_id);
+        assert_eq!(reference, "receipt/2026-01");
+    }
 }
