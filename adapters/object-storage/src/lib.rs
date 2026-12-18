@@ -74,7 +74,7 @@ impl ObjectStore {
                     secret_key,
                     None,
                     None,
-                    "horse-worker-static",
+                    "horse-s3-static",
                 ))
                 .load()
                 .await

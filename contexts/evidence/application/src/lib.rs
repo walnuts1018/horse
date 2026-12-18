@@ -1,6 +1,5 @@
 #![allow(async_fn_in_trait)]
 
-pub mod ingestion_job;
 pub mod observation_node_batch_query;
 
 use horse_household_change::UiChangeDescriptor;
@@ -28,28 +27,6 @@ pub fn document_registered() -> UiChangeDescriptor {
         "source_document",
         ["document"],
     )
-}
-
-pub fn extraction_started(job_id: Uuid) -> UiChangeDescriptor {
-    UiChangeDescriptor::new("receipt.extraction.started", "source_document", ["status"])
-        .with_payload(serde_json::json!({"jobId": job_id.to_string()}))
-}
-
-pub fn extraction_updated() -> UiChangeDescriptor {
-    UiChangeDescriptor::new(
-        "receipt.extraction.updated",
-        "source_document",
-        ["status", "result"],
-    )
-}
-
-pub fn mailbox_message_rejected() -> UiChangeDescriptor {
-    UiChangeDescriptor::new(
-        "receipt.mailbox_message.rejected",
-        "mailbox_message",
-        ["status"],
-    )
-    .with_payload(serde_json::json!({"status": "rejected", "reason": "invalid_email_size"}))
 }
 
 pub fn evidence_group_linked(source_count: usize) -> UiChangeDescriptor {

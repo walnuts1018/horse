@@ -52,7 +52,7 @@ COPY --from=rust-planner /src/recipe.json recipe.json
 
 RUN --mount=type=cache,id=horse-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=horse-cargo-git,target=/usr/local/cargo/git,sharing=locked \
-    cargo chef cook --locked --release --recipe-path recipe.json -p horse-api -p horse-worker
+    cargo chef cook --locked --release --recipe-path recipe.json -p horse-api
 
 COPY Cargo.toml Cargo.lock ./
 COPY apps/ apps/
@@ -64,10 +64,9 @@ COPY atlas-rust.hcl ./
 
 RUN --mount=type=cache,id=horse-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=horse-cargo-git,target=/usr/local/cargo/git,sharing=locked \
-    cargo build --locked --release -p horse-api -p horse-worker \
+    cargo build --locked --release -p horse-api \
     && mkdir -p /out \
-    && cp "${CARGO_TARGET_DIR}/release/horse-api" /out/api \
-    && cp "${CARGO_TARGET_DIR}/release/horse-worker" /out/worker
+    && cp "${CARGO_TARGET_DIR}/release/horse-api" /out/api
 
 FROM docker.io/arigaio/atlas:1.3.4-distroless AS atlas
 
@@ -96,13 +95,12 @@ FROM rust-runtime-base AS rust-runtime
 WORKDIR /app
 
 COPY --from=rust-build --chown=65532:65532 /out/api ./api
-COPY --from=rust-build --chown=65532:65532 /out/worker ./worker
 COPY --from=atlas --chown=65532:65532 --chmod=0555 /atlas /usr/local/bin/atlas
 COPY --chown=65532:65532 atlas-rust.hcl ./atlas-rust.hcl
 COPY --chown=65532:65532 rust-migrations/ ./rust-migrations/
 
 USER 65532:65532
 
-EXPOSE 8080 8081
+EXPOSE 8080
 
 CMD ["/app/api"]

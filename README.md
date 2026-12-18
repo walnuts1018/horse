@@ -6,10 +6,9 @@
 ## 構成
 
 - React、TanStack Start、Relay、Feature-Sliced Designのフロントエンド。
-- Rust、async-graphql、Diesel、PostgreSQLのAPI、Worker、会計台帳。
+- Rust、async-graphql、Diesel、PostgreSQLのAPIと会計台帳。
 - AtlasのDBマイグレーション。
-- SeaweedFSの非公開原本、RabbitMQの取り込み通知、PostgreSQLの永続ジョブ。
-- Geminiの直接画像解析と、独立したPP-OCRv6のCPU読取。
+- SeaweedFSの非公開原本。証憑は登録時に解析せず、明示的に削除するまで保存する。
 - ZITADELのAuthorization Code+PKCEと、HttpOnly CookieのDBセッション。
 - infraリポジトリのArgoCDとEnvoy Gatewayによるkurumiへの配置。
 
@@ -23,13 +22,7 @@
 
 PostgreSQLへ`DATABASE_URL`を設定して`mise run db:migrate`を実行する。
 APIを`mise run api`、フロントエンドを`mise run web:dev`で起動する。
-取り込みワーカーはS3とGeminiの設定を加えて`mise run worker`で起動する。
 認証を伴う実操作には、開発用のコールバックURLを登録したZITADELクライアントが必要となる。
-
-Geminiには無料・有料の別ProjectとAPIキーを設定する。
-`GEMINI_ENABLED=true`を設定するまで、画像やメールの解析ジョブは待機し、カード・銀行CSVの取り込みだけを処理する。
-Google側の月額Spend Capと警告メールはinfraのTerraformで管理する。
-Spend Capによる停止中も、帳簿の閲覧と手入力は利用できる。
 
 DBスキーマの変更後はAtlas Migrationを追加し、`mise run hash:migrations`でchecksumを更新する。`RUST_DATABASE_URL`を設定した開発DBへMigrationを適用した後、`mise run rust:db:schema`でDiesel Schemaを更新する。
 GraphQLスキーマの変更後は`mise run web:relay`でRelayアーティファクトを更新する。
@@ -46,7 +39,6 @@ mise run web:lint:fsd
 mise run web:format:check
 mise run web:format:graphql:check
 mise run web:build
-mise run ocr:lint
 ```
 
 DB統合テストには、専用のテストDBのURLを`HORSE_TEST_DATABASE_URL`に設定する。
@@ -54,7 +46,7 @@ DB統合テストには、専用のテストDBのURLを`HORSE_TEST_DATABASE_URL`
 
 ## 配置
 
-mainのCIでアプリとOCRのGHCRイメージを生成する。
+mainのCIでAPIとWebのGHCRイメージを生成する。
 infraの`k8s/apps/horse/`でイメージのdigest、External Secrets、DB、原本ストレージ、HTTPRouteを管理する。
 APIの起動前にAtlasでDBマイグレーションを適用する。
 公開URLは`https://horse.walnuts.dev`。
