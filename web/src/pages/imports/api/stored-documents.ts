@@ -1,4 +1,6 @@
-import { asRecord, type DocumentFilters } from "../model/imports";
+import type { DocumentFilters } from "../model/documents";
+
+import { isRecord } from "../../../shared/lib/guard";
 import { deleteDocument, documentListURL } from "./document-http";
 
 export type StoredDocumentReference = Readonly<{ id: string; name: string }>;
@@ -16,7 +18,7 @@ export type StoredDocument = StoredDocumentReference &
   }>;
 
 function reference(value: unknown): StoredDocumentReference {
-  const record = asRecord(value);
+  const record = isRecord(value) ? value : undefined;
   if (!record || typeof record.id !== "string" || !record.id || typeof record.name !== "string") {
     throw new Error("証憑の参照を読み込めませんでした");
   }
@@ -25,7 +27,7 @@ function reference(value: unknown): StoredDocumentReference {
 
 export function parseStoredDocument(value: unknown): StoredDocument {
   const base = reference(value);
-  const entry = asRecord(value);
+  const entry = isRecord(value) ? value : undefined;
   if (
     !entry ||
     typeof entry.householdId !== "string" ||
@@ -71,7 +73,8 @@ export async function readStoredDocuments(
     signal,
   });
   if (!response.ok) throw new Error(`証憑一覧を取得できませんでした (${response.status})`);
-  const body = asRecord(await response.json());
+  const payload: unknown = await response.json();
+  const body = isRecord(payload) ? payload : undefined;
   if (!Array.isArray(body?.documents)) throw new Error("証憑一覧を読み込めませんでした");
   return {
     documents: body.documents.map(parseStoredDocument),
@@ -86,7 +89,8 @@ export async function uploadStoredDocument(householdId: string, file: File, sour
   body.set("sourceKind", sourceKind);
   const response = await fetch("/documents", { body, method: "POST", credentials: "include" });
   if (!response.ok) throw new Error(`証憑を登録できませんでした (${response.status})`);
-  const result = asRecord(await response.json());
+  const payload: unknown = await response.json();
+  const result = isRecord(payload) ? payload : undefined;
   if (typeof result?.id !== "string" || !result.id) {
     throw new Error("登録された証憑のIDを取得できませんでした");
   }

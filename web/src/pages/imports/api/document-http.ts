@@ -1,4 +1,4 @@
-import type { DocumentFilters } from "../model/imports";
+import type { DocumentFilters } from "../model/documents";
 
 export const documentListURL = (householdId: string, filters: DocumentFilters, after?: string) => {
   const query = new URLSearchParams({ householdId, first: "50" });

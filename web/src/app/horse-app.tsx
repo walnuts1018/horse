@@ -384,7 +384,7 @@ export function App() {
               />
               <NavItem
                 icon={<FileImage />}
-                label="取り込み"
+                label="証憑"
                 active={page === "imports"}
                 to="/households/$householdId/imports"
                 householdId={householdId ?? ""}
@@ -637,7 +637,7 @@ function pageTitle(page: AppPage) {
       new: "買い物を追加",
       settlement: "精算",
       analysis: "分析",
-      imports: "取り込み",
+      imports: "証憑",
       settings: "設定",
     } as Record<AppPage, string>
   )[page];

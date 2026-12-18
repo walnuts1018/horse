@@ -1,3 +1,3 @@
 export { EvidenceLibrary } from "./ui/evidence-library";
-export { parseDocumentFilters, serializeDocumentFilters } from "./model/imports";
-export type { DocumentFilters } from "./model/imports";
+export { parseDocumentFilters, serializeDocumentFilters } from "./model/documents";
+export type { DocumentFilters } from "./model/documents";

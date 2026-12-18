@@ -13,15 +13,13 @@ import {
 } from "../api/stored-documents";
 import {
   defaultUploadSourceKind,
+  documentSourceKinds,
   isSupportedFile,
   sourceKindLabel,
   type DocumentFilters,
-} from "../model/imports";
-import { CameraCapture, type CameraCaptureHandle } from "./camera-capture";
+} from "../model/documents";
 
 import "./evidence-library.css";
-
-const sourceKinds = ["receipt", "order", "email", "card", "bank"] as const;
 
 export function EvidenceLibrary({
   householdId,
@@ -37,7 +35,7 @@ export function EvidenceLibrary({
   onApplyDocumentFilters: (filters: DocumentFilters) => void;
 }) {
   const files = useRef<HTMLInputElement>(null);
-  const camera = useRef<CameraCaptureHandle>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const client = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -65,7 +63,7 @@ export function EvidenceLibrary({
   useEffect(() => {
     if (!captureRequested) return;
     const frame = window.requestAnimationFrame(() => {
-      camera.current?.open();
+      camera.current?.click();
       onCaptureHandled();
     });
     return () => window.cancelAnimationFrame(frame);
@@ -149,7 +147,7 @@ export function EvidenceLibrary({
               onChange={(event) => setSourceKind(event.target.value)}
             >
               <option value="">ファイルの種類に合わせる</option>
-              {sourceKinds.map((kind) => (
+              {documentSourceKinds.map((kind) => (
                 <option key={kind} value={kind}>
                   {sourceKindLabel(kind)}
                 </option>
@@ -160,7 +158,7 @@ export function EvidenceLibrary({
             className="button button-soft"
             type="button"
             disabled={pending}
-            onClick={() => camera.current?.open()}
+            onClick={() => camera.current?.click()}
           >
             <Camera size={16} /> 撮影
           </button>
@@ -185,10 +183,17 @@ export function EvidenceLibrary({
             void upload(list);
           }}
         />
-        <CameraCapture
+        <input
           ref={camera}
-          onAdd={({ originalFile }) => void upload([originalFile])}
-          onError={setError}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          hidden
+          onChange={(event) => {
+            const photo = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (photo) void upload([photo]);
+          }}
         />
       </header>
       {error && <InlineError message={error} />}
@@ -214,7 +219,7 @@ export function EvidenceLibrary({
           種別
           <select name="sourceKind" defaultValue={documentFilters.sourceKind}>
             <option value="">すべて</option>
-            {sourceKinds.map((kind) => (
+            {documentSourceKinds.map((kind) => (
               <option key={kind} value={kind}>
                 {sourceKindLabel(kind)}
               </option>
