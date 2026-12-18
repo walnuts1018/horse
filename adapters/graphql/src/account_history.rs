@@ -1,5 +1,5 @@
 use async_graphql::{Context, Error, ID, Result, SimpleObject};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::account_history_query::{
     AccountHistoryQuery, AccountHistoryQueryError as QueryError, AccountIncomeProjection,
     AccountMovementProjection, AccountProjection,
@@ -238,22 +238,11 @@ fn encode_cursor(kind: &str, id: Uuid) -> String {
 }
 
 fn encode_node_id(kind: &str, id: Uuid) -> ID {
-    let mut bytes = Vec::with_capacity(kind.len() + 17);
-    bytes.extend_from_slice(kind.as_bytes());
-    bytes.push(b':');
-    bytes.extend_from_slice(id.as_bytes());
-    ID(URL_SAFE_NO_PAD.encode(bytes))
+    crate::node_id::encode_uuid(kind, id)
 }
 
 fn decode_node_id(value: &str, expected_kind: &str) -> std::result::Result<Uuid, ()> {
-    let bytes = URL_SAFE_NO_PAD.decode(value).map_err(|_| ())?;
-    let separator = bytes.iter().position(|byte| *byte == b':').ok_or(())?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return Err(());
-    }
-    Uuid::from_slice(payload).map_err(|_| ())
+    crate::node_id::decode_uuid(value, expected_kind)
 }
 
 fn map_query_error(error: QueryError) -> Error {

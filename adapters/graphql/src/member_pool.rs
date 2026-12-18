@@ -1,5 +1,4 @@
 use async_graphql::{Enum, ID, Interface, SimpleObject};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -189,9 +188,5 @@ impl From<PoolProjection> for Pool {
 }
 
 fn encode_node_id(kind: &str, id: Uuid) -> ID {
-    let mut payload = Vec::with_capacity(kind.len() + 17);
-    payload.extend_from_slice(kind.as_bytes());
-    payload.push(b':');
-    payload.extend_from_slice(id.as_bytes());
-    ID(URL_SAFE_NO_PAD.encode(payload))
+    crate::node_id::encode_uuid(kind, id)
 }

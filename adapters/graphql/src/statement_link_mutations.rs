@@ -1,5 +1,4 @@
 use async_graphql::{Context, ID, InputObject, Result, SimpleObject, Union};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::workflow_failure::{WorkflowFailure, WorkflowRejection};
 use cross_context_application::statement_link_mutations::{
     StatementLinkCommand, StatementLinkMutationFailure, StatementLinkMutationsHandler,
@@ -352,26 +351,11 @@ fn map_account(
 }
 
 fn decode_node_id(value: &ID, expected_kind: &str) -> std::result::Result<Uuid, ()> {
-    let bytes = URL_SAFE_NO_PAD.decode(value.as_str()).map_err(|_| ())?;
-    let separator = bytes.iter().position(|byte| *byte == b':').ok_or(())?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return Err(());
-    }
-    let id = Uuid::from_slice(payload).map_err(|_| ())?;
-    if id.is_nil() {
-        return Err(());
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(value.as_str(), expected_kind)
 }
 
 fn encode_node_id(kind: &str, id: Uuid) -> ID {
-    let mut payload = Vec::with_capacity(kind.len() + 17);
-    payload.extend_from_slice(kind.as_bytes());
-    payload.push(b':');
-    payload.extend_from_slice(id.as_bytes());
-    ID(URL_SAFE_NO_PAD.encode(payload))
+    crate::node_id::encode_uuid(kind, id)
 }
 
 fn movement_error(code: MutationErrorCode) -> LinkStatementAccountMovementUserError {

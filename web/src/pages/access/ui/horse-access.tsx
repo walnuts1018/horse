@@ -1,8 +1,10 @@
 import { ChevronRight, Plus } from "lucide-react";
-import { useRef, useState, type SubmitEvent } from "react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import { isValidHouseholdName } from "../../../entities/household";
 import { errorMessage } from "../../../shared/lib";
+
+import styles from "./horse-access.module.css";
 
 export function HorseSignIn({
   loginHref,
@@ -47,14 +49,21 @@ export function HouseholdSelection({
   onCreate: (name: string) => Promise<{ id: string; name: string }>;
 }) {
   const [name, setName] = useState("");
+  const [nameError, setNameError] = useState("");
   const [creationError, setCreationError] = useState("");
   const [pending, setPending] = useState(false);
+  const nameId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
-  const invalidName = !!name.trim() && !isValidHouseholdName(name);
   const create = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (inFlight.current) return;
     const value = name.trim();
-    if (inFlight.current || !isValidHouseholdName(value)) return;
+    if (!isValidHouseholdName(value)) {
+      setNameError(value ? "家計簿名を短くしてください。" : "家計簿名を入力してください。");
+      inputRef.current?.focus();
+      return;
+    }
     inFlight.current = true;
     setCreationError("");
     setPending(true);
@@ -70,48 +79,64 @@ export function HouseholdSelection({
   };
   return (
     <section className="welcome-panel">
-      <h1>家計簿</h1>
+      <h1 className={styles.heading}>{households.length > 0 ? "家計簿を選ぶ" : "最初の家計簿"}</h1>
       {households.length > 0 && (
-        <div className="household-options">
+        <ul className={`household-options ${styles.options}`} role="list">
           {households.map((item) => (
-            <button
-              key={item.id}
-              className="household-option"
-              type="button"
-              onClick={() => onSelect(item.id)}
-            >
-              <span className="household-avatar">{item.name.slice(0, 1)}</span>
-              <b>{item.name}</b>
-              <ChevronRight />
-            </button>
+            <li key={item.id}>
+              <button
+                className="household-option"
+                type="button"
+                onClick={() => {
+                  if (!inFlight.current) onSelect(item.id);
+                }}
+                aria-disabled={pending}
+              >
+                <span className="household-avatar" aria-hidden="true">
+                  {Array.from(item.name)[0]}
+                </span>
+                <b>{item.name}</b>
+                <ChevronRight aria-hidden="true" />
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
-      <form className="create-household" onSubmit={create}>
-        <label>
-          家計簿名
+      <form className={styles.creation} onSubmit={create} noValidate>
+        <div className={styles.formRow}>
+          <label htmlFor={nameId}>家計簿名</label>
           <input
+            ref={inputRef}
+            id={nameId}
+            name="householdName"
+            autoComplete="off"
             value={name}
-            onChange={(event) => setName(event.currentTarget.value)}
-            aria-invalid={invalidName}
-            aria-describedby={invalidName ? "initial-household-name-error" : undefined}
-            disabled={pending}
+            onChange={(event) => {
+              setName(event.currentTarget.value);
+              setNameError("");
+              setCreationError("");
+            }}
+            aria-invalid={!!nameError}
+            aria-describedby={nameError ? `${nameId}-error` : undefined}
+            readOnly={pending}
             required
           />
-        </label>
-        <button
-          className="button button-primary"
-          type="submit"
-          disabled={pending || !isValidHouseholdName(name)}
-        >
-          家計簿を作成 <Plus size={16} aria-hidden="true" />
-        </button>
-        {invalidName && (
-          <output id="initial-household-name-error" className="inline-error" role="alert">
-            家計簿名が長すぎます
-          </output>
-        )}
-        {creationError && <output className="inline-error">{creationError}</output>}
+          <button
+            className={households.length > 0 ? "button button-outline" : "button button-primary"}
+            type="submit"
+            aria-disabled={pending}
+          >
+            {pending ? "家計簿を作成中…" : "家計簿を作成"} <Plus size={16} aria-hidden="true" />
+          </button>
+        </div>
+        <div aria-live="polite">
+          {nameError && (
+            <p id={`${nameId}-error`} className="inline-error">
+              {nameError}
+            </p>
+          )}
+          {creationError && <p className="inline-error">{creationError}</p>}
+        </div>
       </form>
     </section>
   );

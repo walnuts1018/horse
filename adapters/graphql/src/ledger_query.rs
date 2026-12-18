@@ -1,5 +1,5 @@
 use async_graphql::{Context, Error, ID, Result, SimpleObject};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use cross_context_application::ledger_query::{
     LedgerCursor, LedgerQuery, LedgerQueryError, LedgerQueryHandler,
 };

@@ -9,10 +9,11 @@ use jsonwebtoken::{
     jwk::{AlgorithmParameters, EllipticCurve, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
 };
 use serde::Deserialize;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 use url::{Host, Url};
 
 const JWKS_CACHE_AGE: Duration = Duration::from_secs(300);
+const JWKS_UNKNOWN_KID_COOLDOWN: Duration = Duration::from_secs(30);
 const MAX_JWKS_BYTES: usize = 128 * 1024;
 pub(crate) const READ_SCOPE: &str = "horse:read";
 pub(crate) const LINK_SCOPE: &str = "horse:link";
@@ -27,7 +28,8 @@ struct Config {
     pub backend_host: String,
     jwks_url: Url,
     client: reqwest::Client,
-    cache: Mutex<Option<(Instant, JwkSet)>>,
+    cache: RwLock<Option<(Instant, JwkSet)>>,
+    refresh_lock: Mutex<()>,
 }
 
 #[derive(Clone, Copy)]
@@ -131,7 +133,8 @@ impl McpOAuth {
             backend_host,
             jwks_url,
             client,
-            cache: Mutex::new(None),
+            cache: RwLock::new(None),
+            refresh_lock: Mutex::new(()),
         })))
     }
 
@@ -187,46 +190,34 @@ impl McpOAuth {
             return Err(OAuthError::InvalidToken);
         }
 
-        // 未確認のkidを受け取るたびに外部フェッチすると過負荷になるため、鍵は一定時間再利用する。
-        let key = {
-            let mut cache = self.0.cache.lock().await;
-            if cache
-                .as_ref()
-                .is_none_or(|(fetched_at, _)| fetched_at.elapsed() >= JWKS_CACHE_AGE)
-            {
-                let jwks = self.fetch_jwks().await?;
-                *cache = Some((Instant::now(), jwks));
-            }
-            let mut keys = cache
-                .as_ref()
-                .unwrap()
-                .1
-                .keys
-                .iter()
-                .filter(|key| key.common.key_id.as_deref() == Some(kid));
-            let key = keys.next().ok_or(OAuthError::InvalidToken)?;
-            if keys.next().is_some()
-                || !matches!(&key.algorithm, AlgorithmParameters::EllipticCurve(params) if params.curve == EllipticCurve::P256)
-                || key
-                    .common
-                    .key_algorithm
-                    .is_some_and(|value| value != KeyAlgorithm::ES256)
-                || key
-                    .common
-                    .public_key_use
-                    .as_ref()
-                    .is_some_and(|usage| usage != &PublicKeyUse::Signature)
-                || key
-                    .common
-                    .key_operations
-                    .as_ref()
-                    .is_some_and(|operations| !operations.contains(&KeyOperations::Verify))
-            {
-                return Err(OAuthError::InvalidToken);
-            }
-            DecodingKey::from_jwk(key).map_err(|_| OAuthError::InvalidToken)?
-        };
+        let key = self.find_decoding_key(kid).await?;
         verify_claims(token, &key, self.issuer(), self.resource().as_str())
+    }
+
+    async fn find_decoding_key(&self, kid: &str) -> Result<DecodingKey, OAuthError> {
+        {
+            let cache = self.0.cache.read().await;
+            if !should_refresh_jwks(cache.as_ref(), kid, Instant::now())
+                && let Some((_, jwks)) = cache.as_ref()
+            {
+                return decoding_key_from_jwks(jwks, kid);
+            }
+        }
+
+        let _refresh_guard = self.0.refresh_lock.lock().await;
+        {
+            let cache = self.0.cache.read().await;
+            if !should_refresh_jwks(cache.as_ref(), kid, Instant::now())
+                && let Some((_, jwks)) = cache.as_ref()
+            {
+                return decoding_key_from_jwks(jwks, kid);
+            }
+        }
+
+        let jwks = self.fetch_jwks().await?;
+        let key_result = decoding_key_from_jwks(&jwks, kid);
+        *self.0.cache.write().await = Some((Instant::now(), jwks));
+        key_result
     }
 
     async fn fetch_jwks(&self) -> Result<JwkSet, OAuthError> {
@@ -301,7 +292,105 @@ fn parse_https(value: &str) -> Option<Url> {
     .then_some(url)
 }
 
+fn should_refresh_jwks(cache: Option<&(Instant, JwkSet)>, kid: &str, now: Instant) -> bool {
+    match cache {
+        None => true,
+        Some((fetched_at, jwks)) => {
+            let elapsed = now.saturating_duration_since(*fetched_at);
+            if elapsed >= JWKS_CACHE_AGE {
+                return true;
+            }
+            let has_kid = jwks
+                .keys
+                .iter()
+                .any(|key| key.common.key_id.as_deref() == Some(kid));
+            !has_kid && elapsed >= JWKS_UNKNOWN_KID_COOLDOWN
+        }
+    }
+}
+
+fn decoding_key_from_jwks(jwks: &JwkSet, kid: &str) -> Result<DecodingKey, OAuthError> {
+    let mut keys = jwks
+        .keys
+        .iter()
+        .filter(|key| key.common.key_id.as_deref() == Some(kid));
+    let key = keys.next().ok_or(OAuthError::InvalidToken)?;
+    if keys.next().is_some()
+        || !matches!(&key.algorithm, AlgorithmParameters::EllipticCurve(params) if params.curve == EllipticCurve::P256)
+        || key
+            .common
+            .key_algorithm
+            .is_some_and(|value| value != KeyAlgorithm::ES256)
+        || key
+            .common
+            .public_key_use
+            .as_ref()
+            .is_some_and(|usage| usage != &PublicKeyUse::Signature)
+        || key
+            .common
+            .key_operations
+            .as_ref()
+            .is_some_and(|operations| !operations.contains(&KeyOperations::Verify))
+    {
+        return Err(OAuthError::InvalidToken);
+    }
+    DecodingKey::from_jwk(key).map_err(|_| OAuthError::InvalidToken)
+}
+
 #[cfg(test)]
 pub(super) async fn with_test_keys(oauth: &McpOAuth, jwks: JwkSet) {
-    *oauth.0.cache.lock().await = Some((Instant::now(), jwks));
+    *oauth.0.cache.write().await = Some((Instant::now(), jwks));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jsonwebtoken::jwk::{CommonParameters, Jwk};
+
+    fn empty_jwks_with_kid(kid: &str) -> JwkSet {
+        JwkSet {
+            keys: vec![Jwk {
+                common: CommonParameters {
+                    key_id: Some(kid.to_owned()),
+                    ..Default::default()
+                },
+                algorithm: AlgorithmParameters::EllipticCurve(
+                    jsonwebtoken::jwk::EllipticCurveKeyParameters {
+                        key_type: jsonwebtoken::jwk::EllipticCurveKeyType::EC,
+                        curve: EllipticCurve::P256,
+                        x: String::new(),
+                        y: String::new(),
+                    },
+                ),
+            }],
+        }
+    }
+
+    #[test]
+    fn jwks_refresh_respects_cache_age_and_unknown_kid_cooldown() {
+        let now = Instant::now();
+        let jwks = empty_jwks_with_kid("kid-1");
+
+        assert!(should_refresh_jwks(None, "kid-1", now));
+        assert!(!should_refresh_jwks(
+            Some(&(now, jwks.clone())),
+            "kid-1",
+            now
+        ));
+        assert!(!should_refresh_jwks(
+            Some(&(now, jwks.clone())),
+            "kid-2",
+            now + Duration::from_secs(10)
+        ));
+        assert!(should_refresh_jwks(
+            Some(&(now, jwks.clone())),
+            "kid-2",
+            now + JWKS_UNKNOWN_KID_COOLDOWN
+        ));
+        assert!(should_refresh_jwks(
+            Some(&(now, jwks)),
+            "kid-1",
+            now + JWKS_CACHE_AGE
+        ));
+    }
 }

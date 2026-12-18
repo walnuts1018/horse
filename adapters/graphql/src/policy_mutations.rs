@@ -2,7 +2,7 @@ use async_graphql::{
     Context, Enum, ID, InputObject, InputValueError, InputValueResult, MaybeUndefined, Result,
     Scalar, ScalarType, SimpleObject, Union, Value,
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::NaiveDate;
 use policy_application::{budget, recurring_expense};
 use uuid::Uuid;
@@ -914,18 +914,7 @@ impl From<recurring_expense::RecurringExpense> for RecurringExpenseObject {
 }
 
 fn decode_node_id(value: &ID, expected_kind: &str) -> std::result::Result<Uuid, ()> {
-    let bytes = URL_SAFE_NO_PAD.decode(value.as_str()).map_err(|_| ())?;
-    let separator = bytes.iter().position(|byte| *byte == b':').ok_or(())?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return Err(());
-    }
-    let id = Uuid::from_slice(payload).map_err(|_| ())?;
-    if id.is_nil() {
-        return Err(());
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(value.as_str(), expected_kind)
 }
 
 fn decode_cursor(cursor: Option<&str>, expected_kind: &str) -> Result<Option<Uuid>> {
@@ -962,15 +951,7 @@ fn optional_node_id(
 }
 
 fn encode_node_id(kind: &str, raw_id: &str) -> std::result::Result<String, ()> {
-    let id = Uuid::parse_str(raw_id).map_err(|_| ())?;
-    if id.is_nil() {
-        return Err(());
-    }
-    let mut payload = Vec::with_capacity(kind.len() + 17);
-    payload.extend_from_slice(kind.as_bytes());
-    payload.push(b':');
-    payload.extend_from_slice(id.as_bytes());
-    Ok(URL_SAFE_NO_PAD.encode(payload))
+    crate::node_id::try_encode_str(kind, raw_id).map(|id| id.0)
 }
 
 fn policy_error<T: From<MutationErrorCode>>(

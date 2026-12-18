@@ -1,5 +1,4 @@
 use async_graphql::{Context, Enum, ID, InputObject, Result, SimpleObject, Union};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::{
     AccountId, MemberId,
     account_income::StatementIncomeSource,
@@ -520,33 +519,13 @@ pub async fn record_external_income(
 }
 
 fn decode_node_id(id: &ID, expected: &str) -> Result<String, async_graphql::Error> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(id.as_str())
-        .map_err(|_| async_graphql::Error::new("invalid node ID"))?;
-    let separator = bytes
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or_else(|| async_graphql::Error::new("invalid node ID"))?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected.as_bytes() || payload.len() != 16 {
-        return Err(async_graphql::Error::new("invalid node ID"));
-    }
-    let uuid =
-        Uuid::from_slice(payload).map_err(|_| async_graphql::Error::new("invalid node ID"))?;
-    if uuid.is_nil() {
-        return Err(async_graphql::Error::new("invalid node ID"));
-    }
-    Ok(uuid.to_string())
+    crate::node_id::decode_uuid(id.as_str(), expected)
+        .map(|id| id.to_string())
+        .map_err(|()| async_graphql::Error::new("invalid node ID"))
 }
 
 fn encode_node_id(kind: &str, value: &str) -> ID {
-    let uuid = Uuid::parse_str(value).expect("persisted IDs are UUIDs");
-    let mut bytes = Vec::with_capacity(kind.len() + 17);
-    bytes.extend_from_slice(kind.as_bytes());
-    bytes.push(b':');
-    bytes.extend_from_slice(uuid.as_bytes());
-    ID(URL_SAFE_NO_PAD.encode(bytes))
+    crate::node_id::try_encode_str(kind, value).expect("persisted IDs are valid non-nil UUIDs")
 }
 
 fn movement_fingerprint(input: &RecordAccountMovementInput) -> [u8; 32] {

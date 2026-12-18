@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use async_graphql::{Context, Error, ID, Result};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use cross_context_application::purchase_correction_query::{
     PurchaseCorrectionQuery, PurchaseCorrectionQueryError,
 };
@@ -123,9 +122,5 @@ fn account_kind(value: &str) -> Result<crate::account_mutations::AccountKind> {
 }
 
 fn encode_node_id(kind: &str, id: uuid::Uuid) -> ID {
-    let mut bytes = Vec::with_capacity(kind.len() + 17);
-    bytes.extend_from_slice(kind.as_bytes());
-    bytes.push(b':');
-    bytes.extend_from_slice(id.as_bytes());
-    ID(URL_SAFE_NO_PAD.encode(bytes))
+    crate::node_id::encode_uuid(kind, id)
 }

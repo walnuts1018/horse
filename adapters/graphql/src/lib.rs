@@ -1,5 +1,5 @@
 use async_graphql::{Context, Enum, Error, ID, Interface, Object, Result, Schema as GraphqlSchema};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use uuid::Uuid;
 
 pub mod account_balance_analysis;
@@ -27,10 +27,11 @@ pub mod member_pool;
 pub mod monthly_spending_query;
 pub mod node_batch_catalog_planning;
 pub(crate) mod node_financial_batch;
+pub mod node_id;
 pub(crate) mod node_ledger_entry_batch;
 pub(crate) mod node_observation_batch;
 pub(crate) mod node_purchase_batch;
-pub mod node_query;
+mod node_query;
 pub mod pagination;
 pub mod policy_mutations;
 pub mod pool_mutations;

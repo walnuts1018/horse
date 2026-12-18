@@ -61,7 +61,11 @@ impl McpAccountLink {
         {
             return Err(invalid());
         }
-        let issuer = is_valid_url(oauth.issuer(), true).ok_or_else(invalid)?;
+        let mut issuer = is_valid_url(oauth.issuer(), false).ok_or_else(invalid)?;
+        if !issuer.path().ends_with('/') {
+            let path = format!("{}/", issuer.path());
+            issuer.set_path(&path);
+        }
         let redirect_uri = is_valid_url(public_origin, true)
             .and_then(|url| url.join(CALLBACK_PATH).ok())
             .ok_or_else(invalid)?;
@@ -74,8 +78,8 @@ impl McpAccountLink {
             .map_err(io::Error::other)?;
         Ok(Self {
             oauth,
-            authorization_endpoint: issuer.join("/oauth/authorize").map_err(io::Error::other)?,
-            token_endpoint: issuer.join("/oauth/token").map_err(io::Error::other)?,
+            authorization_endpoint: issuer.join("oauth/authorize").map_err(io::Error::other)?,
+            token_endpoint: issuer.join("oauth/token").map_err(io::Error::other)?,
             redirect_uri,
             frontend_origin,
             client_id,

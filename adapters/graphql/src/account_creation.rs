@@ -120,37 +120,13 @@ pub async fn create_account(
 }
 
 fn decode_node_id(value: &ID, expected_kind: &str) -> std::result::Result<Uuid, ()> {
-    let bytes = base64::Engine::decode(
-        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-        value.as_str(),
-    )
-    .map_err(|_| ())?;
-    let separator = bytes.iter().position(|byte| *byte == b':').ok_or(())?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return Err(());
-    }
-    let id = Uuid::from_slice(payload).map_err(|_| ())?;
-    if id.is_nil() {
-        return Err(());
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(value.as_str(), expected_kind)
 }
 
 fn encode_node_id(kind: &str, raw_id: &str) -> std::result::Result<String, async_graphql::Error> {
-    let id = Uuid::parse_str(raw_id).map_err(crate::internal_error)?;
-    if id.is_nil() {
-        return Err(crate::internal_error("persisted node ID must not be nil"));
-    }
-    let mut payload = Vec::with_capacity(kind.len() + 17);
-    payload.extend_from_slice(kind.as_bytes());
-    payload.push(b':');
-    payload.extend_from_slice(id.as_bytes());
-    Ok(base64::Engine::encode(
-        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-        payload,
-    ))
+    crate::node_id::try_encode_str(kind, raw_id)
+        .map(|id| id.0)
+        .map_err(|()| crate::internal_error("invalid node ID"))
 }
 
 fn user_error(code: crate::MutationErrorCode) -> CreateAccountUserError {

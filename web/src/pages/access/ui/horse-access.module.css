@@ -1,0 +1,69 @@
+.heading {
+  text-wrap: balance;
+}
+
+.options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.options button {
+  width: 100%;
+}
+
+.options b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.options svg {
+  flex-shrink: 0;
+}
+
+.options + .creation {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.formRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+}
+
+.formRow label {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.formRow button {
+  min-inline-size: 11em;
+}
+
+.creation p {
+  margin: 8px 0 0;
+  text-wrap: pretty;
+}
+
+.creation [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.formRow button[aria-disabled="true"],
+.options button[aria-disabled="true"] {
+  cursor: wait;
+}
+
+@media (width <= 560px) {
+  .formRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .formRow button {
+    margin-top: 4px;
+  }
+}

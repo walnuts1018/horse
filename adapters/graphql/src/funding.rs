@@ -1,5 +1,4 @@
 use async_graphql::{Context, ID, InputObject, Result, SimpleObject, Union};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::funding_record::RecordFundingWorkflowCommand;
 use bookkeeping_application::workflow_failure::WorkflowFailure;
 use bookkeeping_domain::funding_record::{RecordFundingCommand, RecordFundingError};
@@ -172,23 +171,12 @@ fn decode_node_id(
     value: &ID,
     expected_kind: &str,
 ) -> std::result::Result<Uuid, RecordFundingUserError> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value.as_str())
-        .map_err(|_| bad_input_error())?;
-    let separator = bytes
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or_else(bad_input_error)?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return Err(bad_input_error());
-    }
-    let id = Uuid::from_slice(payload).map_err(|_| bad_input_error())?;
-    if id.is_nil() {
-        return Err(bad_input_error());
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(value.as_str(), expected_kind).map_err(|()| {
+        RecordFundingUserError {
+            code: MutationErrorCode::BadInput,
+            message: "invalid node ID".to_owned(),
+        }
+    })
 }
 
 fn workflow_error(error: RecordFundingError) -> RecordFundingUserError {

@@ -7,7 +7,7 @@ pub struct SourceReference(String);
 impl SourceReference {
     pub fn new(value: impl Into<String>) -> Result<Self, InvalidSourceReference> {
         let value = value.into();
-        if value.trim().is_empty() || value.len() > 256 || value.trim() != value {
+        if value.trim().is_empty() || value.chars().count() > 256 || value.trim() != value {
             return Err(InvalidSourceReference);
         }
         Ok(Self(value))
@@ -196,6 +196,18 @@ mod tests {
         assert_eq!(
             reconcile_observations(&left, &right),
             Reconciliation::Candidate(vec![MatchSignal::MerchantAmountAndDate])
+        );
+    }
+
+    #[test]
+    fn source_reference_counts_characters_rather_than_utf8_bytes() {
+        let valid_japanese = "あ".repeat(100);
+        let too_long_japanese = "あ".repeat(257);
+
+        assert!(SourceReference::new(valid_japanese).is_ok());
+        assert_eq!(
+            SourceReference::new(too_long_japanese),
+            Err(InvalidSourceReference)
         );
     }
 }

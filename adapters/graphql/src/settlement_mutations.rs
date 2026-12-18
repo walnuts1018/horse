@@ -1,5 +1,5 @@
 use async_graphql::{Context, ID, InputObject, Interface, Result, SimpleObject, Union};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::{
     settlement_query::{
         GetSettlementQuery, PendingSettlementQueryPreview, SettlementEvidence as QueryEvidence,

@@ -209,53 +209,82 @@ async fn load_household_inner(
             })
         })
         .collect();
+    let active_pool_versions: std::collections::HashSet<(Uuid, i32)> = pool_rows
+        .iter()
+        .filter_map(|(id, _, _, version)| version.map(|version| (*id, version)))
+        .collect();
+    let mut rules_by_pool_version: std::collections::HashMap<
+        (Uuid, i32),
+        (Option<Uuid>, Option<String>),
+    > = std::collections::HashMap::new();
+    let mut shares_by_pool_version: std::collections::HashMap<
+        (Uuid, i32),
+        Vec<HouseholdFundingShareReadModel>,
+    > = std::collections::HashMap::new();
+    if !active_pool_versions.is_empty() {
+        use public::{pool_funding_rules, pool_funding_shares};
+        let active_pool_ids: Vec<Uuid> = active_pool_versions
+            .iter()
+            .map(|(pool_id, _)| *pool_id)
+            .collect();
+        let rule_rows = pool_funding_rules::table
+            .filter(pool_funding_rules::household_id.eq(household_id))
+            .filter(pool_funding_rules::pool_id.eq_any(&active_pool_ids))
+            .select((
+                pool_funding_rules::pool_id,
+                pool_funding_rules::version,
+                pool_funding_rules::owner_member_id,
+                pool_funding_rules::settlement_policy,
+            ))
+            .load::<(Uuid, i32, Option<Uuid>, Option<String>)>(&mut *conn)
+            .await?;
+        for (pool_id, version, owner_id, policy) in rule_rows {
+            if active_pool_versions.contains(&(pool_id, version)) {
+                rules_by_pool_version.insert((pool_id, version), (owner_id, policy));
+            }
+        }
+
+        let share_rows = pool_funding_shares::table
+            .inner_join(members::table.on(pool_funding_shares::member_id.eq(members::id)))
+            .filter(pool_funding_shares::household_id.eq(household_id))
+            .filter(pool_funding_shares::pool_id.eq_any(&active_pool_ids))
+            .order_by((
+                pool_funding_shares::pool_id.asc(),
+                pool_funding_shares::member_id.asc(),
+            ))
+            .select((
+                pool_funding_shares::pool_id,
+                pool_funding_shares::version,
+                pool_funding_shares::member_id,
+                members::display_name,
+                pool_funding_shares::weight,
+            ))
+            .load::<(Uuid, i32, Uuid, String, i64)>(&mut *conn)
+            .await?;
+        for (pool_id, version, member_id, member_name, weight) in share_rows {
+            if rules_by_pool_version.contains_key(&(pool_id, version)) {
+                shares_by_pool_version
+                    .entry((pool_id, version))
+                    .or_default()
+                    .push(HouseholdFundingShareReadModel {
+                        member_id,
+                        member_name,
+                        weight,
+                    });
+            }
+        }
+    }
+
     let mut pool_models = Vec::with_capacity(pool_rows.len());
     for (id, name, kind, funding_version) in pool_rows {
         let default_share_weight = defaults.get(&id).copied().unwrap_or_default();
-        let mut owner_member_id = None;
-        let mut settlement_policy = None;
-        let mut funding_shares = Vec::new();
         let funding_rule_version = funding_version.unwrap_or_default();
-        if let Some(version) = funding_version {
-            use public::{pool_funding_rules, pool_funding_shares};
-            let rule = pool_funding_rules::table
-                .filter(pool_funding_rules::household_id.eq(household_id))
-                .filter(pool_funding_rules::pool_id.eq(id))
-                .filter(pool_funding_rules::version.eq(version))
-                .select((
-                    pool_funding_rules::owner_member_id,
-                    pool_funding_rules::settlement_policy,
-                ))
-                .first::<(Option<Uuid>, Option<String>)>(&mut *conn)
-                .await
-                .optional()?;
-            if let Some((owner_id, policy)) = rule {
-                owner_member_id = owner_id;
-                settlement_policy = policy;
-                funding_shares = pool_funding_shares::table
-                    .inner_join(members::table.on(pool_funding_shares::member_id.eq(members::id)))
-                    .filter(pool_funding_shares::household_id.eq(household_id))
-                    .filter(pool_funding_shares::pool_id.eq(id))
-                    .filter(pool_funding_shares::version.eq(version))
-                    .order_by(pool_funding_shares::member_id.asc())
-                    .select((
-                        pool_funding_shares::member_id,
-                        members::display_name,
-                        pool_funding_shares::weight,
-                    ))
-                    .load::<(Uuid, String, i64)>(&mut *conn)
-                    .await?
-                    .into_iter()
-                    .map(
-                        |(member_id, member_name, weight)| HouseholdFundingShareReadModel {
-                            member_id,
-                            member_name,
-                            weight,
-                        },
-                    )
-                    .collect();
-            }
-        }
+        let (owner_member_id, settlement_policy) = funding_version
+            .and_then(|version| rules_by_pool_version.get(&(id, version)).cloned())
+            .unwrap_or((None, None));
+        let funding_shares = funding_version
+            .and_then(|version| shares_by_pool_version.remove(&(id, version)))
+            .unwrap_or_default();
         if !matches!(kind.as_str(), "PERSONAL" | "SHARED")
             || settlement_policy
                 .as_deref()

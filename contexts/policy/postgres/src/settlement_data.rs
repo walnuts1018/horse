@@ -240,17 +240,7 @@ impl SettlementDataRead<AsyncPgConnection> for PostgresSettlementDataRead {
         pool_id: Uuid,
         version: i32,
     ) -> Result<Option<Uuid>, String> {
-        use public::pool_funding_rules as rules;
-        rules::table
-            .filter(rules::household_id.eq(household_id))
-            .filter(rules::pool_id.eq(pool_id))
-            .filter(rules::version.eq(version))
-            .select(rules::owner_member_id)
-            .first::<Option<Uuid>>(&mut *conn)
-            .await
-            .optional()
-            .map(Option::flatten)
-            .map_err(|error| error.to_string())
+        load_pool_funding_owner(conn, household_id, pool_id, version).await
     }
 
     async fn active_funding_schedule(
@@ -281,18 +271,27 @@ impl SettlementDataRead<AsyncPgConnection> for PostgresSettlementDataRead {
         pool_id: Uuid,
         version: i32,
     ) -> Result<Option<Uuid>, String> {
-        use public::pool_funding_rules as rules;
-        rules::table
-            .filter(rules::household_id.eq(household_id))
-            .filter(rules::pool_id.eq(pool_id))
-            .filter(rules::version.eq(version))
-            .select(rules::owner_member_id)
-            .first::<Option<Uuid>>(&mut *conn)
-            .await
-            .optional()
-            .map(Option::flatten)
-            .map_err(|error| error.to_string())
+        load_pool_funding_owner(conn, household_id, pool_id, version).await
     }
+}
+
+async fn load_pool_funding_owner(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    pool_id: Uuid,
+    version: i32,
+) -> Result<Option<Uuid>, String> {
+    use public::pool_funding_rules as rules;
+    rules::table
+        .filter(rules::household_id.eq(household_id))
+        .filter(rules::pool_id.eq(pool_id))
+        .filter(rules::version.eq(version))
+        .select(rules::owner_member_id)
+        .first::<Option<Uuid>>(conn)
+        .await
+        .optional()
+        .map(Option::flatten)
+        .map_err(|error| error.to_string())
 }
 
 fn map_schedules(rows: Vec<FundingScheduleRow>) -> Vec<FundingSchedule> {

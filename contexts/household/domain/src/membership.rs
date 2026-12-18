@@ -163,7 +163,7 @@ pub fn decide_add_household_member(
         return Err(MembershipError::Forbidden);
     }
     let display_name = display_name.trim();
-    if display_name.is_empty() || display_name.len() > 120 {
+    if display_name.is_empty() || display_name.chars().count() > 120 {
         return Err(MembershipError::InvalidName);
     }
     Ok(AddHouseholdMemberDecision {
@@ -195,4 +195,34 @@ pub fn decide_rename_household(
         household_id,
         name,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn counts_characters_rather_than_utf8_bytes_for_names() {
+        let actor_id = ActorId::new(Uuid::from_u128(1).to_string()).unwrap();
+        let household_id = HouseholdId::new(Uuid::from_u128(2).to_string()).unwrap();
+        let valid_japanese = "あ".repeat(120);
+        let too_long_japanese = "あ".repeat(121);
+
+        assert!(
+            decide_add_household_member(actor_id, household_id, &valid_japanese, Some("OWNER"))
+                .is_ok()
+        );
+        assert_eq!(
+            decide_add_household_member(actor_id, household_id, &too_long_japanese, Some("OWNER")),
+            Err(MembershipError::InvalidName)
+        );
+        assert!(
+            decide_rename_household(actor_id, household_id, &valid_japanese, Some("OWNER")).is_ok()
+        );
+        assert_eq!(
+            decide_rename_household(actor_id, household_id, &too_long_japanese, Some("OWNER")),
+            Err(MembershipError::InvalidName)
+        );
+    }
 }

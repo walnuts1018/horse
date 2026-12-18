@@ -1,5 +1,4 @@
 use async_graphql::{Context, ID, InputObject, OneofObject, Result, SimpleObject, Union};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use household_application::default_allocation::{
     DefaultAllocationFailure, DefaultAllocationHandler, DefaultAllocationWeight,
     SetDefaultAllocationCommand,
@@ -599,23 +598,12 @@ pub(crate) fn map_funding_schedule_projection(
 }
 
 fn encode_node_id(kind: &str, raw_id: &str) -> Result<ID> {
-    crate::catalog_mutations::encode_node_id(kind, raw_id)
-        .map_err(|_| crate::internal_error("invalid persisted node ID"))
+    crate::node_id::try_encode_str(kind, raw_id)
+        .map_err(|()| crate::internal_error("invalid node ID"))
 }
 
 fn decode_node_id(value: &ID, expected_kind: &str) -> std::result::Result<Uuid, ()> {
-    let bytes = URL_SAFE_NO_PAD.decode(value.as_str()).map_err(|_| ())?;
-    let separator = bytes.iter().position(|byte| *byte == b':').ok_or(())?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return Err(());
-    }
-    let id = Uuid::from_slice(payload).map_err(|_| ())?;
-    if id.is_nil() {
-        return Err(());
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(value.as_str(), expected_kind)
 }
 
 fn create_pool_error_result(

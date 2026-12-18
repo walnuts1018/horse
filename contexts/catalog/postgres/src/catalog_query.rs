@@ -848,7 +848,7 @@ pub async fn product_suggestions(
         .map_err(|error| CatalogQueryError::Pool(error.to_string()))?;
     require_member(&mut conn, actor_id, household_id).await?;
     let search_key = normalize_text(query_text);
-    if search_key.is_empty() || search_key.len() > 240 {
+    if search_key.is_empty() || search_key.chars().count() > 240 {
         return Ok(Vec::new());
     }
     if !(1..=20).contains(&first) {

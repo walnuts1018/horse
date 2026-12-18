@@ -279,7 +279,7 @@ pub fn validate_set_allocation_rule(
         }
         AllocationRuleTarget::Merchant(value) => {
             let normalized = normalize_merchant(&value);
-            if normalized.is_empty() || normalized.len() > 240 {
+            if normalized.is_empty() || normalized.chars().count() > 240 {
                 return Err(SetAllocationRuleError::InvalidMerchant);
             }
             ValidatedAllocationRuleTarget::Merchant(NormalizedMerchant::new(normalized))
@@ -413,6 +413,27 @@ mod tests {
         assert_eq!(
             validate_set_allocation_rule(command(target_category(), invalid_weights)),
             Err(SetAllocationRuleError::NonPositiveWeight)
+        );
+    }
+
+    #[test]
+    fn accepts_multibyte_merchant_up_to_240_characters() {
+        let valid_japanese = "店".repeat(100);
+        let too_long_japanese = "店".repeat(241);
+
+        assert!(
+            validate_set_allocation_rule(command(
+                AllocationRuleTarget::Merchant(valid_japanese),
+                weights(),
+            ))
+            .is_ok()
+        );
+        assert_eq!(
+            validate_set_allocation_rule(command(
+                AllocationRuleTarget::Merchant(too_long_japanese),
+                weights(),
+            )),
+            Err(SetAllocationRuleError::InvalidMerchant)
         );
     }
 }

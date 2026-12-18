@@ -1,5 +1,5 @@
 use async_graphql::{Context, Enum, Error, ID, InputObject, Result, SimpleObject};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime as ChronoDateTime, SecondsFormat, Utc};
 use uuid::Uuid;
 
@@ -208,23 +208,8 @@ fn origin_name(value: purchase_mutations::PurchaseOrigin) -> String {
 }
 
 fn decode_node_id(value: &ID, expected_kind: &str) -> Result<Uuid> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value.as_str())
-        .map_err(|_| Error::new("invalid node ID"))?;
-    let separator = bytes
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or_else(|| Error::new("invalid node ID"))?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return Err(Error::new("invalid node ID"));
-    }
-    let id = Uuid::from_slice(payload).map_err(|_| Error::new("invalid node ID"))?;
-    if id.is_nil() {
-        return Err(Error::new("invalid node ID"));
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(value.as_str(), expected_kind)
+        .map_err(|()| async_graphql::Error::new("invalid node ID"))
 }
 
 fn decode_purchase_cursor(
@@ -343,11 +328,7 @@ fn filter_purchase_items(
 }
 
 fn encode_node_id(kind: &str, id: Uuid) -> ID {
-    let mut payload = Vec::with_capacity(kind.len() + 17);
-    payload.extend_from_slice(kind.as_bytes());
-    payload.push(b':');
-    payload.extend_from_slice(id.as_bytes());
-    ID(URL_SAFE_NO_PAD.encode(payload))
+    crate::node_id::encode_uuid(kind, id)
 }
 
 fn map_query_error(

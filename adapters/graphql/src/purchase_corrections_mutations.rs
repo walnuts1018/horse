@@ -1,5 +1,4 @@
 use async_graphql::{Context, ID, InputObject, Result, SimpleObject, Union};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -396,17 +395,7 @@ fn parse_payments(
 }
 
 fn decode_node_id(id: &ID, expected_kind: &str) -> std::result::Result<Uuid, ()> {
-    let bytes = URL_SAFE_NO_PAD.decode(&id.0).map_err(|_| ())?;
-    let separator = bytes.iter().position(|byte| *byte == b':').ok_or(())?;
-    let (kind, rest) = bytes.split_at(separator);
-    if kind != expected_kind.as_bytes() || rest.len() != 17 {
-        return Err(());
-    }
-    let id = Uuid::from_slice(&rest[1..]).map_err(|_| ())?;
-    if id.is_nil() {
-        return Err(());
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(id.as_str(), expected_kind)
 }
 
 fn fingerprint(value: impl Serialize) -> Result<[u8; 32]> {

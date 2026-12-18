@@ -1,5 +1,4 @@
 use async_graphql::{Context, ID, InputObject, MaybeUndefined, Result, SimpleObject, Union};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_domain::purchase_commands::{UpdatePurchaseCommand, UpdatePurchasePayment};
 use uuid::Uuid;
 
@@ -327,26 +326,11 @@ fn bulk_update_commands(
 }
 
 fn decode_node_id(value: &ID, expected_kind: &str) -> std::result::Result<Uuid, ()> {
-    let bytes = URL_SAFE_NO_PAD.decode(value.as_str()).map_err(|_| ())?;
-    let separator = bytes.iter().position(|byte| *byte == b':').ok_or(())?;
-    let (kind, payload) = bytes.split_at(separator);
-    let id = &payload[1..];
-    if kind != expected_kind.as_bytes() || id.len() != 16 {
-        return Err(());
-    }
-    let id = Uuid::from_slice(id).map_err(|_| ())?;
-    if id.is_nil() {
-        return Err(());
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(value.as_str(), expected_kind)
 }
 
 fn encode_node_id(kind: &str, id: Uuid) -> ID {
-    let mut bytes = Vec::with_capacity(kind.len() + 17);
-    bytes.extend_from_slice(kind.as_bytes());
-    bytes.push(b':');
-    bytes.extend_from_slice(id.as_bytes());
-    ID(URL_SAFE_NO_PAD.encode(bytes))
+    crate::node_id::encode_uuid(kind, id)
 }
 
 fn bulk_update_error(code: MutationErrorCode) -> BulkUpdatePurchasesUserError {

@@ -21,7 +21,7 @@ pub struct HouseholdName(String);
 impl HouseholdName {
     pub fn new(value: &str) -> Result<Self, CreateHouseholdError> {
         let name = value.trim();
-        if name.is_empty() || name.len() > 120 {
+        if name.is_empty() || name.chars().count() > 120 {
             return Err(CreateHouseholdError::InvalidName);
         }
         Ok(Self(name.to_owned()))

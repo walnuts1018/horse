@@ -1,5 +1,5 @@
 use async_graphql::{Context, Error, ID, Result, SimpleObject};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use cross_context_application::statement_refund_correction_query::{
     StatementRefundCorrectionQuery, StatementRefundCorrectionQueryError,
 };
@@ -102,25 +102,12 @@ fn map_query_error(error: StatementRefundCorrectionQueryError) -> Error {
 }
 
 fn decode_node_id(value: &ID, expected_kind: &str) -> Result<Uuid> {
-    let decoded = URL_SAFE_NO_PAD
-        .decode(value.as_str())
-        .map_err(|_| Error::new("invalid node ID"))?;
-    let separator = decoded
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or_else(|| Error::new("invalid node ID"))?;
-    let (kind, raw_id) = decoded.split_at(separator);
-    let raw_id = &raw_id[1..];
-    if kind != expected_kind.as_bytes() {
-        return Err(Error::new("invalid node ID"));
-    }
-    Uuid::parse_str(std::str::from_utf8(raw_id).map_err(|_| Error::new("invalid node ID"))?)
-        .map_err(|_| Error::new("invalid node ID"))
+    crate::node_id::decode_uuid(value.as_str(), expected_kind)
+        .map_err(|()| async_graphql::Error::new("invalid node ID"))
 }
 
 fn encode_node_id(kind: &str, id: Uuid) -> Result<ID> {
-    crate::catalog_mutations::encode_node_id(kind, &id.to_string())
-        .map_err(|_| crate::internal_error("failed to encode node ID"))
+    Ok(crate::node_id::encode_uuid(kind, id))
 }
 
 fn decode_cursor(value: &str) -> Result<Uuid> {

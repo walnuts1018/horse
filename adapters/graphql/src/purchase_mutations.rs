@@ -1,7 +1,6 @@
 use async_graphql::{
     ComplexObject, Context, Enum, ID, InputObject, Interface, Result, SimpleObject, Union,
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_domain::purchase_commands::{
     CategoryId, CreatePurchaseCommand, CreatePurchaseItem, CreatePurchasePayment, DatePrecision,
     Measure, PrintedUnitPrice, ProductVariantId, PurchaseAllocationWeight, PurchaseOccurredAt,
@@ -931,23 +930,12 @@ fn decode_node_id(
     value: &ID,
     expected_kind: &str,
 ) -> std::result::Result<Uuid, PurchaseMutationUserError> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value.as_str())
-        .map_err(|_| bad_input())?;
-    let separator = bytes
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or_else(bad_input)?;
-    let (kind, payload) = bytes.split_at(separator);
-    let payload = &payload[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return Err(bad_input());
-    }
-    let id = Uuid::from_slice(payload).map_err(|_| bad_input())?;
-    if id.is_nil() {
-        return Err(bad_input());
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(value.as_str(), expected_kind).map_err(|()| {
+        PurchaseMutationUserError {
+            code: MutationErrorCode::BadInput,
+            message: "invalid node ID".to_owned(),
+        }
+    })
 }
 
 pub(crate) fn decode_purchase_id(value: &ID) -> Result<Uuid> {
@@ -956,11 +944,7 @@ pub(crate) fn decode_purchase_id(value: &ID) -> Result<Uuid> {
 }
 
 fn encode_node_id(kind: &str, id: Uuid) -> ID {
-    let mut bytes = Vec::with_capacity(kind.len() + 17);
-    bytes.extend_from_slice(kind.as_bytes());
-    bytes.push(b':');
-    bytes.extend_from_slice(id.as_bytes());
-    ID(URL_SAFE_NO_PAD.encode(bytes))
+    crate::node_id::encode_uuid(kind, id)
 }
 
 fn post_fingerprint(purchase_id: &str, expected_revision: i32) -> Result<[u8; 32]> {

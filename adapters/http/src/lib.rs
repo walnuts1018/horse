@@ -261,7 +261,7 @@ fn unauthenticated_graphql() -> Response {
 
 async fn login(State(state): State<ApiState>, RawQuery(query): RawQuery) -> Response {
     let Some(auth) = &state.config.auth else {
-        return StatusCode::NOT_FOUND.into_response();
+        return with_no_store(StatusCode::NOT_FOUND.into_response());
     };
     let return_to = query.as_deref().and_then(|query| {
         url::form_urlencoded::parse(query.as_bytes())
@@ -277,11 +277,11 @@ async fn login(State(state): State<ApiState>, RawQuery(query): RawQuery) -> Resp
                     .unwrap_or_else(|_| HeaderValue::from_static("/")),
             );
             set_cookie(&mut response, &start.state_cookie);
-            response
+            with_no_store(response)
         }
         Err(error) => {
             tracing::error!(error = ?error, "OIDC login initialization failed");
-            StatusCode::SERVICE_UNAVAILABLE.into_response()
+            with_no_store(StatusCode::SERVICE_UNAVAILABLE.into_response())
         }
     }
 }
@@ -292,7 +292,7 @@ async fn callback(
     headers: HeaderMap,
 ) -> Response {
     let Some(auth) = &state.config.auth else {
-        return StatusCode::NOT_FOUND.into_response();
+        return with_no_store(StatusCode::NOT_FOUND.into_response());
     };
     let values: std::collections::HashMap<String, String> = query
         .as_deref()
@@ -320,9 +320,9 @@ async fn callback(
             );
             set_cookie(&mut response, &result.session_cookie);
             set_cookie(&mut response, &state_clear);
-            response
+            with_no_store(response)
         }
-        Err(error) => callback_error_response(error, &state_clear),
+        Err(error) => with_no_store(callback_error_response(error, &state_clear)),
     }
 }
 
@@ -436,17 +436,9 @@ async fn upload_document(
         )
             .into_response();
     };
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(error) => {
-            tracing::error!(error = ?error, "Document session lookup failed");
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
+    let principal = match require_session_principal(&state, &headers).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
 
     let mut household_id = None;
@@ -602,14 +594,9 @@ async fn list_documents(
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let principal = match require_session_principal(&state, &headers).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
     let household_id = match query
         .get("householdId")
@@ -1242,14 +1229,9 @@ async fn read_document(
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let principal = match require_session_principal(&state, &headers).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
     use horse_postgres_common::schema::public::evidence_links;
     let mut pooled = match state.pool.get().await {
@@ -1358,14 +1340,9 @@ async fn delete_document(
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let principal = match require_session_principal(&state, &headers).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
     use horse_postgres_common::schema::public::{
         evidence_links, household_members, source_confirmations, source_document_attachments,
@@ -1547,17 +1524,9 @@ async fn document_content(
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(error) => {
-            tracing::error!(error = ?error, "Document session lookup failed");
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
+    let principal = match require_session_principal(&state, &headers).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
     use horse_postgres_common::schema::public::{household_members, source_documents};
     let mut pooled = match state.pool.get().await {
@@ -1640,14 +1609,9 @@ async fn read_purchase_evidence(
     let Some(purchase_id) = decode_relay_uuid(&raw_purchase_id, "Purchase") else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let principal = match require_session_principal(&state, &headers).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
     use horse_postgres_common::schema::public::{
         evidence_links, household_members, purchases, source_documents,
@@ -1805,14 +1769,9 @@ async fn confirm_document_evidence(
     let Some(purchase_id) = purchase_id else {
         return (StatusCode::BAD_REQUEST, "invalid evidence confirmation").into_response();
     };
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let principal = match require_session_principal(&state, &headers).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
     confirm_purchase_sources(&state, purchase_id, principal.member_id, vec![source]).await
 }
@@ -1855,14 +1814,9 @@ async fn document_matches(
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let principal = match require_session_principal(&state, &headers).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
     use horse_postgres_common::schema::public::{
         household_members, source_documents, source_observations,
@@ -2458,14 +2412,9 @@ async fn link_purchase_evidence(
     }) {
         return (StatusCode::BAD_REQUEST, "invalid evidence source").into_response();
     }
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let principal = match resolve_cookie(&state.pool, cookie).await {
-        Ok(Some(principal)) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let principal = match require_session_principal(&state, &headers).await {
+        Ok(principal) => principal,
+        Err(response) => return response,
     };
     confirm_purchase_sources(&state, purchase_id, principal.member_id, sources.clone()).await
 }
@@ -2855,12 +2804,40 @@ async fn ready(State(state): State<ApiState>) -> StatusCode {
     }
 }
 
+async fn require_session_principal(
+    state: &ApiState,
+    headers: &HeaderMap,
+) -> Result<horse_auth::Principal, Response> {
+    if state.config.auth.is_none() {
+        return Err(StatusCode::UNAUTHORIZED.into_response());
+    }
+    let cookie = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    match resolve_cookie(&state.pool, cookie).await {
+        Ok(Some(principal)) => Ok(principal),
+        Ok(None) => Err(StatusCode::UNAUTHORIZED.into_response()),
+        Err(error) => {
+            tracing::error!(error = ?error, "Session lookup failed");
+            Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
+        }
+    }
+}
+
+fn with_no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
 async fn me(State(state): State<ApiState>, headers: HeaderMap) -> Response {
     let cookie = headers
         .get(axum::http::header::COOKIE)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    match resolve_cookie(&state.pool, cookie).await {
+    let response = match resolve_cookie(&state.pool, cookie).await {
         Ok(Some(principal)) => Json(json!({
             "authenticated": true,
             "viewer": {
@@ -2883,12 +2860,13 @@ async fn me(State(state): State<ApiState>, headers: HeaderMap) -> Response {
             )
                 .into_response()
         }
-    }
+    };
+    with_no_store(response)
 }
 
 async fn logout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
     if !same_origin(&headers, &state.config) {
-        return StatusCode::FORBIDDEN.into_response();
+        return with_no_store(StatusCode::FORBIDDEN.into_response());
     }
 
     let cookie = headers
@@ -2897,21 +2875,25 @@ async fn logout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
         .unwrap_or_default();
     if let Err(error) = revoke_cookie(&state.pool, cookie).await {
         tracing::error!(error = ?error, "OIDC session revocation failed");
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return with_no_store(StatusCode::SERVICE_UNAVAILABLE.into_response());
     }
 
-    let secure =
-        Url::parse(&state.config.public_origin).is_ok_and(|origin| origin.scheme() == "https");
-    let cookie = if secure {
-        "horse_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
-    } else {
-        "horse_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
-    };
     let mut response = StatusCode::NO_CONTENT.into_response();
-    response
-        .headers_mut()
-        .insert(header::SET_COOKIE, HeaderValue::from_static(cookie));
-    response
+    if let Some(auth) = &state.config.auth {
+        set_cookie(&mut response, &auth.session_cookie_clear());
+    } else {
+        let secure =
+            Url::parse(&state.config.public_origin).is_ok_and(|origin| origin.scheme() == "https");
+        let clear = if secure {
+            "horse_session=; Path=/; Max-Age=-1; HttpOnly; Secure; SameSite=Lax"
+        } else {
+            "horse_session=; Path=/; Max-Age=-1; HttpOnly; SameSite=Lax"
+        };
+        response
+            .headers_mut()
+            .insert(header::SET_COOKIE, HeaderValue::from_static(clear));
+    }
+    with_no_store(response)
 }
 
 fn cookie_value<'a>(header: &'a str, name: &str) -> Option<&'a str> {

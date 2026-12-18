@@ -591,31 +591,34 @@ async fn has_active_funding_reference(
         .select((pools::id, pools::current_funding_version))
         .load::<(Uuid, Option<i32>)>(&mut *conn)
         .await?;
-    for (pool_id, version) in pool_versions {
-        let Some(version) = version else { continue };
-        let rule = rules::table
+    let active_versions: std::collections::HashSet<(Uuid, i32)> = pool_versions
+        .into_iter()
+        .filter_map(|(pool_id, version)| version.map(|version| (pool_id, version)))
+        .collect();
+    if !active_versions.is_empty() {
+        let pool_ids: Vec<Uuid> = active_versions
+            .iter()
+            .map(|(pool_id, _)| *pool_id)
+            .collect();
+        let owner_rows = rules::table
             .filter(rules::household_id.eq(household_id))
-            .filter(rules::pool_id.eq(pool_id))
-            .filter(rules::version.eq(version))
-            .select(rules::owner_member_id)
-            .first::<Option<Uuid>>(&mut *conn)
-            .await
-            .optional()?;
-        let Some(owner) = rule else { continue };
-        if owner == Some(member_id) {
+            .filter(rules::pool_id.eq_any(&pool_ids))
+            .filter(rules::owner_member_id.eq(member_id))
+            .select((rules::pool_id, rules::version))
+            .load::<(Uuid, i32)>(&mut *conn)
+            .await?;
+        if owner_rows.iter().any(|pair| active_versions.contains(pair)) {
             return Ok(true);
         }
-        let has_share = shares::table
+
+        let share_rows = shares::table
             .filter(shares::household_id.eq(household_id))
-            .filter(shares::pool_id.eq(pool_id))
-            .filter(shares::version.eq(version))
+            .filter(shares::pool_id.eq_any(&pool_ids))
             .filter(shares::member_id.eq(member_id))
-            .select(shares::member_id)
-            .first::<Uuid>(&mut *conn)
-            .await
-            .optional()?
-            .is_some();
-        if has_share {
+            .select((shares::pool_id, shares::version))
+            .load::<(Uuid, i32)>(&mut *conn)
+            .await?;
+        if share_rows.iter().any(|pair| active_versions.contains(pair)) {
             return Ok(true);
         }
     }

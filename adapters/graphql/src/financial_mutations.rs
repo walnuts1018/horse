@@ -1,5 +1,4 @@
 use async_graphql::{Context, Enum, ID, InputObject, Result, SimpleObject, Union};
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime as ChronoDateTime, Datelike, Duration, NaiveDate, Utc};
 use cross_context_application::financial_mutations::{
     FinancialMutationError, RecordRepaymentCommand, RecordTransferCommand, TransferKind,
@@ -438,23 +437,12 @@ fn decode_node_id(
     value: &ID,
     expected_kind: &str,
 ) -> std::result::Result<Uuid, RecordTransferUserError> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value.as_str())
-        .map_err(|_| bad_transfer_error())?;
-    let separator = bytes
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or_else(bad_transfer_error)?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return Err(bad_transfer_error());
-    }
-    let id = Uuid::from_slice(payload).map_err(|_| bad_transfer_error())?;
-    if id.is_nil() {
-        return Err(bad_transfer_error());
-    }
-    Ok(id)
+    crate::node_id::decode_uuid(value.as_str(), expected_kind).map_err(|()| {
+        RecordTransferUserError {
+            code: MutationErrorCode::BadInput,
+            message: "invalid node ID".to_owned(),
+        }
+    })
 }
 
 fn fingerprint(value: &impl Serialize) -> std::result::Result<[u8; 32], RecordTransferUserError> {

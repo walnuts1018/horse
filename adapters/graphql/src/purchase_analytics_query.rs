@@ -1,5 +1,4 @@
 use async_graphql::{Context, Error, ID, Result, SimpleObject};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::purchase_analytics_query::{
     PurchaseAnalyticsQuery, PurchaseAnalyticsQueryError,
 };
@@ -137,27 +136,13 @@ fn decode_analytics_item_id(value: &str) -> Option<String> {
 }
 
 fn encode_node_id(kind: &str, raw: &str) -> Result<String> {
-    let id = Uuid::parse_str(raw).map_err(crate::internal_error)?;
-    if id.is_nil() {
-        return Err(crate::internal_error("invalid analytics node ID"));
-    }
-    let mut payload = Vec::with_capacity(kind.len() + 17);
-    payload.extend_from_slice(kind.as_bytes());
-    payload.push(b':');
-    payload.extend_from_slice(id.as_bytes());
-    Ok(URL_SAFE_NO_PAD.encode(payload))
+    crate::node_id::try_encode_str(kind, raw)
+        .map(|id| id.0)
+        .map_err(|()| crate::internal_error("invalid node ID"))
 }
 
 fn decode_node_id(value: &str, expected_kind: &str) -> Option<Uuid> {
-    let bytes = URL_SAFE_NO_PAD.decode(value).ok()?;
-    let separator = bytes.iter().position(|byte| *byte == b':')?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != expected_kind.as_bytes() || payload.len() != 16 {
-        return None;
-    }
-    let id = Uuid::from_slice(payload).ok()?;
-    (!id.is_nil()).then_some(id)
+    crate::node_id::decode_uuid(value, expected_kind).ok()
 }
 
 fn map_query_error(error: PurchaseAnalyticsQueryError) -> Error {

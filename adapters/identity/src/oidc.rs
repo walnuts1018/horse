@@ -136,7 +136,8 @@ impl AuthService {
         let client = CoreClient::from_provider_metadata(
             provider,
             ClientId::new(config.client_id.clone()),
-            Some(ClientSecret::new(config.client_secret.clone())),
+            (!config.client_secret.is_empty())
+                .then(|| ClientSecret::new(config.client_secret.clone())),
         )
         .set_token_uri(
             TokenUrl::new(token_url.to_string())
@@ -180,6 +181,10 @@ impl AuthService {
         let state_hash = hash(state.secret());
         let mut conn = self.connection().await?;
         use oidc_states::dsl as states;
+        diesel::delete(oidc_states::table.filter(states::expires_at.lt(now)))
+            .execute(&mut conn)
+            .await
+            .map_err(OidcError::Database)?;
         diesel::insert_into(oidc_states::table)
             .values((
                 states::state_hash.eq(state_hash),
@@ -336,6 +341,10 @@ impl AuthService {
             .map_err(OidcError::Database)?;
 
         let session_token = CsrfToken::new_random().secret().to_owned();
+        diesel::delete(oidc_sessions::table.filter(oidc_sessions::expiry.lt(now)))
+            .execute(&mut conn)
+            .await
+            .map_err(OidcError::Database)?;
         diesel::insert_into(oidc_sessions::table)
             .values((
                 oidc_sessions::token_hash.eq(hash(&session_token)),
