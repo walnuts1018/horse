@@ -413,7 +413,10 @@ mod tests {
 
     #[test]
     fn only_original_object_keys_are_accepted() {
-        assert_eq!(original_key("household/originals/abc/def").unwrap(), "abc/def");
+        assert_eq!(
+            original_key("household/originals/abc/def").unwrap(),
+            "abc/def"
+        );
         assert!(original_key("household/other/abc").is_err());
     }
 }

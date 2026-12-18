@@ -192,7 +192,11 @@ pub async fn account_balance_analysis_for_period(
 
     let opening_at = grouped_changes
         .values()
-        .filter(|row| row.source_kind.eq_ignore_ascii_case(OPENING_BALANCE_SOURCE_KIND) && row.source_id == account_id)
+        .filter(|row| {
+            row.source_kind
+                .eq_ignore_ascii_case(OPENING_BALANCE_SOURCE_KIND)
+                && row.source_id == account_id
+        })
         .map(|row| row.occurred_at)
         .min();
     let mut changes = Vec::with_capacity(grouped_changes.len());
@@ -207,9 +211,8 @@ pub async fn account_balance_analysis_for_period(
             .map_err(|_| AccountBalanceAnalysisError::BalanceOverflow)?;
         changes.push((row, amount_yen));
     }
-    changes.sort_by_key(|(row, _)| {
-        change_sort_key(row.occurred_at, &row.source_kind, row.journal_id)
-    });
+    changes
+        .sort_by_key(|(row, _)| change_sort_key(row.occurred_at, &row.source_kind, row.journal_id));
 
     let mut balance = 0_i64;
     let mut opening_balance_yen = 0_i64;
@@ -226,7 +229,9 @@ pub async fn account_balance_analysis_for_period(
                 occurred_at: row.occurred_at,
                 amount_yen,
                 balance_yen: balance,
-                description: if row.source_kind.eq_ignore_ascii_case(OPENING_BALANCE_SOURCE_KIND)
+                description: if row
+                    .source_kind
+                    .eq_ignore_ascii_case(OPENING_BALANCE_SOURCE_KIND)
                     && row.source_id == account_id
                 {
                     format!("期首残高: {}", account.0)
@@ -247,8 +252,7 @@ pub async fn account_balance_analysis_for_period(
         let cursor_key =
             change_sort_key(cursor.occurred_at, &cursor.source_kind, cursor.journal_id);
         period_changes.retain(|change| {
-            change_sort_key(change.occurred_at, &change.source_kind, change.journal_id)
-                < cursor_key
+            change_sort_key(change.occurred_at, &change.source_kind, change.journal_id) < cursor_key
         });
     }
     period_changes.reverse();
@@ -439,7 +443,10 @@ mod tests {
         assert_eq!(source_description("purchase"), "購入");
         assert_eq!(source_description("PURCHASE"), "購入");
         assert_eq!(source_description("transfer"), "送金");
-        assert_eq!(source_description("purchase_review_rejection"), "購入の取消");
+        assert_eq!(
+            source_description("purchase_review_rejection"),
+            "購入の取消"
+        );
         assert_eq!(source_description("FUNDING"), "資金拠出");
     }
 

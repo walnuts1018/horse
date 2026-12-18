@@ -555,12 +555,9 @@ async fn persist_close_period_in_transaction(
             .ok_or(ClosePeriodPersistenceError::CorruptPersistedData(
                 "funding obligation amount",
             ))?;
-        totals.1 = totals
-            .1
-            .checked_add(paid_yen)
-            .ok_or(ClosePeriodPersistenceError::CorruptPersistedData(
-                "funding payment amount",
-            ))?;
+        totals.1 = totals.1.checked_add(paid_yen).ok_or(
+            ClosePeriodPersistenceError::CorruptPersistedData("funding payment amount"),
+        )?;
         if *totals == (0, 0) {
             funding_totals.remove(&member_id);
         }
