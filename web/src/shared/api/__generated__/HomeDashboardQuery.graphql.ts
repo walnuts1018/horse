@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<79a5192a4627beaf0c6c67667f7a3e73>>
+ * @generated SignedSource<<50561781d278c7d38c654c2582e33c7e>>
  * @lightSyntaxTransform
  */
 
@@ -19,6 +19,9 @@ export type HomeDashboardQuery$data = {
     readonly amountYen: any;
     readonly period: string;
   }>;
+  readonly pendingPurchases: {
+    readonly totalCount: number;
+  };
   readonly settlement: {
     readonly __typename: string;
     readonly lines: ReadonlyArray<{
@@ -58,6 +61,42 @@ v4 = {
   "variableName": "householdId"
 },
 v5 = {
+  "alias": "pendingPurchases",
+  "args": [
+    {
+      "fields": [
+        (v4/*:: as any*/),
+        {
+          "kind": "Literal",
+          "name": "reviewStatus",
+          "value": "PENDING"
+        }
+      ],
+      "kind": "ObjectValue",
+      "name": "filter"
+    },
+    {
+      "kind": "Literal",
+      "name": "first",
+      "value": 1
+    }
+  ],
+  "concreteType": "PurchaseConnection",
+  "kind": "LinkedField",
+  "name": "purchases",
+  "plural": false,
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "totalCount",
+      "storageKey": null
+    }
+  ],
+  "storageKey": null
+},
+v6 = {
   "alias": null,
   "args": [
     {
@@ -94,7 +133,7 @@ v5 = {
   ],
   "storageKey": null
 },
-v6 = [
+v7 = [
   (v4/*:: as any*/),
   {
     "kind": "Variable",
@@ -102,14 +141,14 @@ v6 = [
     "variableName": "period"
   }
 ],
-v7 = {
+v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "__typename",
   "storageKey": null
 },
-v8 = {
+v9 = {
   "alias": null,
   "args": null,
   "concreteType": "SettlementLine",
@@ -140,16 +179,17 @@ return {
     "name": "HomeDashboardQuery",
     "selections": [
       (v5/*:: as any*/),
+      (v6/*:: as any*/),
       {
         "alias": null,
-        "args": (v6/*:: as any*/),
+        "args": (v7/*:: as any*/),
         "concreteType": null,
         "kind": "LinkedField",
         "name": "settlement",
         "plural": false,
         "selections": [
-          (v7/*:: as any*/),
-          (v8/*:: as any*/)
+          (v8/*:: as any*/),
+          (v9/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -169,16 +209,17 @@ return {
     "name": "HomeDashboardQuery",
     "selections": [
       (v5/*:: as any*/),
+      (v6/*:: as any*/),
       {
         "alias": null,
-        "args": (v6/*:: as any*/),
+        "args": (v7/*:: as any*/),
         "concreteType": null,
         "kind": "LinkedField",
         "name": "settlement",
         "plural": false,
         "selections": [
-          (v7/*:: as any*/),
           (v8/*:: as any*/),
+          (v9/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -192,16 +233,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "320518dd0cbc8abb8399653a7ab526a5",
+    "cacheID": "7aa643ee0bcc2ae78220e7b81dc4a54d",
     "id": null,
     "metadata": {},
     "name": "HomeDashboardQuery",
     "operationKind": "query",
-    "text": "query HomeDashboardQuery(\n  $householdId: ID!\n  $from: YearMonth!\n  $to: YearMonth!\n  $period: YearMonth!\n) {\n  monthlyCategorySpending(householdId: $householdId, from: $from, to: $to) {\n    period\n    amountYen\n  }\n  settlement(householdId: $householdId, period: $period) {\n    __typename\n    lines {\n      amountDueYen\n    }\n    id\n  }\n}\n"
+    "text": "query HomeDashboardQuery(\n  $householdId: ID!\n  $from: YearMonth!\n  $to: YearMonth!\n  $period: YearMonth!\n) {\n  pendingPurchases: purchases(filter: {householdId: $householdId, reviewStatus: PENDING}, first: 1) {\n    totalCount\n  }\n  monthlyCategorySpending(householdId: $householdId, from: $from, to: $to) {\n    period\n    amountYen\n  }\n  settlement(householdId: $householdId, period: $period) {\n    __typename\n    lines {\n      amountDueYen\n    }\n    id\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "cd8cccc786cf42fac18cded35c90b87c";
+(node as any).hash = "c3226489721272c83d9d433d31d87ae9";
 
 export default node;

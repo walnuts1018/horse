@@ -44,6 +44,7 @@ const household = {
   accounts: [
     { id: "account-1", name: "口座1", kind: "BANK", poolId: "shared-1" },
     { id: "account-2", name: "口座2", kind: "BANK", poolId: "shared-2" },
+    { id: "card-1", name: "カード1", kind: "CARD", poolId: "shared-1" },
     { id: "personal-account", name: "個人口座", kind: "BANK", poolId: "personal" },
   ],
 } satisfies Pick<Household, "pools" | "accounts">;
@@ -56,15 +57,21 @@ describe("resolveFundingTarget", () => {
     });
   });
 
-  it("uses the first shared pool when no destination account is selected", () => {
-    expect(resolveFundingTarget(household, "")).toEqual({
+  it("uses the only shared pool without guessing a destination account", () => {
+    expect(resolveFundingTarget({ ...household, pools: household.pools.slice(0, 1) }, "")).toEqual({
       poolId: "shared-1",
       destinationAccountId: undefined,
     });
   });
 
-  it("rejects stale and non-shared destination accounts", () => {
+  it("does not pick a pool when there are several or none", () => {
+    expect(() => resolveFundingTarget(household, "")).toThrow("入金先を選んでください");
+    expect(() => resolveFundingTarget({ ...household, pools: [] }, "")).toThrow();
+  });
+
+  it("rejects stale, non-shared and card accounts", () => {
     expect(() => resolveFundingTarget(household, "deleted-account")).toThrow();
     expect(() => resolveFundingTarget(household, "personal-account")).toThrow();
+    expect(() => resolveFundingTarget(household, "card-1")).toThrow();
   });
 });

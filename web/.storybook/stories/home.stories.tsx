@@ -4,7 +4,7 @@ import { fn } from "storybook/test";
 
 import { HomePage } from "../../src/pages/home";
 import { mockStoryApi, storyHousehold, StorySurface } from "./fixtures";
-import { householdGraphql } from "./household-data";
+import { householdGraphql, pageConnection } from "./household-data";
 
 const meta = {
   title: "画面/ホーム",
@@ -28,4 +28,30 @@ export const Overview: Story = {};
 
 export const Mobile: Story = {
   globals: { viewport: { value: "mobile", isRotated: false } },
+};
+
+export const FirstPurchase: Story = {
+  args: {
+    household: {
+      ...storyHousehold,
+      id: "first-purchase-household",
+      accounts: [],
+      pools: [],
+      defaultAllocation: [],
+    },
+  },
+  globals: { viewport: { value: "narrow", isRotated: false } },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        PurchasesQuery: () => ({ purchases: { ...pageConnection([]), syncCursor: null } }),
+        HomeDashboardQuery: () => ({
+          pendingPurchases: { totalCount: 0 },
+          monthlyCategorySpending: [],
+          settlement: { __typename: "OpenSettlement", lines: [] },
+        }),
+        AccountBalancesQuery: () => ({ accountBalances: [] }),
+      },
+    }),
 };

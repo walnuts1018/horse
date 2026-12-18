@@ -19,6 +19,12 @@ export const homeDashboardQuery = graphql`
     $to: YearMonth!
     $period: YearMonth!
   ) {
+    pendingPurchases: purchases(
+      filter: { householdId: $householdId, reviewStatus: PENDING }
+      first: 1
+    ) {
+      totalCount
+    }
     monthlyCategorySpending(householdId: $householdId, from: $from, to: $to) {
       period
       amountYen

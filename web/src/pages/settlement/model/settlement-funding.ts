@@ -199,10 +199,7 @@ export function useSettlementFunding({
   };
 
   return {
-    canRecordFunding:
-      settlement?.__typename === "OpenSettlement" &&
-      currentMonth === period &&
-      household.pools.some(isSharedPool),
+    isCurrentOpen: settlement?.__typename === "OpenSettlement" && currentMonth === period,
     fundingDestinationAccountId,
     fundingAmounts,
     fundingSourceAccounts,
@@ -218,33 +215,35 @@ export function useSettlementFunding({
   };
 }
 
+export function fundingDestinations(household: Pick<Household, "pools" | "accounts">) {
+  const sharedPools = household.pools.filter(isSharedPool);
+  const sharedPoolIds = new Set(sharedPools.map(({ id }) => id));
+  return {
+    defaultPool: sharedPools.length === 1 ? sharedPools[0] : null,
+    accounts: household.accounts.filter(
+      (account): account is typeof account & { poolId: string } =>
+        account.kind !== "CARD" && account.poolId != null && sharedPoolIds.has(account.poolId),
+    ),
+  };
+}
+
 export function resolveFundingTarget(
   household: Pick<Household, "pools" | "accounts">,
   destinationAccountId: string,
 ) {
+  const { defaultPool, accounts } = fundingDestinations(household);
   if (destinationAccountId) {
-    const account = household.accounts.find((candidate) => candidate.id === destinationAccountId);
-    const pool = household.pools.find((candidate) => candidate.id === account?.poolId);
-    if (!account || account.kind === "CARD" || !pool || !isSharedPool(pool)) {
-      throw new Error("選択した入金先口座は共用プールに属していません");
-    }
-    return { poolId: pool.id, destinationAccountId: account.id };
+    const account = accounts.find(({ id }) => id === destinationAccountId);
+    if (!account) throw new Error("入金先を選び直してください");
+    return { poolId: account.poolId, destinationAccountId: account.id };
   }
-
-  const pool = household.pools.find(isSharedPool);
-  if (!pool) throw new Error("入金先のプールがありません");
-  return { poolId: pool.id, destinationAccountId: undefined };
+  if (!defaultPool) throw new Error("入金先を選んでください");
+  return { poolId: defaultPool.id, destinationAccountId: undefined };
 }
 
 function getValidFundingAccountDefaults(household: Household) {
   const stored = getFundingAccountDefaults(household.id);
-  const sharedPoolIds = new Set(
-    household.pools
-      .filter(
-        (pool) => pool.__typename === "SharedPool" || pool.__typename === "UnconfiguredSharedPool",
-      )
-      .map((pool) => pool.id),
-  );
+  const { accounts: destinationAccounts } = fundingDestinations(household);
   const sourceAccountIdsByMember: Record<string, string> = {};
   for (const member of household.members) {
     const accountId = stored?.sourceAccountIdsByMember[member.id];
@@ -255,13 +254,7 @@ function getValidFundingAccountDefaults(household: Household) {
       sourceAccountIdsByMember[member.id] = accountId;
     }
   }
-  const destination = household.accounts.find(
-    (account) =>
-      account.id === stored?.destinationAccountId &&
-      account.poolId != null &&
-      sharedPoolIds.has(account.poolId) &&
-      account.kind !== "CARD",
-  );
+  const destination = destinationAccounts.find(({ id }) => id === stored?.destinationAccountId);
   return {
     sourceAccountIdsByMember,
     destinationAccountId: destination?.id ?? "",

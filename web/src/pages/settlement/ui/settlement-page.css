@@ -2,10 +2,6 @@
   padding: clamp(0.875rem, 4vw, 1.5rem);
 }
 
-.settlement-summary {
-  min-block-size: 5.5rem;
-}
-
 .settlement-summary-heading {
   display: flex;
   justify-content: space-between;
@@ -32,7 +28,7 @@
 }
 
 .settlement-number-total {
-  margin-block: 0.3rem 0.625rem;
+  margin-block: 0.3rem 0.75rem;
   color: var(--ink);
   font-family: var(--font-amount);
   font-size: clamp(1.75rem, 7vw, 2.5rem);
@@ -171,9 +167,32 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 .settlement-destination {
+  margin-block-end: 0.625rem;
+}
+
+.settlement-destination-control,
+.settlement-destination-note {
+  display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  margin-block-end: 0.75rem;
+  column-gap: 0.625rem;
+}
+
+.settlement-destination-note {
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.settlement-destination-note > b {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.settlement-review-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
 }
 
 .settlement-account-select select,

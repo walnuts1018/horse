@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Household, Purchase } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
@@ -92,14 +92,53 @@ export function LedgerPurchasesList({
   const expanded = filters.purchaseId || null;
   const { evidence: purchaseEvidence, error: evidenceError } = usePurchaseEvidence(expanded);
   const visibleExpanded = purchases.some(({ id }) => id === expanded) ? expanded : null;
+  const [lastReview, setLastReview] = useState<{
+    purchaseId: string;
+    nextId: string | undefined;
+    decision: "CONFIRM" | "REJECT";
+  } | null>(null);
+  const nextReview = useRef<HTMLButtonElement>(null);
+  const reviewResult = useRef<HTMLElement>(null);
+  const focusOpenedReview = useRef<string | null>(null);
+  const inReviewQueue = filters.reviewStatusFilter === "PENDING";
+  const reviewComplete = inReviewQueue && lastReview?.purchaseId === expanded && !visibleExpanded;
+  const pendingPurchases = inReviewQueue
+    ? purchases.filter(
+        ({ reviewStatus, status }) => reviewStatus === "PENDING" && status !== "CLOSED",
+      )
+    : [];
+  const nextPending =
+    pendingPurchases.find(({ id }) => id === lastReview?.nextId) ?? pendingPurchases.at(0);
+
   useEffect(() => {
     if (!visibleExpanded) return;
+    const toggle = expandedToggle.current;
+    if (focusOpenedReview.current === visibleExpanded) {
+      focusOpenedReview.current = null;
+      toggle?.focus({ preventScroll: true });
+    }
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    expandedToggle.current?.scrollIntoView({
+    toggle?.scrollIntoView({
       behavior: reduceMotion ? "instant" : "smooth",
       block: "nearest",
     });
   }, [visibleExpanded]);
+
+  useEffect(() => {
+    if (reviewComplete) (nextReview.current ?? reviewResult.current)?.focus();
+  }, [reviewComplete]);
+
+  const openPurchase = (purchaseId: string) => {
+    setHighlightedEvidenceItem(null);
+    onFiltersChange({ purchaseId });
+    if (
+      purchaseId &&
+      (!Object.hasOwn(correctionPages, purchaseId) || correctionPages[purchaseId].error)
+    ) {
+      void loadCorrections(purchaseId);
+    }
+  };
+
   const {
     catalog,
     correctionTarget,
@@ -120,6 +159,31 @@ export function LedgerPurchasesList({
   const { pending: bulkPending, selectedItems, toggleSelection } = ledgerItemBulkEdit;
   return (
     <>
+      {reviewComplete && (
+        <section
+          ref={reviewResult}
+          tabIndex={-1}
+          className="ledger-review-result"
+          aria-label="確認結果"
+        >
+          <output>
+            {lastReview.decision === "CONFIRM" ? "確認済みにしました" : "却下しました"}
+          </output>
+          {nextPending && (
+            <button
+              ref={nextReview}
+              className="button button-primary"
+              type="button"
+              onClick={() => {
+                focusOpenedReview.current = nextPending.id;
+                openPurchase(nextPending.id);
+              }}
+            >
+              次の買い物を確認
+            </button>
+          )}
+        </section>
+      )}
       <section
         className={purchases.length === 0 && !loadingMore ? "ledger-list" : "panel ledger-list"}
       >
@@ -130,7 +194,11 @@ export function LedgerPurchasesList({
             <i />
           </div>
         ) : purchases.length === 0 ? (
-          <p className="ledger-empty">買い物が見つかりません</p>
+          <p className="ledger-empty">
+            {inReviewQueue && !refreshError && !hasNextPage
+              ? "条件に一致する未確認の買い物はありません"
+              : "買い物が見つかりません"}
+          </p>
         ) : (
           purchases.map((purchase) => (
             <div
@@ -156,17 +224,7 @@ export function LedgerPurchasesList({
                     withRange,
                   )
                 }
-                onToggle={() => {
-                  setHighlightedEvidenceItem(null);
-                  const opening = expanded !== purchase.id;
-                  onFiltersChange({ purchaseId: opening ? purchase.id : "" });
-                  if (
-                    opening &&
-                    (!correctionPages[purchase.id] || correctionPages[purchase.id].error)
-                  ) {
-                    void loadCorrections(purchase.id);
-                  }
-                }}
+                onToggle={() => openPurchase(expanded === purchase.id ? "" : purchase.id)}
               />
               {expanded === purchase.id && (
                 <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>
@@ -204,6 +262,15 @@ export function LedgerPurchasesList({
                         bulkPending
                       }
                       onReviewed={refresh}
+                      onDecisionSaved={(decision) => {
+                        if (!inReviewQueue) return;
+                        const index = pendingPurchases.findIndex(({ id }) => id === purchase.id);
+                        setLastReview({
+                          purchaseId: purchase.id,
+                          nextId: pendingPurchases.at(index + 1)?.id,
+                          decision,
+                        });
+                      }}
                       refreshError={refreshError}
                       refreshing={refreshing}
                     />

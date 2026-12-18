@@ -140,6 +140,9 @@ const ledger = () => ({
 
 export const householdGraphql = {
   HomeDashboardQuery: (variables: Record<string, unknown>) => ({
+    pendingPurchases: {
+      totalCount: recentPurchases().filter(({ reviewStatus }) => reviewStatus === "PENDING").length,
+    },
     monthlyCategorySpending: [{ period: variables.period, amountYen: 17340 }],
     settlement: {
       __typename: "OpenSettlement",
