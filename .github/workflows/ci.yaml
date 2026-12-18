@@ -141,6 +141,9 @@ jobs:
         working-directory: web
         run: pnpm install --frozen-lockfile
 
+      - name: Apply fresh database migrations
+        run: mise run db:migrate
+
       - name: Run browser end-to-end tests
         run: |
           mise exec -- cargo build -p horse-api -p horse-e2e-fixture
