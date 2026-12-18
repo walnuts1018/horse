@@ -35,7 +35,6 @@ export function ManageCategoriesSection({
     <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
       <div className={`panel-heading ${styles.panelHeading}`}>
         <div>
-          <span className="eyebrow">品目の分類</span>
           <h2>カテゴリ</h2>
         </div>
         <span className="count-badge">

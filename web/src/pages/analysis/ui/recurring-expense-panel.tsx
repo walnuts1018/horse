@@ -15,7 +15,6 @@ export function RecurringExpensePanel({
     <section className="panel analysis-budget-panel">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">定期支出</span>
           <h2>月額換算 {yen(monthlyAmount)}</h2>
         </div>
       </div>

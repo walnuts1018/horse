@@ -120,7 +120,6 @@ export function ManageTags({
     <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
       <div className={`panel-heading ${styles.panelHeading}`}>
         <div>
-          <span className="eyebrow">品目管理</span>
           <h2>タグ</h2>
         </div>
         <span className="count-badge">{tags.filter((tag) => !tag.archived).length}</span>

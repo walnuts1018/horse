@@ -32,7 +32,6 @@ export function PurchaseEvidence({
     <section className="panel ledger-evidence-panel">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">購入の証拠</span>
           <h3>{evidence.length}件</h3>
         </div>
       </div>

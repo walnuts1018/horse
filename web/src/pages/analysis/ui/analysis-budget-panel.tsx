@@ -16,7 +16,6 @@ export function AnalysisBudgetPanel({
     <section className="panel analysis-budget-panel">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">選択期間</span>
           <h2>月別の予算と実績</h2>
         </div>
       </div>

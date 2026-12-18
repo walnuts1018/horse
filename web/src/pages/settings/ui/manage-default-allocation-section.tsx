@@ -30,7 +30,6 @@ export function ManageDefaultAllocationSection({
     >
       <div className={`panel-heading ${styles.panelHeading}`}>
         <div>
-          <span className="eyebrow">買い物の初期値</span>
           <h2>標準の負担割合</h2>
         </div>
         <span className="count-badge">

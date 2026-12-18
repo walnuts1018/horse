@@ -31,7 +31,6 @@ export function ItemPricePanel({
     <section className="panel analysis-price-panel">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">品目の推移</span>
           <h2>
             {itemMetric === "amount"
               ? "購入額"

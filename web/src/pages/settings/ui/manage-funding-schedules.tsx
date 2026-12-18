@@ -121,7 +121,6 @@ export function ManageFundingSchedules({
     <section className={`panel ${styles.section}`} hidden={hidden}>
       <div className={`panel-heading ${styles.panelHeading}`}>
         <div>
-          <span className="eyebrow">予定</span>
           <h2>入金予定</h2>
         </div>
         <span className="count-badge">

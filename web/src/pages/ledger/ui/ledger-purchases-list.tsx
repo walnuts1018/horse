@@ -316,7 +316,6 @@ export function LedgerPurchasesList({
                       <section className="panel ledger-evidence-panel">
                         <div className="panel-heading">
                           <div>
-                            <span className="eyebrow">下書き</span>
                           </div>
                           <button
                             className="button button-primary"

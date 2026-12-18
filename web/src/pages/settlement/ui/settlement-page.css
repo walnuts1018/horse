@@ -67,7 +67,7 @@
 }
 
 .settlement-disclosure-row:focus-visible {
-  outline: 2px solid var(--green-dark);
+  outline: 2px solid var(--accent-dark);
   outline-offset: 2px;
 }
 
@@ -88,7 +88,7 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 .settlement-member-amount .settlement-member-action {
-  color: var(--green-dark);
+  color: var(--accent-dark);
 }
 
 .settlement-member-detail,
@@ -146,7 +146,7 @@ details[open] > .settlement-disclosure-row > svg {
   display: flex;
   min-block-size: 44px;
   align-items: center;
-  color: var(--green-dark);
+  color: var(--accent-dark);
   text-underline-offset: 0.2em;
 }
 
@@ -216,7 +216,7 @@ details[open] > .settlement-disclosure-row > svg {
 
 .settlement-account-select input[aria-invalid="true"],
 .transfer-form input[aria-invalid="true"] {
-  border-color: var(--danger, #ad261a);
+  border-color: var(--danger, var(--danger));
 }
 
 .settlement-funding-actions {
@@ -303,11 +303,11 @@ details[open] > .settlement-disclosure-row > svg {
   display: block;
   width: fit-content;
   max-width: 100%;
-  border: 1px solid #c8ddce;
+  border: 1px solid var(--positive-border);
   border-radius: 8px;
-  background: #edf5ef;
+  background: var(--positive-bg);
   padding: 8px 11px;
-  color: #285a42;
+  color: var(--accent-dark);
   font-size: 13px;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -335,7 +335,7 @@ details[open] > .settlement-disclosure-row > svg {
   justify-content: space-between;
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
-  color: #4f6056;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -396,18 +396,18 @@ details[open] > .settlement-disclosure-row > svg {
 
 .funding-entry b {
   font-size: 12px;
-  color: #536259;
+  color: var(--muted);
 }
 
 .funding-entry small {
   font-size: 12px;
-  color: #5f6d65;
+  color: var(--muted);
   margin-top: 4px;
 }
 
 .funding-entry strong {
   font-size: 12px;
-  color: #506157;
+  color: var(--muted);
 }
 
 .loan-panel {
@@ -425,7 +425,7 @@ details[open] > .settlement-disclosure-row > svg {
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 13px;
-  border-top: 1px solid #eff2ef;
+  border-top: 1px solid var(--surface-subtle);
 }
 
 .loan-balance-row > div {
@@ -438,18 +438,18 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 .loan-balance-row b {
-  color: #53675a;
+  color: var(--muted);
   font-size: 12px;
 }
 
 .loan-balance-row small {
   margin-top: 4px;
-  color: #5f6d65;
+  color: var(--muted);
   font-size: 12px;
 }
 
 .loan-balance-row strong {
-  color: #42544a;
+  color: var(--text-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -526,11 +526,11 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 .period-picker-nav:hover:not(:disabled) {
-  color: #245e4e;
+  color: var(--accent-dark);
 }
 
 .period-picker-nav:focus-visible {
-  outline: 2px solid #245e4e;
+  outline: 2px solid var(--accent-dark);
   outline-offset: 1px;
 }
 

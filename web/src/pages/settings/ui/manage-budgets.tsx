@@ -151,7 +151,6 @@ export function ManageBudgets({
     <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
       <div className={`panel-heading ${styles.panelHeading}`}>
         <div>
-          <span className="eyebrow">予算と実績</span>
           <h2>月次予算</h2>
         </div>
         <input

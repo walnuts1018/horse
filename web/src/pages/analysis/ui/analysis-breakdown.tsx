@@ -63,7 +63,6 @@ export function AnalysisBreakdown({
       <section className="panel analysis-chart-panel">
         <div className="panel-heading">
           <div>
-            <span className="eyebrow">月別推移</span>
             <h2>{analysisDimensionLabels[dimension]}の支出</h2>
             {dimension === "member" && (
               <small>
@@ -184,7 +183,6 @@ export function AnalysisBreakdown({
       <section className="panel category-panel">
         <div className="panel-heading">
           <div>
-            <span className="eyebrow">内訳</span>
             <h2>{analysisDimensionLabels[dimension]}別</h2>
           </div>
         </div>

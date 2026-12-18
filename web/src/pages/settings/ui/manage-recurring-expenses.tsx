@@ -69,6 +69,11 @@ export function ManageRecurringExpenses({
   const requestSequence = useRef(0);
   const [matchingExpenseId, setMatchingExpenseId] = useState<string | null>(null);
   const [matchCandidates, setMatchCandidates] = useState<RecurringExpenseMatchCandidate[]>([]);
+  const [matchSearch, setMatchSearch] = useState("");
+  const [matchLoading, setMatchLoading] = useState(false);
+  const [matchHasNextPage, setMatchHasNextPage] = useState(false);
+  const [matchEndCursor, setMatchEndCursor] = useState<string | null>(null);
+  const matchRequestSequence = useRef(0);
   const [selectedPurchaseId, setSelectedPurchaseId] = useState("");
   const [today] = useState(() =>
     new Intl.DateTimeFormat("en-CA", {
@@ -178,19 +183,33 @@ export function ManageRecurringExpenses({
     }
   };
 
-  const beginMatching = async (expense: RecurringExpense) => {
+  const loadMatchCandidates = async (search: string, after: string | null, append: boolean) => {
+    const sequence = ++matchRequestSequence.current;
+    setMatchLoading(true);
     try {
-      const candidates = await readRecurringExpenseMatchCandidates(householdId, expense.merchant);
-      setMatchingExpenseId(expense.id);
-      setMatchCandidates(
-        candidates.filter(
-          (candidate) => candidate.status === "POSTED" || candidate.status === "CLOSED",
-        ),
+      const page = await readRecurringExpenseMatchCandidates(householdId, search, after);
+      if (matchRequestSequence.current !== sequence) return;
+      const eligible = page.candidates.filter(
+        (candidate) => candidate.status === "POSTED" || candidate.status === "CLOSED",
       );
-      setSelectedPurchaseId("");
+      setMatchCandidates((current) => (append ? [...current, ...eligible] : eligible));
+      setMatchHasNextPage(page.hasNextPage);
+      setMatchEndCursor(page.endCursor);
     } catch (reason) {
-      onNotice(errorMessage(reason), "error");
+      if (matchRequestSequence.current === sequence) onNotice(errorMessage(reason), "error");
+    } finally {
+      if (matchRequestSequence.current === sequence) setMatchLoading(false);
     }
+  };
+
+  const beginMatching = async (expense: RecurringExpense) => {
+    setMatchingExpenseId(expense.id);
+    setMatchSearch(expense.merchant);
+    setMatchCandidates([]);
+    setMatchHasNextPage(false);
+    setMatchEndCursor(null);
+    setSelectedPurchaseId("");
+    await loadMatchCandidates(expense.merchant, null, false);
   };
 
   const confirmMatch = async (expense: RecurringExpense) => {
@@ -234,7 +253,6 @@ export function ManageRecurringExpenses({
     <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
       <div className={`panel-heading ${styles.panelHeading}`}>
         <div>
-          <span className="eyebrow">予定</span>
           <h2>定期支出</h2>
         </div>
         <span className="count-badge">
@@ -305,7 +323,27 @@ export function ManageRecurringExpenses({
             </button>
             {matchingExpenseId === expense.id && (
               <div className={styles.matchControls}>
-                {matchCandidates.length > 0 ? (
+                <input
+                  type="search"
+                  aria-label="照合候補を検索"
+                  value={matchSearch}
+                  placeholder="店舗や品名で検索"
+                  onChange={(event) => setMatchSearch(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="button button-soft"
+                  disabled={pending || matchLoading}
+                  onClick={() => {
+                    setSelectedPurchaseId("");
+                    void loadMatchCandidates(matchSearch, null, false);
+                  }}
+                >
+                  検索
+                </button>
+                {matchLoading && matchCandidates.length === 0 ? (
+                  <output>候補を読み込んでいます</output>
+                ) : matchCandidates.length > 0 ? (
                   <select
                     aria-label={`${expense.name}に照合する購入`}
                     value={selectedPurchaseId}
@@ -321,6 +359,16 @@ export function ManageRecurringExpenses({
                   </select>
                 ) : (
                   <small>照合できる購入がありません</small>
+                )}
+                {matchHasNextPage && matchEndCursor && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={pending || matchLoading}
+                    onClick={() => void loadMatchCandidates(matchSearch, matchEndCursor, true)}
+                  >
+                    {matchLoading ? "読み込み中" : "さらに表示"}
+                  </button>
                 )}
                 <button
                   type="button"

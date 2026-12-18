@@ -1,17 +1,17 @@
 .notice {
-  background: var(--green-dark);
+  background: var(--accent-dark);
 }
 
 .notice.error {
-  background: #8e3e32;
+  background: var(--notice-error-bg);
 }
 
 .notice.warning {
-  background: #73500e;
+  background: var(--notice-warning-bg);
 }
 
 .notice.info {
-  background: #334e63;
+  background: var(--notice-info-bg);
 }
 
 .icon {

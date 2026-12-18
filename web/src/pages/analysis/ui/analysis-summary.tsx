@@ -21,17 +21,17 @@ export function AnalysisSummary({
   return (
     <div className="analysis-summary">
       <section className="panel summary-card">
-        <span className="eyebrow">期間合計</span>
+        <span className="summary-label">期間合計</span>
         <h2>{yen(total)}</h2>
         <small>{annual ? `${annualYear}年` : `${periodCount}か月`}</small>
       </section>
       <section className="panel summary-card">
-        <span className="eyebrow">月平均</span>
+        <span className="summary-label">月平均</span>
         <h2>{yen(Math.round(total / periodCount))}</h2>
         <small>{periodCount}か月</small>
       </section>
       <section className="panel summary-card">
-        <span className="eyebrow">最多の{analysisDimensionLabels[dimension]}</span>
+        <span className="summary-label">最多の{analysisDimensionLabels[dimension]}</span>
         <h2>{peakRow?.name ?? "—"}</h2>
         <small>{peakRow ? yen(peakRow.amount) : "記録なし"}</small>
       </section>

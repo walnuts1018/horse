@@ -600,7 +600,6 @@ export function App() {
                     </div>
                   ) : householdLoadError ? (
                     <section className="welcome-panel" role="alert">
-                      <span className="eyebrow">読み込みエラー</span>
                       <h1>家計簿を開けませんでした</h1>
                       <p>{householdLoadError}</p>
                       <button

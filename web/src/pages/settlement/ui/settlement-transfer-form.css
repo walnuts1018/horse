@@ -38,19 +38,19 @@
 }
 
 .transfer-kind-option:has(input:checked) {
-  border-color: var(--green-dark);
-  background: var(--green-wash);
+  border-color: var(--accent-dark);
+  background: var(--accent-wash);
 }
 
 .transfer-kind-option input {
   inline-size: 1rem;
   block-size: 1rem;
   margin: 0;
-  accent-color: var(--green-dark);
+  accent-color: var(--accent-dark);
 }
 
 .transfer-kind-option:has(input:focus-visible) {
-  outline: 2px solid var(--green-dark);
+  outline: 2px solid var(--accent-dark);
   outline-offset: 2px;
 }
 

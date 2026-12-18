@@ -123,7 +123,6 @@ export function ManageHouseholdInvitations({
     <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
       <div className={`panel-heading ${styles.panelHeading}`}>
         <div>
-          <span className="eyebrow">共同編集</span>
           <h2>招待</h2>
         </div>
         <span>

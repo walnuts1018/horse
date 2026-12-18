@@ -25,7 +25,6 @@ export function ManageAllocationCatalog({
       <section className={`panel ${styles.settingsSection}`} hidden={allocationHidden}>
         <div className={`panel-heading ${styles.panelHeading}`}>
           <div>
-            <span className="eyebrow">自動負担</span>
             <h2>優先ルール</h2>
           </div>
           <span className="count-badge">{model.allocationRulesCount}</span>
@@ -218,7 +217,6 @@ export function ManageAllocationCatalog({
       <section className={`panel ${styles.settingsSection}`} hidden={catalogHidden}>
         <div className={`panel-heading ${styles.panelHeading}`}>
           <div>
-            <span className="eyebrow">商品カタログ</span>
             <h2>商品とバリエーション</h2>
           </div>
           <span className="count-badge">{model.catalog.length}</span>
