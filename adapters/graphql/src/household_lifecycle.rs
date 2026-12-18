@@ -110,6 +110,25 @@ pub enum HouseholdInvitation {
     ExpiredHouseholdInvitation(ExpiredHouseholdInvitation),
 }
 
+impl From<HouseholdInvitation> for crate::ledger_entry::Node {
+    fn from(invitation: HouseholdInvitation) -> Self {
+        match invitation {
+            HouseholdInvitation::PendingHouseholdInvitation(invitation) => {
+                Self::PendingHouseholdInvitation(invitation)
+            }
+            HouseholdInvitation::AcceptedHouseholdInvitation(invitation) => {
+                Self::AcceptedHouseholdInvitation(invitation)
+            }
+            HouseholdInvitation::RevokedHouseholdInvitation(invitation) => {
+                Self::RevokedHouseholdInvitation(invitation)
+            }
+            HouseholdInvitation::ExpiredHouseholdInvitation(invitation) => {
+                Self::ExpiredHouseholdInvitation(invitation)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, SimpleObject)]
 pub struct CreatedHouseholdInvitation {
     invitation: HouseholdInvitation,

@@ -1,4 +1,4 @@
-interface HouseholdInvitation implements Node {
+interface HouseholdInvitation {
   id: ID! @goField(forceResolver: true)
   householdId: ID! @goField(forceResolver: true)
   expiresAt: DateTime!

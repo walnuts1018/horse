@@ -223,6 +223,7 @@ pub fn schema(ports: Ports) -> Schema {
         .data(ports.catalog_node_batch_query)
         .data(subscriptions::SubscriptionHub::new())
         .register_output_type::<MutationError>()
+        .register_output_type::<ledger_entry::TransferLedgerEntry>()
         .finish()
 }
 

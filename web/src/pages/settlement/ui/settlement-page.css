@@ -50,8 +50,7 @@
   list-style: none;
 }
 
-.settlement-member > summary,
-.settlement-reference > summary,
+.settlement-disclosure-row,
 .settlement-retries > li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -62,30 +61,27 @@
   border-block-start: 1px solid var(--line);
 }
 
-.settlement-member > summary,
-.settlement-reference > summary {
+.settlement-disclosure-row {
   cursor: pointer;
   list-style: none;
 }
 
-.settlement-member > summary::-webkit-details-marker,
-.settlement-reference > summary::-webkit-details-marker {
+.settlement-disclosure-row::-webkit-details-marker {
   display: none;
 }
 
-.settlement-member > summary:focus-visible,
-.settlement-reference > summary:focus-visible {
+.settlement-disclosure-row:focus-visible {
   outline: 2px solid var(--green-dark);
   outline-offset: 2px;
 }
 
-.settlement-member[open] > summary > svg,
-.settlement-reference[open] > summary > svg {
+details[open] > .settlement-disclosure-row > svg {
   rotate: 180deg;
 }
 
-.settlement-member > summary > b,
+.settlement-disclosure-row > :first-child,
 .settlement-retries b {
+  text-align: start;
   overflow-wrap: anywhere;
 }
 
@@ -464,23 +460,37 @@
 }
 
 .period-picker {
-  min-height: 40px;
-  display: flex;
+  display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 5px;
-  padding: 0 9px;
-  border: 1px solid #e8ede8;
-  background: #fff;
-  border-radius: 9px;
-  color: #8b9890;
+  max-inline-size: 100%;
+  color: var(--ink);
 }
 
-.period-picker input {
-  width: 9rem;
+.period-picker-year {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  white-space: nowrap;
+}
+
+.period-picker-year input,
+.period-picker select {
+  min-height: 44px;
   border: 0;
-  background: none;
-  color: #53645a;
+  padding-inline: 0.25rem;
+  background-color: transparent;
   font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.period-picker-year input {
+  inline-size: 3.4rem;
+  text-align: center;
+}
+
+.period-picker select {
+  inline-size: 4rem;
 }
 
 .period-picker-nav {
@@ -511,22 +521,4 @@
 
 .ledger-panel {
   padding: 7px 17px;
-}
-
-@media (width <= 760px) {
-  .period-picker {
-    min-height: 44px;
-    padding: 0 5px;
-    gap: 3px;
-  }
-
-  .period-picker-nav {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .period-picker input {
-    width: 8rem;
-    min-height: 44px;
-  }
 }

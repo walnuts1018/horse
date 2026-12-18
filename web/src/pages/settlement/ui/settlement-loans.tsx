@@ -220,6 +220,10 @@ export function SettlementLoans({
   const memberName = (memberId: string, fallback: string) =>
     household.members.find((member) => member.id === memberId)?.displayName ?? fallback;
 
+  if (!loans.length && !hasNextPage && !loadError && !pendingIntent && !error && !success) {
+    return null;
+  }
+
   return (
     <section className="panel loan-panel">
       <div className="panel-heading">
@@ -249,10 +253,6 @@ export function SettlementLoans({
         <div className="skeleton-list">
           <i />
           <i />
-        </div>
-      ) : loans.length === 0 ? (
-        <div className="empty-state compact">
-          <span>貸付なし</span>
         </div>
       ) : (
         loans.map((loan) => (

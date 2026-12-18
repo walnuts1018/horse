@@ -178,7 +178,7 @@ async fn resolve_source(
     account_name: &str,
     account_kind_value: &str,
 ) -> Result<AccountBalanceSource> {
-    use crate::ledger_entry::{LedgerEntry, Node};
+    use crate::ledger_entry::Node;
 
     if source_kind == "ACCOUNT_OPENING_BALANCE" {
         return Ok(AccountBalanceSource::AccountOpeningBalance(
@@ -242,37 +242,25 @@ async fn resolve_source(
         Node::AccountIncome(value) if source_kind == "ACCOUNT_INCOME" => {
             Ok(AccountBalanceSource::AccountIncome(value))
         }
-        Node::LedgerEntry(LedgerEntry::FundingLedgerEntry(value)) if source_kind == "FUNDING" => {
+        Node::FundingLedgerEntry(value) if source_kind == "FUNDING" => {
             Ok(AccountBalanceSource::FundingLedgerEntry(value))
         }
-        Node::LedgerEntry(LedgerEntry::PurchaseLedgerEntry(value))
-            if source_kind == "PURCHASE_LEDGER_ENTRY" =>
-        {
+        Node::PurchaseLedgerEntry(value) if source_kind == "PURCHASE_LEDGER_ENTRY" => {
             Ok(AccountBalanceSource::PurchaseLedgerEntry(value))
         }
-        Node::LedgerEntry(LedgerEntry::CorrectionLedgerEntry(value))
-            if source_kind == "CORRECTION_LEDGER_ENTRY" =>
-        {
+        Node::CorrectionLedgerEntry(value) if source_kind == "CORRECTION_LEDGER_ENTRY" => {
             Ok(AccountBalanceSource::CorrectionLedgerEntry(value))
         }
-        Node::LedgerEntry(LedgerEntry::AdvanceTransferLedgerEntry(value))
-            if source_kind == "TRANSFER" =>
-        {
+        Node::AdvanceTransferLedgerEntry(value) if source_kind == "TRANSFER" => {
             Ok(AccountBalanceSource::AdvanceTransferLedgerEntry(value))
         }
-        Node::LedgerEntry(LedgerEntry::LoanTransferLedgerEntry(value))
-            if source_kind == "TRANSFER" =>
-        {
+        Node::LoanTransferLedgerEntry(value) if source_kind == "TRANSFER" => {
             Ok(AccountBalanceSource::LoanTransferLedgerEntry(value))
         }
-        Node::LedgerEntry(LedgerEntry::RepaymentTransferLedgerEntry(value))
-            if source_kind == "TRANSFER" =>
-        {
+        Node::RepaymentTransferLedgerEntry(value) if source_kind == "TRANSFER" => {
             Ok(AccountBalanceSource::RepaymentTransferLedgerEntry(value))
         }
-        Node::LedgerEntry(LedgerEntry::GiftTransferLedgerEntry(value))
-            if source_kind == "TRANSFER" =>
-        {
+        Node::GiftTransferLedgerEntry(value) if source_kind == "TRANSFER" => {
             Ok(AccountBalanceSource::GiftTransferLedgerEntry(value))
         }
         _ => Err(crate::internal_error(

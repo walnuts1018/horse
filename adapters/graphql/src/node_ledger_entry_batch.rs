@@ -148,7 +148,7 @@ pub(crate) async fn load(
                 )));
             }
         };
-        loaded.insert(id, Node::LedgerEntry(entry));
+        loaded.insert(id, Node::from(entry));
     }
     Ok(loaded)
 }

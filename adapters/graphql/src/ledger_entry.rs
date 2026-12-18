@@ -128,7 +128,6 @@ pub enum Node {
     AcceptedHouseholdInvitation(crate::household_lifecycle::AcceptedHouseholdInvitation),
     RevokedHouseholdInvitation(crate::household_lifecycle::RevokedHouseholdInvitation),
     ExpiredHouseholdInvitation(crate::household_lifecycle::ExpiredHouseholdInvitation),
-    HouseholdInvitation(crate::household_lifecycle::HouseholdInvitation),
     Member(crate::member_pool::Member),
     Pool(crate::member_pool::Pool),
     Account(crate::account_mutations::AccountObject),
@@ -150,10 +149,8 @@ pub enum Node {
     PurchaseWideCorrection(crate::purchase_mutations::PurchaseWideCorrection),
     PurchaseItemCorrection(crate::purchase_mutations::PurchaseItemCorrection),
     Observation(crate::unmatched_observations_query::Observation),
-    LedgerEntry(LedgerEntry),
     PurchaseLedgerEntry(PurchaseLedgerEntry),
     CorrectionLedgerEntry(CorrectionLedgerEntry),
-    TransferLedgerEntry(TransferLedgerEntry),
     FundingLedgerEntry(FundingLedgerEntry),
     AdvanceTransferLedgerEntry(AdvanceTransferLedgerEntry),
     LoanTransferLedgerEntry(LoanTransferLedgerEntry),
@@ -182,6 +179,24 @@ pub enum LedgerEntry {
     LoanTransferLedgerEntry(LoanTransferLedgerEntry),
     RepaymentTransferLedgerEntry(RepaymentTransferLedgerEntry),
     GiftTransferLedgerEntry(GiftTransferLedgerEntry),
+}
+
+impl From<LedgerEntry> for Node {
+    fn from(entry: LedgerEntry) -> Self {
+        match entry {
+            LedgerEntry::FundingLedgerEntry(entry) => Self::FundingLedgerEntry(entry),
+            LedgerEntry::PurchaseLedgerEntry(entry) => Self::PurchaseLedgerEntry(entry),
+            LedgerEntry::CorrectionLedgerEntry(entry) => Self::CorrectionLedgerEntry(entry),
+            LedgerEntry::AdvanceTransferLedgerEntry(entry) => {
+                Self::AdvanceTransferLedgerEntry(entry)
+            }
+            LedgerEntry::LoanTransferLedgerEntry(entry) => Self::LoanTransferLedgerEntry(entry),
+            LedgerEntry::RepaymentTransferLedgerEntry(entry) => {
+                Self::RepaymentTransferLedgerEntry(entry)
+            }
+            LedgerEntry::GiftTransferLedgerEntry(entry) => Self::GiftTransferLedgerEntry(entry),
+        }
+    }
 }
 
 pub(crate) fn purchase_ledger_entry(

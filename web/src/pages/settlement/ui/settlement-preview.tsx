@@ -86,7 +86,7 @@ export function SettlementPreview({
         </p>
         {showReference && (
           <details className="settlement-reference">
-            <summary>
+            <summary className="settlement-disclosure-row">
               <span>未確認込み</span>
               <b className="settlement-number">{formatSettlementYen(referenceDue)}</b>
               <ChevronDown size={16} aria-hidden="true" />
@@ -169,7 +169,7 @@ export function SettlementPreview({
             return (
               <li key={line.memberId}>
                 <details className="settlement-member">
-                  <summary>
+                  <summary className="settlement-disclosure-row">
                     <b>{line.memberName}</b>
                     <span className="settlement-member-amount">
                       {due < 0 && <small>控除</small>}

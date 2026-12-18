@@ -763,7 +763,7 @@ pub(crate) async fn resolve_transfer_id_as_ledger_entry(
         .cloned()
         .ok_or_else(|| Error::new("not found"))?;
     LedgerEntry::try_from(value)
-        .map(ledger_entry::Node::LedgerEntry)
+        .map(ledger_entry::Node::from)
         .map_err(crate::internal_error)
 }
 

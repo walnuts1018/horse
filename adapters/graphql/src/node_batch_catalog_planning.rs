@@ -234,7 +234,7 @@ pub(crate) async fn load(
             .map_err(crate::internal_error)?;
             loaded.insert(
                 ("HouseholdInvitation".to_owned(), row.id),
-                Node::HouseholdInvitation(mapped),
+                Node::from(mapped),
             );
         }
     }

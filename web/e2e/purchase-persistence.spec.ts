@@ -33,7 +33,6 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
 }) => {
   const pageErrors: Error[] = [];
   const failedGraphqlRequests: Array<{ operation: string; error: string }> = [];
-  const cancelledSubscriptions: Array<{ operation: string; error: string }> = [];
   page.on("pageerror", (error) => pageErrors.push(error));
   page.on("requestfailed", (failedRequest) => {
     if (!failedRequest.url().endsWith("/graphql")) return;
@@ -42,11 +41,9 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
       operation: query.match(/(?:query|mutation|subscription)\s+(\w+)/)?.[1] ?? "anonymous",
       error: failedRequest.failure()?.errorText ?? "unknown",
     };
-    if (failure.operation.endsWith("Subscription") && failure.error === "net::ERR_ABORTED") {
-      cancelledSubscriptions.push(failure);
-    } else {
-      failedGraphqlRequests.push(failure);
-    }
+    if (failure.operation === "PurchaseChangesSubscription" && failure.error === "net::ERR_ABORTED")
+      return;
+    failedGraphqlRequests.push(failure);
   });
   const schema = await graphql(
     request,
@@ -109,6 +106,55 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   );
   const householdId = householdData.createHousehold.result?.id;
   expect(householdId).toBeTruthy();
+  const inviteResult = await graphql(
+    request,
+    `
+      mutation CreateInvitation($input: CreateHouseholdInvitationInput!) {
+        createHouseholdInvitation(input: $input) {
+          ... on CreateHouseholdInvitationSuccess {
+            result {
+              invitation {
+                id
+                expiresAt
+              }
+            }
+          }
+        }
+      }
+    `,
+    z.object({
+      createHouseholdInvitation: z.object({
+        result: z.object({ invitation: z.object({ id: z.string(), expiresAt: z.string() }) }),
+      }),
+    }),
+    { input: { householdId, expiresAt: new Date(Date.now() + 3_600_000).toISOString() } },
+  );
+  const invitation = inviteResult.createHouseholdInvitation.result.invitation;
+  const { nodes } = await graphql(
+    request,
+    `
+      query InvitationNodes($ids: [ID!]!) {
+        nodes(ids: $ids) {
+          __typename
+          id
+          ... on PendingHouseholdInvitation {
+            expiresAt
+          }
+        }
+      }
+    `,
+    z.object({
+      nodes: z.array(
+        z.object({
+          __typename: z.literal("PendingHouseholdInvitation"),
+          id: z.string(),
+          expiresAt: z.string(),
+        }),
+      ),
+    }),
+    { ids: [invitation.id] },
+  );
+  expect(nodes).toEqual([{ __typename: "PendingHouseholdInvitation", ...invitation }]);
   const viewer = await graphql(
     request,
     "query { viewer { households { id } } }",
@@ -234,8 +280,16 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   );
   expect(accountData.createAccount.result?.id).toBeTruthy();
 
+  const purchaseSubscription = page.waitForRequest(
+    (candidate) =>
+      candidate.url().endsWith("/graphql") &&
+      String(candidate.postDataJSON()?.query ?? "").includes(
+        "subscription PurchaseChangesSubscription",
+      ),
+  );
   await page.goto(`/households/${householdId}/ledger`);
   await expect(page.getByRole("heading", { name: "帳簿" })).toBeVisible();
+  await purchaseSubscription;
   await page.getByRole("button", { name: "買い物を追加" }).first().click();
   await expect(page.getByRole("heading", { name: "買い物を追加" })).toBeVisible();
   await page.getByRole("combobox", { name: "店名" }).fill("E2Eスーパー");
@@ -334,11 +388,62 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   await expect(page.getByRole("heading", { name: "支出内訳", exact: true })).toBeVisible();
   await page.goto(`/households/${householdId}/settlement`);
   await expect(page.getByRole("heading", { name: "精算", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "送金を記録", exact: true }).click();
+  await page.getByText("贈与", { exact: true }).click();
+  const transferForm = page.locator("form.settlement-transfer-entry-form");
+  const amount = transferForm.getByLabel("金額", { exact: true });
+  const saveTransfer = transferForm.getByRole("button", { name: "送金を記録" });
+  await amount.fill("1.5");
+  await expect(amount).toHaveValue("1.5");
+  await expect(saveTransfer).toBeDisabled();
+  await amount.fill("123");
+  await transferForm.getByLabel("摘要", { exact: true }).fill("確認用の贈与");
+  const transferResponse = page.waitForResponse(
+    (candidate) =>
+      candidate.url().endsWith("/graphql") &&
+      String(candidate.request().postDataJSON()?.query ?? "").includes(
+        "mutation SettlementRecordTransferMutation",
+      ),
+  );
+  await saveTransfer.click();
+  const transferPayload = graphqlEnvelopeSchema.parse(await (await transferResponse).json());
+  expect(transferPayload.errors).toBeUndefined();
+  const transfer = z
+    .object({
+      recordTransfer: z.object({
+        __typename: z.literal("RecordTransferSuccess"),
+        result: z.object({ id: z.string() }),
+      }),
+    })
+    .parse(transferPayload.data).recordTransfer.result;
+  const { node } = await graphql(
+    request,
+    `
+      query SavedTransfer($id: ID!) {
+        node(id: $id) {
+          __typename
+          ... on GiftTransferLedgerEntry {
+            id
+            description
+            amountYen
+          }
+        }
+      }
+    `,
+    z.object({
+      node: z.object({
+        __typename: z.literal("GiftTransferLedgerEntry"),
+        id: z.string(),
+        description: z.string(),
+        amountYen: z.union([z.string(), z.number()]),
+      }),
+    }),
+    { id: transfer.id },
+  );
+  expect(node.id).toBe(transfer.id);
+  expect(node.description).toBe("確認用の贈与");
+  expect(Number(node.amountYen)).toBe(123);
 
   expect(pageErrors).toEqual([]);
   expect(failedGraphqlRequests).toEqual([]);
-  expect(cancelledSubscriptions.length).toBeGreaterThan(0);
-  expect(
-    cancelledSubscriptions.every((failure) => failure.operation === "PurchaseChangesSubscription"),
-  ).toBe(true);
 });

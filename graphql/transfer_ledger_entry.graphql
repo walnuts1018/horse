@@ -1,4 +1,4 @@
-interface TransferLedgerEntry implements LedgerEntry & Node {
+interface TransferLedgerEntry {
   id: ID! @goField(forceResolver: true)
   occurredAt: DateTime!
   description: String!
