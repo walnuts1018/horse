@@ -787,10 +787,12 @@ const getOnlineSnapshot = () => typeof navigator === "undefined" || navigator.on
 const getServerOnlineSnapshot = () => true;
 
 export function usePurchaseOutbox(memberId?: string, householdId?: string) {
+  // 世帯を切り替えた直後は前の世帯の一覧が残るため、メンバーだけでなく世帯も含めて照合する。
+  const scopeKey = memberId ? JSON.stringify([memberId, householdId ?? null]) : undefined;
   const [entries, setEntries] = useState<PurchaseOutboxEntry[]>([]);
-  const [entriesMemberId, setEntriesMemberId] = useState<string>();
+  const [entriesScopeKey, setEntriesScopeKey] = useState<string>();
   const online = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, getServerOnlineSnapshot);
-  const [readyMemberId, setReadyMemberId] = useState<string>();
+  const [readyScopeKey, setReadyScopeKey] = useState<string>();
   const [storageError, setStorageError] = useState("");
   const [reloadMessage, setReloadMessage] = useState("");
   const memberIdRef = useRef(memberId);
@@ -804,9 +806,9 @@ export function usePurchaseOutbox(memberId?: string, householdId?: string) {
     const requestId = ++refreshSequence.current;
     if (!memberId) {
       setEntries([]);
-      setEntriesMemberId(undefined);
+      setEntriesScopeKey(undefined);
       setStorageError("");
-      setReadyMemberId(undefined);
+      setReadyScopeKey(undefined);
       return;
     }
     try {
@@ -818,7 +820,7 @@ export function usePurchaseOutbox(memberId?: string, householdId?: string) {
       )
         return;
       setEntries(currentEntries);
-      setEntriesMemberId(memberId);
+      setEntriesScopeKey(scopeKey);
       setStorageError("");
     } catch (reason) {
       if (
@@ -834,10 +836,10 @@ export function usePurchaseOutbox(memberId?: string, householdId?: string) {
         memberIdRef.current === memberId &&
         householdIdRef.current === householdId
       ) {
-        setReadyMemberId(memberId);
+        setReadyScopeKey(scopeKey);
       }
     }
-  }, [memberId, householdId]);
+  }, [memberId, householdId, scopeKey]);
   useEffect(() => {
     const updateOutbox = () => void refresh();
     const showReloadMessage = (event: Event) => {
@@ -891,11 +893,11 @@ export function usePurchaseOutbox(memberId?: string, householdId?: string) {
     },
     [memberId, householdId, refresh],
   );
-  const ready = !memberId || readyMemberId === memberId;
+  const ready = !scopeKey || readyScopeKey === scopeKey;
   // 戻り値を安定させることで、呼び出し側がeffectの依存にoutboxそのものを指定できる
   return useMemo(
     () => ({
-      entries: memberId && entriesMemberId === memberId ? entries : [],
+      entries: scopeKey && entriesScopeKey === scopeKey ? entries : [],
       online,
       ready,
       storageError,
@@ -906,8 +908,8 @@ export function usePurchaseOutbox(memberId?: string, householdId?: string) {
     }),
     [
       entries,
-      memberId,
-      entriesMemberId,
+      scopeKey,
+      entriesScopeKey,
       online,
       ready,
       storageError,

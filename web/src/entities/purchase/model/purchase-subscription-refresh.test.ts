@@ -29,6 +29,15 @@ describe("purchaseChangeAffectsMembership", () => {
     ).toBe(true);
   });
 
+  it("refetches for posted purchases and purchase-level filters", () => {
+    expect(purchaseChangeAffectsMembership(purchaseChange("POSTED", ["STATUS"]), {})).toBe(true);
+    expect(purchaseChangeAffectsMembership(updated(["MERCHANT"]), { origin: "AI" })).toBe(true);
+    expect(purchaseChangeAffectsMembership(updated(["MERCHANT"]), { reviewStatus: "PENDING" })).toBe(
+      true,
+    );
+    expect(purchaseChangeAffectsMembership(updated(["MERCHANT"]), { hasEvidence: true })).toBe(true);
+  });
+
   it("refetches for new purchases and item deletion under item filters", () => {
     expect(purchaseChangeAffectsMembership(purchaseChange("CREATED", []), {})).toBe(true);
     expect(purchaseChangeAffectsMembership(purchaseChange("ITEM_DELETED", ["DELETED"]), {})).toBe(

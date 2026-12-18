@@ -5,6 +5,9 @@ export type PurchaseChange = PurchaseChangesSubscription["response"]["purchaseCh
 export type PurchaseChangeFilters = {
   from?: string;
   to?: string;
+  origin?: string;
+  reviewStatus?: string;
+  hasEvidence?: boolean;
   search?: string;
   categoryId?: string;
   uncategorized?: boolean;
@@ -15,42 +18,58 @@ export type PurchaseChangeFilters = {
   maximumAmount?: number | null;
 };
 
+/**
+ * 購入の変更が現在の絞り込み結果に影響し得るかを判定する。
+ * 種類ごとに分岐し、新しい購入イベントが増えたときはコンパイルエラーで気付けるよう網羅する。
+ */
 export function purchaseChangeAffectsMembership(
   change: PurchaseChange,
   filters: PurchaseChangeFilters,
-) {
-  const fields = change.changedFields as readonly string[];
-  const hasField = (field: string) => fields.includes(field);
+): boolean {
+  const hasField = (field: PurchaseChange["changedFields"][number]) =>
+    change.changedFields.includes(field);
   const hasSearch = Boolean(filters.search?.trim());
+  const hasAmountFilter =
+    filters.minimumAmount !== undefined || filters.maximumAmount !== undefined;
+  const hasCategoryFilter = Boolean(filters.categoryId) || Boolean(filters.uncategorized);
+  const hasPurchaseLevelFilter =
+    Boolean(filters.origin) || Boolean(filters.reviewStatus) || filters.hasEvidence !== undefined;
 
-  if (change.kind === "CREATED") return true;
-  if (change.kind === "UPDATED") {
-    return (
-      hasField("REVIEW_STATUS") ||
-      hasField("OCCURRED_AT") ||
-      (hasSearch && hasField("MERCHANT")) ||
-      (Boolean(filters.paymentAccountId) && hasField("PAYMENT_ALLOCATIONS"))
-    );
+  switch (change.kind) {
+    case "CREATED":
+    case "POSTED":
+      return true;
+    case "CORRECTED":
+      // 訂正は返金の合計だけを変え、金額絞り込みの対象額は変えない。
+      return !hasAmountFilter;
+    case "UPDATED":
+      return (
+        hasPurchaseLevelFilter ||
+        hasField("REVIEW_STATUS") ||
+        hasField("OCCURRED_AT") ||
+        hasField("CORRECTION") ||
+        (hasSearch && hasField("MERCHANT")) ||
+        (Boolean(filters.paymentAccountId) && hasField("PAYMENT_ALLOCATIONS"))
+      );
+    case "ITEM_UPDATED":
+    case "ITEM_DELETED":
+      return (
+        (hasSearch && hasField("NAME")) ||
+        (hasAmountFilter && (hasField("AMOUNT_YEN") || hasField("DELETED"))) ||
+        (hasCategoryFilter && (hasField("CATEGORY_ID") || hasField("DELETED"))) ||
+        (Boolean(filters.tagId) && (hasField("TAGS") || hasField("DELETED"))) ||
+        (Boolean(filters.poolId) && (hasField("ALLOCATIONS") || hasField("DELETED"))) ||
+        (change.kind === "ITEM_DELETED" &&
+          Boolean(
+            hasSearch ||
+            filters.categoryId ||
+            filters.uncategorized ||
+            filters.tagId ||
+            filters.poolId ||
+            hasAmountFilter,
+          ))
+      );
+    case "%future added value":
+      return false;
   }
-  if (change.kind !== "ITEM_UPDATED" && change.kind !== "ITEM_DELETED") return false;
-
-  return (
-    (hasSearch && hasField("NAME")) ||
-    ((filters.minimumAmount !== undefined || filters.maximumAmount !== undefined) &&
-      (hasField("AMOUNT_YEN") || hasField("DELETED"))) ||
-    ((Boolean(filters.categoryId) || filters.uncategorized) &&
-      (hasField("CATEGORY_ID") || hasField("DELETED"))) ||
-    (Boolean(filters.tagId) && (hasField("TAGS") || hasField("DELETED"))) ||
-    (Boolean(filters.poolId) && (hasField("ALLOCATIONS") || hasField("DELETED"))) ||
-    (change.kind === "ITEM_DELETED" &&
-      Boolean(
-        filters.search?.trim() ||
-        filters.categoryId ||
-        filters.uncategorized ||
-        filters.tagId ||
-        filters.poolId ||
-        filters.minimumAmount !== undefined ||
-        filters.maximumAmount !== undefined,
-      ))
-  );
 }
