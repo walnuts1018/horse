@@ -39,27 +39,15 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         },
     )
     .await?;
-    if gateway
-        .as_ref()
-        .is_some_and(|(_, config)| auth.is_none() || config.issuer() == oidc_issuer)
-    {
+    if gateway.is_some() && auth.is_none() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "MCP requires Web login and a separate gateway issuer",
+            "MCP requires configured Web login",
         )
         .into());
     }
-    let mcp_gateway_issuer = gateway
-        .as_ref()
-        .map(|(_, config)| config.issuer().to_owned());
     let graphql_schema = schema(
         horse_graphql_api::Ports {
-            mcp_grant_admin: mcp_gateway_issuer.clone().map(|issuer| {
-                Arc::new(household_postgres::mcp_grants::McpGrantAdmin::new(
-                    pool.clone(),
-                    issuer,
-                )) as _
-            }),
             account_history_query: Arc::new(
                 bookkeeping_postgres::account_history_query::PostgresAccountHistoryQuery::new(
                     pool.clone(),
@@ -322,7 +310,6 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 frontend_origin,
                 auth,
                 object_store,
-                mcp_gateway_issuer,
             },
             graphql_schema,
         )
@@ -386,10 +373,22 @@ fn configured_mcp_gateway(
                 "MCP_GATEWAY_PORT must differ from PORT",
             )
         })?;
-    let issuer = read("MCP_GATEWAY_ISSUER")?
-        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "MCP_GATEWAY_ISSUER is required"))?;
+    let origin = read("MCP_GATEWAY_PUBLIC_ORIGIN")?;
     let backend_host = read("MCP_GATEWAY_HOST")?;
-    let config = McpGatewayConfig::new(&issuer, public_origin, backend_host.as_deref())?;
+    let required = |name| {
+        read(name)?
+            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, format!("{name} is required")))
+    };
+    let issuer = required("MCP_POMERIUM_ISSUER")?;
+    let audience = required("MCP_POMERIUM_AUDIENCE")?;
+    let jwks_url = required("MCP_POMERIUM_JWKS_URL")?;
+    let config = McpGatewayConfig::new(
+        origin.as_deref().unwrap_or(public_origin),
+        backend_host.as_deref(),
+        &issuer,
+        &audience,
+        &jwks_url,
+    )?;
     Ok(Some((port, config)))
 }
 

@@ -17,6 +17,19 @@ impl From<DieselError> for HouseholdAccessError {
     }
 }
 
+pub async fn member_id_for_oidc_subject(
+    conn: &mut AsyncPgConnection,
+    subject: &str,
+) -> Result<Option<Uuid>, DieselError> {
+    use public::members;
+    members::table
+        .filter(members::oidc_subject.eq(subject))
+        .select(members::id)
+        .first::<Uuid>(conn)
+        .await
+        .optional()
+}
+
 pub async fn is_active_member(
     pool: &PgPool,
     household_id: Uuid,

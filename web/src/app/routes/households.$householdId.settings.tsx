@@ -11,16 +11,15 @@ import { useHouseholdRouteContext } from "../household-route-context";
 export const Route = createFileRoute("/households/$householdId/settings")({
   validateSearch: (
     search: Record<string, unknown>,
-  ): Record<string, unknown> & { tab?: SettingsTab; mcpLink?: "failed" } => ({
+  ): Record<string, unknown> & { tab?: SettingsTab } => ({
     tab: isSettingsTab(search.tab) ? search.tab : defaultSettingsTab,
-    mcpLink: search.mcpLink === "failed" ? "failed" : undefined,
   }),
   component: HouseholdSettings,
 });
 
 function HouseholdSettings() {
   const navigate = Route.useNavigate();
-  const { tab = defaultSettingsTab, mcpLink } = Route.useSearch();
+  const { tab = defaultSettingsTab } = Route.useSearch();
   const {
     household,
     refreshHousehold,
@@ -38,9 +37,8 @@ function HouseholdSettings() {
       viewerId={viewerId}
       onLeave={() => onHouseholdLeft(household.id)}
       activeTab={tab}
-      mcpLinkFailed={mcpLink === "failed"}
       onSelectTab={(nextTab) =>
-        void navigate({ search: (previous) => ({ ...previous, tab: nextTab, mcpLink: undefined }) })
+        void navigate({ search: (previous) => ({ ...previous, tab: nextTab }) })
       }
       onUnsavedChanges={reportUnsavedChanges}
       onRefresh={() => refreshHousehold(household.id)}

@@ -15,7 +15,6 @@ import { ManageCategoriesSection } from "./manage-categories-section";
 import { ManageDefaultAllocationSection } from "./manage-default-allocation-section";
 import { ManageFundingSchedules } from "./manage-funding-schedules";
 import { ManageHouseholdInvitations } from "./manage-household-invitations";
-import { ManageMcpGrants } from "./manage-mcp-grants";
 import { ManageRecurringExpenses } from "./manage-recurring-expenses";
 import { ManageTags } from "./manage-tags";
 import { SettingsMembersSection } from "./settings-members-section";
@@ -33,7 +32,6 @@ export function SettingsPage({
   onNotice,
   onUnsavedChanges,
   activeTab,
-  mcpLinkFailed = false,
   onSelectTab,
 }: {
   household: Household;
@@ -44,7 +42,6 @@ export function SettingsPage({
   onNotice: (message: string, kind?: "success" | "error" | "warning" | "info") => void;
   onUnsavedChanges: (unsaved: boolean) => void;
   activeTab: SettingsTab;
-  mcpLinkFailed?: boolean;
   onSelectTab: (tab: SettingsTab) => void;
 }) {
   const navigation = useSettingsNavigation(activeTab, onSelectTab);
@@ -208,16 +205,6 @@ export function SettingsPage({
           onLeave={onLeave}
           onNotice={onNotice}
         />
-        {isOwner && viewerId && activeTab === "members" && (
-          <ManageMcpGrants
-            key={household.id}
-            householdId={household.id}
-            viewerId={viewerId}
-            linkFailed={mcpLinkFailed}
-            markFormClean={changes.markFormClean}
-            setSettingsPending={changes.setPending}
-          />
-        )}
       </div>
     </>
   );

@@ -69,7 +69,7 @@ it("builds a scoped outbox purchase using both saved and currently entered items
   );
 });
 
-it("serves the offline shell script from Cache Storage without intercepting MCP", async () => {
+it("serves the offline shell script from Cache Storage without intercepting API navigation", async () => {
   const handlers: Record<string, (event: unknown) => void> = {};
   const match = vi.fn().mockResolvedValue("cached offline editor");
   const fetch = vi.fn().mockRejectedValue(new Error("offline"));
@@ -102,7 +102,12 @@ it("serves the offline shell script from Cache Storage without intercepting MCP"
 
   const restricted = vi.fn();
   handlers.fetch({
-    request: { url: "https://horse.sample.walnuts.dev/mcp", destination: "", method: "GET" },
+    request: {
+      url: "https://horse.sample.walnuts.dev/graphql",
+      destination: "",
+      method: "GET",
+      mode: "navigate",
+    },
     respondWith: restricted,
   });
   expect(restricted).not.toHaveBeenCalled();

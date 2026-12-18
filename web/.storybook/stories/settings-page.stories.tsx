@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { useCallback, useState } from "react";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 
 import type { SettingsTab } from "../../src/pages/settings/model/settings-navigation";
 
@@ -175,35 +175,16 @@ const graphQL = {
       createdAt: recordedAt,
     }),
   }),
-  McpGrantsQuery: (ownerMemberId: string) => ({
-    mcpGrants: [
-      {
-        id: "settings-story-grant",
-        ownerMemberId,
-        clientId: "story-client",
-        scopes: ["READ"],
-      },
-    ],
-  }),
-  McpClientCandidatesQuery: () => ({ mcpClientCandidates: [] }),
 };
 
-function setupSettings({ accountLoadError = false, grantOwnerId = storyViewerId } = {}) {
+function setupSettings({ accountLoadError = false } = {}) {
   return mockStoryApi({
     graphql: {
       ...graphQL,
-      McpGrantsQuery: () => graphQL.McpGrantsQuery(grantOwnerId),
       AccountBalanceAnalysisQuery: (variables) => {
         if (accountLoadError) throw new Error("残高履歴を取得できませんでした。");
         return graphQL.AccountBalanceAnalysisQuery(variables);
       },
-    },
-    http: (request) => {
-      const { pathname } = new URL(request.url);
-      if (pathname === "/auth/mcp-link" && request.method === "GET") {
-        return Response.json({ linked: true });
-      }
-      return undefined;
     },
   });
 }
@@ -258,62 +239,6 @@ export const Catalog: Story = { name: "分類", args: { initialTab: "catalog" } 
 export const Planning: Story = { name: "予算・予定", args: { initialTab: "planning" } };
 export const Members: Story = { name: "メンバー", args: { initialTab: "members" } };
 
-const connectedClientId = "connected-client-example-01234567";
-export const McpClientConsent: Story = {
-  name: "接続したAIアプリの許可",
-  args: { initialTab: "members" },
-  globals: narrow,
-  beforeEach: () =>
-    mockStoryApi({
-      graphql: {
-        ...graphQL,
-        McpGrantsQuery: () => graphQL.McpGrantsQuery(storyViewerId),
-        McpClientCandidatesQuery: () => ({
-          mcpClientCandidates: [{ clientId: connectedClientId, lastSeenAt: recordedAt }],
-        }),
-        SetMcpGrantMutation: async ({ input }) => {
-          await expect(input).toEqual({
-            householdId: storyHousehold.id,
-            clientId: connectedClientId,
-            scopes: ["READ"],
-          });
-          return {
-            setMcpGrant: {
-              __typename: "SetMcpGrantSuccess",
-              grant: {
-                id: "settings-story-new-grant",
-                ownerMemberId: storyViewerId,
-                clientId: connectedClientId,
-                scopes: ["READ"],
-              },
-            },
-          };
-        },
-      },
-      http: (request) =>
-        new URL(request.url).pathname === "/auth/mcp-link"
-          ? Response.json({ linked: true })
-          : undefined,
-    }),
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const candidates = await canvas.findByRole("region", { name: "接続したアプリ" });
-    const approve = await within(candidates).findByRole("button", { name: /許可する/ });
-    await userEvent.click(approve);
-    const body = within(canvasElement.ownerDocument.body);
-    const dialog = await body.findByRole("alertdialog", {
-      name: "家計簿の読み取りを許可しますか？",
-    });
-    await expect(within(dialog).getByText(connectedClientId)).toBeVisible();
-    await userEvent.click(within(dialog).getByRole("button", { name: "戻る" }));
-    await waitFor(() => expect(approve).toHaveFocus());
-    await userEvent.click(approve);
-    await userEvent.click(body.getByRole("button", { name: /^読み取りを許可$/ }));
-    await expect(await canvas.findByText("読み取りを許可しました。")).toBeVisible();
-    await expect(within(candidates).queryByRole("button", { name: /許可する/ })).toBeNull();
-  },
-};
-
 const rawViewerId = "00000000-0000-0000-0000-000000000e2e";
 export const MembersWithAuthUuid: Story = {
   name: "ログイン中のオーナー",
@@ -328,12 +253,10 @@ export const MembersWithAuthUuid: Story = {
       ),
     },
   },
-  beforeEach: () => setupSettings({ grantOwnerId: rawViewerId }),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole("button", { name: /^脱退$/ })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "オーナーを移譲" })).toBeVisible();
-    await expect(await canvas.findByRole("button", { name: /^変更$/ })).toBeVisible();
   },
 };
 export const EmptyAccounts: Story = {
@@ -440,109 +363,5 @@ export const SinglePaymentPool: Story = {
       storySharedPoolId,
     );
     await expect(canvas.getByRole("button", { name: "決済元を追加" })).toBeEnabled();
-  },
-};
-
-function setupMcpPairing({ replaceAttempt = false } = {}) {
-  let linked = false;
-  let active = false;
-  let reads = 0;
-  const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
-  const id = "story-pairing";
-  return mockStoryApi({
-    graphql: {
-      ...graphQL,
-      McpGrantsQuery: () => ({ mcpGrants: [] }),
-      McpClientCandidatesQuery: () => ({
-        mcpClientCandidates: [{ clientId: connectedClientId, lastSeenAt: recordedAt }],
-      }),
-    },
-    http: async (request) => {
-      const { pathname } = new URL(request.url);
-      if (pathname === "/auth/mcp-link" && request.method === "GET") {
-        return Response.json({ linked });
-      }
-      if (pathname === "/auth/mcp-link/pairing" && request.method === "GET") {
-        if (!active) return Response.json({ pairing: null });
-        reads += 1;
-        return Response.json({
-          pairing: {
-            id: replaceAttempt ? "other-tab-pairing" : id,
-            expiresAt,
-            clientId: reads >= 2 || replaceAttempt ? connectedClientId : null,
-          },
-        });
-      }
-      if (pathname === "/auth/mcp-link/pairing" && request.method === "POST") {
-        await expect(await request.json()).toEqual({ householdId: storyHousehold.id });
-        active = true;
-        reads = 0;
-        return Response.json({ id, expiresAt, code: "HORSE-STORY-CODE" });
-      }
-      if (pathname === "/auth/mcp-link/pairing/approve" && request.method === "POST") {
-        await expect(await request.json()).toEqual({ id });
-        await expect(active && !replaceAttempt && reads >= 2).toBe(true);
-        active = false;
-        linked = true;
-        return new Response(null, { status: 204 });
-      }
-      if (pathname === "/auth/mcp-link/pairing/cancel" && request.method === "POST") {
-        await expect(await request.json()).toEqual({ id });
-        active = false;
-        return new Response(null, { status: 204 });
-      }
-      return new Response(null, { status: 404 });
-    },
-  });
-}
-
-export const McpPairingApproval: Story = {
-  name: "アカウント連携コードの発行と承認",
-  args: { initialTab: "members" },
-  globals: narrow,
-  beforeEach: () => setupMcpPairing(),
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const open = await canvas.findByRole("button", { name: "アカウントを連携" });
-    await userEvent.click(open);
-    const body = within(canvasElement.ownerDocument.body);
-    const dialog = within(await body.findByRole("dialog", { name: "アカウント連携" }));
-    await userEvent.click(await dialog.findByRole("button", { name: "コードを発行" }));
-    await expect(await dialog.findByRole("textbox", { name: "連携コード" })).toHaveValue(
-      "HORSE-STORY-CODE",
-    );
-    const approve = dialog.getByRole("button", { name: "連携を承認" });
-    await expect(approve).toBeDisabled();
-    await userEvent.click(dialog.getByRole("button", { name: "コードを取消" }));
-    await waitFor(() => expect(dialog.queryByRole("textbox", { name: "連携コード" })).toBeNull());
-    await userEvent.click(await dialog.findByRole("button", { name: "コードを発行" }));
-    await waitFor(() => expect(approve).toBeEnabled(), { timeout: 7_000 });
-    await expect(dialog.getByText(connectedClientId)).toBeVisible();
-    await userEvent.click(approve);
-    await expect(await canvas.findByText("アカウント連携済み")).toBeVisible();
-    await expect(await canvas.findByText("許可したアプリはありません。")).toBeVisible();
-  },
-};
-
-export const McpPairingReplaced: Story = {
-  name: "別の画面でコードを再発行した場合",
-  args: { initialTab: "members" },
-  globals: narrow,
-  beforeEach: () => setupMcpPairing({ replaceAttempt: true }),
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: "アカウントを連携" }));
-    const body = within(canvasElement.ownerDocument.body);
-    const dialog = within(await body.findByRole("dialog", { name: "アカウント連携" }));
-    await userEvent.click(await dialog.findByRole("button", { name: "コードを発行" }));
-    await expect(await dialog.findByRole("textbox", { name: "連携コード" })).toHaveValue(
-      "HORSE-STORY-CODE",
-    );
-    await expect(
-      await dialog.findByText("発行したコードは無効になりました。", {}, { timeout: 7_000 }),
-    ).toBeVisible();
-    await expect(dialog.queryByRole("textbox", { name: "連携コード" })).toBeNull();
-    await expect(dialog.queryByRole("button", { name: "連携を承認" })).toBeNull();
-    await expect(dialog.queryByRole("button", { name: /取消/ })).toBeNull();
   },
 };

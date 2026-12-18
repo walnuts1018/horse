@@ -8,6 +8,5 @@ pub mod household_membership;
 pub mod household_query;
 pub mod invitation_node_query;
 pub mod mcp_grants;
-pub mod mcp_pairing;
 pub mod record_change;
 pub mod set_default_allocation;

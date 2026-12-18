@@ -15,17 +15,14 @@ use url::{Host, Url};
 const JWKS_CACHE_AGE: Duration = Duration::from_secs(300);
 const JWKS_UNKNOWN_KID_COOLDOWN: Duration = Duration::from_secs(30);
 const MAX_JWKS_BYTES: usize = 128 * 1024;
-pub(crate) const READ_SCOPE: &str = "horse:read";
-pub(crate) const LINK_SCOPE: &str = "horse:link";
+const MAX_SUBJECT_BYTES: usize = 512;
 
 #[derive(Clone)]
-pub struct McpOAuth(Arc<Config>);
+pub(super) struct PomeriumAssertion(Arc<Config>);
 
 struct Config {
-    pub issuer: String,
-    pub resource: Url,
-    pub metadata: Url,
-    pub backend_host: String,
+    issuer: String,
+    audience: String,
     jwks_url: Url,
     client: reqwest::Client,
     cache: RwLock<Option<(Instant, JwkSet)>>,
@@ -33,93 +30,55 @@ struct Config {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum OAuthError {
-    InvalidToken,
-    InsufficientScope,
+pub(super) enum AssertionError {
+    Invalid,
     Unavailable,
 }
 
 #[derive(Deserialize)]
-struct AccessTokenClaims {
-    sub: String,
-    aud: Audience,
-    scope: Option<String>,
-    client_id: Option<String>,
-    azp: Option<String>,
-    cnf: Option<serde_json::Value>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VerifiedOAuthIdentity {
-    pub issuer: String,
-    pub subject: String,
-    pub client_id: String,
-    scopes: Vec<String>,
-}
-
-impl VerifiedOAuthIdentity {
-    pub fn has_scope(&self, scope: &str) -> bool {
-        self.scopes.iter().any(|value| value == scope)
-    }
-
-    #[cfg(feature = "mcp-pending-write")]
-    pub(crate) fn scopes(&self) -> &[String] {
-        &self.scopes
-    }
+struct Claims {
+    aud: ClaimValue,
+    horse_zitadel_subject: ClaimValue,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Audience {
+enum ClaimValue {
     Single(String),
     Multiple(Vec<String>),
 }
 
-impl Audience {
-    fn matches_exactly(&self, expected: &str) -> bool {
+impl ClaimValue {
+    fn into_single(self) -> Option<String> {
         match self {
-            Self::Single(value) => value == expected,
-            Self::Multiple(values) => values.len() == 1 && values[0] == expected,
+            Self::Single(value) => Some(value),
+            Self::Multiple(mut values) if values.len() == 1 => values.pop(),
+            Self::Multiple(_) => None,
         }
     }
 }
 
-impl McpOAuth {
-    pub fn new(
-        public_origin: &str,
-        issuer: &str,
-        jwks_url: &str,
-        backend_host: &str,
-    ) -> Result<Self, Error> {
-        let backend_host = Host::parse(backend_host)
-            .ok()
-            .filter(
-                |host| !matches!(host, Host::Domain(name) if name.is_empty() || name.contains('*')),
+impl PomeriumAssertion {
+    pub(super) fn new(issuer: &str, audience: &str, jwks_url: &str) -> Result<Self, Error> {
+        let issuer_url = parse_https(issuer)
+            .filter(|url| url.path() == "/" && issuer.ends_with('/'))
+            .ok_or_else(|| {
+                Error::new(ErrorKind::InvalidInput, "Invalid Pomerium assertion issuer")
+            })?;
+        if issuer_url.host_str() != Some(audience)
+            || !matches!(Host::parse(audience), Ok(Host::Domain(_)))
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Pomerium assertion audience must be the issuer hostname",
+            ));
+        }
+        let jwks_url = parse_https(jwks_url).ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                "Invalid Pomerium assertion JWKS URL",
             )
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Invalid MCP backend hostname"))?
-            .to_string();
-        let parse = |value| {
-            parse_https(value)
-                .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Invalid MCP OAuth HTTPS URL"))
-        };
-        let mut resource = parse(public_origin)?;
-        if resource.path() != "/" {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "MCP public origin cannot have a path",
-            ));
-        }
-        let issuer_url = parse(issuer)?;
-        let jwks_url = parse(jwks_url)?;
-        if jwks_url.origin() != issuer_url.origin() {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "MCP JWKS must be hosted by the MCP OAuth issuer",
-            ));
-        }
-        resource.set_path("/mcp");
-        let mut metadata = resource.clone();
-        metadata.set_path("/.well-known/oauth-protected-resource/mcp");
+        })?;
         let client = reqwest::Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
@@ -128,9 +87,7 @@ impl McpOAuth {
             .map_err(Error::other)?;
         Ok(Self(Arc::new(Config {
             issuer: issuer.to_owned(),
-            resource,
-            metadata,
-            backend_host,
+            audience: audience.to_owned(),
             jwks_url,
             client,
             cache: RwLock::new(None),
@@ -138,63 +95,25 @@ impl McpOAuth {
         })))
     }
 
-    pub(crate) fn issuer(&self) -> &str {
-        &self.0.issuer
-    }
-    pub(crate) fn resource(&self) -> &Url {
-        &self.0.resource
-    }
-    pub(crate) fn backend_host(&self) -> &str {
-        &self.0.backend_host
-    }
-    pub(crate) fn metadata(&self) -> &Url {
-        &self.0.metadata
-    }
-
-    pub(crate) async fn verify_read_token(
-        &self,
-        token: &str,
-    ) -> Result<VerifiedOAuthIdentity, OAuthError> {
-        let identity = self.verify_access_token(token).await?;
-        if identity.has_scope(READ_SCOPE) && !identity.has_scope(LINK_SCOPE) {
-            Ok(identity)
-        } else {
-            Err(OAuthError::InsufficientScope)
-        }
-    }
-
-    pub(crate) async fn verify_link_token(
-        &self,
-        token: &str,
-        client_id: &str,
-    ) -> Result<VerifiedOAuthIdentity, OAuthError> {
-        let identity = self.verify_access_token(token).await?;
-        if identity.client_id == client_id && identity.scopes == [LINK_SCOPE] {
-            Ok(identity)
-        } else {
-            Err(OAuthError::InvalidToken)
-        }
-    }
-
-    async fn verify_access_token(&self, token: &str) -> Result<VerifiedOAuthIdentity, OAuthError> {
-        let header = decode_header(token).map_err(|_| OAuthError::InvalidToken)?;
-        let kid = header.kid.as_deref().ok_or(OAuthError::InvalidToken)?;
-        if kid.is_empty()
+    pub(super) async fn verify(&self, assertion: &str) -> Result<String, AssertionError> {
+        let header = decode_header(assertion).map_err(|_| AssertionError::Invalid)?;
+        let kid = header.kid.as_deref().ok_or(AssertionError::Invalid)?;
+        if !(1..=128).contains(&kid.len())
             || header.alg != Algorithm::ES256
             || header.crit.is_some()
-            || !header.typ.as_deref().is_some_and(|value| {
-                value.eq_ignore_ascii_case("at+jwt")
-                    || value.eq_ignore_ascii_case("application/at+jwt")
-            })
+            || header
+                .typ
+                .as_deref()
+                .is_some_and(|value| !value.eq_ignore_ascii_case("JWT"))
         {
-            return Err(OAuthError::InvalidToken);
+            return Err(AssertionError::Invalid);
         }
 
         let key = self.find_decoding_key(kid).await?;
-        verify_claims(token, &key, self.issuer(), self.resource().as_str())
+        verify_claims(assertion, &key, &self.0.issuer, &self.0.audience)
     }
 
-    async fn find_decoding_key(&self, kid: &str) -> Result<DecodingKey, OAuthError> {
+    async fn find_decoding_key(&self, kid: &str) -> Result<DecodingKey, AssertionError> {
         {
             let cache = self.0.cache.read().await;
             if !should_refresh_jwks(cache.as_ref(), kid, Instant::now())
@@ -220,8 +139,8 @@ impl McpOAuth {
         key_result
     }
 
-    async fn fetch_jwks(&self) -> Result<JwkSet, OAuthError> {
-        let offline = |_| OAuthError::Unavailable;
+    async fn fetch_jwks(&self) -> Result<JwkSet, AssertionError> {
+        let offline = |_| AssertionError::Unavailable;
         let mut response = self
             .0
             .client
@@ -233,11 +152,11 @@ impl McpOAuth {
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(offline)? {
             if chunk.len() > MAX_JWKS_BYTES - bytes.len() {
-                return Err(OAuthError::Unavailable);
+                return Err(AssertionError::Unavailable);
             }
             bytes.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&bytes).map_err(|_| OAuthError::Unavailable)
+        serde_json::from_slice(&bytes).map_err(|_| AssertionError::Unavailable)
     }
 }
 
@@ -245,40 +164,31 @@ fn verify_claims(
     token: &str,
     key: &DecodingKey,
     issuer: &str,
-    resource: &str,
-) -> Result<VerifiedOAuthIdentity, OAuthError> {
+    audience: &str,
+) -> Result<String, AssertionError> {
     let mut validation = Validation::new(Algorithm::ES256);
-    validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+    validation.set_required_spec_claims(&["exp", "iss", "aud"]);
     validation.set_issuer(&[issuer]);
-    validation.set_audience(&[resource]);
+    validation.set_audience(&[audience]);
     validation.validate_nbf = true;
-    validation.leeway = 5;
-    let claims = decode::<AccessTokenClaims>(token, key, &validation)
-        .map_err(|_| OAuthError::InvalidToken)?
+    validation.leeway = 0;
+    let claims = decode::<Claims>(token, key, &validation)
+        .map_err(|_| AssertionError::Invalid)?
         .claims;
-    if !claims.aud.matches_exactly(resource) || claims.sub.is_empty() || claims.cnf.is_some() {
-        return Err(OAuthError::InvalidToken);
+    if claims.aud.into_single().as_deref() != Some(audience) {
+        return Err(AssertionError::Invalid);
     }
-    let client_id = match (claims.client_id, claims.azp) {
-        (Some(client_id), Some(azp)) if client_id == azp && !client_id.trim().is_empty() => {
-            client_id
-        }
-        (Some(client_id), None) | (None, Some(client_id)) if !client_id.trim().is_empty() => {
-            client_id
-        }
-        _ => return Err(OAuthError::InvalidToken),
-    };
-    Ok(VerifiedOAuthIdentity {
-        issuer: issuer.to_owned(),
-        subject: claims.sub,
-        client_id,
-        scopes: claims
-            .scope
-            .unwrap_or_default()
-            .split_ascii_whitespace()
-            .map(str::to_owned)
-            .collect(),
-    })
+    // 標準subはPomeriumの内部IDなので、ZITADELから投影された所有者識別子だけを家計簿の照合に使う。
+    claims
+        .horse_zitadel_subject
+        .into_single()
+        .filter(|subject| {
+            (1..=MAX_SUBJECT_BYTES).contains(&subject.len())
+                && subject
+                    .bytes()
+                    .all(|byte| byte.is_ascii_graphic() && byte != b',')
+        })
+        .ok_or(AssertionError::Invalid)
 }
 
 pub(super) fn parse_https(value: &str) -> Option<Url> {
@@ -309,12 +219,12 @@ fn should_refresh_jwks(cache: Option<&(Instant, JwkSet)>, kid: &str, now: Instan
     }
 }
 
-fn decoding_key_from_jwks(jwks: &JwkSet, kid: &str) -> Result<DecodingKey, OAuthError> {
+fn decoding_key_from_jwks(jwks: &JwkSet, kid: &str) -> Result<DecodingKey, AssertionError> {
     let mut keys = jwks
         .keys
         .iter()
         .filter(|key| key.common.key_id.as_deref() == Some(kid));
-    let key = keys.next().ok_or(OAuthError::InvalidToken)?;
+    let key = keys.next().ok_or(AssertionError::Invalid)?;
     if keys.next().is_some()
         || !matches!(&key.algorithm, AlgorithmParameters::EllipticCurve(params) if params.curve == EllipticCurve::P256)
         || key
@@ -332,14 +242,9 @@ fn decoding_key_from_jwks(jwks: &JwkSet, kid: &str) -> Result<DecodingKey, OAuth
             .as_ref()
             .is_some_and(|operations| !operations.contains(&KeyOperations::Verify))
     {
-        return Err(OAuthError::InvalidToken);
+        return Err(AssertionError::Invalid);
     }
-    DecodingKey::from_jwk(key).map_err(|_| OAuthError::InvalidToken)
-}
-
-#[cfg(test)]
-pub(super) async fn with_test_keys(oauth: &McpOAuth, jwks: JwkSet) {
-    *oauth.0.cache.write().await = Some((Instant::now(), jwks));
+    DecodingKey::from_jwk(key).map_err(|_| AssertionError::Invalid)
 }
 
 #[cfg(test)]
@@ -364,6 +269,53 @@ mod tests {
                 ),
             }],
         }
+    }
+
+    #[tokio::test]
+    async fn assertions_require_the_expected_signature_issuer_audience_deadline_and_alias() {
+        let verifier = PomeriumAssertion::new(
+            "https://horse.example/",
+            "horse.example",
+            "https://auth.example/.well-known/pomerium/jwks.json",
+        )
+        .unwrap();
+        let fixtures: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/pomerium_assertions.json")).unwrap();
+        let jwks = serde_json::from_value(fixtures["jwks"].clone()).unwrap();
+        *verifier.0.cache.write().await = Some((Instant::now(), jwks));
+
+        assert_eq!(
+            verifier
+                .verify(fixtures["valid"].as_str().unwrap())
+                .await
+                .ok()
+                .as_deref(),
+            Some("000123456789")
+        );
+        for name in [
+            "wrong_issuer",
+            "wrong_audience",
+            "extra_audience",
+            "expired",
+            "ambiguous_alias",
+            "missing_alias",
+        ] {
+            assert!(
+                matches!(
+                    verifier.verify(fixtures[name].as_str().unwrap()).await,
+                    Err(AssertionError::Invalid)
+                ),
+                "{name}"
+            );
+        }
+        let valid = fixtures["valid"].as_str().unwrap();
+        let (message, signature) = valid.rsplit_once('.').unwrap();
+        let first = if signature.starts_with('A') { 'B' } else { 'A' };
+        let invalid_signature = format!("{message}.{first}{}", &signature[1..]);
+        assert!(matches!(
+            verifier.verify(&invalid_signature).await,
+            Err(AssertionError::Invalid)
+        ));
     }
 
     #[test]

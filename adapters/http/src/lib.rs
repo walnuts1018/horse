@@ -1,10 +1,5 @@
 mod mcp;
-mod mcp_link_store;
-mod mcp_pairing_http;
-pub use mcp::McpOAuth;
 pub use mcp::gateway::{McpGatewayConfig, router as mcp_gateway_router};
-#[doc(hidden)]
-pub use mcp::router as legacy_mcp_bearer_router;
 
 use async_graphql::{Data, http::ALL_WEBSOCKET_PROTOCOLS};
 use async_graphql_axum::{GraphQLProtocol, GraphQLWebSocket};
@@ -41,7 +36,6 @@ pub struct Config {
     pub frontend_origin: String,
     pub auth: Option<AuthService>,
     pub object_store: Option<Arc<ObjectStore>>,
-    pub mcp_gateway_issuer: Option<String>,
 }
 
 #[derive(Clone)]
@@ -60,22 +54,6 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route("/auth/callback", get(callback))
         .route("/auth/me", get(me))
         .route("/auth/logout", axum::routing::post(logout))
-        .route(
-            "/auth/mcp-link",
-            get(mcp_pairing_http::link_status).delete(mcp_pairing_http::unlink),
-        )
-        .route(
-            "/auth/mcp-link/pairing",
-            get(mcp_pairing_http::status).post(mcp_pairing_http::issue),
-        )
-        .route(
-            "/auth/mcp-link/pairing/approve",
-            post(mcp_pairing_http::approve),
-        )
-        .route(
-            "/auth/mcp-link/pairing/cancel",
-            post(mcp_pairing_http::cancel),
-        )
         .route(
             "/documents",
             get(list_documents)
