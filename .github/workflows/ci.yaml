@@ -49,9 +49,6 @@ jobs:
       - name: Install tools
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
 
-      - name: Install Rust components
-        run: rustup component add --toolchain 1.99.1 rustfmt clippy
-
       - name: Lint GitHub Actions
         run: mise run lint:actions
 
@@ -67,15 +64,14 @@ jobs:
             run: mise run rust:fmt:check
 
           - name: Lint Rust
-            run: mise run lint
+            run: mise run rust:lint
 
           - name: Apply fresh database migrations
             run: mise run db:migrate
 
 
           - name: Install frontend dependencies
-            working-directory: web
-            run: pnpm install --frozen-lockfile
+            run: mise run web:install
 
       - parallel:
           - name: Test Rust workspace
@@ -92,7 +88,7 @@ jobs:
             run: mise run web:lint
 
           - name: Check frontend architecture
-            run: mise run web:lint:fsd
+            run: mise run fsd:check
 
           - name: Test frontend model logic
             run: mise run web:test
@@ -149,28 +145,26 @@ jobs:
           save-if: false
 
       - name: Install frontend dependencies
-        working-directory: web
-        run: pnpm install --frozen-lockfile
+        run: mise run web:install
 
       - name: Apply fresh database migrations
-        run: mise run db:migrate
+        run: mise run db:test:migrate
 
       - parallel:
           - name: Build E2E backend and fixture
-            run: mise exec -- cargo build --locked -p horse-api -p horse-e2e-fixture
+            run: mise run ui:e2e:build
 
           - name: Install Chromium
-            run: mise run web:e2e:install
+            run: mise run ui:install
 
       - parallel:
           - name: Run browser end-to-end tests
             env:
               HORSE_E2E_BIN_DIR: ${{ github.workspace }}/target/debug
-            run: mise run web:e2e
+            run: mise run ui:e2e
 
           - name: Check mobile Storybook layouts
-            working-directory: web
-            run: pnpm storybook:check
+            run: mise run ui:storybook
 
   publish:
     if: github.event_name == 'push'

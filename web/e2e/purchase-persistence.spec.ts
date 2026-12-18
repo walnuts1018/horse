@@ -446,12 +446,13 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   expect(failedGraphqlRequests).toEqual([]);
 });
 
-test("新しい家計簿で買い物の入力を続けたまま初めての支払い方法を登録する", async ({
+test("新しい家計簿のホームから買い物と初めての支払い方法を記録する", async ({
   page,
   request,
   baseURL,
 }) => {
-  await page.setViewportSize({ width: 320, height: 700 });
+  const width = Math.min(390, page.viewportSize()?.width ?? 390);
+  await page.setViewportSize({ width, height: 700 });
   const pageErrors: Error[] = [];
   page.on("pageerror", (error) => pageErrors.push(error));
   await page.context().addCookies([
@@ -478,7 +479,17 @@ test("新しい家計簿で買い物の入力を続けたまま初めての支�
     `,
     z.object({ createHousehold: z.object({ result: z.object({ id: z.string() }) }) }),
   );
-  await page.goto(`/households/${createHousehold.result.id}/new`);
+  const homeUrl = `/households/${createHousehold.result.id}`;
+  await page.goto(homeUrl);
+  const firstPurchase = page.getByRole("region", { name: "最初の買い物" });
+  const startPurchase = firstPurchase.getByRole("link", { name: "買い物を追加" });
+  await expect(startPurchase).toBeInViewport();
+  await expect(page.getByRole("region", { name: "今月の家計" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "初期設定" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    width,
+  );
+  await startPurchase.click();
   await page.getByRole("combobox", { name: "店名" }).fill("パン屋");
   await page.getByLabel("品名", { exact: true }).fill("食パン");
   await page.getByLabel("金額", { exact: true }).fill("230");
@@ -489,7 +500,9 @@ test("新しい家計簿で買い物の入力を続けたまま初めての支�
   await expect(payment.getByText("財布")).toBeVisible();
   await expect(page.getByLabel("品名", { exact: true })).toHaveValue("食パン");
   await expect(page.getByLabel("金額", { exact: true })).toHaveValue("230");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    width,
+  );
   const sent = page.waitForResponse(
     (response) =>
       response.url().endsWith("/graphql") &&
@@ -502,5 +515,9 @@ test("新しい家計簿で買い物の入力を続けたまま初めての支�
   expect(result.errors).toBeUndefined();
   expect(result.data.createAndPostPurchase.__typename).toBe("CreateAndPostPurchaseSuccess");
   await expect(page.getByText("パン屋").first()).toBeVisible();
+  await page.goto(homeUrl);
+  await expect(page.getByRole("heading", { name: "最近の買い物" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "今月の家計" })).toBeVisible();
+  await expect(firstPurchase).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

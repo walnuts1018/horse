@@ -24,12 +24,14 @@ export function PurchaseReviewActions({
   purchase,
   disabled,
   onReviewed,
+  onDecisionSaved,
   refreshError,
   refreshing,
 }: {
   purchase: Purchase;
   disabled: boolean;
   onReviewed: () => void | Promise<void>;
+  onDecisionSaved: (decision: Decision) => void;
   refreshError: string;
   refreshing: boolean;
 }) {
@@ -74,6 +76,7 @@ export function PurchaseReviewActions({
     try {
       await reviewPurchase({ ...command, idempotencyKey: attempt.current.idempotencyKey });
       setReviewed(decision);
+      onDecisionSaved(decision);
       refresh();
     } catch (error) {
       if (error instanceof MutationUserError && error.code === "CONFLICT") {

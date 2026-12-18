@@ -16,24 +16,6 @@ export { useHouseholdPurchases } from "./api/use-household-purchases";
 export { readHouseholdPurchases } from "./api/read-household-purchases";
 export { mapPurchase } from "./api/map-purchase";
 export { EditPurchaseItemAllocations } from "./ui/purchase-item-allocations";
-export type { PurchasesQuery } from "../../shared/api/__generated__/PurchasesQuery.graphql";
-export type { PurchaseAmountTarget } from "../../shared/api/__generated__/PurchasesQuery.graphql";
-export type {
-  BulkUpdatePurchaseItemsMutation$data,
-  BulkUpdatePurchaseItemsMutation$variables,
-} from "../../shared/api/__generated__/BulkUpdatePurchaseItemsMutation.graphql";
-export type {
-  SavePurchaseItemEditsMutation,
-  SavePurchaseItemEditsMutation$data,
-  SavePurchaseItemEditsMutation$variables,
-} from "../../shared/api/__generated__/SavePurchaseItemEditsMutation.graphql";
-export type {
-  BulkUpdatePurchasesMutation$data,
-  BulkUpdatePurchasesMutation$variables,
-} from "../../shared/api/__generated__/BulkUpdatePurchasesMutation.graphql";
-export type { PurchaseChangesSubscription } from "../../shared/api/__generated__/PurchaseChangesSubscription.graphql";
-export type { PurchaseCorrectionsPaginationQuery } from "../../shared/api/__generated__/PurchaseCorrectionsPaginationQuery.graphql";
-export type { PurchaseListFragment$key } from "../../shared/api/__generated__/PurchaseListFragment.graphql";
 export {
   purchaseListFragment,
   purchaseHistoryQuery,
@@ -41,3 +23,17 @@ export {
   purchaseChangesSubscription,
   purchasesQuery,
 } from "./api/operations";
+export type {
+  PurchasesQuery,
+  PurchaseAmountTarget,
+  BulkUpdatePurchaseItemsMutation$data,
+  BulkUpdatePurchaseItemsMutation$variables,
+  SavePurchaseItemEditsMutation,
+  SavePurchaseItemEditsMutation$data,
+  SavePurchaseItemEditsMutation$variables,
+  BulkUpdatePurchasesMutation$data,
+  BulkUpdatePurchasesMutation$variables,
+  PurchaseChangesSubscription,
+  PurchaseCorrectionsPaginationQuery,
+  PurchaseListFragment$key,
+} from "../../shared/api";

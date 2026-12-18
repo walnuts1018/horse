@@ -104,7 +104,7 @@ export function SettlementPage({
       <SettlementPreview
         household={household}
         settlement={settlement}
-        canRecordFunding={funding.canRecordFunding}
+        isCurrentOpen={funding.isCurrentOpen}
         totalDue={totalDue}
         pending={pending}
         pendingFunding={funding.pendingFunding}

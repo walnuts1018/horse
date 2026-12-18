@@ -1,22 +1,85 @@
 [tools]
-rust = "1.99.1"
+rust = { version = "1.99.1", components = ["clippy", "rustfmt"] }
 "cargo:diesel_cli" = { version = "2.3.14", default-features = false, features = ["postgres", "pq-sys/bundled"] }
 node = "24.22.0"
 pnpm = "12.11.2"
 atlas = "1.3.4"
 jactionlint = "2.2.0"
 
-[tasks.test]
-description = "Rust workspaceのテスト"
-run = "cargo test --workspace"
+[tasks.setup]
+description = "ローカル開発ツールとWeb依存関係の準備"
+run = ["mise install", { task = "web:install" }]
 
-[tasks.build]
+[tasks.check]
+description = "通常の静的検査・Webテストから実ブラウザー検証まで"
+usage = '''
+flag "--level <level>" default="quick" help="検証レベル" {
+  choices "quick" "full" "acceptance"
+}
+'''
+run = 'mise run "check:$usage_level"'
+
+[tasks."check:quick"]
+hide = true
+depends = [
+  "lint:actions",
+  "rust:fmt:check",
+  "rust:lint",
+  "web:relay:validate",
+  "web:check",
+  "web:lint",
+  "fsd:check",
+  "web:test",
+  "web:format:check",
+  "web:format:graphql:check",
+]
+
+[tasks."check:full"]
+hide = true
+depends = ["check:quick"]
+run = [{ tasks = ["rust:test", "web:build"] }]
+
+[tasks."check:acceptance"]
+hide = true
+depends = ["check:full"]
+run = [{ tasks = ["integration e2e", "ui:storybook"] }]
+
+[tasks.fix]
+description = "Rust・Web・GraphQLの自動修正と整形"
+run = [{ tasks = ["rust:fmt", "web:fix", "web:format:graphql"] }]
+
+[tasks.generate]
+description = "GraphQLスキーマからRelayの型と操作を生成"
+depends = ["web:relay"]
+
+[tasks.integration]
+description = "専用PostgreSQLへのマイグレーション確認・実ブラウザーE2E"
+usage = '''
+arg "<target>" help="検証対象" {
+  choices "db" "e2e"
+}
+'''
+run = '''
+set -eu
+mise run db:test:migrate
+if [ "$usage_target" = e2e ]; then
+  mise run ui:e2e
+fi
+'''
+
+[tasks."rust:build"]
+alias = "build"
 description = "Rust workspaceのビルド"
-run = "cargo build --workspace"
+run = "cargo build --workspace --locked"
 
-[tasks.lint]
-description = "Rust workspaceの静的解析"
-run = "cargo clippy --workspace --all-targets -- -D warnings"
+[tasks."rust:lint"]
+alias = "lint"
+description = "Rust workspaceの型検査と静的解析"
+run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+
+[tasks."rust:fmt"]
+description = "Rustコードの整形"
+run = "cargo fmt --all"
 
 [tasks."rust:fmt:check"]
 description = "Rustコードの整形検査"
@@ -24,11 +87,12 @@ run = "cargo fmt --all -- --check"
 
 [tasks."rust:check"]
 description = "Rust workspaceの型検査"
-run = "cargo check --workspace"
+run = "cargo check --workspace --locked"
 
 [tasks."rust:test"]
+alias = "test"
 description = "Rust workspaceのテスト"
-run = "cargo test --workspace"
+run = "cargo test --workspace --locked"
 
 [tasks."rust:db:schema"]
 description = "Atlas schemaからDiesel schemaを生成"
@@ -38,13 +102,14 @@ run = "diesel print-schema --database-url \"$RUST_DATABASE_URL\" --schema public
 description = "生成済みDiesel schemaとDBスキーマの差分確認"
 run = "diesel print-schema --database-url \"$RUST_DATABASE_URL\" --schema public | diff -u platform/postgres-common/src/schema.rs -"
 
-[tasks."rust:db:migrate"]
-description = "Rust用Atlasマイグレーション"
-run = "atlas migrate apply --config file://atlas-rust.hcl --env rust"
-
 [tasks."lint:actions"]
 description = "GitHub Actionsの静的解析"
 run = "jactionlint"
+
+[tasks."web:install"]
+description = "ロックファイルに固定されたWeb依存関係の取得"
+dir = "web"
+run = "pnpm install --frozen-lockfile"
 
 [tasks."web:dev"]
 description = "フロントエンドの開発サーバー"
@@ -59,19 +124,25 @@ run = "pnpm build"
 [tasks."web:check"]
 description = "フロントエンドの型検査"
 dir = "web"
-run = "pnpm exec tsc --noEmit"
+run = "pnpm typecheck"
 
 [tasks."web:test"]
 description = "フロントエンドのテスト"
 dir = "web"
 run = "pnpm test"
 
-[tasks."web:e2e:install"]
+[tasks."ui:install"]
+alias = "web:e2e:install"
 description = "PlaywrightのChromiumをインストール"
 dir = "web"
 run = "pnpm e2e:install"
 
-[tasks."web:e2e"]
+[tasks."ui:e2e:build"]
+description = "E2E用のAPIとテストデータ投入バイナリをビルド"
+run = "cargo build --locked -p horse-api -p horse-e2e-fixture"
+
+[tasks."ui:e2e"]
+alias = "web:e2e"
 description = "ブラウザーE2Eテスト"
 dir = "web"
 run = "pnpm e2e"
@@ -86,7 +157,8 @@ description = "Relay生成物の整合性"
 dir = "web"
 run = "pnpm relay:validate"
 
-[tasks."web:lint:fsd"]
+[tasks."fsd:check"]
+alias = "web:lint:fsd"
 description = "Feature-Sliced Designの依存関係検査"
 dir = "web"
 run = "pnpm lint:steiger"
@@ -95,6 +167,16 @@ run = "pnpm lint:steiger"
 description = "フロントエンドの静的解析"
 dir = "web"
 run = ["pnpm lint:oxlint", "pnpm lint:markup", "pnpm lint:style"]
+
+[tasks."web:fix"]
+description = "WebのLint自動修正とコード整形"
+dir = "web"
+run = [
+  "pnpm lint:oxlint:fix",
+  "pnpm lint:markup:fix",
+  "pnpm exec stylelint --fix 'src/**/*.css'",
+  "pnpm format",
+]
 
 [tasks."web:format"]
 description = "フロントエンドのコードをフォーマット"
@@ -108,19 +190,48 @@ run = "pnpm format:check"
 
 [tasks."web:format:graphql"]
 description = "GraphQL SDLのフォーマット"
-run = "mise exec -- web/node_modules/.bin/oxfmt --write 'graphql/**/*.graphql'"
+run = "web/node_modules/.bin/oxfmt --write 'graphql/**/*.graphql'"
 
 [tasks."web:format:graphql:check"]
 description = "GraphQL SDLのフォーマット検査"
-run = "mise exec -- web/node_modules/.bin/oxfmt --check 'graphql/**/*.graphql'"
+run = "web/node_modules/.bin/oxfmt --check 'graphql/**/*.graphql'"
 
-[tasks.api]
-description = "APIの起動"
-run = "cargo run -p horse-api"
+[tasks."serve:local"]
+alias = "api"
+description = "ローカルのHorse APIを起動"
+run = "cargo run --locked -p horse-api"
+
+[tasks.storybook]
+description = "本番APIなしでHorseの画面を開く"
+dir = "web"
+run = "pnpm storybook"
+
+[tasks."storybook:build"]
+description = "Storybookの静的出力を生成"
+dir = "web"
+run = "pnpm storybook:build"
+
+[tasks."ui:storybook"]
+description = "Storybook全画面を実ブラウザーのスマホ幅で検査"
+dir = "web"
+run = "pnpm storybook:check"
 
 [tasks."hash:migrations"]
+description = "Atlas Migrationのチェックサムを再生成"
 run = "atlas migrate hash --dir file://rust-migrations"
 
 [tasks."db:migrate"]
+alias = "rust:db:migrate"
 description = "Rust用PostgreSQLマイグレーション"
-run = "atlas migrate apply --config file://atlas-rust.hcl --env rust"
+run = '''
+set -eu
+export RUST_DATABASE_URL="${RUST_DATABASE_URL:-${DATABASE_URL:?DATABASE_URLまたはRUST_DATABASE_URLを設定してください}}"
+atlas migrate apply --config file://atlas-rust.hcl --env rust
+'''
+
+[tasks."db:test:migrate"]
+description = "HORSE_TEST_DATABASE_URLで指定した専用DBにマイグレーション"
+run = '''
+: "${HORSE_TEST_DATABASE_URL:?HORSE_TEST_DATABASE_URLに専用テストDBのURLを設定してください}"
+RUST_DATABASE_URL="$HORSE_TEST_DATABASE_URL" mise run db:migrate
+'''

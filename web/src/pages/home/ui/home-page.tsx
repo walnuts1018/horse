@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Camera, ChevronRight, Plus, Upload } from "lucide-react";
+import { Camera, ChevronRight, ClipboardCheck, Plus, ShoppingBasket, Upload } from "lucide-react";
 import { startTransition, useEffect, useMemo, useState } from "react";
 import { useLazyLoadQuery } from "react-relay";
 
@@ -110,19 +110,49 @@ export function HomePage({
   const sharedBalance = sum(
     sharedAccounts.map((account) => accountBalanceById.get(account.id) ?? 0),
   );
+  const hasRecords =
+    purchases.length > 0 ||
+    dashboard.pendingPurchases.totalCount > 0 ||
+    monthTotal !== 0 ||
+    settlement.__typename === "ClosedSettlement" ||
+    settlementDues.fundingDueYen !== 0 ||
+    settlementDues.creditYen !== 0 ||
+    accountBalances.accountBalances.some(({ balanceYen }) => Number(balanceYen) !== 0);
+  if (!hasRecords) {
+    return (
+      <div className="home-page">
+        <header className="home-toolbar">
+          <h1>{household.name}</h1>
+        </header>
+        <section className="home-first-purchase" aria-labelledby="first-purchase-title">
+          <span className="home-first-purchase-icon" aria-hidden="true">
+            <ShoppingBasket size={26} strokeWidth={1.6} />
+          </span>
+          <h2 id="first-purchase-title">最初の買い物</h2>
+          <AddPurchaseLink householdId={household.id} onActivate={onNavigateToPurchase} />
+        </section>
+      </div>
+    );
+  }
   return (
     <div className="home-page">
       <header className="home-toolbar">
         <h1>{household.name}</h1>
-        <Link
-          className="button button-primary"
-          to="/households/$householdId/new"
-          params={{ householdId: household.id }}
-          onClick={onNavigateToPurchase}
-        >
-          <Plus size={17} /> 買い物を追加
-        </Link>
+        <AddPurchaseLink householdId={household.id} onActivate={onNavigateToPurchase} />
       </header>
+      {dashboard.pendingPurchases.totalCount > 0 && (
+        <Link
+          className="home-review-link"
+          to="/households/$householdId/ledger"
+          params={{ householdId: household.id }}
+          search={{ recordMode: "purchases", viewMode: "purchases", reviewStatusFilter: "PENDING" }}
+        >
+          <ClipboardCheck size={19} aria-hidden="true" />
+          <span>未確認の買い物</span>
+          <span className="home-review-count">{dashboard.pendingPurchases.totalCount}件</span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </Link>
+      )}
       <section className="home-metrics" aria-label="今月の家計">
         <Link
           className="home-metric"
@@ -210,6 +240,25 @@ export function HomePage({
       )}
       <SetupGuidance household={household} />
     </div>
+  );
+}
+
+function AddPurchaseLink({
+  householdId,
+  onActivate,
+}: {
+  householdId: string;
+  onActivate: () => void;
+}) {
+  return (
+    <Link
+      className="button button-primary"
+      to="/households/$householdId/new"
+      params={{ householdId }}
+      onClick={onActivate}
+    >
+      <Plus size={17} aria-hidden="true" /> 買い物を追加
+    </Link>
   );
 }
 
