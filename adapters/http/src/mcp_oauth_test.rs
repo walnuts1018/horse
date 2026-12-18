@@ -1,6 +1,8 @@
 use super::*;
 use axum::body::{Body, to_bytes};
-use diesel::{insert_into, update};
+use diesel::{ExpressionMethods, insert_into, update};
+use diesel_async::RunQueryDsl;
+use horse_postgres_common::schema::public::{household_members, households, members};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -40,6 +42,17 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
             .execute(&mut conn)
             .await
             .unwrap();
+        diesel::sql_query(
+            "INSERT INTO mcp_oauth_grants (id, household_id, issuer, subject, client_id, owner_member_id, can_read, can_write_pending, can_write_document) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, true, false, false)",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(household_id)
+        .bind::<diesel::sql_types::Text, _>("https://id.example/realms/households")
+        .bind::<diesel::sql_types::Text, _>(subject)
+        .bind::<diesel::sql_types::Text, _>("test-mcp")
+        .bind::<diesel::sql_types::Uuid, _>(member_id)
+        .execute(&mut conn)
+        .await
+        .unwrap();
     }
 
     // 公開テスト鍵とサンプルトークンのみを使い、署名の検証はモックしない。
@@ -126,13 +139,16 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
         "extra_audience",
         "expired",
         "invalid_signature",
+        "missing_client",
+        "client_mismatch",
+        "client_empty",
     ] {
         let response = call_context(fixtures[token].as_str(), json!({}))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{token}");
     }
-    for token in ["no_read", "no_member"] {
+    for token in ["no_read", "no_member", "different_client"] {
         let response = call_context(fixtures[token].as_str(), json!({}))
             .await
             .unwrap();
@@ -190,6 +206,9 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
 
         for (token, name) in [
             ("valid", "First household"),
+            ("client_id_only", "First household"),
+            ("client_both", "First household"),
+            ("both_scopes", "First household"),
             ("valid_second", "Second household"),
         ] {
             let result = read_response(
@@ -220,6 +239,21 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
     )
     .await;
     assert_eq!(result["error"]["code"], -32602);
+
+    diesel::sql_query("UPDATE mcp_oauth_grants SET revoked_at = now() WHERE subject = $1")
+        .bind::<diesel::sql_types::Text, _>("first-subject")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let revoked = call_context(fixtures["valid"].as_str(), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::FORBIDDEN);
+    diesel::sql_query("UPDATE mcp_oauth_grants SET revoked_at = NULL WHERE subject = $1")
+        .bind::<diesel::sql_types::Text, _>("first-subject")
+        .execute(&mut conn)
+        .await
+        .unwrap();
 
     update(household_members::table)
         .set(household_members::left_at.eq(diesel::dsl::now))

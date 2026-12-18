@@ -396,6 +396,22 @@ pub mod public {
     }
 
     diesel::table! {
+        mcp_oauth_grants (id) {
+            id -> Uuid,
+            household_id -> Uuid,
+            issuer -> Text,
+            subject -> Text,
+            client_id -> Text,
+            owner_member_id -> Uuid,
+            can_read -> Bool,
+            can_write_pending -> Bool,
+            can_write_document -> Bool,
+            granted_at -> Timestamptz,
+            revoked_at -> Nullable<Timestamptz>,
+        }
+    }
+
+    diesel::table! {
         members (id) {
             id -> Uuid,
             oidc_subject -> Text,
@@ -947,6 +963,7 @@ pub mod public {
         journal_entries,
         journals,
         ledger_entries,
+        mcp_oauth_grants,
         members,
         oidc_sessions,
         oidc_states,

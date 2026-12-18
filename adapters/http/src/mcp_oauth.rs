@@ -40,6 +40,22 @@ struct AccessTokenClaims {
     sub: String,
     aud: Audience,
     scope: Option<String>,
+    client_id: Option<String>,
+    azp: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VerifiedOAuthIdentity {
+    pub issuer: String,
+    pub subject: String,
+    pub client_id: String,
+    scopes: Vec<String>,
+}
+
+impl VerifiedOAuthIdentity {
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|value| value == scope)
+    }
 }
 
 #[derive(Deserialize)]
@@ -108,7 +124,10 @@ impl McpOAuth {
         &self.0.metadata
     }
 
-    pub(crate) async fn verify_read_token(&self, token: &str) -> Result<String, OAuthError> {
+    pub(crate) async fn verify_read_token(
+        &self,
+        token: &str,
+    ) -> Result<VerifiedOAuthIdentity, OAuthError> {
         let header = decode_header(token).map_err(|_| OAuthError::InvalidToken)?;
         let kid = header.kid.as_deref().ok_or(OAuthError::InvalidToken)?;
         if kid.is_empty()
@@ -190,7 +209,7 @@ fn verify_claims(
     key: &DecodingKey,
     issuer: &str,
     resource: &str,
-) -> Result<String, OAuthError> {
+) -> Result<VerifiedOAuthIdentity, OAuthError> {
     let mut validation = Validation::new(Algorithm::RS256);
     validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
     validation.set_issuer(&[issuer]);
@@ -203,14 +222,30 @@ fn verify_claims(
     if !claims.aud.matches_exactly(resource) || claims.sub.is_empty() {
         return Err(OAuthError::InvalidToken);
     }
-    if !claims.scope.is_some_and(|value| {
-        value
+    let client_id = match (claims.client_id, claims.azp) {
+        (Some(client_id), Some(azp)) if client_id == azp && !client_id.trim().is_empty() => {
+            client_id
+        }
+        (Some(client_id), None) | (None, Some(client_id)) if !client_id.trim().is_empty() => {
+            client_id
+        }
+        _ => return Err(OAuthError::InvalidToken),
+    };
+    let identity = VerifiedOAuthIdentity {
+        issuer: issuer.to_owned(),
+        subject: claims.sub,
+        client_id,
+        scopes: claims
+            .scope
+            .unwrap_or_default()
             .split_ascii_whitespace()
-            .any(|scope| scope == READ_SCOPE)
-    }) {
+            .map(str::to_owned)
+            .collect(),
+    };
+    if !identity.has_scope(READ_SCOPE) {
         return Err(OAuthError::InsufficientScope);
     }
-    Ok(claims.sub)
+    Ok(identity)
 }
 
 fn parse_https(value: &str) -> Option<Url> {

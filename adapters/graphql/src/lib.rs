@@ -21,6 +21,7 @@ pub mod household_membership;
 pub mod household_query;
 pub mod ledger_entry;
 pub mod ledger_query;
+mod mcp_grants;
 pub mod member_pool;
 pub mod monthly_spending_query;
 pub mod node_batch_catalog_planning;
@@ -132,6 +133,7 @@ pub struct Ports {
     pub observation_node_batch_query: std::sync::Arc<
         dyn evidence_application::observation_node_batch_query::ObservationNodeBatchQuery,
     >,
+    pub mcp_grant_admin: mcp_grants::McpGrantAdmin,
     pub household_query: std::sync::Arc<dyn household_application::household_query::HouseholdQuery>,
     pub create_household: std::sync::Arc<dyn household_application::ports::HouseholdStore>,
     pub household_membership:
@@ -199,6 +201,7 @@ pub fn schema(ports: Ports) -> Schema {
         .data(ports.node_financial_batch_query)
         .data(ports.purchase_node_batch_query)
         .data(ports.observation_node_batch_query)
+        .data(ports.mcp_grant_admin)
         .data(ports.household_query)
         .data(ports.create_household)
         .data(ports.household_membership)
@@ -227,6 +230,14 @@ pub struct QueryRoot;
 
 #[Object(name = "Query")]
 impl QueryRoot {
+    async fn mcp_grants(
+        &self,
+        ctx: &Context<'_>,
+        household_id: ID,
+    ) -> Result<Option<Vec<mcp_grants::McpGrantObject>>> {
+        mcp_grants::list(ctx, household_id).await
+    }
+
     async fn node(&self, ctx: &Context<'_>, id: ID) -> Result<Option<ledger_entry::Node>> {
         node_query::graphql_node(ctx, id).await
     }
@@ -665,6 +676,22 @@ pub struct MutationRoot;
 
 #[Object]
 impl MutationRoot {
+    async fn set_mcp_grant(
+        &self,
+        ctx: &Context<'_>,
+        input: mcp_grants::SetMcpGrantInput,
+    ) -> Result<mcp_grants::SetMcpGrantResult> {
+        mcp_grants::set(ctx, input).await
+    }
+
+    async fn revoke_mcp_grant(
+        &self,
+        ctx: &Context<'_>,
+        input: mcp_grants::RevokeMcpGrantInput,
+    ) -> Result<mcp_grants::RevokeMcpGrantResult> {
+        mcp_grants::revoke(ctx, input).await
+    }
+
     async fn create_category(
         &self,
         ctx: &Context<'_>,
@@ -1142,6 +1169,7 @@ pub enum MutationErrorCode {
     field(name = "message", ty = "&String")
 )]
 pub enum MutationError {
+    McpGrantUserError(mcp_grants::McpGrantUserError),
     CreateCategoryUserError(category::CreateCategoryUserError),
     UpdateCategoryNameUserError(category::UpdateCategoryNameUserError),
     SetCategoryArchivedUserError(category::SetCategoryArchivedUserError),

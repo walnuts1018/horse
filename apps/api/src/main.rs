@@ -50,6 +50,12 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     };
     let graphql_schema = schema(
         horse_graphql_api::Ports {
+            mcp_grant_admin: mcp_oauth.as_ref().map(|_| {
+                Arc::new(household_postgres::mcp_grants::McpGrantAdmin::new(
+                    pool.clone(),
+                    oidc_issuer.clone(),
+                )) as _
+            }),
             account_history_query: Arc::new(
                 bookkeeping_postgres::account_history_query::PostgresAccountHistoryQuery::new(
                     pool.clone(),

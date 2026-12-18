@@ -16,6 +16,7 @@ import { ManageCategoriesSection } from "./manage-categories-section";
 import { ManageDefaultAllocationSection } from "./manage-default-allocation-section";
 import { ManageFundingSchedules } from "./manage-funding-schedules";
 import { ManageHouseholdInvitations } from "./manage-household-invitations";
+import { ManageMcpGrants } from "./manage-mcp-grants";
 import { ManageRecurringExpenses } from "./manage-recurring-expenses";
 import { ManageTags } from "./manage-tags";
 import { SettingsMembersSection } from "./settings-members-section";
@@ -198,6 +199,15 @@ export function SettingsPage({
           onLeave={onLeave}
           onNotice={onNotice}
         />
+        {isOwner && viewerId && activeTab === "members" && (
+          <ManageMcpGrants
+            key={household.id}
+            householdId={household.id}
+            viewerId={viewerId}
+            markFormClean={changes.markFormClean}
+            setSettingsPending={changes.setPending}
+          />
+        )}
       </div>
     </>
   );

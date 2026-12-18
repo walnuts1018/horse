@@ -8,12 +8,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use diesel::{ExpressionMethods, JoinOnDsl, QueryDsl};
-use diesel_async::RunQueryDsl;
-use horse_postgres_common::{
-    PgPool,
-    schema::public::{household_members, households, members},
-};
+use diesel_async::AsyncConnection;
+use horse_postgres_common::PgPool;
+use household_postgres::mcp_grants::{self, McpScope, OAuthIdentity};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -175,8 +172,8 @@ async fn authenticate(State(state): State<McpState>, mut request: Request, next:
     let Some(token) = bearer(request.headers()) else {
         return challenge(oauth, StatusCode::UNAUTHORIZED, None);
     };
-    let subject = match oauth.verify_read_token(token).await {
-        Ok(subject) => subject,
+    let identity = match oauth.verify_read_token(token).await {
+        Ok(identity) => identity,
         Err(OAuthError::InvalidToken) => {
             return challenge(oauth, StatusCode::UNAUTHORIZED, Some("invalid_token"));
         }
@@ -188,7 +185,7 @@ async fn authenticate(State(state): State<McpState>, mut request: Request, next:
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
-    let households = match member_households(&state.pool, &subject).await {
+    let households = match granted_households(&state.pool, &identity).await {
         Ok(households) if !households.is_empty() => households,
         Ok(_) => return StatusCode::FORBIDDEN.into_response(),
         Err(_) => {
@@ -201,6 +198,7 @@ async fn authenticate(State(state): State<McpState>, mut request: Request, next:
     request
         .extensions_mut()
         .insert(AuthorizedHouseholds(households));
+    request.extensions_mut().insert(identity);
     let mut response = next.run(request).await;
     response
         .headers_mut()
@@ -208,22 +206,28 @@ async fn authenticate(State(state): State<McpState>, mut request: Request, next:
     response
 }
 
-async fn member_households(pool: &PgPool, subject: &str) -> Result<Vec<HouseholdContext>, ()> {
+async fn granted_households(
+    pool: &PgPool,
+    identity: &oauth::VerifiedOAuthIdentity,
+) -> Result<Vec<HouseholdContext>, ()> {
     let mut conn = pool.get().await.map_err(|_| ())?;
-    // OIDCのsubは発行元内でのみ一意なので、Horseが既存のログインに使う発行元の検証後にだけ照合する。
-    let rows = members::table
-        .inner_join(household_members::table.on(household_members::member_id.eq(members::id)))
-        .inner_join(households::table.on(households::id.eq(household_members::household_id)))
-        .filter(members::oidc_subject.eq(subject))
-        .filter(household_members::left_at.is_null())
-        .select((households::id, households::name))
-        .order(households::id.asc())
-        .load::<(Uuid, String)>(&mut conn)
+    let identity = OAuthIdentity {
+        issuer: &identity.issuer,
+        subject: &identity.subject,
+        client_id: &identity.client_id,
+    };
+    let households = (*conn)
+        .transaction::<_, diesel::result::Error, _>(async |conn| {
+            mcp_grants::list_authorized(conn, &identity, McpScope::Read).await
+        })
         .await
         .map_err(|_| ())?;
-    Ok(rows
+    Ok(households
         .into_iter()
-        .map(|(household_id, name)| HouseholdContext { household_id, name })
+        .map(|household| HouseholdContext {
+            household_id: household.household_id,
+            name: household.name,
+        })
         .collect())
 }
 

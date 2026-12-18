@@ -2503,6 +2503,7 @@ dependencies = [
  "horse-object-storage",
  "horse-postgres-common",
  "horse-test-infra",
+ "household-postgres",
  "jsonwebtoken",
  "reqwest 0.13.5",
  "rmcp",
