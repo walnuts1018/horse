@@ -2,8 +2,9 @@ use async_graphql::{Context, Error, ID, Result, SimpleObject, Union};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::account_balance_analysis_query::{
     AccountBalanceAnalysisQuery, AccountBalanceAnalysisQueryError,
+    AccountBalanceChange as AccountBalanceChangeModel,
 };
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use uuid::Uuid;
 
 use crate::{DateTime, Long, pagination::PageInfo, policy_mutations::YearMonth};
@@ -115,18 +116,19 @@ pub async fn resolve_account_balance_analysis(
         .await
         .map_err(map_query_error)?;
 
+    let resolved_sources =
+        resolve_sources_batch(ctx, household_id, &analysis.changes).await?;
+
     let mut edges = Vec::with_capacity(analysis.changes.len());
     for change in analysis.changes {
-        let source = resolve_source(
-            ctx,
-            household_id,
+        let source = resolve_source_from_batch(
+            &resolved_sources,
             account_id,
             change.source_kind.as_str(),
             change.source_id,
             &analysis.account_name,
             &analysis.account_kind,
-        )
-        .await?;
+        )?;
         edges.push(AccountBalanceChangeEdge {
             cursor: encode_cursor(change.journal_id),
             node: AccountBalanceChange {
@@ -166,9 +168,138 @@ fn parse_month(value: &str) -> Result<NaiveDate> {
         .map_err(|_| Error::new("invalid YearMonth"))
 }
 
-async fn resolve_source(
+struct ResolvedBalanceSources {
+    purchase_nodes: std::collections::HashMap<(String, Uuid), crate::ledger_entry::Node>,
+    ledger_nodes: std::collections::HashMap<Uuid, crate::ledger_entry::Node>,
+    account_nodes: std::collections::HashMap<(String, Uuid), crate::ledger_entry::Node>,
+    transfer_nodes: std::collections::HashMap<Uuid, crate::ledger_entry::Node>,
+}
+
+async fn resolve_sources_batch(
     ctx: &Context<'_>,
     household_id: Uuid,
+    changes: &[AccountBalanceChangeModel],
+) -> Result<ResolvedBalanceSources> {
+    let mut purchase_keys = Vec::new();
+    let mut ledger_entry_ids = Vec::new();
+    let mut account_keys = Vec::new();
+    let mut transfer_ids = Vec::new();
+
+    for change in changes {
+        match change.source_kind.as_str() {
+            "PURCHASE" => {
+                let key = ("Purchase".to_owned(), change.source_id);
+                if !purchase_keys.contains(&key) {
+                    purchase_keys.push(key);
+                }
+            }
+            "CORRECTION" => {
+                let key = ("PurchaseCorrection".to_owned(), change.source_id);
+                if !purchase_keys.contains(&key) {
+                    purchase_keys.push(key);
+                }
+            }
+            "FUNDING" | "PURCHASE_LEDGER_ENTRY" | "CORRECTION_LEDGER_ENTRY" => {
+                if !ledger_entry_ids.contains(&change.source_id) {
+                    ledger_entry_ids.push(change.source_id);
+                }
+            }
+            "ACCOUNT_MOVEMENT" => {
+                let key = ("AccountMovement".to_owned(), change.source_id);
+                if !account_keys.contains(&key) {
+                    account_keys.push(key);
+                }
+            }
+            "ACCOUNT_INCOME" => {
+                let key = ("AccountIncome".to_owned(), change.source_id);
+                if !account_keys.contains(&key) {
+                    account_keys.push(key);
+                }
+            }
+            "TRANSFER" => {
+                if !transfer_ids.contains(&change.source_id) {
+                    transfer_ids.push(change.source_id);
+                }
+            }
+            "ACCOUNT_OPENING_BALANCE" => {}
+            other => {
+                return Err(crate::internal_error(format!(
+                    "unsupported account balance source kind {other}"
+                )));
+            }
+        }
+    }
+
+    let purchase_nodes = if purchase_keys.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        crate::node_purchase_batch::load(ctx, &[household_id], &purchase_keys).await?
+    };
+    let ledger_nodes = if ledger_entry_ids.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        crate::node_ledger_entry_batch::load(ctx, &[household_id], &ledger_entry_ids).await?
+    };
+    let account_nodes = if account_keys.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        crate::node_query::load_account_nodes(ctx, &[household_id], &account_keys).await?
+    };
+    let transfer_nodes = if transfer_ids.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        let now = chrono::Utc::now();
+        let next_month = if now.month() == 12 {
+            NaiveDate::from_ymd_opt(now.year() + 1, 1, 1)
+        } else {
+            NaiveDate::from_ymd_opt(now.year(), now.month() + 1, 1)
+        }
+        .ok_or_else(|| crate::internal_error("invalid next month"))?;
+        let period_end = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(
+            next_month
+                .checked_add_signed(chrono::Duration::days(i64::from(now.day() - 1)))
+                .ok_or_else(|| crate::internal_error("invalid next month date"))?
+                .and_time(now.time()),
+            chrono::Utc,
+        );
+        let projection = ctx
+            .data::<std::sync::Arc<
+                dyn cross_context_application::node_financial_batch::NodeFinancialBatchQuery,
+            >>()?
+            .load(
+                cross_context_application::node_financial_batch::NodeFinancialBatchInput {
+                    household_ids: vec![household_id],
+                    funding_schedule_ids: Vec::new(),
+                    budget_ids: Vec::new(),
+                    loan_balance_ids: Vec::new(),
+                    ledger_entry_ids: Vec::new(),
+                    transfer_ids,
+                    period_start: now,
+                    period_end,
+                },
+            )
+            .await
+            .map_err(crate::internal_error)?;
+        let mut map = std::collections::HashMap::new();
+        for (transfer_id, value) in projection.transfers_by_id {
+            let entry = crate::ledger_entry::LedgerEntry::try_from(value)
+                .map(crate::ledger_entry::Node::from)
+                .map_err(crate::internal_error)?;
+            map.insert(transfer_id, entry);
+        }
+        map
+    };
+
+    Ok(ResolvedBalanceSources {
+        purchase_nodes,
+        ledger_nodes,
+        account_nodes,
+        transfer_nodes,
+    })
+}
+
+fn resolve_source_from_batch(
+    batch: &ResolvedBalanceSources,
     account_id: Uuid,
     source_kind: &str,
     source_id: Uuid,
@@ -192,46 +323,44 @@ async fn resolve_source(
         ));
     }
 
-    let node = if source_kind == "TRANSFER" {
-        crate::node_query::resolve_transfer_id_as_ledger_entry(ctx, household_id, source_id).await?
-    } else {
-        let type_name = match source_kind {
-            "PURCHASE" => "Purchase",
-            "CORRECTION" => {
-                return crate::purchase_mutations::resolve_purchase_correction_node(
-                    ctx,
-                    household_id,
-                    source_id,
-                )
-                .await
-                .and_then(|node| match node {
-                    Node::PurchaseWideCorrection(value) => {
-                        Ok(AccountBalanceSource::PurchaseWideCorrection(value))
-                    }
-                    Node::PurchaseItemCorrection(value) => {
-                        Ok(AccountBalanceSource::PurchaseItemCorrection(value))
-                    }
-                    _ => Err(crate::internal_error(
-                        "purchase correction resolved to an unexpected node type",
-                    )),
-                });
-            }
-            "FUNDING" => "FundingLedgerEntry",
-            "ACCOUNT_MOVEMENT" => "AccountMovement",
-            "ACCOUNT_INCOME" => "AccountIncome",
-            "PURCHASE_LEDGER_ENTRY" => "PurchaseLedgerEntry",
-            "CORRECTION_LEDGER_ENTRY" => "CorrectionLedgerEntry",
-            other => {
-                return Err(crate::internal_error(format!(
-                    "unsupported account balance source kind {other}"
-                )));
-            }
-        };
-        crate::node_query::resolve_graphql_node(ctx, household_id, type_name, source_id).await?
-    };
+    let node = match source_kind {
+        "PURCHASE" => batch
+            .purchase_nodes
+            .get(&("Purchase".to_owned(), source_id))
+            .cloned(),
+        "CORRECTION" => batch
+            .purchase_nodes
+            .get(&("PurchaseCorrection".to_owned(), source_id))
+            .cloned(),
+        "FUNDING" | "PURCHASE_LEDGER_ENTRY" | "CORRECTION_LEDGER_ENTRY" => {
+            batch.ledger_nodes.get(&source_id).cloned()
+        }
+        "ACCOUNT_MOVEMENT" => batch
+            .account_nodes
+            .get(&("AccountMovement".to_owned(), source_id))
+            .cloned(),
+        "ACCOUNT_INCOME" => batch
+            .account_nodes
+            .get(&("AccountIncome".to_owned(), source_id))
+            .cloned(),
+        "TRANSFER" => batch.transfer_nodes.get(&source_id).cloned(),
+        other => {
+            return Err(crate::internal_error(format!(
+                "unsupported account balance source kind {other}"
+            )));
+        }
+    }
+    .ok_or_else(|| Error::new("not found"))?;
+
     match node {
         Node::Purchase(value) if source_kind == "PURCHASE" => {
             Ok(AccountBalanceSource::Purchase(value))
+        }
+        Node::PurchaseWideCorrection(value) if source_kind == "CORRECTION" => {
+            Ok(AccountBalanceSource::PurchaseWideCorrection(value))
+        }
+        Node::PurchaseItemCorrection(value) if source_kind == "CORRECTION" => {
+            Ok(AccountBalanceSource::PurchaseItemCorrection(value))
         }
         Node::AccountMovement(value) if source_kind == "ACCOUNT_MOVEMENT" => {
             Ok(AccountBalanceSource::AccountMovement(value))

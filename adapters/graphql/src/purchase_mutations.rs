@@ -245,35 +245,6 @@ impl PurchaseObject {
     }
 }
 
-pub(crate) async fn resolve_purchase_correction_node(
-    ctx: &Context<'_>,
-    household_id: Uuid,
-    correction_id: Uuid,
-) -> Result<crate::ledger_entry::Node> {
-    let actor = crate::actor(ctx)?;
-    let household_ids = ctx
-        .data::<std::sync::Arc<dyn household_application::household_query::HouseholdQuery>>()?
-        .list_household_ids(actor.0)
-        .await
-        .map_err(crate::internal_error)?;
-    if !household_ids.contains(&household_id) {
-        return Err(async_graphql::Error::new("not found"));
-    }
-    let nodes = crate::node_purchase_batch::load(
-        ctx,
-        &[household_id],
-        &[("PurchaseCorrection".to_owned(), correction_id)],
-    )
-    .await?;
-    let Some(node) = nodes
-        .get(&("PurchaseCorrection".to_owned(), correction_id))
-        .cloned()
-    else {
-        return Err(async_graphql::Error::new("not found"));
-    };
-    Ok(node)
-}
-
 #[derive(Clone, Debug, SimpleObject)]
 pub struct CreatePurchaseSuccess {
     pub result: PurchaseObject,
@@ -370,8 +341,8 @@ pub struct ReviewPurchaseSuccess {
 
 #[derive(Clone, Debug, SimpleObject)]
 pub struct ReviewPurchaseUserError {
-    code: MutationErrorCode,
-    message: String,
+    pub(crate) code: MutationErrorCode,
+    pub(crate) message: String,
 }
 
 #[derive(Union)]

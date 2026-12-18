@@ -74,14 +74,19 @@ pub async fn shared_purchase_draft(
     id: ID,
 ) -> Result<Option<SharedPurchaseDraft>> {
     let actor = crate::actor(ctx)?;
-    let draft_id = Uuid::parse_str(id.as_str()).map_err(internal_error)?;
+    let Ok(draft_id) = Uuid::parse_str(id.as_str()) else {
+        return Ok(None);
+    };
     match ctx
         .data::<Arc<dyn bookkeeping_application::purchase_mutations::PurchaseMutationHandler>>()?
         .get_shared_draft(actor.0, draft_id)
         .await
     {
         Ok(draft) => graphql_draft(draft).map(Some),
-        Err(error) => Err(internal_error(format!("{error:?}"))),
+        Err(SharedPurchaseDraftError::NotFound | SharedPurchaseDraftError::BadInput) => Ok(None),
+        Err(error @ SharedPurchaseDraftError::Infrastructure(_)) => {
+            Err(internal_error(format!("{error:?}")))
+        }
     }
 }
 

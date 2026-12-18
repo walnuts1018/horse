@@ -680,7 +680,7 @@ async fn list_documents(
         None => None,
     };
     use horse_postgres_common::schema::public::{
-        evidence_links, household_members, source_documents,
+        household_members, source_documents,
     };
     let mut pooled = match state.pool.get().await {
         Ok(pooled) => pooled,
@@ -711,6 +711,15 @@ async fn list_documents(
     }
     if let Some(to) = to {
         documents_query = documents_query.filter(source_documents::created_at.lt(to));
+    }
+    if !store_filter.is_empty() {
+        use diesel::PgTextExpressionMethods;
+        let escaped = store_filter
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        documents_query =
+            documents_query.filter(source_documents::original_filename.ilike(format!("%{escaped}%")));
     }
     if let Some((cursor_created_at, cursor_id)) = cursor {
         documents_query = documents_query.filter(
@@ -771,11 +780,7 @@ async fn list_documents(
     let documents = documents_query
         .order_by(source_documents::created_at.desc())
         .then_order_by(source_documents::id.desc())
-        .limit(if store_filter.is_empty() {
-            first + 1
-        } else {
-            5001
-        })
+        .limit(first + 1)
         .select((
             source_documents::id,
             source_documents::sha256,
@@ -793,59 +798,48 @@ async fn list_documents(
             chrono::DateTime<chrono::Utc>,
         )>(&mut *pooled)
         .await;
-    let documents = match documents {
+    let mut documents = match documents {
         Ok(documents) => documents,
         Err(error) => {
             tracing::error!(error = ?error, "Document list lookup failed");
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
-    let mut results = Vec::new();
-    for (id, sha256, mime_type, source_kind, name, created_at) in documents {
-        let has_evidence = diesel::select(diesel::dsl::exists(
-            evidence_links::table
-                .filter(evidence_links::household_id.eq(household_id))
-                .filter(evidence_links::source_document_id.eq(id)),
-        ))
-        .get_result::<bool>(&mut *pooled)
-        .await;
-        let has_evidence = match has_evidence {
-            Ok(has_evidence) => has_evidence,
-            Err(error) => {
-                tracing::error!(error = ?error, "Document evidence lookup failed");
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-            }
-        };
-        let (confirmations, attachments, attachment_parent) =
-            match document_relationships(&mut pooled, household_id, id).await {
-                Ok(relationships) => relationships,
-                Err(error) => {
-                    tracing::error!(error = ?error, "Document relationships lookup failed");
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                }
-            };
-        if !store_filter.is_empty() && !name.to_lowercase().contains(&store_filter.to_lowercase()) {
-            continue;
-        }
-        results.push(json!({
-            "id": id,
-            "householdId": household_id,
-            "name": name,
-            "sha256": sha256,
-            "mimeType": mime_type,
-            "sourceKind": source_kind,
-            "createdAt": created_at,
-            "confirmations": confirmations,
-            "hasEvidence": has_evidence,
-            "attachments": attachments,
-            "attachmentParent": attachment_parent
-        }));
-        if results.len() > first as usize {
-            break;
-        }
+    let has_more = documents.len() > first as usize;
+    if has_more {
+        documents.truncate(first as usize);
     }
-    let next_cursor = if results.len() > first as usize {
-        results.truncate(first as usize);
+    let doc_ids: Vec<uuid::Uuid> = documents.iter().map(|row| row.0).collect();
+    let batch = match load_document_list_batch(&mut pooled, household_id, &doc_ids).await {
+        Ok(batch) => batch,
+        Err(error) => {
+            tracing::error!(error = ?error, "Document list batch lookup failed");
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    };
+    let results: Vec<Value> = documents
+        .into_iter()
+        .map(|(id, sha256, mime_type, source_kind, name, created_at)| {
+            let has_evidence = batch.evidence_doc_ids.contains(&id);
+            let confirmations = batch.confirmations_by_doc.get(&id).cloned().unwrap_or_default();
+            let attachments = batch.attachments_by_doc.get(&id).cloned().unwrap_or_default();
+            let attachment_parent = batch.parent_by_doc.get(&id).cloned();
+            json!({
+                "id": id,
+                "householdId": household_id,
+                "name": name,
+                "sha256": sha256,
+                "mimeType": mime_type,
+                "sourceKind": source_kind,
+                "createdAt": created_at,
+                "confirmations": confirmations,
+                "hasEvidence": has_evidence,
+                "attachments": attachments,
+                "attachmentParent": attachment_parent
+            })
+        })
+        .collect();
+    let next_cursor = if has_more {
         results.last().and_then(|last| {
             let id = last
                 .get("id")?
@@ -862,6 +856,198 @@ async fn list_documents(
         None
     };
     Json(json!({"documents": results, "nextCursor": next_cursor})).into_response()
+}
+
+struct DocumentListBatch {
+    evidence_doc_ids: std::collections::HashSet<uuid::Uuid>,
+    confirmations_by_doc: std::collections::HashMap<uuid::Uuid, Vec<Value>>,
+    attachments_by_doc: std::collections::HashMap<uuid::Uuid, Vec<Value>>,
+    parent_by_doc: std::collections::HashMap<uuid::Uuid, Value>,
+}
+
+async fn load_document_list_batch(
+    connection: &mut diesel_async::AsyncPgConnection,
+    household_id: uuid::Uuid,
+    doc_ids: &[uuid::Uuid],
+) -> Result<DocumentListBatch, diesel::result::Error> {
+    use horse_postgres_common::schema::public::{
+        evidence_links, purchase_corrections, source_confirmations, source_document_attachments,
+        source_documents,
+    };
+    use std::collections::{HashMap, HashSet};
+
+    if doc_ids.is_empty() {
+        return Ok(DocumentListBatch {
+            evidence_doc_ids: HashSet::new(),
+            confirmations_by_doc: HashMap::new(),
+            attachments_by_doc: HashMap::new(),
+            parent_by_doc: HashMap::new(),
+        });
+    }
+
+    let evidence_doc_ids: HashSet<uuid::Uuid> = evidence_links::table
+        .filter(evidence_links::household_id.eq(household_id))
+        .filter(evidence_links::source_document_id.eq_any(doc_ids))
+        .select(evidence_links::source_document_id)
+        .distinct()
+        .load::<uuid::Uuid>(connection)
+        .await?
+        .into_iter()
+        .collect();
+
+    let confirmation_rows = source_confirmations::table
+        .filter(source_confirmations::household_id.eq(household_id))
+        .filter(source_confirmations::source_document_id.eq_any(doc_ids))
+        .order_by((
+            source_confirmations::source_document_id.asc(),
+            source_confirmations::source_reference.asc(),
+        ))
+        .select((
+            source_confirmations::source_document_id,
+            source_confirmations::source_reference,
+            source_confirmations::purchase_id,
+            source_confirmations::correction_id,
+            source_confirmations::account_movement_id,
+            source_confirmations::account_income_id,
+            source_confirmations::transfer_id,
+        ))
+        .load::<(
+            uuid::Uuid,
+            String,
+            Option<uuid::Uuid>,
+            Option<uuid::Uuid>,
+            Option<uuid::Uuid>,
+            Option<uuid::Uuid>,
+            Option<uuid::Uuid>,
+        )>(connection)
+        .await?;
+
+    let correction_ids: Vec<uuid::Uuid> = confirmation_rows
+        .iter()
+        .filter_map(|row| row.3)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let corrections_by_id: HashMap<uuid::Uuid, uuid::Uuid> = if correction_ids.is_empty() {
+        HashMap::new()
+    } else {
+        purchase_corrections::table
+            .filter(purchase_corrections::id.eq_any(&correction_ids))
+            .select((purchase_corrections::id, purchase_corrections::purchase_id))
+            .load::<(uuid::Uuid, uuid::Uuid)>(connection)
+            .await?
+            .into_iter()
+            .collect()
+    };
+
+    let mut confirmations_by_doc: HashMap<uuid::Uuid, Vec<Value>> = HashMap::new();
+    for (
+        doc_id,
+        source_reference,
+        purchase_id,
+        correction_id,
+        account_movement_id,
+        account_income_id,
+        transfer_id,
+    ) in confirmation_rows
+    {
+        let resolved_purchase =
+            purchase_id.or_else(|| correction_id.and_then(|id| corrections_by_id.get(&id).copied()));
+        let mut confirmation = json!({
+            "sourceReference": source_reference,
+            "purchaseId": resolved_purchase.map(|id| id.to_string()).unwrap_or_default(),
+        });
+        if let Some(id) = correction_id {
+            confirmation["correctionId"] = json!(id);
+        }
+        if let Some(id) = account_movement_id {
+            confirmation["accountMovementId"] = json!(id);
+        }
+        if let Some(id) = account_income_id {
+            confirmation["accountIncomeId"] = json!(id);
+        }
+        if let Some(id) = transfer_id {
+            confirmation["transferId"] = json!(id);
+        }
+        confirmations_by_doc.entry(doc_id).or_default().push(confirmation);
+    }
+
+    let attachment_rows = source_document_attachments::table
+        .filter(source_document_attachments::household_id.eq(household_id))
+        .filter(
+            source_document_attachments::parent_document_id
+                .eq_any(doc_ids)
+                .or(source_document_attachments::child_document_id.eq_any(doc_ids)),
+        )
+        .order_by((
+            source_document_attachments::parent_document_id.asc(),
+            source_document_attachments::attachment_index.asc(),
+        ))
+        .select((
+            source_document_attachments::parent_document_id,
+            source_document_attachments::child_document_id,
+            source_document_attachments::filename,
+            source_document_attachments::mime_type,
+            source_document_attachments::attachment_index,
+        ))
+        .load::<(uuid::Uuid, uuid::Uuid, String, String, i32)>(connection)
+        .await?;
+
+    let mut related_doc_ids = HashSet::new();
+    for (parent_id, child_id, _, _, _) in &attachment_rows {
+        related_doc_ids.insert(*parent_id);
+        related_doc_ids.insert(*child_id);
+    }
+    let related_doc_ids: Vec<uuid::Uuid> = related_doc_ids.into_iter().collect();
+    let doc_names: HashMap<uuid::Uuid, String> = if related_doc_ids.is_empty() {
+        HashMap::new()
+    } else {
+        source_documents::table
+            .filter(source_documents::household_id.eq(household_id))
+            .filter(source_documents::id.eq_any(&related_doc_ids))
+            .select((source_documents::id, source_documents::original_filename))
+            .load::<(uuid::Uuid, String)>(connection)
+            .await?
+            .into_iter()
+            .collect()
+    };
+
+    let doc_id_set: HashSet<uuid::Uuid> = doc_ids.iter().copied().collect();
+    let mut attachments_by_doc: HashMap<uuid::Uuid, Vec<Value>> = HashMap::new();
+    let mut parent_by_doc: HashMap<uuid::Uuid, Value> = HashMap::new();
+    for (parent_id, child_id, filename, mime_type, index) in attachment_rows {
+        if doc_id_set.contains(&parent_id)
+            && let Some(child_name) = doc_names.get(&child_id)
+        {
+            attachments_by_doc.entry(parent_id).or_default().push(json!({
+                "id": child_id,
+                "name": child_name,
+                "filename": filename,
+                "mimeType": mime_type
+            }));
+        }
+        if doc_id_set.contains(&child_id)
+            && !parent_by_doc.contains_key(&child_id)
+            && let Some(parent_name) = doc_names.get(&parent_id)
+        {
+            parent_by_doc.insert(
+                child_id,
+                json!({
+                    "id": parent_id,
+                    "name": parent_name,
+                    "filename": filename,
+                    "index": index
+                }),
+            );
+        }
+    }
+
+    Ok(DocumentListBatch {
+        evidence_doc_ids,
+        confirmations_by_doc,
+        attachments_by_doc,
+        parent_by_doc,
+    })
 }
 
 fn parse_document_date(
@@ -1228,15 +1414,14 @@ async fn delete_document(
             if has_evidence || has_confirmation || has_attachments {
                 return Err(diesel::result::Error::RollbackTransaction);
             }
-            let mut metadata = document.3;
-            let Some(metadata) = metadata.as_object_mut() else {
-                return Err(diesel::result::Error::RollbackTransaction);
-            };
-            metadata.insert("deletionPending".to_owned(), Value::Bool(true));
-            diesel::update(source_documents::table.filter(source_documents::id.eq(document_id)))
-                .set(source_documents::metadata.eq(Value::Object(metadata.clone())))
-                .execute(conn)
-                .await?;
+            let deleted = diesel::delete(
+                source_documents::table.filter(source_documents::id.eq(document_id)),
+            )
+            .execute(conn)
+            .await?;
+            if deleted != 1 {
+                return Err(diesel::result::Error::NotFound);
+            }
             Ok((document.1, document.2))
         })
         .await;
@@ -1247,7 +1432,7 @@ async fn delete_document(
             return (StatusCode::CONFLICT, "document cannot be deleted").into_response();
         }
         Err(error) => {
-            tracing::error!(error = ?error, "Document deletion validation failed");
+            tracing::error!(error = ?error, "Document deletion failed");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
@@ -1261,10 +1446,12 @@ async fn delete_document(
     for key in &keys {
         let mut connection = match state.pool.get().await {
             Ok(connection) => connection,
-            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            Err(error) => {
+                tracing::warn!(error = ?error, key, "Document object reference check skipped after DB delete");
+                continue;
+            }
         };
         let referenced = source_documents::table
-            .filter(source_documents::id.ne(document_id))
             .filter(
                 source_documents::object_key
                     .eq(key)
@@ -1274,77 +1461,20 @@ async fn delete_document(
             .first::<uuid::Uuid>(&mut *connection)
             .await
             .optional();
+        drop(connection);
         match referenced {
             Ok(Some(_)) => continue,
             Ok(None) => {}
             Err(error) => {
-                tracing::error!(error = ?error, "Document object reference lookup failed");
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                tracing::warn!(error = ?error, key, "Document object reference lookup failed after DB delete");
+                continue;
             }
         }
-        drop(connection);
         if let Err(error) = store.delete(key).await {
-            tracing::error!(error = ?error, "Document object deletion failed");
-            return StatusCode::BAD_GATEWAY.into_response();
+            tracing::warn!(error = ?error, key, "Document object deletion failed after DB delete");
         }
     }
-    let mut connection = match state.pool.get().await {
-        Ok(connection) => connection,
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    };
-    let deleted = (*connection)
-        .transaction::<usize, diesel::result::Error, _>(async |conn| {
-            let metadata = source_documents::table
-                .filter(source_documents::id.eq(document_id))
-                .for_update()
-                .select(source_documents::metadata)
-                .first::<Value>(conn)
-                .await?;
-            if metadata.get("deletionPending") != Some(&Value::Bool(true)) {
-                return Err(diesel::result::Error::RollbackTransaction);
-            }
-            let has_evidence = diesel::select(diesel::dsl::exists(
-                evidence_links::table.filter(evidence_links::source_document_id.eq(document_id)),
-            ))
-            .get_result::<bool>(conn)
-            .await?;
-            let has_confirmation = diesel::select(diesel::dsl::exists(
-                source_confirmations::table
-                    .filter(source_confirmations::source_document_id.eq(document_id)),
-            ))
-            .get_result::<bool>(conn)
-            .await?;
-            let has_attachments = diesel::select(diesel::dsl::exists(
-                source_document_attachments::table.filter(
-                    source_document_attachments::parent_document_id
-                        .eq(document_id)
-                        .or(source_document_attachments::child_document_id.eq(document_id)),
-                ),
-            ))
-            .get_result::<bool>(conn)
-            .await?;
-            if has_evidence || has_confirmation || has_attachments {
-                return Err(diesel::result::Error::RollbackTransaction);
-            }
-            diesel::delete(source_documents::table.filter(source_documents::id.eq(document_id)))
-                .execute(conn)
-                .await
-        })
-        .await;
-    match deleted {
-        Ok(1) => StatusCode::NO_CONTENT.into_response(),
-        Err(diesel::result::Error::RollbackTransaction) => (
-            StatusCode::CONFLICT,
-            "document deletion is no longer allowed",
-        )
-            .into_response(),
-        Err(diesel::result::Error::NotFound) => StatusCode::NO_CONTENT.into_response(),
-        Ok(_) => (StatusCode::CONFLICT, "document deletion is not pending").into_response(),
-        Err(error) => {
-            tracing::error!(error = ?error, "Document deletion failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 fn decode_household_id(value: &str) -> Option<uuid::Uuid> {

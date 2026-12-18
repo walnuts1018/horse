@@ -93,11 +93,16 @@ struct PendingPurchaseEvent {
 }
 
 #[derive(Default)]
+struct HubState {
+    purchases: HashMap<u64, Watch<PurchaseChange>>,
+    drafts: HashMap<u64, Watch<SharedPurchaseDraftChange>>,
+    next_id: u64,
+    started: bool,
+}
+
+#[derive(Default)]
 pub struct SubscriptionHub {
-    purchases: Mutex<HashMap<u64, Watch<PurchaseChange>>>,
-    drafts: Mutex<HashMap<u64, Watch<SharedPurchaseDraftChange>>>,
-    next_id: Mutex<u64>,
-    started: Mutex<bool>,
+    state: Mutex<HubState>,
 }
 
 impl SubscriptionHub {
@@ -106,21 +111,19 @@ impl SubscriptionHub {
     }
 
     fn start(self: &Arc<Self>, query: Arc<dyn SubscriptionQuery>) {
-        let Ok(mut started) = self.started.lock() else {
-            return;
-        };
-        if *started {
-            return;
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.started {
+                return;
+            }
+            state.started = true;
         }
-        *started = true;
         let hub = Arc::clone(self);
         tokio::spawn(async move {
             let mut delay = Duration::from_secs(1);
             loop {
                 tokio::time::sleep(delay).await;
-                hub.remove_closed_watches();
-                if hub.is_idle() {
-                    *hub.started.lock().unwrap_or_else(|e| e.into_inner()) = false;
+                if hub.stop_if_idle() {
                     break;
                 }
                 match hub.poll(query.as_ref()).await {
@@ -143,8 +146,9 @@ impl SubscriptionHub {
 
     async fn poll_purchases(&self, query: &dyn SubscriptionQuery) -> Result<bool> {
         let cursors: Vec<(Uuid, i64)> = {
-            let watches = self.purchases.lock().unwrap_or_else(|e| e.into_inner());
-            watches
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state
+                .purchases
                 .values()
                 .map(|watch| (watch.key, watch.cursor))
                 .collect()
@@ -255,9 +259,10 @@ impl SubscriptionHub {
                 purchase_id,
             } = row;
             let targets: Vec<u64> = self
-                .purchases
+                .state
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
+                .purchases
                 .iter()
                 .filter_map(|(id, watch)| {
                     (watch.key == household && watch.cursor < cursor).then_some(*id)
@@ -292,12 +297,14 @@ impl SubscriptionHub {
                     occurred_at: DateTime::from(created_at),
                     purchase,
                 };
-                let mut watches = self.purchases.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(watch) = watches.get_mut(&id)
-                    && watch.tx.try_send(change).is_ok()
-                {
-                    watch.cursor = cursor;
-                    delivered = true;
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(watch) = state.purchases.get_mut(&id) {
+                    if watch.tx.try_send(change).is_ok() {
+                        watch.cursor = cursor;
+                        delivered = true;
+                    } else {
+                        state.purchases.remove(&id);
+                    }
                 }
             }
         }
@@ -306,9 +313,10 @@ impl SubscriptionHub {
 
     fn advance_purchase(&self, id: u64, cursor: i64) {
         if let Some(watch) = self
-            .purchases
+            .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .purchases
             .get_mut(&id)
         {
             watch.cursor = cursor;
@@ -317,9 +325,10 @@ impl SubscriptionHub {
 
     async fn poll_drafts(&self, query: &dyn SubscriptionQuery) -> Result<bool> {
         let watches: Vec<(u64, Uuid, i64)> = self
-            .drafts
+            .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .drafts
             .iter()
             .map(|(id, watch)| (*id, watch.key, watch.cursor))
             .collect();
@@ -344,17 +353,20 @@ impl SubscriptionHub {
         for (id, draft_id, cursor) in watches {
             let revision = revisions.get(&draft_id).copied();
             if let Some(revision) = revision.filter(|revision| *revision > cursor) {
-                let mut watches = self.drafts.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(watch) = watches.get_mut(&id)
-                    && watch
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(watch) = state.drafts.get_mut(&id) {
+                    if watch
                         .tx
                         .try_send(SharedPurchaseDraftChange {
                             cursor: revision.to_string(),
                         })
                         .is_ok()
-                {
-                    watch.cursor = revision;
-                    delivered = true;
+                    {
+                        watch.cursor = revision;
+                        delivered = true;
+                    } else {
+                        state.drafts.remove(&id);
+                    }
                 }
             }
         }
@@ -454,9 +466,76 @@ mod tests {
 
         hub.poll_purchases(&query).await.unwrap();
 
-        let watches = hub.purchases.lock().unwrap();
-        assert_eq!(watches[&watch_a].cursor, 5);
-        assert_eq!(watches[&watch_b].cursor, 0);
+        let state = hub.state.lock().unwrap();
+        assert_eq!(state.purchases[&watch_a].cursor, 5);
+        assert_eq!(state.purchases[&watch_b].cursor, 0);
+    }
+
+    #[tokio::test]
+    async fn slow_consumer_is_evicted_without_blocking_other_watchers() {
+        let draft_id = Uuid::now_v7();
+        let hub = SubscriptionHub::default();
+        let (tx_slow, mut rx_slow) = mpsc::channel(1);
+        let (tx_fast, mut rx_fast) = mpsc::channel(2);
+        let slow_id = hub
+            .register_draft(draft_id, 0, [1_u8; 32], tx_slow)
+            .unwrap();
+        let fast_id = hub
+            .register_draft(draft_id, 0, [2_u8; 32], tx_fast)
+            .unwrap();
+
+        {
+            let mut state = hub.state.lock().unwrap();
+            let tx = &mut state.drafts.get_mut(&slow_id).unwrap().tx;
+            while tx
+                .try_send(SharedPurchaseDraftChange {
+                    cursor: "0".into(),
+                })
+                .is_ok()
+            {}
+        }
+
+        struct DraftQuery {
+            draft_id: Uuid,
+        }
+        #[async_trait::async_trait]
+        impl SubscriptionQuery for DraftQuery {
+            async fn session_is_valid(&self, _: Uuid, _: [u8; 32]) -> std::result::Result<bool, String> {
+                Ok(true)
+            }
+            async fn household_access(&self, _: Uuid, _: Uuid) -> std::result::Result<bool, String> {
+                Ok(true)
+            }
+            async fn latest_purchase_cursor(&self, _: Uuid) -> std::result::Result<i64, String> {
+                Ok(0)
+            }
+            async fn purchase_events(&self, _: Vec<(Uuid, i64)>) -> std::result::Result<Vec<PurchaseEvent>, String> {
+                Ok(vec![])
+            }
+            async fn purchase_id_for_item(&self, _: Uuid) -> std::result::Result<Option<Uuid>, String> {
+                Ok(None)
+            }
+            async fn purchase_snapshot(&self, _: Uuid, _: Uuid) -> std::result::Result<Option<PurchaseSnapshot>, String> {
+                Ok(None)
+            }
+            async fn shared_draft_revision(&self, _: Uuid, _: i64) -> std::result::Result<Option<i64>, String> {
+                Ok(Some(5))
+            }
+            async fn shared_draft_is_accessible(&self, _: Uuid, _: Uuid) -> std::result::Result<bool, String> {
+                Ok(true)
+            }
+            async fn shared_draft_revisions(&self, _: Vec<(Uuid, i64)>) -> std::result::Result<HashMap<Uuid, i64>, String> {
+                Ok(HashMap::from([(self.draft_id, 5)]))
+            }
+        }
+
+        hub.poll_drafts(&DraftQuery { draft_id }).await.unwrap();
+        let state = hub.state.lock().unwrap();
+        assert!(!state.drafts.contains_key(&slow_id));
+        assert_eq!(state.drafts[&fast_id].cursor, 5);
+        drop(state);
+        let _ = rx_slow.try_recv();
+        assert_eq!(rx_fast.try_recv().unwrap().cursor, "5");
     }
 
     #[test]
@@ -732,40 +811,33 @@ fn parse_cursor(value: &str) -> Result<i64> {
 }
 
 impl SubscriptionHub {
-    fn remove_closed_watches(&self) {
-        self.purchases
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, watch| !watch.tx.is_closed());
-        self.drafts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, watch| !watch.tx.is_closed());
+    fn remove_closed_watches_locked(state: &mut HubState) {
+        state.purchases.retain(|_, watch| !watch.tx.is_closed());
+        state.drafts.retain(|_, watch| !watch.tx.is_closed());
     }
-    fn is_idle(&self) -> bool {
-        self.purchases
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
-            && self
-                .drafts
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_empty()
+
+    fn stop_if_idle(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Self::remove_closed_watches_locked(&mut state);
+        if state.purchases.is_empty() && state.drafts.is_empty() {
+            state.started = false;
+            true
+        } else {
+            false
+        }
     }
-    fn check_capacity_locked(
-        purchases: &HashMap<u64, Watch<PurchaseChange>>,
-        drafts: &HashMap<u64, Watch<SharedPurchaseDraftChange>>,
-        session_token_hash: [u8; 32],
-    ) -> Result<()> {
-        if purchases.len() + drafts.len() >= MAX_SUBSCRIPTIONS_GLOBAL {
+
+    fn check_capacity_locked(state: &HubState, session_token_hash: [u8; 32]) -> Result<()> {
+        if state.purchases.len() + state.drafts.len() >= MAX_SUBSCRIPTIONS_GLOBAL {
             return Err(Error::new("too many active subscriptions"));
         }
-        let session_count = purchases
+        let session_count = state
+            .purchases
             .values()
             .filter(|watch| watch.session_token_hash == session_token_hash)
             .count()
-            + drafts
+            + state
+                .drafts
                 .values()
                 .filter(|watch| watch.session_token_hash == session_token_hash)
                 .count();
@@ -776,10 +848,9 @@ impl SubscriptionHub {
     }
 
     fn check_capacity(&self, session_token_hash: [u8; 32]) -> Result<()> {
-        self.remove_closed_watches();
-        let purchases = self.purchases.lock().unwrap_or_else(|e| e.into_inner());
-        let drafts = self.drafts.lock().unwrap_or_else(|e| e.into_inner());
-        Self::check_capacity_locked(&purchases, &drafts, session_token_hash)
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Self::remove_closed_watches_locked(&mut state);
+        Self::check_capacity_locked(&state, session_token_hash)
     }
 
     fn register_purchase(
@@ -789,13 +860,12 @@ impl SubscriptionHub {
         session_token_hash: [u8; 32],
         tx: mpsc::Sender<PurchaseChange>,
     ) -> Result<u64> {
-        let mut purchases = self.purchases.lock().unwrap_or_else(|e| e.into_inner());
-        let drafts = self.drafts.lock().unwrap_or_else(|e| e.into_inner());
-        Self::check_capacity_locked(&purchases, &drafts, session_token_hash)?;
-        let mut next = self.next_id.lock().unwrap_or_else(|e| e.into_inner());
-        *next += 1;
-        let id = *next;
-        purchases.insert(
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Self::remove_closed_watches_locked(&mut state);
+        Self::check_capacity_locked(&state, session_token_hash)?;
+        state.next_id += 1;
+        let id = state.next_id;
+        state.purchases.insert(
             id,
             Watch {
                 key,
@@ -814,13 +884,12 @@ impl SubscriptionHub {
         session_token_hash: [u8; 32],
         tx: mpsc::Sender<SharedPurchaseDraftChange>,
     ) -> Result<u64> {
-        let purchases = self.purchases.lock().unwrap_or_else(|e| e.into_inner());
-        let mut drafts = self.drafts.lock().unwrap_or_else(|e| e.into_inner());
-        Self::check_capacity_locked(&purchases, &drafts, session_token_hash)?;
-        let mut next = self.next_id.lock().unwrap_or_else(|e| e.into_inner());
-        *next += 1;
-        let id = *next;
-        drafts.insert(
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Self::remove_closed_watches_locked(&mut state);
+        Self::check_capacity_locked(&state, session_token_hash)?;
+        state.next_id += 1;
+        let id = state.next_id;
+        state.drafts.insert(
             id,
             Watch {
                 key,
@@ -831,16 +900,20 @@ impl SubscriptionHub {
         );
         Ok(id)
     }
+
     fn remove_purchase(&self, id: u64) {
-        self.purchases
+        self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .purchases
             .remove(&id);
     }
+
     fn remove_draft(&self, id: u64) {
-        self.drafts
+        self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .drafts
             .remove(&id);
     }
 }

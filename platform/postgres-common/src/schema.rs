@@ -86,70 +86,6 @@ pub mod public {
     }
 
     diesel::table! {
-        bank_statement_import_attempts (import_id, attempt_no) {
-            household_id -> Uuid,
-            import_id -> Uuid,
-            attempt_no -> Int4,
-            status -> Text,
-            started_at -> Timestamptz,
-            finished_at -> Nullable<Timestamptz>,
-            error_code -> Nullable<Text>,
-            error_message -> Nullable<Text>,
-        }
-    }
-
-    diesel::table! {
-        bank_statement_imports (id) {
-            id -> Uuid,
-            household_id -> Uuid,
-            source_document_id -> Uuid,
-            account_id -> Uuid,
-            status -> Text,
-            idempotency_key -> Text,
-            content_hash -> Text,
-            statement_start -> Nullable<Date>,
-            statement_end -> Nullable<Date>,
-            row_count -> Int4,
-            attempt_count -> Int4,
-            max_attempts -> Int4,
-            error_code -> Nullable<Text>,
-            error_message -> Nullable<Text>,
-            available_at -> Timestamptz,
-            started_at -> Nullable<Timestamptz>,
-            finished_at -> Nullable<Timestamptz>,
-            lease_token -> Nullable<Uuid>,
-            lease_expires_at -> Nullable<Timestamptz>,
-            created_by -> Uuid,
-            created_at -> Timestamptz,
-            updated_at -> Timestamptz,
-        }
-    }
-
-    diesel::table! {
-        bank_statement_rows (id) {
-            id -> Uuid,
-            household_id -> Uuid,
-            source_document_id -> Uuid,
-            import_id -> Uuid,
-            observation_id -> Nullable<Uuid>,
-            row_number -> Int4,
-            source_reference -> Text,
-            external_transaction_id -> Text,
-            transaction_kind -> Text,
-            occurred_at -> Nullable<Timestamptz>,
-            value_date -> Nullable<Date>,
-            amount_yen -> Int8,
-            balance_after_yen -> Nullable<Int8>,
-            currency_code -> Text,
-            description -> Text,
-            merchant -> Text,
-            raw_row -> Jsonb,
-            row_hash -> Text,
-            created_at -> Timestamptz,
-        }
-    }
-
-    diesel::table! {
         budgets (id) {
             id -> Uuid,
             household_id -> Uuid,
@@ -408,6 +344,18 @@ pub mod public {
             can_write_document -> Bool,
             granted_at -> Timestamptz,
             revoked_at -> Nullable<Timestamptz>,
+        }
+    }
+
+    diesel::table! {
+        mcp_oauth_link_attempts (member_id) {
+            member_id -> Uuid,
+            session_hash -> Bytea,
+            state_hash -> Bytea,
+            household_id -> Uuid,
+            verifier -> Text,
+            expires_at -> Timestamptz,
+            claimed_at -> Nullable<Timestamptz>,
         }
     }
 
@@ -866,24 +814,6 @@ pub mod public {
     }
 
     diesel::table! {
-        statement_reconciliation_candidates (id) {
-            id -> Uuid,
-            household_id -> Uuid,
-            import_id -> Uuid,
-            statement_row_id -> Uuid,
-            entity_kind -> Text,
-            entity_id -> Uuid,
-            score -> Numeric,
-            rationale -> Jsonb,
-            decision -> Text,
-            rank -> Int4,
-            decided_by -> Nullable<Uuid>,
-            decided_at -> Nullable<Timestamptz>,
-            created_at -> Timestamptz,
-        }
-    }
-
-    diesel::table! {
         tags (id) {
             id -> Uuid,
             household_id -> Uuid,
@@ -934,6 +864,7 @@ pub mod public {
     diesel::joinable!(idempotency_records -> households (household_id));
     diesel::joinable!(journals -> households (household_id));
     diesel::joinable!(ledger_entries -> households (household_id));
+    diesel::joinable!(mcp_oauth_link_attempts -> members (member_id));
     diesel::joinable!(mcp_oauth_subject_links -> members (member_id));
     diesel::joinable!(oidc_sessions -> members (member_id));
     diesel::joinable!(pools -> households (household_id));
@@ -952,9 +883,6 @@ pub mod public {
         allocation_defaults,
         allocation_rule_weights,
         allocation_rules,
-        bank_statement_import_attempts,
-        bank_statement_imports,
-        bank_statement_rows,
         budgets,
         budget_versions,
         categories,
@@ -973,6 +901,7 @@ pub mod public {
         journals,
         ledger_entries,
         mcp_oauth_grants,
+        mcp_oauth_link_attempts,
         mcp_oauth_subject_links,
         members,
         oidc_sessions,
@@ -1006,7 +935,6 @@ pub mod public {
         source_document_attachments,
         source_documents,
         source_observations,
-        statement_reconciliation_candidates,
         tags,
         transfers,
     );

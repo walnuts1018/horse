@@ -1,11 +1,11 @@
 use async_graphql::{Context, Error, ID, Result};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::ledger_entry::{self, LedgerEntry};
+use crate::ledger_entry;
 
 pub async fn graphql_node(ctx: &Context<'_>, global_id: ID) -> Result<Option<ledger_entry::Node>> {
     graphql_node_with_households(ctx, global_id, None, None, None, None).await
@@ -339,7 +339,7 @@ pub async fn graphql_nodes(
         if decoded.type_name == "Settlement" {
             let key = decode_settlement_payload(&decoded.payload)?;
             if !household_ids.contains(&key.0) {
-                return Err(Error::new("not found"));
+                continue;
             }
             if !settlement_keys.contains(&key) {
                 settlement_keys.push(key);
@@ -487,7 +487,7 @@ fn requested_ids(requested: &[(String, Uuid)], type_name: &str) -> Vec<Uuid> {
     ids
 }
 
-async fn load_account_nodes(
+pub(crate) async fn load_account_nodes(
     ctx: &Context<'_>,
     household_ids: &[Uuid],
     requested: &[(String, Uuid)],
@@ -712,62 +712,6 @@ pub(crate) async fn resolve_graphql_node(
         }
         _ => Err(Error::new(format!("unsupported node type {type_name}"))),
     }
-}
-
-pub(crate) async fn resolve_transfer_id_as_ledger_entry(
-    ctx: &Context<'_>,
-    household_id: Uuid,
-    transfer_id: Uuid,
-) -> Result<ledger_entry::Node> {
-    let actor = crate::actor(ctx)?;
-    ctx.data::<Arc<dyn household_application::household_query::HouseholdQuery>>()?
-        .load_household(actor.0, household_id)
-        .await
-        .map_err(|error| match error {
-            household_application::household_query::HouseholdQueryError::HouseholdNotFound => {
-                Error::new("not found")
-            }
-            error => crate::internal_error(error),
-        })?;
-    let now = chrono::Utc::now();
-    let next_month = if now.month() == 12 {
-        NaiveDate::from_ymd_opt(now.year() + 1, 1, 1)
-    } else {
-        NaiveDate::from_ymd_opt(now.year(), now.month() + 1, 1)
-    }
-    .ok_or_else(|| crate::internal_error("invalid next month"))?;
-    let period_end = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(
-        next_month
-            .checked_add_signed(chrono::Duration::days(i64::from(now.day() - 1)))
-            .ok_or_else(|| crate::internal_error("invalid next month date"))?
-            .and_time(now.time()),
-        chrono::Utc,
-    );
-    let projection = ctx
-        .data::<Arc<dyn cross_context_application::node_financial_batch::NodeFinancialBatchQuery>>(
-        )?
-        .load(
-            cross_context_application::node_financial_batch::NodeFinancialBatchInput {
-                household_ids: vec![household_id],
-                funding_schedule_ids: Vec::new(),
-                budget_ids: Vec::new(),
-                loan_balance_ids: Vec::new(),
-                ledger_entry_ids: Vec::new(),
-                transfer_ids: vec![transfer_id],
-                period_start: now,
-                period_end,
-            },
-        )
-        .await
-        .map_err(crate::internal_error)?;
-    let value = projection
-        .transfers_by_id
-        .get(&transfer_id)
-        .cloned()
-        .ok_or_else(|| Error::new("not found"))?;
-    LedgerEntry::try_from(value)
-        .map(ledger_entry::Node::from)
-        .map_err(crate::internal_error)
 }
 
 pub(crate) fn decode_global_node_id(value: &ID, expected_type: &str) -> Result<Uuid> {

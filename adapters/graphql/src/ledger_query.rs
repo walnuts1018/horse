@@ -44,13 +44,38 @@ pub async fn graphql_ledger(
         })
         .await
         .map_err(map_query_error)?;
+    let mut purchase_keys = Vec::new();
+    for row in &page.rows {
+        let purchase_id = match row.source_kind.as_str() {
+            "purchase" | "PURCHASE" => Some(row.source_id),
+            "correction" | "CORRECTION" => Some(row.source_purchase_id.ok_or_else(|| {
+                crate::internal_error("correction ledger entry has no source purchase")
+            })?),
+            _ => None,
+        };
+        if let Some(purchase_id) = purchase_id {
+            let key = ("Purchase".to_owned(), purchase_id);
+            if !purchase_keys.contains(&key) {
+                purchase_keys.push(key);
+            }
+        }
+    }
+    let purchase_nodes = if purchase_keys.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        crate::node_purchase_batch::load(ctx, &[household_id], &purchase_keys).await?
+    };
+
     let mut edges = Vec::with_capacity(page.rows.len());
     for row in page.rows {
         let id = row.id;
         let node = match row.source_kind.as_str() {
             "purchase" | "PURCHASE" => {
-                let purchase =
-                    purchase_projection(ctx, actor.0, household_id, row.source_id).await?;
+                let Some(ledger_entry::Node::Purchase(purchase)) =
+                    purchase_nodes.get(&("Purchase".to_owned(), row.source_id)).cloned()
+                else {
+                    return Err(Error::new("not found"));
+                };
                 ledger_entry::purchase_ledger_entry(
                     id,
                     row.occurred_at,
@@ -65,7 +90,11 @@ pub async fn graphql_ledger(
                 let purchase_id = row.source_purchase_id.ok_or_else(|| {
                     crate::internal_error("correction ledger entry has no source purchase")
                 })?;
-                let purchase = purchase_projection(ctx, actor.0, household_id, purchase_id).await?;
+                let Some(ledger_entry::Node::Purchase(purchase)) =
+                    purchase_nodes.get(&("Purchase".to_owned(), purchase_id)).cloned()
+                else {
+                    return Err(Error::new("not found"));
+                };
                 ledger_entry::correction_ledger_entry(
                     id,
                     row.occurred_at,
@@ -128,36 +157,6 @@ pub async fn graphql_ledger(
         page_info,
         total_count,
     })
-}
-
-async fn purchase_projection(
-    ctx: &Context<'_>,
-    actor_id: Uuid,
-    household_id: Uuid,
-    purchase_id: Uuid,
-) -> Result<crate::purchase_mutations::PurchaseObject> {
-    let projection = ctx
-        .data::<std::sync::Arc<
-            dyn bookkeeping_application::purchase_search_query::PurchaseSearchQuery,
-        >>()?
-        .purchase(actor_id, household_id, purchase_id)
-        .await
-        .map_err(map_purchase_query_error)?;
-    crate::purchase_mutations::PurchaseObject::try_from(projection).map_err(crate::internal_error)
-}
-
-fn map_purchase_query_error(
-    error: bookkeeping_application::purchase_search_query::PurchaseSearchQueryError,
-) -> Error {
-    use bookkeeping_application::purchase_search_query::PurchaseSearchQueryError as E;
-    match error {
-        E::HouseholdNotFound | E::PurchaseNotFound => Error::new("not found"),
-        E::InvalidPagination => Error::new("invalid pagination"),
-        E::InvalidCursor | E::CursorNotFound | E::InvalidFilter => {
-            Error::new("invalid purchase query")
-        }
-        E::Infrastructure(error) => crate::internal_error(error),
-    }
 }
 
 fn decode_cursor(cursor: Option<&str>) -> Result<Option<LedgerCursor>> {

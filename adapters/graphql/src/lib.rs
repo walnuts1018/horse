@@ -1271,6 +1271,7 @@ pub enum MutationError {
     CreatePurchaseUserError(purchase_mutations::CreatePurchaseUserError),
     CreateAndPostPurchaseUserError(purchase_mutations::CreateAndPostPurchaseUserError),
     PostPurchaseUserError(purchase_mutations::PostPurchaseUserError),
+    ReviewPurchaseUserError(purchase_mutations::ReviewPurchaseUserError),
     UpdatePurchaseUserError(purchase_edit_mutations::UpdatePurchaseUserError),
     UpdatePurchaseItemUserError(purchase_edit_mutations::UpdatePurchaseItemUserError),
     BulkUpdatePurchaseItemsUserError(purchase_edit_mutations::BulkUpdatePurchaseItemsUserError),

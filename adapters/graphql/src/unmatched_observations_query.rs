@@ -139,10 +139,25 @@ pub(crate) async fn graphql_unmatched_observations(
         })
         .await
         .map_err(map_error)?;
+    let mut purchase_keys = Vec::new();
+    for row in &page.rows {
+        if let Some(purchase_id) = row.confirmed_purchase_id {
+            let key = ("Purchase".to_owned(), purchase_id);
+            if !purchase_keys.contains(&key) {
+                purchase_keys.push(key);
+            }
+        }
+    }
+    let purchase_nodes = if purchase_keys.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        crate::node_purchase_batch::load(ctx, &[household_id], &purchase_keys).await?
+    };
+
     let mut edges = Vec::with_capacity(page.rows.len());
     for row in page.rows {
         let cursor = encode_cursor(row.document_id, &row.source_reference);
-        let node = observation_from_projection(ctx, household_id, row).await?;
+        let node = observation_from_projection(&purchase_nodes, row)?;
         edges.push(UnmatchedObservationEdge { cursor, node });
     }
     let total_count = i32::try_from(page.total_count)
@@ -204,14 +219,21 @@ pub(crate) async fn resolve_unmatched_observation(
     else {
         return Ok(None);
     };
-    Ok(Some(
-        observation_from_projection(ctx, household_id, row).await?,
-    ))
+    let purchase_nodes = if let Some(purchase_id) = row.confirmed_purchase_id {
+        crate::node_purchase_batch::load(
+            ctx,
+            &[household_id],
+            &[("Purchase".to_owned(), purchase_id)],
+        )
+        .await?
+    } else {
+        std::collections::HashMap::new()
+    };
+    Ok(Some(observation_from_projection(&purchase_nodes, row)?))
 }
 
-async fn observation_from_projection(
-    ctx: &Context<'_>,
-    household_id: Uuid,
+fn observation_from_projection(
+    purchase_nodes: &std::collections::HashMap<(String, Uuid), crate::ledger_entry::Node>,
     row: ObservationProjection,
 ) -> Result<Observation> {
     let id = encode_node_id(row.document_id, &row.source_reference)?;
@@ -219,14 +241,8 @@ async fn observation_from_projection(
     let occurred_at = row.occurred_at.map(DateTime::from);
     let amount_yen = Long(row.amount_yen.unwrap_or_default());
     if let Some(purchase_id) = row.confirmed_purchase_id {
-        let purchase_nodes = crate::node_purchase_batch::load(
-            ctx,
-            &[household_id],
-            &[("Purchase".to_owned(), purchase_id)],
-        )
-        .await?;
         let Some(crate::ledger_entry::Node::Purchase(purchase)) =
-            purchase_nodes.get(&("Purchase".to_owned(), purchase_id))
+            purchase_nodes.get(&("Purchase".to_owned(), purchase_id)).cloned()
         else {
             return Err(crate::internal_error(
                 "confirmed observation purchase not found",
