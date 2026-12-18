@@ -10,6 +10,7 @@ use aws_sdk_s3::Client;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 const MAX_DOCUMENT_BYTES: usize = 20 << 20;
@@ -140,7 +141,13 @@ impl ObjectStore {
             .body(aws_sdk_s3::primitives::ByteStream::from(stored_data))
             .send()
             .await;
-        if result.is_err() {
+        if let Err(put_error) = result {
+            // 既存オブジェクトとの同一性で回復できる場合があるため、元の失敗理由を残したうえで確認する。
+            tracing::warn!(
+                error = %put_error,
+                object_key = %object_key,
+                "storing original document failed"
+            );
             let existing = self.get(&object_key, mime_type).await;
             if !existing.is_ok_and(|document| document.data.as_slice() == data) {
                 return Err(StoreError("store original document failed"));
@@ -191,34 +198,38 @@ impl ObjectStore {
         if data.is_empty() {
             return Err(StoreError("original document exceeds limit"));
         }
-        if let Some(original_key) = object_key.split_once("/originals/").map(|(_, key)| key) {
-            if let Some(suffix) = original_key.strip_prefix(EMAIL_V2_PREFIX) {
-                let (key_id, fingerprint_path) = suffix
-                    .split_once('/')
-                    .ok_or(StoreError("decrypt original document failed"))?;
-                let key = self
-                    .email_keys
-                    .get(key_id)
-                    .ok_or(StoreError("decrypt original document failed"))?;
-                data = decrypt_email_body(key, object_key, &data)?;
-                if email_fingerprint(key, &data)? != object_digest(fingerprint_path) {
-                    return Err(StoreError("original document fingerprint mismatch"));
+        // 原本以外のキー形式は検証できないため、素通しせず拒否する。
+        let original_key = original_key(object_key)?;
+        if let Some(suffix) = original_key.strip_prefix(EMAIL_V2_PREFIX) {
+            let (key_id, fingerprint_path) = suffix
+                .split_once('/')
+                .ok_or(StoreError("decrypt original document failed"))?;
+            let key = self
+                .email_keys
+                .get(key_id)
+                .ok_or(StoreError("decrypt original document failed"))?;
+            data = decrypt_email_body(key, object_key, &data)?;
+            let expected = hex::decode(object_digest(fingerprint_path))
+                .map_err(|_| StoreError("original document fingerprint mismatch"))?;
+            let mut fingerprint = email_fingerprint_mac(key)?;
+            fingerprint.update(&data);
+            fingerprint
+                .verify_slice(&expected)
+                .map_err(|_| StoreError("original document fingerprint mismatch"))?;
+        } else if let Some(hash_path) = original_key.strip_prefix(EMAIL_V1_PREFIX) {
+            let mut decrypted = None;
+            for key in self.email_keys.values() {
+                if let Ok(plaintext) = decrypt_email_body(key, object_key, &data) {
+                    decrypted = Some(plaintext);
+                    break;
                 }
-            } else if let Some(hash_path) = original_key.strip_prefix(EMAIL_V1_PREFIX) {
-                let mut decrypted = None;
-                for key in self.email_keys.values() {
-                    if let Ok(plaintext) = decrypt_email_body(key, object_key, &data) {
-                        decrypted = Some(plaintext);
-                        break;
-                    }
-                }
-                data = decrypted.ok_or(StoreError("decrypt original document failed"))?;
-                verify_object_hash(hash_path, &data)?;
-            } else if let Some(key) = original_key.strip_prefix("sse-v1/") {
-                verify_object_hash(key, &data)?;
-            } else {
-                verify_object_hash(original_key, &data)?;
             }
+            data = decrypted.ok_or(StoreError("decrypt original document failed"))?;
+            verify_object_hash(hash_path, &data)?;
+        } else if let Some(key) = original_key.strip_prefix("sse-v1/") {
+            verify_object_hash(key, &data)?;
+        } else {
+            verify_object_hash(original_key, &data)?;
         }
         if data.is_empty() || data.len() > MAX_DOCUMENT_BYTES {
             return Err(StoreError("invalid original document"));
@@ -228,6 +239,13 @@ impl ObjectStore {
             data,
         })
     }
+}
+
+fn original_key(object_key: &str) -> Result<&str, StoreError> {
+    object_key
+        .split_once("/originals/")
+        .map(|(_, key)| key)
+        .ok_or(StoreError("invalid original document key"))
 }
 
 fn new_original_key(household_id: Uuid, digest_path: &str) -> String {
@@ -291,13 +309,17 @@ fn encrypt_email_body(
     Ok(output)
 }
 
-fn email_fingerprint(key: &[u8], plaintext: &[u8]) -> Result<String, StoreError> {
+fn email_fingerprint_mac(key: &[u8]) -> Result<Hmac<Sha256>, StoreError> {
     let mut derivation = <Hmac<Sha256> as hmac::digest::KeyInit>::new_from_slice(key)
         .map_err(|_| StoreError("fingerprint original document failed"))?;
     derivation.update(b"horse/email-object-fingerprint-key/v1");
     let derived = derivation.finalize().into_bytes();
-    let mut fingerprint = <Hmac<Sha256> as hmac::digest::KeyInit>::new_from_slice(&derived)
-        .map_err(|_| StoreError("fingerprint original document failed"))?;
+    <Hmac<Sha256> as hmac::digest::KeyInit>::new_from_slice(&derived)
+        .map_err(|_| StoreError("fingerprint original document failed"))
+}
+
+fn email_fingerprint(key: &[u8], plaintext: &[u8]) -> Result<String, StoreError> {
+    let mut fingerprint = email_fingerprint_mac(key)?;
     fingerprint.update(plaintext);
     Ok(hex::encode(fingerprint.finalize().into_bytes()))
 }
@@ -334,8 +356,13 @@ fn decrypt_email_body(
 }
 
 fn verify_object_hash(object_key: &str, data: &[u8]) -> Result<(), StoreError> {
-    let digest = object_digest(object_key);
-    if digest.len() == 64 && hex::encode(Sha256::digest(data)) != digest {
+    let expected = hex::decode(object_digest(object_key))
+        .map_err(|_| StoreError("invalid object digest format"))?;
+    if expected.len() != 32 {
+        return Err(StoreError("invalid object digest format"));
+    }
+    let actual = Sha256::digest(data);
+    if actual.as_slice().ct_eq(&expected).unwrap_u8() != 1 {
         return Err(StoreError("original document hash mismatch"));
     }
     Ok(())
@@ -367,9 +394,26 @@ mod tests {
         let second = new_original_key(household, &hash);
         assert_ne!(first, second);
         for key in [old_key, first, second] {
-            let (_, path) = key.split_once("/originals/").unwrap();
+            let path = original_key(&key).unwrap();
             assert!(verify_object_hash(path, data).is_ok());
             assert!(verify_object_hash(path, b"other document").is_err());
         }
+    }
+
+    #[test]
+    fn object_hash_verification_rejects_malformed_digests() {
+        let data = b"document";
+        let hash = hex::encode(Sha256::digest(data));
+        assert!(verify_object_hash(&hash, data).is_ok());
+        // 長さの違うダイジェストを検証なしで受け入れると改ざんを検知できない。
+        assert!(verify_object_hash("abc", data).is_err());
+        assert!(verify_object_hash(&format!("{hash}00"), data).is_err());
+        assert!(verify_object_hash(&"z".repeat(64), data).is_err());
+    }
+
+    #[test]
+    fn only_original_object_keys_are_accepted() {
+        assert_eq!(original_key("household/originals/abc/def").unwrap(), "abc/def");
+        assert!(original_key("household/other/abc").is_err());
     }
 }
