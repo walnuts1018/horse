@@ -823,14 +823,106 @@ struct DocumentListBatch {
     parent_by_doc: std::collections::HashMap<uuid::Uuid, Value>,
 }
 
+struct SourceConfirmationRow {
+    document_id: uuid::Uuid,
+    source_reference: String,
+    purchase_id: Option<uuid::Uuid>,
+    correction_id: Option<uuid::Uuid>,
+    account_movement_id: Option<uuid::Uuid>,
+    account_income_id: Option<uuid::Uuid>,
+    transfer_id: Option<uuid::Uuid>,
+}
+
+type SourceConfirmationTuple = (
+    uuid::Uuid,
+    String,
+    Option<uuid::Uuid>,
+    Option<uuid::Uuid>,
+    Option<uuid::Uuid>,
+    Option<uuid::Uuid>,
+    Option<uuid::Uuid>,
+    String,
+    chrono::DateTime<chrono::Utc>,
+    uuid::Uuid,
+);
+
+/// 文書・参照ごとに最新の確認行だけを残し、確定済みのものだけを返す。
+/// 同じ参照は取り消しなどで後から上書きされるため、古い確定行をそのまま返すと無効な紐付けが残る。
+async fn load_latest_confirmed_sources(
+    connection: &mut diesel_async::AsyncPgConnection,
+    household_id: uuid::Uuid,
+    doc_ids: &[uuid::Uuid],
+) -> Result<Vec<SourceConfirmationRow>, diesel::result::Error> {
+    use horse_postgres_common::schema::public::source_confirmations;
+    if doc_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = source_confirmations::table
+        .filter(source_confirmations::household_id.eq(household_id))
+        .filter(source_confirmations::source_document_id.eq_any(doc_ids))
+        .select((
+            source_confirmations::source_document_id,
+            source_confirmations::source_reference,
+            source_confirmations::purchase_id,
+            source_confirmations::correction_id,
+            source_confirmations::account_movement_id,
+            source_confirmations::account_income_id,
+            source_confirmations::transfer_id,
+            source_confirmations::status,
+            source_confirmations::changed_at,
+            source_confirmations::id,
+        ))
+        .load::<SourceConfirmationTuple>(connection)
+        .await?;
+    let mut latest = std::collections::HashMap::<(uuid::Uuid, String), SourceConfirmationTuple>::new();
+    for row in rows {
+        let key = (row.0, row.1.clone());
+        let replaces = latest
+            .get(&key)
+            .is_none_or(|current| (row.8, row.9) > (current.8, current.9));
+        if replaces {
+            latest.insert(key, row);
+        }
+    }
+    let mut rows = latest
+        .into_values()
+        .filter(|row| row.7 == "confirmed")
+        .map(
+            |(
+                document_id,
+                source_reference,
+                purchase_id,
+                correction_id,
+                account_movement_id,
+                account_income_id,
+                transfer_id,
+                _,
+                _,
+                _,
+            )| SourceConfirmationRow {
+                document_id,
+                source_reference,
+                purchase_id,
+                correction_id,
+                account_movement_id,
+                account_income_id,
+                transfer_id,
+            },
+        )
+        .collect::<Vec<_>>();
+    rows.sort_by(|left, right| {
+        (left.document_id, &left.source_reference).cmp(&(right.document_id, &right.source_reference))
+    });
+    Ok(rows)
+}
+
 async fn load_document_list_batch(
     connection: &mut diesel_async::AsyncPgConnection,
     household_id: uuid::Uuid,
     doc_ids: &[uuid::Uuid],
 ) -> Result<DocumentListBatch, diesel::result::Error> {
     use horse_postgres_common::schema::public::{
-        evidence_links, purchase_corrections, source_confirmations, source_document_attachments,
-        source_documents,
+        evidence_links, purchase_corrections, source_document_attachments, source_documents,
     };
     use std::collections::{HashMap, HashSet};
 
@@ -853,36 +945,12 @@ async fn load_document_list_batch(
         .into_iter()
         .collect();
 
-    let confirmation_rows = source_confirmations::table
-        .filter(source_confirmations::household_id.eq(household_id))
-        .filter(source_confirmations::source_document_id.eq_any(doc_ids))
-        .order_by((
-            source_confirmations::source_document_id.asc(),
-            source_confirmations::source_reference.asc(),
-        ))
-        .select((
-            source_confirmations::source_document_id,
-            source_confirmations::source_reference,
-            source_confirmations::purchase_id,
-            source_confirmations::correction_id,
-            source_confirmations::account_movement_id,
-            source_confirmations::account_income_id,
-            source_confirmations::transfer_id,
-        ))
-        .load::<(
-            uuid::Uuid,
-            String,
-            Option<uuid::Uuid>,
-            Option<uuid::Uuid>,
-            Option<uuid::Uuid>,
-            Option<uuid::Uuid>,
-            Option<uuid::Uuid>,
-        )>(connection)
-        .await?;
+    let confirmation_rows =
+        load_latest_confirmed_sources(connection, household_id, doc_ids).await?;
 
     let correction_ids: Vec<uuid::Uuid> = confirmation_rows
         .iter()
-        .filter_map(|row| row.3)
+        .filter_map(|row| row.correction_id)
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -890,6 +958,7 @@ async fn load_document_list_batch(
         HashMap::new()
     } else {
         purchase_corrections::table
+            .filter(purchase_corrections::household_id.eq(household_id))
             .filter(purchase_corrections::id.eq_any(&correction_ids))
             .select((purchase_corrections::id, purchase_corrections::purchase_id))
             .load::<(uuid::Uuid, uuid::Uuid)>(connection)
@@ -899,36 +968,30 @@ async fn load_document_list_batch(
     };
 
     let mut confirmations_by_doc: HashMap<uuid::Uuid, Vec<Value>> = HashMap::new();
-    for (
-        doc_id,
-        source_reference,
-        purchase_id,
-        correction_id,
-        account_movement_id,
-        account_income_id,
-        transfer_id,
-    ) in confirmation_rows
-    {
-        let resolved_purchase = purchase_id
-            .or_else(|| correction_id.and_then(|id| corrections_by_id.get(&id).copied()));
+    for source in confirmation_rows {
+        let resolved_purchase = source.purchase_id.or_else(|| {
+            source
+                .correction_id
+                .and_then(|id| corrections_by_id.get(&id).copied())
+        });
         let mut confirmation = json!({
-            "sourceReference": source_reference,
+            "sourceReference": source.source_reference,
             "purchaseId": resolved_purchase.map(|id| id.to_string()).unwrap_or_default(),
         });
-        if let Some(id) = correction_id {
+        if let Some(id) = source.correction_id {
             confirmation["correctionId"] = json!(id);
         }
-        if let Some(id) = account_movement_id {
+        if let Some(id) = source.account_movement_id {
             confirmation["accountMovementId"] = json!(id);
         }
-        if let Some(id) = account_income_id {
+        if let Some(id) = source.account_income_id {
             confirmation["accountIncomeId"] = json!(id);
         }
-        if let Some(id) = transfer_id {
+        if let Some(id) = source.transfer_id {
             confirmation["transferId"] = json!(id);
         }
         confirmations_by_doc
-            .entry(doc_id)
+            .entry(source.document_id)
             .or_default()
             .push(confirmation);
     }
@@ -1086,37 +1149,19 @@ async fn document_relationships(
     document_id: uuid::Uuid,
 ) -> Result<(Vec<Value>, Vec<Value>, Option<Value>), diesel::result::Error> {
     use horse_postgres_common::schema::public::{
-        purchase_corrections, source_confirmations, source_document_attachments, source_documents,
+        purchase_corrections, source_document_attachments, source_documents,
     };
-    let confirmation_rows = source_confirmations::table
-        .filter(source_confirmations::household_id.eq(household_id))
-        .filter(source_confirmations::source_document_id.eq(document_id))
-        .order_by(source_confirmations::source_reference.asc())
-        .select((
-            source_confirmations::source_reference,
-            source_confirmations::purchase_id,
-            source_confirmations::correction_id,
-            source_confirmations::account_movement_id,
-            source_confirmations::account_income_id,
-            source_confirmations::transfer_id,
-        ))
-        .load::<(
-            String,
-            Option<uuid::Uuid>,
-            Option<uuid::Uuid>,
-            Option<uuid::Uuid>,
-            Option<uuid::Uuid>,
-            Option<uuid::Uuid>,
-        )>(connection)
-        .await?;
+    let confirmation_rows =
+        load_latest_confirmed_sources(connection, household_id, &[document_id]).await?;
     let correction_ids = confirmation_rows
         .iter()
-        .filter_map(|row| row.2)
+        .filter_map(|row| row.correction_id)
         .collect::<Vec<_>>();
     let corrections_by_id = if correction_ids.is_empty() {
         std::collections::HashMap::new()
     } else {
         purchase_corrections::table
+            .filter(purchase_corrections::household_id.eq(household_id))
             .filter(purchase_corrections::id.eq_any(correction_ids))
             .select((purchase_corrections::id, purchase_corrections::purchase_id))
             .load::<(uuid::Uuid, uuid::Uuid)>(connection)
@@ -1124,15 +1169,33 @@ async fn document_relationships(
             .into_iter()
             .collect::<std::collections::HashMap<_, _>>()
     };
-    let confirmations = confirmation_rows.into_iter().map(|(source_reference, purchase_id, correction_id, account_movement_id, account_income_id, transfer_id)| {
-        let resolved_purchase = purchase_id.or_else(|| correction_id.and_then(|id| corrections_by_id.get(&id).copied()));
-        let mut confirmation = json!({"sourceReference": source_reference, "purchaseId": resolved_purchase.map(|id| id.to_string()).unwrap_or_default()});
-        if let Some(id) = correction_id { confirmation["correctionId"] = json!(id); }
-        if let Some(id) = account_movement_id { confirmation["accountMovementId"] = json!(id); }
-        if let Some(id) = account_income_id { confirmation["accountIncomeId"] = json!(id); }
-        if let Some(id) = transfer_id { confirmation["transferId"] = json!(id); }
-        confirmation
-    }).collect::<Vec<_>>();
+    let confirmations = confirmation_rows
+        .into_iter()
+        .map(|source| {
+            let resolved_purchase = source.purchase_id.or_else(|| {
+                source
+                    .correction_id
+                    .and_then(|id| corrections_by_id.get(&id).copied())
+            });
+            let mut confirmation = json!({
+                "sourceReference": source.source_reference,
+                "purchaseId": resolved_purchase.map(|id| id.to_string()).unwrap_or_default(),
+            });
+            if let Some(id) = source.correction_id {
+                confirmation["correctionId"] = json!(id);
+            }
+            if let Some(id) = source.account_movement_id {
+                confirmation["accountMovementId"] = json!(id);
+            }
+            if let Some(id) = source.account_income_id {
+                confirmation["accountIncomeId"] = json!(id);
+            }
+            if let Some(id) = source.transfer_id {
+                confirmation["transferId"] = json!(id);
+            }
+            confirmation
+        })
+        .collect::<Vec<_>>();
     let children = source_document_attachments::table
         .filter(source_document_attachments::household_id.eq(household_id))
         .filter(source_document_attachments::parent_document_id.eq(document_id))
@@ -1144,17 +1207,27 @@ async fn document_relationships(
         ))
         .load::<(uuid::Uuid, String, String)>(connection)
         .await?;
+    let child_ids = children
+        .iter()
+        .map(|(child_id, _, _)| *child_id)
+        .collect::<Vec<_>>();
+    let child_names = if child_ids.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        source_documents::table
+            .filter(source_documents::household_id.eq(household_id))
+            .filter(source_documents::id.eq_any(&child_ids))
+            .select((source_documents::id, source_documents::original_filename))
+            .load::<(uuid::Uuid, String)>(connection)
+            .await?
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>()
+    };
     let mut attachments = Vec::with_capacity(children.len());
     for (child_id, filename, mime_type) in children {
-        let child_name = source_documents::table
-            .filter(source_documents::household_id.eq(household_id))
-            .filter(source_documents::id.eq(child_id))
-            .select(source_documents::original_filename)
-            .first::<String>(connection)
-            .await?;
         attachments.push(json!({
             "id": child_id,
-            "name": child_name,
+            "name": child_names.get(&child_id).cloned().unwrap_or_default(),
             "filename": filename,
             "mimeType": mime_type
         }));
@@ -2514,8 +2587,10 @@ async fn confirm_purchase_sources(
                         source_confirmations::entity_kind.eq("purchase"),
                         source_confirmations::entity_id.eq(purchase_id),
                         source_confirmations::status.eq("confirmed"),
-                        source_confirmations::idempotency_key
-                            .eq(format!("http:{}", uuid::Uuid::now_v7())),
+                        // 同じ紐付けの再送で新しい行を作らないよう、対象を決める値からキーを導出する。
+                        source_confirmations::idempotency_key.eq(format!(
+                            "http:{household_id}:{purchase_id}:{document_id}:{source_reference}"
+                        )),
                         source_confirmations::changed_by.eq(member_id),
                         source_confirmations::changed_at.eq(chrono::Utc::now()),
                     ))
