@@ -516,6 +516,25 @@ function issueCode(issue: GraphQLIssue): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
+/**
+ * 購読ストリームは一時的なサーバー障害だけ再試行する。
+ * 認証・入力エラーは再試行しても回復せず、無限に接続を繰り返すだけになる。
+ */
+function isRetryableSubscriptionError(error: ApiError) {
+  return (
+    error.status === 429 ||
+    (error.status !== undefined && error.status >= 500) ||
+    [
+      "SERVER_ERROR",
+      "INTERNAL",
+      "INTERNAL_SERVER_ERROR",
+      "SERVICE_UNAVAILABLE",
+      "BAD_GATEWAY",
+      "GATEWAY_TIMEOUT",
+    ].includes(error.code ?? "")
+  );
+}
+
 function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
@@ -647,7 +666,7 @@ export function createRelayEnvironment(): Environment {
               }
             } catch (error) {
               if (isAborted()) return;
-              if (error instanceof ApiError) {
+              if (error instanceof ApiError && !isRetryableSubscriptionError(error)) {
                 sink.error(error);
                 return;
               }

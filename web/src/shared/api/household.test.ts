@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createRelayEnvironment, getRelayEnvironment } from "./household";
+import { ApiError, createRelayEnvironment, getRelayEnvironment } from "./household";
 
 function sseResponse(chunks: Uint8Array[]): Response {
   const stream = new ReadableStream<Uint8Array>({
@@ -125,6 +125,80 @@ describe("Relay environment and SSE subscription", () => {
     sub.unsubscribe();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries transient server errors on the subscription stream", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(sseResponse([new TextEncoder().encode("event: complete\n\n")]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const env = createRelayEnvironment();
+    let completedCount = 0;
+    let errored: unknown;
+    env
+      .getNetwork()
+      .execute(
+        {
+          cacheID: "TestSub",
+          id: null,
+          name: "TestSub",
+          operationKind: "subscription",
+          text: "subscription TestSub { purchaseChanges { cursor } }",
+          metadata: {},
+        },
+        {},
+        {},
+      )
+      .subscribe({
+        complete() {
+          completedCount += 1;
+        },
+        error(error: unknown) {
+          errored = error;
+        },
+      });
+
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(errored).toBeUndefined();
+    expect(completedCount).toBe(1);
+  });
+
+  it("stops the subscription stream immediately on authentication errors", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const env = createRelayEnvironment();
+    let errored: unknown;
+    env
+      .getNetwork()
+      .execute(
+        {
+          cacheID: "TestSub",
+          id: null,
+          name: "TestSub",
+          operationKind: "subscription",
+          text: "subscription TestSub { purchaseChanges { cursor } }",
+          metadata: {},
+        },
+        {},
+        {},
+      )
+      .subscribe({
+        error(error: unknown) {
+          errored = error;
+        },
+      });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(errored).toBeInstanceOf(ApiError);
   });
 
   it("creates isolated Relay environments per call and on SSR", () => {

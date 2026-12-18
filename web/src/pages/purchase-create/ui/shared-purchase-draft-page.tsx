@@ -242,16 +242,20 @@ function SharedPurchaseDraftEditor({
     [household.id, onUnsavedChanges, record.id],
   );
 
+  // 購読の開始位置は初回だけ決める。以降のリビジョンで張り直すと更新のたびに接続を失う。
+  const recordRevisionRef = useRef(record.revision);
+  recordRevisionRef.current = record.revision;
   useEffect(() => {
     if (!recoveryInitialized) return;
     let active = true;
+    const pendingFetches = new Set<{ unsubscribe: () => void }>();
     const subscription = requestSubscription<SharedPurchaseDraftChangesSubscription>(
       relayEnvironment,
       {
         subscription: sharedPurchaseDraftChangesSubscription,
-        variables: { id: record.id, after: String(record.revision) },
+        variables: { id: record.id, after: String(recordRevisionRef.current) },
         onNext: () => {
-          fetchQuery<SharedPurchaseDraftQuery>(
+          const fetchSubscription = fetchQuery<SharedPurchaseDraftQuery>(
             relayEnvironment,
             sharedPurchaseDraftQuery,
             { id: record.id },
@@ -260,9 +264,11 @@ function SharedPurchaseDraftEditor({
             },
           ).subscribe({
             next: (data) => {
+              pendingFetches.delete(fetchSubscription);
               if (active && data.sharedPurchaseDraft) receiveServerDraft(data.sharedPurchaseDraft);
             },
             error: (reason: unknown) => {
+              pendingFetches.delete(fetchSubscription);
               if (!active) return;
               setSyncError(
                 reason instanceof Error ? reason.message : "共有下書きを再取得できません",
@@ -270,15 +276,24 @@ function SharedPurchaseDraftEditor({
               setSyncStatus((status) => (status === "conflict" ? status : "error"));
             },
           });
+          pendingFetches.add(fetchSubscription);
         },
-        onError: () => {},
+        onError: (reason) => {
+          if (!active) return;
+          setSyncError(
+            reason instanceof Error ? reason.message : "共有下書きの更新を購読できません",
+          );
+          setSyncStatus((status) => (status === "conflict" ? status : "error"));
+        },
       },
     );
     return () => {
       active = false;
       subscription.dispose();
+      for (const fetchSubscription of pendingFetches) fetchSubscription.unsubscribe();
+      pendingFetches.clear();
     };
-  }, [receiveServerDraft, recoveryInitialized, record.id, record.revision, relayEnvironment]);
+  }, [receiveServerDraft, recoveryInitialized, record.id, relayEnvironment]);
 
   const updateLocalDraft = useCallback(
     (draft: Parameters<typeof encodeSharedPurchaseDraft>[0]) => {

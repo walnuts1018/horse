@@ -333,6 +333,17 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
           scheduleRefreshRef.current();
         }
       },
+      onError: (reason) => {
+        // 購読が恒久停止したことを画面に伝えないと、一覧が古いまま気付けない。
+        setRefreshState({
+          requestKey: activeRequestKey.current,
+          pending: false,
+          error:
+            reason instanceof Error
+              ? reason.message
+              : "購入履歴の更新を購読できませんでした",
+        });
+      },
     });
     return () => {
       subscription.dispose();
