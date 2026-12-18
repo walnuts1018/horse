@@ -11,14 +11,14 @@ type UpdatePurchaseItemSuccess {
 input UpdatePurchaseItemInput {
   itemId: ID! @nodeID(of: "PurchaseItem")
   baseRevision: Int!
-  name: String @goField(omittable: true)
-  amountYen: Long @goField(omittable: true)
-  quantity: UpdatePurchaseItemQuantityInput @goField(omittable: true)
-  printedUnitPrice: UpdatePurchaseItemPrintedUnitPriceInput @goField(omittable: true)
-  categoryId: ID @nodeID(of: "Category") @goField(omittable: true)
-  productVariantId: ID @nodeID(of: "ProductVariant") @goField(omittable: true)
-  productLearning: ProductLearningConfigurationInput @goField(omittable: true)
-  allocations: [UpdatePurchaseItemAllocationInput!] @goField(omittable: true)
+  name: String
+  amountYen: Long
+  quantity: UpdatePurchaseItemQuantityInput
+  printedUnitPrice: UpdatePurchaseItemPrintedUnitPriceInput
+  categoryId: ID @nodeID(of: "Category")
+  productVariantId: ID @nodeID(of: "ProductVariant")
+  productLearning: ProductLearningConfigurationInput
+  allocations: [UpdatePurchaseItemAllocationInput!]
 }
 
 input ProductLearningConfigurationInput @oneOf {

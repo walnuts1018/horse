@@ -11,7 +11,7 @@ type SavePurchaseItemEditsSuccess {
 input SavePurchaseItemEditsInput {
   purchaseId: ID! @nodeID(of: "Purchase")
   purchaseBaseRevision: Int!
-  purchasePatch: PurchasePatch @goField(omittable: true)
+  purchasePatch: PurchasePatch
   items: [UpdatePurchaseItemInput!]!
 }
 

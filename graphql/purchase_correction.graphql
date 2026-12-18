@@ -1,5 +1,5 @@
 interface PurchaseCorrection implements Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   amountDeltaYen: Long!
   reason: String!
   occurredAt: DateTime!
@@ -8,7 +8,7 @@ interface PurchaseCorrection implements Node {
 }
 
 type PurchaseWideCorrection implements PurchaseCorrection & Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   amountDeltaYen: Long!
   reason: String!
   occurredAt: DateTime!
@@ -17,8 +17,8 @@ type PurchaseWideCorrection implements PurchaseCorrection & Node {
 }
 
 type PurchaseItemCorrection implements PurchaseCorrection & Node {
-  id: ID! @goField(forceResolver: true)
-  itemId: ID! @goField(forceResolver: true)
+  id: ID!
+  itemId: ID!
   amountDeltaYen: Long!
   reason: String!
   occurredAt: DateTime!

@@ -1,5 +1,5 @@
 type AccountBalanceAnalysis {
-  accountId: ID! @goField(forceResolver: true)
+  accountId: ID!
   currency: String!
   from: YearMonth!
   to: YearMonth!

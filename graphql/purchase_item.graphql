@@ -1,5 +1,5 @@
 type PurchaseItem implements Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   name: String!
   amountYen: Long!
   remainingRefundableAmountYen: Long!
@@ -7,15 +7,15 @@ type PurchaseItem implements Node {
   quantity: PurchaseQuantity
   printedUnitPrice: PrintedUnitPrice
   effectiveUnitPrice: EffectiveUnitPrice
-  categoryId: ID @goField(forceResolver: true)
-  productVariantId: ID @goField(forceResolver: true)
+  categoryId: ID
+  productVariantId: ID
   allocations: [PurchaseItemAllocation!]!
   tags: [Tag!]!
   revision: Int!
 }
 
 type PurchaseItemAllocation {
-  poolId: ID! @goField(forceResolver: true)
+  poolId: ID!
   poolName: String!
   weight: Long!
   amountYen: Long!

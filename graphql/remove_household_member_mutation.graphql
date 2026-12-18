@@ -10,7 +10,7 @@ input RemoveHouseholdMemberInput {
 union RemoveHouseholdMemberResult = RemoveHouseholdMemberSuccess | RemoveHouseholdMemberUserError
 
 type RemoveHouseholdMemberSuccess {
-  householdId: ID! @goField(forceResolver: true)
+  householdId: ID!
 }
 
 type RemoveHouseholdMemberUserError implements MutationError {

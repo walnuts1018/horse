@@ -13,10 +13,10 @@ input BulkUpdatePurchasesInput {
 }
 
 input BulkPurchasePatch {
-  occurredAt: DateTime @goField(omittable: true)
-  datePrecision: PurchaseDatePrecision @goField(omittable: true)
-  merchant: String @goField(omittable: true)
-  paymentAllocations: [BulkUpdatePurchasePaymentInput!] @goField(omittable: true)
+  occurredAt: DateTime
+  datePrecision: PurchaseDatePrecision
+  merchant: String
+  paymentAllocations: [BulkUpdatePurchasePaymentInput!]
 }
 
 input BulkUpdatePurchasePaymentInput {

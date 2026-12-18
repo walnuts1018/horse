@@ -1,7 +1,7 @@
 type AccountIncome implements Node {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
-  accountId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
+  accountId: ID!
   amountYen: Long!
   currency: String!
   occurredAt: DateTime!

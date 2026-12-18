@@ -1,5 +1,5 @@
 interface Pool implements Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   name: String!
   defaultShareWeight: Long!
   fundingShares: [PoolFundingShare!]!
@@ -7,16 +7,16 @@ interface Pool implements Node {
 }
 
 type PersonalPool implements Node & Pool {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   name: String!
   defaultShareWeight: Long!
   fundingShares: [PoolFundingShare!]!
   fundingRuleVersion: Int!
-  ownerMemberId: ID! @goField(forceResolver: true)
+  ownerMemberId: ID!
 }
 
 type UnconfiguredPersonalPool implements Node & Pool {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   name: String!
   defaultShareWeight: Long!
   fundingShares: [PoolFundingShare!]!
@@ -24,16 +24,16 @@ type UnconfiguredPersonalPool implements Node & Pool {
 }
 
 type SharedPool implements Node & Pool {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   name: String!
   defaultShareWeight: Long!
   fundingShares: [PoolFundingShare!]!
   fundingRuleVersion: Int!
-  settlementPolicy: SharedPoolSettlementPolicy! @goField(forceResolver: true)
+  settlementPolicy: SharedPoolSettlementPolicy!
 }
 
 type UnconfiguredSharedPool implements Node & Pool {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   name: String!
   defaultShareWeight: Long!
   fundingShares: [PoolFundingShare!]!
@@ -41,7 +41,7 @@ type UnconfiguredSharedPool implements Node & Pool {
 }
 
 type PoolFundingShare {
-  memberId: ID! @goField(forceResolver: true)
+  memberId: ID!
   memberName: String!
   weight: Long!
 }

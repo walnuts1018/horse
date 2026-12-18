@@ -1,9 +1,9 @@
 type Account implements Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   name: String!
   kind: AccountKind!
   cardLast4: String
-  poolId: ID @goField(forceResolver: true)
+  poolId: ID
 }
 
 enum AccountKind {

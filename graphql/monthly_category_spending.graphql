@@ -1,6 +1,6 @@
 type MonthlyCategorySpending {
   period: YearMonth!
-  categoryId: ID @goField(forceResolver: true)
+  categoryId: ID
   categoryName: String
   amountYen: Long!
 }

@@ -16,11 +16,11 @@ input BulkUpdatePurchaseItemsInput {
 }
 
 input BulkPurchaseItemPatch {
-  name: String @goField(omittable: true)
-  categoryId: ID @nodeID(of: "Category") @goField(omittable: true)
-  productVariantId: ID @nodeID(of: "ProductVariant") @goField(omittable: true)
-  allocations: [BulkUpdatePurchaseItemsAllocationInput!] @goField(omittable: true)
-  tagIds: [ID!] @nodeID(of: "Tag") @goField(omittable: true)
+  name: String
+  categoryId: ID @nodeID(of: "Category")
+  productVariantId: ID @nodeID(of: "ProductVariant")
+  allocations: [BulkUpdatePurchaseItemsAllocationInput!]
+  tagIds: [ID!] @nodeID(of: "Tag")
 }
 
 input BulkUpdatePurchaseItemsAllocationInput {

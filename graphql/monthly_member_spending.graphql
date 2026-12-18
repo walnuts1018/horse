@@ -1,6 +1,6 @@
 type MonthlyMemberSpending {
   period: YearMonth!
-  memberId: ID! @goField(forceResolver: true)
+  memberId: ID!
   memberName: String!
   amountYen: Long!
 }

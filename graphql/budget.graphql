@@ -1,7 +1,7 @@
 type Budget implements Node {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
-  categoryId: ID @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
+  categoryId: ID
   name: String!
   amountYen: Long!
   actualYen: Long!

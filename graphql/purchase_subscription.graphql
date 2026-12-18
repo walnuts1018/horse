@@ -2,7 +2,7 @@ type PurchaseChange {
   cursor: String!
   kind: PurchaseChangeKind!
   entityKind: PurchaseChangeEntity!
-  entityId: ID! @goField(forceResolver: true)
+  entityId: ID!
   revision: Int!
   changedFields: [PurchaseChangeField!]!
   occurredAt: DateTime!

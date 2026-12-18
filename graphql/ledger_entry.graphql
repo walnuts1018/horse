@@ -1,5 +1,5 @@
 interface LedgerEntry {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   occurredAt: DateTime!
   description: String!
   amountYen: Long!

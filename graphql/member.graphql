@@ -4,7 +4,7 @@ enum MemberRole {
 }
 
 type Member implements Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   displayName: String!
   role: MemberRole!
 }

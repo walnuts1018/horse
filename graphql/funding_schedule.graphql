@@ -5,10 +5,10 @@ enum FundingScheduleCadence {
 }
 
 type FundingSchedule implements Node {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
-  memberId: ID! @goField(forceResolver: true)
-  poolId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
+  memberId: ID!
+  poolId: ID!
   amountYen: Long!
   cadence: FundingScheduleCadence!
   startsOn: Date!

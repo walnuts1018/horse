@@ -9,7 +9,7 @@ extend type Query {
 }
 
 type StatementRefundCorrection {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   amountYen: Long!
   occurredAt: DateTime!
   merchant: String!

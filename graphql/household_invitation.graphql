@@ -1,36 +1,36 @@
 interface HouseholdInvitation {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   expiresAt: DateTime!
   createdAt: DateTime!
 }
 
 type PendingHouseholdInvitation implements Node & HouseholdInvitation {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   expiresAt: DateTime!
   createdAt: DateTime!
 }
 
 type AcceptedHouseholdInvitation implements Node & HouseholdInvitation {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   expiresAt: DateTime!
   createdAt: DateTime!
   acceptedAt: DateTime!
 }
 
 type RevokedHouseholdInvitation implements Node & HouseholdInvitation {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   expiresAt: DateTime!
   createdAt: DateTime!
   revokedAt: DateTime!
 }
 
 type ExpiredHouseholdInvitation implements Node & HouseholdInvitation {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   expiresAt: DateTime!
   createdAt: DateTime!
 }

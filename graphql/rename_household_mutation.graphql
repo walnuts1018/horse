@@ -10,7 +10,7 @@ input RenameHouseholdInput {
 union RenameHouseholdResult = RenameHouseholdSuccess | RenameHouseholdUserError
 
 type RenameHouseholdSuccess {
-  householdId: ID! @goField(forceResolver: true)
+  householdId: ID!
   name: String!
 }
 

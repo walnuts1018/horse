@@ -1,9 +1,9 @@
 type Household implements Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   name: String!
   revision: Int!
   members: [Member!]!
-  pools: [Pool!]! @goField(name: "PoolVariants", forceResolver: true)
+  pools: [Pool!]!
   accounts: [Account!]!
   categories: [Category!]!
   defaultAllocation: [Allocation!]!

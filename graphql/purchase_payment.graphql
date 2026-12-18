@@ -1,5 +1,5 @@
 type PurchasePayment {
-  paymentAccountId: ID! @goField(forceResolver: true)
+  paymentAccountId: ID!
   account: Account!
   amountYen: Long!
 }

@@ -1,5 +1,5 @@
 interface TransferLedgerEntry {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   occurredAt: DateTime!
   description: String!
   amountYen: Long!
@@ -10,7 +10,7 @@ interface TransferLedgerEntry {
 }
 
 type AdvanceTransferLedgerEntry implements LedgerEntry & TransferLedgerEntry & Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   occurredAt: DateTime!
   description: String!
   amountYen: Long!
@@ -21,7 +21,7 @@ type AdvanceTransferLedgerEntry implements LedgerEntry & TransferLedgerEntry & N
 }
 
 type LoanTransferLedgerEntry implements LedgerEntry & TransferLedgerEntry & Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   occurredAt: DateTime!
   description: String!
   amountYen: Long!
@@ -33,7 +33,7 @@ type LoanTransferLedgerEntry implements LedgerEntry & TransferLedgerEntry & Node
 }
 
 type RepaymentTransferLedgerEntry implements LedgerEntry & TransferLedgerEntry & Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   occurredAt: DateTime!
   description: String!
   amountYen: Long!
@@ -45,7 +45,7 @@ type RepaymentTransferLedgerEntry implements LedgerEntry & TransferLedgerEntry &
 }
 
 type GiftTransferLedgerEntry implements LedgerEntry & TransferLedgerEntry & Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   occurredAt: DateTime!
   description: String!
   amountYen: Long!

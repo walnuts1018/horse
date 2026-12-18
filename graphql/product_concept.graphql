@@ -1,9 +1,9 @@
 type ProductConcept implements Node & AllocationRuleTarget {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   name: String!
   normalizedName: String!
-  categoryId: ID @goField(forceResolver: true)
+  categoryId: ID
   archived: Boolean!
   revision: Int!
   variants: [ProductVariant!]!

@@ -10,8 +10,8 @@ input AddHouseholdMemberInput {
 union AddHouseholdMemberResult = AddHouseholdMemberSuccess | AddHouseholdMemberUserError
 
 type AddHouseholdMemberSuccess {
-  householdId: ID! @goField(forceResolver: true)
-  memberId: ID! @goField(forceResolver: true)
+  householdId: ID!
+  memberId: ID!
   displayName: String!
 }
 

@@ -5,7 +5,7 @@ extend type Mutation {
 union CreatePoolResult = CreatePoolSuccess | CreatePoolUserError
 
 type CreatePoolSuccess {
-  result: Pool! @goField(forceResolver: true)
+  result: Pool!
 }
 
 input CreatePoolInput {

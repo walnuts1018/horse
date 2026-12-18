@@ -1,6 +1,6 @@
 type Category implements Node & AllocationRuleTarget {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   name: String!
-  parentId: ID @goField(forceResolver: true)
+  parentId: ID
   archived: Boolean!
 }

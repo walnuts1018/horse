@@ -1,5 +1,5 @@
 interface Observation implements Node {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   documentId: ID!
   sourceReference: String!
   sourceKind: SourceKind!
@@ -11,7 +11,7 @@ interface Observation implements Node {
 }
 
 type UnmatchedObservation implements Node & Observation {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   documentId: ID!
   sourceReference: String!
   sourceKind: SourceKind!
@@ -23,7 +23,7 @@ type UnmatchedObservation implements Node & Observation {
 }
 
 type ConfirmedObservation implements Node & Observation {
-  id: ID! @goField(forceResolver: true)
+  id: ID!
   documentId: ID!
   sourceReference: String!
   sourceKind: SourceKind!
@@ -32,7 +32,7 @@ type ConfirmedObservation implements Node & Observation {
   amountYen: Long!
   orderId: String!
   transactionId: String!
-  purchase: Purchase! @goField(forceResolver: true)
+  purchase: Purchase!
 }
 
 enum UnmatchedObservationState {

@@ -1,14 +1,14 @@
 interface Settlement implements Node {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   period: YearMonth!
   revision: Int!
   lines: [SettlementLine!]!
 }
 
 type OpenSettlement implements Node & Settlement {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   period: YearMonth!
   revision: Int!
   lines: [SettlementLine!]!
@@ -26,16 +26,16 @@ type SettlementDifference {
 }
 
 type ClosedSettlement implements Node & Settlement {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   period: YearMonth!
   revision: Int!
   lines: [SettlementLine!]!
-  createdAt: DateTime! @goField(forceResolver: true)
+  createdAt: DateTime!
 }
 
 type SettlementLine {
-  memberId: ID! @goField(forceResolver: true)
+  memberId: ID!
   memberName: String!
   scheduledYen: Long!
   paidYen: Long!

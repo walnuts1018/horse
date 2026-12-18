@@ -1,5 +1,5 @@
 type Allocation {
-  poolId: ID! @goField(forceResolver: true)
+  poolId: ID!
   poolName: String!
   weight: Long!
 }

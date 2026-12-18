@@ -1,12 +1,12 @@
 type RecurringExpense implements Node {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   name: String!
   merchant: String!
   amountYen: Long!
   currency: String!
-  categoryId: ID @goField(forceResolver: true)
-  paymentAccountId: ID @goField(forceResolver: true)
+  categoryId: ID
+  paymentAccountId: ID
   cadence: RecurringExpenseCadence!
   startsOn: Date!
   nextDueOn: Date!

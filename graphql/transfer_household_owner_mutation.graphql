@@ -10,7 +10,7 @@ input TransferHouseholdOwnerInput {
 union TransferHouseholdOwnerResult = TransferHouseholdOwnerSuccess | TransferHouseholdOwnerUserError
 
 type TransferHouseholdOwnerSuccess {
-  householdId: ID! @goField(forceResolver: true)
+  householdId: ID!
 }
 
 type TransferHouseholdOwnerUserError implements MutationError {

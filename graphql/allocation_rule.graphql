@@ -7,8 +7,8 @@ type MerchantAllocationRuleTarget implements AllocationRuleTarget {
 }
 
 type AllocationRule implements Node {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
   target: AllocationRuleTarget!
   revision: Int!
   allocations: [Allocation!]!

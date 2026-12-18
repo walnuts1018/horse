@@ -19,7 +19,6 @@ pub enum Operation {
     ManageHousehold,
     ManageMembers,
     ManageInvitations,
-    ManageMailForwarding,
     FinancialData,
     LeaveHousehold,
 }
@@ -34,7 +33,6 @@ pub fn authorize(role: Option<&str>, operation: Operation) -> Result<Role, Autho
         Operation::ManageHousehold
             | Operation::ManageMembers
             | Operation::ManageInvitations
-            | Operation::ManageMailForwarding
     );
     if owner_only && role != Role::Owner {
         return Err(AuthorizationError);

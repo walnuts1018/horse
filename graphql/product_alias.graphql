@@ -1,7 +1,7 @@
 type ProductAlias implements Node {
-  id: ID! @goField(forceResolver: true)
-  householdId: ID! @goField(forceResolver: true)
-  variantId: ID! @goField(forceResolver: true)
+  id: ID!
+  householdId: ID!
+  variantId: ID!
   merchantKey: String!
   alias: String!
   normalizedAlias: String!

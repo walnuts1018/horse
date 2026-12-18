@@ -1,5 +1,5 @@
 type AccountBalance {
-  accountId: ID! @goField(forceResolver: true)
+  accountId: ID!
   balanceYen: Long!
   currency: String!
 }

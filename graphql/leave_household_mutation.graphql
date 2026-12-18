@@ -9,7 +9,7 @@ input LeaveHouseholdInput {
 union LeaveHouseholdResult = LeaveHouseholdSuccess | LeaveHouseholdUserError
 
 type LeaveHouseholdSuccess {
-  householdId: ID! @goField(forceResolver: true)
+  householdId: ID!
 }
 
 type LeaveHouseholdUserError implements MutationError {
