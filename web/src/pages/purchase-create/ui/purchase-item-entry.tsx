@@ -1,5 +1,5 @@
 import { Combobox } from "@base-ui/react/combobox";
-import { Plus } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -144,7 +144,7 @@ export function PurchaseItemEntry({
               }
               autoComplete="off"
             />
-            <kbd>Enter</kbd>
+            {!selectedProductVariantId && <kbd>Enter</kbd>}
             <Combobox.Portal>
               <Combobox.Positioner>
                 <Combobox.Popup className="suggestions product-suggestions product-variant-select__popup">
@@ -183,16 +183,15 @@ export function PurchaseItemEntry({
             </Combobox.Portal>
           </Combobox.Root>
           {selectedProductVariantId && (
-            <div className="selected-product-label">
-              <span>商品を選択済み</span>
-              <button
-                type="button"
-                aria-label="選択した商品を解除"
-                onClick={onClearProductSelection}
-              >
-                商品を解除
-              </button>
-            </div>
+            <button
+              type="button"
+              className="clear-selected-product"
+              aria-label="選択した商品を解除"
+              title="選択した商品を解除"
+              onClick={onClearProductSelection}
+            >
+              <X size={16} aria-hidden />
+            </button>
           )}
         </div>
         <div className="amount-entry">
@@ -218,18 +217,6 @@ export function PurchaseItemEntry({
               }
             />
           </div>
-          {recentPurchasePrice && (
-            <div className="recent-price-action">
-              <span>{`${recentPurchasePrice.merchant} · ${dateLabel}`}</span>
-              <button
-                type="button"
-                aria-label={`${dateLabel}の${recentPurchasePrice.merchant}での購入価格¥${amountLabel}を金額に適用`}
-                onClick={onApplyRecentPrice}
-              >
-                {`前回 ¥${amountLabel}`}
-              </button>
-            </div>
-          )}
         </div>
         <div className={`entry-category ${categoryId ? "" : "entry-category-uncategorized"}`}>
           {categoryPickerOpen ? (
@@ -268,6 +255,18 @@ export function PurchaseItemEntry({
           <span>品目を追加</span>
         </button>
       </div>
+      {recentPurchasePrice && (
+        <div className="recent-price-action">
+          <span>{`${recentPurchasePrice.merchant} · ${dateLabel}`}</span>
+          <button
+            type="button"
+            aria-label={`${dateLabel}の${recentPurchasePrice.merchant}での購入価格¥${amountLabel}を金額に適用`}
+            onClick={onApplyRecentPrice}
+          >
+            {`前回 ¥${amountLabel}`}
+          </button>
+        </div>
+      )}
       {invalidEntryField && (
         <small className="entry-error" id="purchase-item-entry-error" role="alert">
           {invalidEntryField === "name"
