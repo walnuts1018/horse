@@ -25,7 +25,7 @@
 
 .analysis-page .analysis-grid {
   display: grid;
-  grid-template-columns: 1.3fr 1fr;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -94,6 +94,7 @@
   display: flex;
   align-items: stretch;
   gap: 12px;
+  overflow-x: auto;
   border-bottom: 1px solid var(--border-subtle);
   background: repeating-linear-gradient(to bottom, transparent 0 52px, var(--surface-subtle) 53px);
 }
@@ -106,7 +107,7 @@
   justify-content: flex-end;
   flex-direction: column;
   gap: 8px;
-  min-width: 0;
+  min-inline-size: max-content;
 }
 
 .analysis-page .month-column > b {
@@ -449,6 +450,7 @@
 .analysis-page .analysis-budget-row > div {
   display: grid;
   gap: 4px;
+  overflow-wrap: anywhere;
 }
 
 .analysis-page .analysis-budget-row small {
@@ -476,7 +478,7 @@
 
 @media (width <= 1100px) {
   .analysis-page .analysis-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -510,7 +512,7 @@
   }
 
   .analysis-page .analysis-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
 
@@ -538,11 +540,16 @@
   .analysis-page .monthly-chart {
     height: 183px;
     gap: 8px;
-    overflow-x: auto;
   }
 
-  .analysis-page .month-column {
-    min-width: 34px;
+  .analysis-page .analysis-budget-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+
+  .analysis-page .analysis-budget-row progress {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
 
   .analysis-page .month-column > b {

@@ -23,4 +23,9 @@ test("品目の単価取得に失敗しても、支出内訳を残して単価�
   await expect(price.getByRole("row", { name: /牛乳/ })).toContainText("270");
   await metric.selectOption("printed");
   await expect(price.getByRole("row", { name: /牛乳/ })).toContainText("印字単価");
+  const widths = await page.evaluate(() => ({
+    content: document.documentElement.scrollWidth,
+    viewport: document.documentElement.clientWidth,
+  }));
+  expect(widths.content).toBeLessThanOrEqual(widths.viewport);
 });

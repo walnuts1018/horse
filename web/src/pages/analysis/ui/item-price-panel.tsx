@@ -52,7 +52,7 @@ export function ItemPricePanel({
       <div className="panel-heading">
         <h2 id={headingId}>品目別の価格</h2>
         {items.length > 0 && (
-          <label className="select-filter">
+          <label className={styles.metricFilter}>
             <span>比較する価格</span>
             <select
               value={itemMetric}

@@ -88,7 +88,7 @@ export function AnalysisBreakdown({
             </span>
           )}
         </div>
-        <div className="monthly-chart">
+        <div className="monthly-chart" role="region" aria-label="月別の支出グラフ" tabIndex={0}>
           {monthly.map((row) => {
             const label = formatMonth(row.month);
             const accessibleLabel = `${Number(row.month.slice(0, 4))}年${Number(row.month.slice(5))}月、支出${yen(row.amount)}`;
