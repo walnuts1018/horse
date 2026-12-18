@@ -8,7 +8,7 @@ use bookkeeping_postgres::{
     schema::public,
     settlement_preview::{
         FundingRuleRow, FundingScheduleRow, FundingShareRow, HouseholdFundingScheduleRow,
-        PolicySettlementData, calculate_preview,
+        PolicySettlementData, calculate_preview, calculate_review_preview,
     },
 };
 use chrono::{NaiveDate, TimeZone, Utc};
@@ -23,6 +23,7 @@ struct FundingRules {
     shared_pool: Uuid,
     first_member: Uuid,
     second_member: Uuid,
+    second_member_left_at: Option<chrono::DateTime<Utc>>,
 }
 
 impl PostPurchaseReferenceData for FundingRules {
@@ -56,7 +57,11 @@ impl PolicySettlementData for FundingRules {
     ) -> Result<Vec<(Uuid, String, Option<chrono::DateTime<Utc>>)>, diesel::result::Error> {
         Ok(vec![
             (self.first_member, "A".to_owned(), None),
-            (self.second_member, "B".to_owned(), None),
+            (
+                self.second_member,
+                "B".to_owned(),
+                self.second_member_left_at,
+            ),
         ])
     }
 
@@ -313,6 +318,7 @@ async fn personal_card_payment_of_shared_purchase_persists_balanced_journal_bala
         shared_pool,
         first_member,
         second_member,
+        second_member_left_at: None,
     };
     post_purchase_workflow(
         &pool,
@@ -383,4 +389,92 @@ async fn personal_card_payment_of_shared_purchase_persists_balanced_journal_bala
         .unwrap();
     assert_eq!(entries.iter().map(|line| line.0).sum::<i64>(), 1_000);
     assert_eq!(entries.iter().map(|line| line.1).sum::<i64>(), 1_000);
+
+    {
+        use public::purchases::dsl as purchases;
+
+        let pending_draft_id = Uuid::now_v7();
+        insert_into(purchases::purchases)
+            .values((
+                purchases::id.eq(pending_draft_id),
+                purchases::household_id.eq(household_id),
+                purchases::occurred_at.eq(occurred_at),
+                purchases::merchant.eq("Unpaid purchase"),
+                purchases::created_by.eq(first_member),
+                purchases::allocation_rule_version.eq(1_i64),
+                purchases::review_status.eq("pending"),
+            ))
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        insert_into(public::purchase_items::table)
+            .values((
+                public::purchase_items::id.eq(Uuid::now_v7()),
+                public::purchase_items::household_id.eq(household_id),
+                public::purchase_items::purchase_id.eq(pending_draft_id),
+                public::purchase_items::name.eq("Item with no confirmed payment"),
+                public::purchase_items::amount_yen.eq(2_000_i64),
+            ))
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+
+        diesel::update(purchases::purchases.find(purchase_id))
+            .set(purchases::review_status.eq("pending"))
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        rules.second_member_left_at = Some(Utc.with_ymd_and_hms(2026, 10, 31, 10, 0, 0).unwrap());
+        let summaries =
+            calculate_review_preview(&pool, &household_id.to_string(), "2026-11", &mut rules)
+                .await
+                .unwrap();
+        assert!(
+            summaries
+                .confirmed
+                .iter()
+                .all(|line| line.amount_due_yen == 0)
+        );
+        assert!(
+            summaries
+                .confirmed
+                .iter()
+                .all(|line| line.member_id != second_member.to_string())
+        );
+        assert!(
+            summaries
+                .including_pending
+                .iter()
+                .any(|line| line.member_id == second_member.to_string())
+        );
+        assert_eq!(
+            summaries
+                .difference_yen_by_member
+                .get(&first_member.to_string()),
+            Some(&-400)
+        );
+        assert_eq!(
+            summaries
+                .difference_yen_by_member
+                .get(&second_member.to_string()),
+            Some(&400)
+        );
+
+        diesel::update(purchases::purchases.find(purchase_id))
+            .set(purchases::review_status.eq("rejected"))
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        let rejected =
+            calculate_review_preview(&pool, &household_id.to_string(), "2026-11", &mut rules)
+                .await
+                .unwrap();
+        assert_eq!(rejected.confirmed, rejected.including_pending);
+        assert!(
+            rejected
+                .including_pending
+                .iter()
+                .all(|line| line.amount_due_yen == 0)
+        );
+    }
 }

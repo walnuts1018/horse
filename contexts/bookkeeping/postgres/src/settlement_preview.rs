@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
 use bookkeeping_application::settlement_preview::{
-    PreviewAdjustment, PreviewFundingRule, PreviewInput, PreviewMember, PreviewObligation,
-    PreviewPurchase, PreviewPurchaseAdjustment, PreviewPurchaseItem, PreviewPurchasePayment,
-    PreviewSchedule, SettlementPreviewError, calculate_settlement_preview,
+    PreviewAdjustment, PreviewAmount, PreviewFundingRule, PreviewInput, PreviewMember,
+    PreviewObligation, PreviewPurchase, PreviewPurchaseAdjustment, PreviewPurchaseItem,
+    PreviewPurchasePayment, PreviewSchedule, SettlementPreviewError, calculate_settlement_preview,
 };
 use bookkeeping_application::settlement_preview::{PreviewFundingRuleKind, PreviewScheduleCadence};
-use bookkeeping_domain::SettlementPolicy;
+use bookkeeping_domain::{SettlementPolicy, review::ReviewStatus};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::min, result::Error as DieselError,
@@ -128,10 +128,7 @@ pub async fn calculate_preview(
     household_id: &str,
     period: &str,
     policy: &mut impl PolicySettlementData,
-) -> Result<
-    Vec<bookkeeping_application::settlement_preview::PreviewAmount>,
-    SettlementPreviewPersistenceError,
-> {
+) -> Result<Vec<PreviewAmount>, SettlementPreviewPersistenceError> {
     let mut pooled = pool
         .get()
         .await
@@ -139,15 +136,110 @@ pub async fn calculate_preview(
     calculate_preview_with_connection(&mut pooled, household_id, period, policy).await
 }
 
+#[derive(Clone, Copy)]
+enum PurchaseReviewScope {
+    ConfirmedOnly,
+    IncludingPending,
+}
+
+impl PurchaseReviewScope {
+    const fn statuses(self) -> &'static [&'static str] {
+        const CONFIRMED_ONLY: &[&str] = &[ReviewStatus::Confirmed.as_str()];
+        const INCLUDING_PENDING: &[&str] = &[
+            ReviewStatus::Confirmed.as_str(),
+            ReviewStatus::Pending.as_str(),
+        ];
+        match self {
+            Self::ConfirmedOnly => CONFIRMED_ONLY,
+            Self::IncludingPending => INCLUDING_PENDING,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewSettlementPreview {
+    pub confirmed: Vec<PreviewAmount>,
+    pub including_pending: Vec<PreviewAmount>,
+    pub difference_yen_by_member: BTreeMap<String, i64>,
+}
+
+/// 2つの表示を別の時点で読むと、途中の確認や編集で差額が変わる。同じスナップショットから、それぞれの繰越を計算する。
+pub async fn calculate_review_preview(
+    pool: &PgPool,
+    household_id: &str,
+    period: &str,
+    policy: &mut impl PolicySettlementData,
+) -> Result<ReviewSettlementPreview, SettlementPreviewPersistenceError> {
+    let mut pooled = pool
+        .get()
+        .await
+        .map_err(|error| SettlementPreviewPersistenceError::Pool(error.to_string()))?;
+    pooled
+        .build_transaction()
+        .repeatable_read()
+        .read_only()
+        .run(async |conn| {
+            let confirmed =
+                calculate_preview_with_connection(conn, household_id, period, policy).await?;
+            let including_pending = calculate_scoped_preview(
+                conn,
+                household_id,
+                period,
+                policy,
+                PurchaseReviewScope::IncludingPending,
+            )
+            .await?;
+            // 未精算額が残る退会済みメンバーは片方の表示にしか現れないため、もう片方の金額は0円として差額を出す。
+            let mut difference_yen_by_member = confirmed
+                .iter()
+                .map(|line| {
+                    let difference = line
+                        .amount_due_yen
+                        .checked_neg()
+                        .ok_or(SettlementPreviewError::AmountOverflow)?;
+                    Ok((line.member_id.clone(), difference))
+                })
+                .collect::<Result<BTreeMap<_, _>, SettlementPreviewPersistenceError>>()?;
+            for line in &including_pending {
+                let difference = difference_yen_by_member
+                    .entry(line.member_id.clone())
+                    .or_default();
+                *difference = difference
+                    .checked_add(line.amount_due_yen)
+                    .ok_or(SettlementPreviewError::AmountOverflow)?;
+            }
+            Ok(ReviewSettlementPreview {
+                confirmed,
+                including_pending,
+                difference_yen_by_member,
+            })
+        })
+        .await
+}
+
 pub async fn calculate_preview_with_connection(
     conn: &mut diesel_async::AsyncPgConnection,
     household_id: &str,
     period: &str,
     policy: &mut impl PolicySettlementData,
-) -> Result<
-    Vec<bookkeeping_application::settlement_preview::PreviewAmount>,
-    SettlementPreviewPersistenceError,
-> {
+) -> Result<Vec<PreviewAmount>, SettlementPreviewPersistenceError> {
+    calculate_scoped_preview(
+        conn,
+        household_id,
+        period,
+        policy,
+        PurchaseReviewScope::ConfirmedOnly,
+    )
+    .await
+}
+
+async fn calculate_scoped_preview(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_id: &str,
+    period: &str,
+    policy: &mut impl PolicySettlementData,
+    review_scope: PurchaseReviewScope,
+) -> Result<Vec<PreviewAmount>, SettlementPreviewPersistenceError> {
     let household_id = Uuid::parse_str(household_id)
         .map_err(|_| SettlementPreviewPersistenceError::InvalidUuid)?;
     let (target_start, _) = period_bounds(period)?;
@@ -199,7 +291,7 @@ pub async fn calculate_preview_with_connection(
         None
     };
 
-    let earliest = earliest_period(conn, household_id, target_start, policy).await?;
+    let earliest = earliest_period(conn, household_id, review_scope, policy).await?;
     let first_period = previous_period
         .map(first_of_next_month)
         .or(earliest)
@@ -211,8 +303,16 @@ pub async fn calculate_preview_with_connection(
     while month <= target_start {
         let month_end = first_of_next_month(month);
         let period = format!("{:04}-{:02}", month.year(), month.month());
-        let (obligations, schedules, adjustments, purchases, funding_rules) =
-            load_month(conn, household_id, month, month_end, &member_index, policy).await?;
+        let (obligations, schedules, adjustments, purchases, funding_rules) = load_month(
+            conn,
+            household_id,
+            month,
+            month_end,
+            &member_index,
+            review_scope,
+            policy,
+        )
+        .await?;
         let input = PreviewInput {
             period: period.clone(),
             members: members_data.clone(),
@@ -239,7 +339,7 @@ pub async fn calculate_preview_with_connection(
 async fn earliest_period(
     conn: &mut diesel_async::AsyncPgConnection,
     household_id: Uuid,
-    target_start: NaiveDate,
+    review_scope: PurchaseReviewScope,
     policy: &mut impl PolicySettlementData,
 ) -> Result<Option<NaiveDate>, SettlementPreviewPersistenceError> {
     use public::funding_obligations::dsl as obligations;
@@ -254,11 +354,11 @@ async fn earliest_period(
     let purchase_start = purchases::purchases
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq_any(review_scope.statuses()))
         .select(diesel::dsl::min(purchases::occurred_at))
         .first::<Option<DateTime<Utc>>>(conn)
         .await?
         .map(accounting_period_start);
-    let _ = target_start;
     Ok([obligation_period, schedule_start, purchase_start]
         .into_iter()
         .flatten()
@@ -271,6 +371,7 @@ async fn load_month(
     start: NaiveDate,
     end: NaiveDate,
     member_index: &BTreeMap<Uuid, usize>,
+    review_scope: PurchaseReviewScope,
     policy: &mut impl PolicySettlementData,
 ) -> Result<
     (
@@ -367,7 +468,7 @@ async fn load_month(
         .collect::<Result<Vec<_>, SettlementPreviewPersistenceError>>()?;
 
     let (purchase_data, funding_rules) =
-        load_purchase_expenses(conn, household_id, start, end, policy).await?;
+        load_purchase_expenses(conn, household_id, start, end, review_scope, policy).await?;
     Ok((
         obligation_data,
         schedule_data,
@@ -382,6 +483,7 @@ async fn load_purchase_expenses(
     household_id: Uuid,
     start: NaiveDate,
     end: NaiveDate,
+    review_scope: PurchaseReviewScope,
     policy: &mut impl PolicySettlementData,
 ) -> Result<(Vec<PreviewPurchase>, Vec<PreviewFundingRule>), SettlementPreviewPersistenceError> {
     use public::purchase_items::dsl as items;
@@ -394,6 +496,7 @@ async fn load_purchase_expenses(
     let purchase_rows = purchases::purchases
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq_any(review_scope.statuses()))
         .filter(purchases::occurred_at.ge(from))
         .filter(purchases::occurred_at.lt(until))
         .order(purchases::id)
