@@ -281,7 +281,7 @@ fn verify_claims(
     })
 }
 
-fn parse_https(value: &str) -> Option<Url> {
+pub(super) fn parse_https(value: &str) -> Option<Url> {
     let url = Url::parse(value).ok()?;
     (url.scheme() == "https"
         && url.host().is_some()

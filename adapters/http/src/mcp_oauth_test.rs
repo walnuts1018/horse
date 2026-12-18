@@ -93,6 +93,132 @@ async fn mcp_enforces_oauth_and_existing_active_household_membership() {
         pending_write_enabled(Some("true")),
         cfg!(feature = "mcp-pending-write")
     );
+    let gateway_config = gateway::McpGatewayConfig::new(
+        "https://id.example/realms/households",
+        "https://horse.example",
+        Some("horse-mcp.horse.svc.cluster.local"),
+    )
+    .unwrap();
+    let gateway_app = gateway::router(pool.clone(), gateway_config, graphql.clone());
+    let web_app = crate::router(pool.clone(), crate::Config::default(), graphql.clone());
+    for route in ["/mcp", "/.well-known/oauth-protected-resource/mcp"] {
+        let request = Request::builder().uri(route).body(Body::empty()).unwrap();
+        assert_eq!(
+            web_app.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        gateway_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/.well-known/oauth-protected-resource/mcp")
+                    .body(Body::empty())
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND,
+    );
+    let gateway_call = |subject: &str, client: &str, scopes: Option<&str>, message: Value| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header(header::HOST, "horse-mcp.horse.svc.cluster.local:8081")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2025-06-18")
+            .header("x-horse-mcp-issuer", "https://id.example/realms/households")
+            .header("x-horse-mcp-subject", subject)
+            .header("x-horse-mcp-client", client);
+        if let Some(scopes) = scopes {
+            request = request.header("x-horse-mcp-scope", scopes);
+        }
+        gateway_app
+            .clone()
+            .oneshot(request.body(Body::from(message.to_string())).unwrap())
+    };
+    let list = || json!({"jsonrpc":"2.0","method":"tools/list","id":1,"params":{}});
+    let call = |name: &str| json!({"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":name,"arguments":{}}});
+    assert_eq!(
+        gateway_call("first-subject", "test-mcp", None, list())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN,
+    );
+    let initialized = gateway_call(
+        "unlinked-subject",
+        "test-mcp",
+        Some("horse:read"),
+        json!({"jsonrpc":"2.0","method":"initialize","id":0,"params":{
+            "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}
+        }}),
+    ).await.unwrap();
+    assert_eq!(initialized.status(), StatusCode::OK);
+    assert!(read_response(initialized).await["result"]["serverInfo"].is_object());
+    let response = gateway_call("unlinked-subject", "test-mcp", Some("horse:read"), list())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = read_response(response).await;
+    let tools = response["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], PAIR_TOOL);
+    let blocked = gateway_call(
+        "unlinked-subject",
+        "test-mcp",
+        Some("horse:read"),
+        call(CONTEXT_TOOL),
+    )
+    .await
+    .unwrap();
+    assert!(read_response(blocked).await["error"].is_object());
+    let link = gateway_call(
+        "unlinked-subject",
+        "test-mcp",
+        Some("horse:read"),
+        call(PAIR_TOOL),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        read_response(link).await["result"]["structuredContent"]["status"],
+        "connection_code_required"
+    );
+    let linked = gateway_call(
+        "first-subject",
+        "new-client",
+        Some("horse:read"),
+        call(PAIR_TOOL),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        read_response(linked).await["result"]["structuredContent"]["status"],
+        "household_access_required"
+    );
+    let listed = read_response(
+        gateway_call(
+            "first-subject",
+            "test-mcp",
+            Some("horse:read horse:write_pending"),
+            list(),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), read_tools::READ_TOOLS.len());
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["name"] == "create_purchase_draft")
+    );
+
     let app = router_with_pending_write(pool.clone(), Some(oauth.clone()), graphql.clone(), false);
     #[cfg(feature = "mcp-pending-write")]
     let write_app = router_with_pending_write(pool.clone(), Some(oauth), graphql, true);

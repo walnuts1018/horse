@@ -3,7 +3,7 @@ use std::{env, error::Error, net::SocketAddr, sync::Arc};
 use axum::middleware;
 use horse_auth::{AuthConfig, AuthService};
 use horse_graphql_api::schema;
-use horse_http_api::{Config, router};
+use horse_http_api::{Config, McpGatewayConfig, mcp_gateway_router, router};
 use horse_object_storage::ObjectStore;
 use horse_observability::Telemetry;
 use horse_postgres_common::connect;
@@ -25,6 +25,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let pool = connect(database_url).await?;
     let public_origin = env::var("PUBLIC_ORIGIN").unwrap_or_default();
     let frontend_origin = env::var("FRONTEND_ORIGIN").unwrap_or_default();
+    let gateway = configured_mcp_gateway(port, &public_origin)?;
     let oidc_issuer = env::var("OIDC_ISSUER_URL").unwrap_or_default();
     let auth = AuthService::new(
         pool.clone(),
@@ -38,28 +39,22 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         },
     )
     .await?;
-    let (mcp_issuer, mcp_oauth) = match configured_mcp_oauth(auth.is_some(), &oidc_issuer) {
-        Ok(Some((issuer, oauth))) => (Some(issuer), Some(oauth)),
-        Ok(None) => (None, None),
-        Err(error) => {
-            tracing::warn!(%error, "Invalid MCP OAuth configuration; the MCP routes are disabled");
-            (None, None)
-        }
-    };
-    let mcp_account_link = match configured_mcp_link(
-        mcp_oauth.clone(),
-        &public_origin,
-        &frontend_origin,
-    ) {
-        Ok(link) => link,
-        Err(error) => {
-            tracing::warn!(%error, "Invalid MCP account link configuration; linking is disabled");
-            None
-        }
-    };
+    if gateway
+        .as_ref()
+        .is_some_and(|(_, config)| auth.is_none() || config.issuer() == oidc_issuer)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "MCP requires Web login and a separate gateway issuer",
+        )
+        .into());
+    }
+    let mcp_gateway_issuer = gateway
+        .as_ref()
+        .map(|(_, config)| config.issuer().to_owned());
     let graphql_schema = schema(
         horse_graphql_api::Ports {
-            mcp_grant_admin: mcp_issuer.map(|issuer| {
+            mcp_grant_admin: mcp_gateway_issuer.clone().map(|issuer| {
                 Arc::new(household_postgres::mcp_grants::McpGrantAdmin::new(
                     pool.clone(),
                     issuer,
@@ -308,7 +303,17 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         }
     };
     let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await?;
-    let server_result = axum::serve(
+    let mcp_service = if let Some((mcp_port, gateway_config)) = gateway {
+        let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], mcp_port))).await?;
+        Some((
+            listener,
+            mcp_gateway_router(pool.clone(), gateway_config, graphql_schema.clone())
+                .layer(middleware::from_fn(telemetry::trace_request)),
+        ))
+    } else {
+        None
+    };
+    let web = axum::serve(
         listener,
         router(
             pool,
@@ -317,15 +322,22 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 frontend_origin,
                 auth,
                 object_store,
-                mcp_oauth,
-                mcp_account_link,
+                mcp_gateway_issuer,
             },
             graphql_schema,
         )
         .layer(middleware::from_fn(telemetry::trace_request)),
     )
-    .with_graceful_shutdown(shutdown_signal())
-    .await;
+    .with_graceful_shutdown(shutdown_signal());
+    let mcp = async {
+        if let Some((listener, router)) = mcp_service {
+            axum::serve(listener, router)
+                .with_graceful_shutdown(shutdown_signal())
+                .await?;
+        }
+        Ok::<(), std::io::Error>(())
+    };
+    let server_result = tokio::try_join!(async { web.await }, mcp);
     let telemetry_result = telemetry.shutdown();
     server_result?;
     telemetry_result?;
@@ -355,52 +367,30 @@ async fn shutdown_signal() {
     }
 }
 
-fn configured_mcp_oauth(
-    web_login_configured: bool,
-    web_issuer: &str,
-) -> std::io::Result<Option<(String, horse_http_api::McpOAuth)>> {
-    let read = |name| optional_env(name).map_err(std::io::Error::other);
-    match (
-        read("MCP_OAUTH_ISSUER_URL")?,
-        read("MCP_OAUTH_JWKS_URL")?,
-        read("MCP_PUBLIC_ORIGIN")?,
-        read("MCP_BACKEND_HOST")?,
-    ) {
-        (None, None, None, None) => Ok(None),
-        (Some(issuer), Some(jwks), Some(origin), Some(backend_host))
-            if web_login_configured && issuer != web_issuer =>
-        {
-            let oauth = horse_http_api::McpOAuth::new(&origin, &issuer, &jwks, &backend_host)?;
-            Ok(Some((issuer, oauth)))
-        }
-        _ => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "MCP OAuth requires a separate issuer, its JWKS URL, the MCP public origin, the routed backend hostname, and configured Web login",
-        )),
-    }
-}
-
-fn configured_mcp_link(
-    oauth: Option<horse_http_api::McpOAuth>,
+fn configured_mcp_gateway(
+    web_port: u16,
     public_origin: &str,
-    frontend_origin: &str,
-) -> std::io::Result<Option<horse_http_api::McpAccountLink>> {
-    let read = |name| optional_env(name).map_err(std::io::Error::other);
-    match (
-        oauth,
-        read("MCP_LINK_CLIENT_ID")?,
-        read("MCP_LINK_CLIENT_SECRET")?,
-    ) {
-        (_, None, None) => Ok(None),
-        (Some(oauth), Some(id), Some(secret)) => {
-            horse_http_api::McpAccountLink::new(oauth, public_origin, frontend_origin, id, secret)
-                .map(Some)
-        }
-        _ => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "MCP account linking requires MCP OAuth and both linking client settings",
-        )),
-    }
+) -> std::io::Result<Option<(u16, McpGatewayConfig)>> {
+    use std::io::{Error, ErrorKind};
+    let read = |name| optional_env(name).map_err(Error::other);
+    let Some(port) = read("MCP_GATEWAY_PORT")? else {
+        return Ok(None);
+    };
+    let port = port
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0 && *port != web_port)
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                "MCP_GATEWAY_PORT must differ from PORT",
+            )
+        })?;
+    let issuer = read("MCP_GATEWAY_ISSUER")?
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "MCP_GATEWAY_ISSUER is required"))?;
+    let backend_host = read("MCP_GATEWAY_HOST")?;
+    let config = McpGatewayConfig::new(&issuer, public_origin, backend_host.as_deref())?;
+    Ok(Some((port, config)))
 }
 
 fn optional_env(name: &str) -> Result<Option<String>, env::VarError> {

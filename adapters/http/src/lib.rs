@@ -1,8 +1,10 @@
 mod mcp;
-mod mcp_account_link;
 mod mcp_link_store;
+mod mcp_pairing_http;
 pub use mcp::McpOAuth;
-pub use mcp_account_link::McpAccountLink;
+pub use mcp::gateway::{McpGatewayConfig, router as mcp_gateway_router};
+#[doc(hidden)]
+pub use mcp::router as legacy_mcp_bearer_router;
 
 use async_graphql::{Data, http::ALL_WEBSOCKET_PROTOCOLS};
 use async_graphql_axum::{GraphQLProtocol, GraphQLWebSocket};
@@ -39,8 +41,7 @@ pub struct Config {
     pub frontend_origin: String,
     pub auth: Option<AuthService>,
     pub object_store: Option<Arc<ObjectStore>>,
-    pub mcp_oauth: Option<McpOAuth>,
-    pub mcp_account_link: Option<McpAccountLink>,
+    pub mcp_gateway_issuer: Option<String>,
 }
 
 #[derive(Clone)]
@@ -51,11 +52,6 @@ struct ApiState {
 }
 
 pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Router {
-    let mcp = mcp::router(
-        pool.clone(),
-        config.mcp_oauth.clone(),
-        graphql_schema.clone(),
-    );
     Router::new()
         .route("/graphql", get(graphql_ws).post(graphql))
         .route("/healthz", get(health))
@@ -66,11 +62,20 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route("/auth/logout", axum::routing::post(logout))
         .route(
             "/auth/mcp-link",
-            get(mcp_account_link::status)
-                .post(mcp_account_link::start)
-                .delete(mcp_account_link::unlink),
+            get(mcp_pairing_http::link_status).delete(mcp_pairing_http::unlink),
         )
-        .route("/auth/mcp-link/callback", get(mcp_account_link::callback))
+        .route(
+            "/auth/mcp-link/pairing",
+            get(mcp_pairing_http::status).post(mcp_pairing_http::issue),
+        )
+        .route(
+            "/auth/mcp-link/pairing/approve",
+            post(mcp_pairing_http::approve),
+        )
+        .route(
+            "/auth/mcp-link/pairing/cancel",
+            post(mcp_pairing_http::cancel),
+        )
         .route(
             "/documents",
             get(list_documents)
@@ -94,7 +99,6 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             config,
             graphql_schema,
         })
-        .merge(mcp)
 }
 
 async fn graphql_ws(

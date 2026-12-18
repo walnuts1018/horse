@@ -1,8 +1,19 @@
 import { z } from "zod";
 
 const endpoint = "/auth/mcp-link";
+const pairingEndpoint = `${endpoint}/pairing`;
 const linkStatus = z.object({ linked: z.boolean() });
-const linkStart = z.object({ authorizationUrl: z.url() });
+const pairingTime = z.iso.datetime({ offset: true });
+const pairingStatus = z.object({
+  id: z.string().min(1),
+  expiresAt: pairingTime,
+  clientId: z.string().min(1).nullable(),
+});
+const pairingResponse = z.object({ pairing: pairingStatus.nullable() });
+const pairingCode = pairingStatus.omit({ clientId: true }).extend({ code: z.string().min(1) });
+
+export type McpPairing = z.infer<typeof pairingStatus>;
+export type McpPairingCode = z.infer<typeof pairingCode>;
 
 export async function readMcpAccountLink(signal: AbortSignal) {
   const response = await fetch(endpoint, { signal, cache: "no-store" });
@@ -11,26 +22,38 @@ export async function readMcpAccountLink(signal: AbortSignal) {
   return linkStatus.parse(await response.json()).linked;
 }
 
-export async function startMcpAccountLink(householdId: string) {
-  const response = await fetch(endpoint, {
+export async function readMcpPairing(signal: AbortSignal) {
+  const response = await fetch(pairingEndpoint, { signal, cache: "no-store" });
+  if (!response.ok) throw new Error("連携状況を確認できませんでした。");
+  const result = pairingResponse.safeParse(await response.json());
+  if (!result.success) throw new Error("連携状況を確認できませんでした。");
+  return result.data.pairing;
+}
+
+const postPairing = (url: string, body: { householdId: string } | { id: string }) =>
+  fetch(url, {
     method: "POST",
+    cache: "no-store",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ householdId }),
+    body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error("アカウントの連携を開始できませんでした。");
-  const result = linkStart.parse(await response.json());
-  const destination = new URL(result.authorizationUrl);
-  const localDevelopment =
-    import.meta.env.DEV && ["localhost", "127.0.0.1", "[::1]"].includes(destination.hostname);
-  if (
-    (destination.protocol !== "https:" &&
-      !(localDevelopment && destination.protocol === "http:")) ||
-    destination.username ||
-    destination.password
-  ) {
-    throw new Error("アカウントの連携先を確認できませんでした。");
-  }
-  return destination.href;
+
+export async function createMcpPairing(householdId: string) {
+  const response = await postPairing(pairingEndpoint, { householdId });
+  if (!response.ok) throw new Error("連携コードを発行できませんでした。");
+  const result = pairingCode.safeParse(await response.json());
+  if (!result.success) throw new Error("連携コードを確認できませんでした。");
+  return result.data;
+}
+
+export async function approveMcpPairing(id: string) {
+  const response = await postPairing(`${pairingEndpoint}/approve`, { id });
+  if (response.status !== 204) throw new Error("アカウントを連携できませんでした。");
+}
+
+export async function cancelMcpPairing(id: string) {
+  const response = await postPairing(`${pairingEndpoint}/cancel`, { id });
+  if (response.status !== 204) throw new Error("連携コードを取り消せませんでした。");
 }
 
 export async function removeMcpAccountLink() {

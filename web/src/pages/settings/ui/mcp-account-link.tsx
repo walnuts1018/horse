@@ -3,7 +3,8 @@ import { useRef, useState } from "react";
 
 import { errorMessage } from "../../../shared/lib";
 import { ConfirmDialog } from "../../../shared/ui";
-import { removeMcpAccountLink, startMcpAccountLink } from "../api/mcp-account-link";
+import { removeMcpAccountLink } from "../api/mcp-account-link";
+import { McpPairingDialog } from "./mcp-pairing-dialog";
 
 import styles from "./manage-mcp-grants.module.css";
 
@@ -19,16 +20,13 @@ export function McpAccountLink({
   linkFailed: boolean;
 }) {
   const queryClient = useQueryClient();
+  const [pairingOpen, setPairingOpen] = useState(false);
   const [unlinkOpen, setUnlinkOpen] = useState(false);
   const actionRef = useRef<HTMLButtonElement>(null);
   const feedbackRef = useRef<HTMLOutputElement>(null);
   const confirmedUnlink = useRef(false);
   const inFlight = useRef(false);
 
-  const start = useMutation({
-    mutationFn: () => startMcpAccountLink(householdId),
-    onSuccess: (url) => window.location.assign(url),
-  });
   const unlink = useMutation({
     mutationFn: removeMcpAccountLink,
     async onSuccess() {
@@ -39,36 +37,33 @@ export function McpAccountLink({
       queryClient.removeQueries({ queryKey: ["mcp-client-candidates"] });
     },
   });
-  const pending = start.isPending || start.isSuccess || unlink.isPending;
-  const error = unlink.error ?? start.error;
+  const pending = unlink.isPending;
+  const error = unlink.error;
   const callbackFailed = linkFailed && !linked && !pending && !unlink.isSuccess;
   const status = error
     ? errorMessage(error)
-    : start.isPending || start.isSuccess
-      ? "連携画面を開いています。"
-      : unlink.isPending
-        ? "連携を解除しています。"
-        : unlink.isSuccess
-          ? "連携を解除しました。"
-          : callbackFailed
-            ? "連携を完了できませんでした。もう一度お試しください。"
-            : "";
+    : pending
+      ? "連携を解除しています。"
+      : unlink.isSuccess
+        ? "連携を解除しました。"
+        : callbackFailed
+          ? "連携を完了できませんでした。"
+          : "";
 
   const begin = () => {
-    if (inFlight.current || pending) return;
-    inFlight.current = true;
     unlink.reset();
-    start.mutate(undefined, {
-      onSettled: () => {
-        inFlight.current = false;
-      },
-    });
+    setPairingOpen(true);
+  };
+
+  const setLinked = async () => {
+    const linkKey = ["mcp-account-link", viewerId] as const;
+    await queryClient.cancelQueries({ queryKey: linkKey });
+    queryClient.setQueryData(linkKey, true);
   };
 
   const confirmUnlink = () => {
     if (inFlight.current || pending) return;
     inFlight.current = true;
-    start.reset();
     confirmedUnlink.current = true;
     setUnlinkOpen(false);
     unlink.mutate(undefined, {
@@ -107,6 +102,16 @@ export function McpAccountLink({
       >
         {status}
       </output>
+      {pairingOpen && !linked && (
+        <McpPairingDialog
+          key={`${viewerId}:${householdId}`}
+          householdId={householdId}
+          viewerId={viewerId}
+          actionRef={actionRef}
+          onClose={() => setPairingOpen(false)}
+          onLinked={setLinked}
+        />
+      )}
       <ConfirmDialog
         open={unlinkOpen}
         onOpenChange={setUnlinkOpen}

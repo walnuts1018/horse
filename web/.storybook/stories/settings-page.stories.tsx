@@ -442,3 +442,107 @@ export const SinglePaymentPool: Story = {
     await expect(canvas.getByRole("button", { name: "決済元を追加" })).toBeEnabled();
   },
 };
+
+function setupMcpPairing({ replaceAttempt = false } = {}) {
+  let linked = false;
+  let active = false;
+  let reads = 0;
+  const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
+  const id = "story-pairing";
+  return mockStoryApi({
+    graphql: {
+      ...graphQL,
+      McpGrantsQuery: () => ({ mcpGrants: [] }),
+      McpClientCandidatesQuery: () => ({
+        mcpClientCandidates: [{ clientId: connectedClientId, lastSeenAt: recordedAt }],
+      }),
+    },
+    http: async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/auth/mcp-link" && request.method === "GET") {
+        return Response.json({ linked });
+      }
+      if (pathname === "/auth/mcp-link/pairing" && request.method === "GET") {
+        if (!active) return Response.json({ pairing: null });
+        reads += 1;
+        return Response.json({
+          pairing: {
+            id: replaceAttempt ? "other-tab-pairing" : id,
+            expiresAt,
+            clientId: reads >= 2 || replaceAttempt ? connectedClientId : null,
+          },
+        });
+      }
+      if (pathname === "/auth/mcp-link/pairing" && request.method === "POST") {
+        await expect(await request.json()).toEqual({ householdId: storyHousehold.id });
+        active = true;
+        reads = 0;
+        return Response.json({ id, expiresAt, code: "HORSE-STORY-CODE" });
+      }
+      if (pathname === "/auth/mcp-link/pairing/approve" && request.method === "POST") {
+        await expect(await request.json()).toEqual({ id });
+        await expect(active && !replaceAttempt && reads >= 2).toBe(true);
+        active = false;
+        linked = true;
+        return new Response(null, { status: 204 });
+      }
+      if (pathname === "/auth/mcp-link/pairing/cancel" && request.method === "POST") {
+        await expect(await request.json()).toEqual({ id });
+        active = false;
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+}
+
+export const McpPairingApproval: Story = {
+  name: "アカウント連携コードの発行と承認",
+  args: { initialTab: "members" },
+  globals: narrow,
+  beforeEach: () => setupMcpPairing(),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const open = await canvas.findByRole("button", { name: "アカウントを連携" });
+    await userEvent.click(open);
+    const body = within(canvasElement.ownerDocument.body);
+    const dialog = within(await body.findByRole("dialog", { name: "アカウント連携" }));
+    await userEvent.click(await dialog.findByRole("button", { name: "コードを発行" }));
+    await expect(await dialog.findByRole("textbox", { name: "連携コード" })).toHaveValue(
+      "HORSE-STORY-CODE",
+    );
+    const approve = dialog.getByRole("button", { name: "連携を承認" });
+    await expect(approve).toBeDisabled();
+    await userEvent.click(dialog.getByRole("button", { name: "コードを取消" }));
+    await waitFor(() => expect(dialog.queryByRole("textbox", { name: "連携コード" })).toBeNull());
+    await userEvent.click(await dialog.findByRole("button", { name: "コードを発行" }));
+    await waitFor(() => expect(approve).toBeEnabled(), { timeout: 7_000 });
+    await expect(dialog.getByText(connectedClientId)).toBeVisible();
+    await userEvent.click(approve);
+    await expect(await canvas.findByText("アカウント連携済み")).toBeVisible();
+    await expect(await canvas.findByText("許可したアプリはありません。")).toBeVisible();
+  },
+};
+
+export const McpPairingReplaced: Story = {
+  name: "別の画面でコードを再発行した場合",
+  args: { initialTab: "members" },
+  globals: narrow,
+  beforeEach: () => setupMcpPairing({ replaceAttempt: true }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "アカウントを連携" }));
+    const body = within(canvasElement.ownerDocument.body);
+    const dialog = within(await body.findByRole("dialog", { name: "アカウント連携" }));
+    await userEvent.click(await dialog.findByRole("button", { name: "コードを発行" }));
+    await expect(await dialog.findByRole("textbox", { name: "連携コード" })).toHaveValue(
+      "HORSE-STORY-CODE",
+    );
+    await expect(
+      await dialog.findByText("発行したコードは無効になりました。", {}, { timeout: 7_000 }),
+    ).toBeVisible();
+    await expect(dialog.queryByRole("textbox", { name: "連携コード" })).toBeNull();
+    await expect(dialog.queryByRole("button", { name: "連携を承認" })).toBeNull();
+    await expect(dialog.queryByRole("button", { name: /取消/ })).toBeNull();
+  },
+};
