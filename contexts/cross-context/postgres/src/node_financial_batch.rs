@@ -293,25 +293,42 @@ impl NodeFinancialBatchQuery for PostgresNodeFinancialBatchQuery {
         }
 
         if !input.transfer_ids.is_empty() {
-            let mut transfers = HashMap::new();
-            for household_id in &input.household_ids {
-                for transfer_id in &input.transfer_ids {
-                    match crate::node_query::load_transfer_ledger_entry_result_by_transfer_id(
-                        &self.pool,
-                        *household_id,
-                        *transfer_id,
-                    )
-                    .await
-                    {
-                        Ok(row) => {
-                            transfers.insert(*transfer_id, transfer_projection(row));
-                        }
-                        Err(crate::node_query::NodeQueryError::MissingLedgerEntry) => {}
-                        Err(error) => return Err(format!("{error:?}")),
-                    }
-                }
-            }
-            result.transfers_by_id = transfers;
+            // 世帯×振替IDの組み合わせごとに問い合わせるとクエリ数が積で増えるため、対象の元帳エントリを一度に引いてから既存の一括ローダーへ渡す。
+            let ledger_rows = public::ledger_entries::table
+                .filter(public::ledger_entries::household_id.eq_any(&input.household_ids))
+                .filter(public::ledger_entries::source_kind.eq("transfer"))
+                .filter(public::ledger_entries::source_id.eq_any(&input.transfer_ids))
+                .select((
+                    public::ledger_entries::id,
+                    public::ledger_entries::source_id,
+                ))
+                .load::<(Uuid, Uuid)>(&mut conn)
+                .await
+                .map_err(|error| format!("{error:?}"))?;
+            let ledger_entry_ids = ledger_rows
+                .iter()
+                .map(|(ledger_entry_id, _)| *ledger_entry_id)
+                .collect::<Vec<_>>();
+            let transfer_id_by_ledger_entry = ledger_rows.into_iter().collect::<HashMap<_, _>>();
+            result.transfers_by_id =
+                crate::financial_command_result::load_transfer_ledger_entry_results(
+                    &self.pool,
+                    &input.household_ids,
+                    &ledger_entry_ids,
+                )
+                .await
+                .map_err(|error| format!("{error:?}"))?
+                .into_iter()
+                .map(|(ledger_entry_id, row)| {
+                    let transfer_id = transfer_id_by_ledger_entry
+                        .get(&ledger_entry_id)
+                        .copied()
+                        .ok_or_else(|| {
+                            format!("ledger entry {ledger_entry_id} disappeared during query")
+                        })?;
+                    Ok((transfer_id, transfer_projection(row)))
+                })
+                .collect::<Result<_, String>>()?;
         }
         Ok(result)
     }

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, NaiveDate, Utc};
 use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl,
@@ -170,20 +172,33 @@ pub async fn load_purchase_corrections(
         .await?;
     let has_next_page = rows.len() > page_size as usize;
     rows.truncate(page_size as usize);
-    let mut edges = Vec::with_capacity(rows.len());
-    for row in rows {
-        let occurred_at = journals::journals
+    // 訂正ごとに仕訳と支払配分を引くとクエリ数が件数に比例するため、ページ内のID群でまとめて取得してから訂正へ割り当てる。
+    let journal_ids = rows.iter().map(|row| row.5).collect::<Vec<_>>();
+    let journal_rows = if journal_ids.is_empty() {
+        Vec::new()
+    } else {
+        journals::journals
             .filter(journals::household_id.eq(household_id))
-            .filter(journals::id.eq(row.5))
-            .select(journals::occurred_at)
-            .first::<DateTime<Utc>>(&mut *conn)
-            .await?;
-        let payments = correction_payments::purchase_correction_payments
+            .filter(journals::id.eq_any(&journal_ids))
+            .select((journals::id, journals::occurred_at))
+            .load::<(Uuid, DateTime<Utc>)>(&mut *conn)
+            .await?
+    };
+    let occurred_at_by_journal = journal_rows.into_iter().collect::<HashMap<_, _>>();
+    let correction_ids = rows.iter().map(|row| row.0).collect::<Vec<_>>();
+    let payment_rows = if correction_ids.is_empty() {
+        Vec::new()
+    } else {
+        correction_payments::purchase_correction_payments
             .inner_join(accounts::accounts.on(accounts::id.eq(correction_payments::account_id)))
             .filter(correction_payments::household_id.eq(household_id))
-            .filter(correction_payments::correction_id.eq(row.0))
-            .order_by(correction_payments::line_no)
+            .filter(correction_payments::correction_id.eq_any(&correction_ids))
+            .order_by((
+                correction_payments::correction_id,
+                correction_payments::line_no,
+            ))
             .select((
+                correction_payments::correction_id,
                 accounts::id,
                 accounts::name,
                 accounts::kind,
@@ -191,8 +206,40 @@ pub async fn load_purchase_corrections(
                 accounts::pool_id,
                 correction_payments::amount_yen,
             ))
-            .load::<(Uuid, String, String, Option<String>, Option<Uuid>, i64)>(&mut *conn)
-            .await?;
+            .load::<(
+                Uuid,
+                Uuid,
+                String,
+                String,
+                Option<String>,
+                Option<Uuid>,
+                i64,
+            )>(&mut *conn)
+            .await?
+    };
+    let mut payments_by_correction =
+        HashMap::<Uuid, Vec<PurchaseCorrectionPaymentProjection>>::new();
+    for (correction_id, account_id, account_name, account_kind, card_last4, pool_id, amount_yen) in
+        payment_rows
+    {
+        payments_by_correction
+            .entry(correction_id)
+            .or_default()
+            .push(PurchaseCorrectionPaymentProjection {
+                account_id,
+                account_name,
+                account_kind,
+                account_card_last4: card_last4,
+                account_pool_id: pool_id,
+                amount_yen,
+            });
+    }
+    let mut edges = Vec::with_capacity(rows.len());
+    for row in rows {
+        let occurred_at = occurred_at_by_journal
+            .get(&row.5)
+            .copied()
+            .ok_or(PurchaseCorrectionError::Database(DieselError::NotFound))?;
         edges.push(PurchaseCorrectionProjection {
             id: row.0,
             item_id: row.1,
@@ -201,17 +248,7 @@ pub async fn load_purchase_corrections(
             settlement_month: row.4,
             occurred_at,
             created_at: row.6,
-            payment_allocations: payments
-                .into_iter()
-                .map(|payment| PurchaseCorrectionPaymentProjection {
-                    account_id: payment.0,
-                    account_name: payment.1,
-                    account_kind: payment.2,
-                    account_card_last4: payment.3,
-                    account_pool_id: payment.4,
-                    amount_yen: payment.5,
-                })
-                .collect(),
+            payment_allocations: payments_by_correction.remove(&row.0).unwrap_or_default(),
         });
     }
     let has_previous_page = after.is_some_and(|value| !value.is_empty());

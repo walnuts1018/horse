@@ -219,6 +219,8 @@ pub async fn load_statement_refund_corrections(
         }
 
         let batch_len = links.len();
+        // 候補ごとに訂正・確認・書類を引くとクエリ数が候補数に比例するため、まずメモリ上で絞り込み、残った候補のID群をまとめて取得する。
+        let mut candidates = Vec::new();
         for (linked_document_id, linked_reference, correction_id, observation) in links {
             let Some(correction_id) = correction_id else {
                 continue;
@@ -243,56 +245,83 @@ pub async fn load_statement_refund_corrections(
             }) {
                 continue;
             }
-            let correction = purchase_corrections::table
+            candidates.push((correction_id, linked_document_id, linked_reference));
+        }
+        if !candidates.is_empty() {
+            let correction_ids = candidates
+                .iter()
+                .map(|(correction_id, ..)| *correction_id)
+                .collect::<Vec<_>>();
+            let matching_corrections = purchase_corrections::table
                 .filter(purchase_corrections::household_id.eq(household_id))
-                .filter(purchase_corrections::id.eq(correction_id))
+                .filter(purchase_corrections::id.eq_any(&correction_ids))
                 .filter(purchase_corrections::amount_delta_yen.eq(current.amount_yen))
-                .select(purchase_corrections::amount_delta_yen)
-                .first::<i64>(&mut *conn)
-                .await
-                .optional()?;
-            if correction.is_none() {
-                continue;
-            }
-            let confirmed = source_confirmations::table
+                .select(purchase_corrections::id)
+                .load::<Uuid>(&mut *conn)
+                .await?
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>();
+            let document_ids = candidates
+                .iter()
+                .map(|(_, linked_document_id, _)| *linked_document_id)
+                .collect::<Vec<_>>();
+            let source_references = candidates
+                .iter()
+                .map(|(_, _, linked_reference)| linked_reference.clone())
+                .collect::<Vec<_>>();
+            let confirmed_entities = source_confirmations::table
                 .filter(source_confirmations::household_id.eq(household_id))
-                .filter(source_confirmations::source_document_id.eq(linked_document_id))
-                .filter(source_confirmations::source_reference.eq(linked_reference))
+                .filter(source_confirmations::source_document_id.eq_any(&document_ids))
+                .filter(source_confirmations::source_reference.eq_any(&source_references))
                 .filter(source_confirmations::entity_kind.eq("purchase_correction"))
-                .filter(source_confirmations::entity_id.eq(correction_id))
+                .filter(source_confirmations::entity_id.eq_any(&correction_ids))
                 .filter(source_confirmations::status.eq("confirmed"))
-                .select(source_confirmations::id)
-                .first::<Uuid>(&mut *conn)
-                .await
-                .optional()?
-                .is_some();
-            if !confirmed {
-                continue;
-            }
-            let linked_filename = source_documents::table
+                .select((
+                    source_confirmations::source_document_id,
+                    source_confirmations::source_reference,
+                    source_confirmations::entity_id,
+                ))
+                .load::<(Uuid, String, Uuid)>(&mut *conn)
+                .await?
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>();
+            let filenames = source_documents::table
                 .filter(source_documents::household_id.eq(household_id))
-                .filter(source_documents::id.eq(linked_document_id))
-                .select(source_documents::original_filename)
-                .first::<String>(&mut *conn)
-                .await
-                .optional()?;
-            let Some(linked_filename) = linked_filename else {
-                continue;
-            };
-            if edges.len() == page_size as usize {
-                has_next_page = true;
-                return Ok(StatementRefundCorrectionConnectionProjection {
-                    edges,
-                    has_next_page,
+                .filter(source_documents::id.eq_any(&document_ids))
+                .select((source_documents::id, source_documents::original_filename))
+                .load::<(Uuid, String)>(&mut *conn)
+                .await?
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>();
+            for (correction_id, linked_document_id, linked_reference) in candidates {
+                if !matching_corrections.contains(&correction_id) {
+                    continue;
+                }
+                if !confirmed_entities.contains(&(
+                    linked_document_id,
+                    linked_reference.clone(),
+                    correction_id,
+                )) {
+                    continue;
+                }
+                let Some(linked_filename) = filenames.get(&linked_document_id) else {
+                    continue;
+                };
+                if edges.len() == page_size as usize {
+                    has_next_page = true;
+                    return Ok(StatementRefundCorrectionConnectionProjection {
+                        edges,
+                        has_next_page,
+                    });
+                }
+                edges.push(StatementRefundCorrectionProjection {
+                    correction_id,
+                    amount_yen: current.amount_yen,
+                    occurred_at: current.occurred_at,
+                    merchant: current.merchant.clone(),
+                    source_filename: linked_filename.clone(),
                 });
             }
-            edges.push(StatementRefundCorrectionProjection {
-                correction_id,
-                amount_yen: current.amount_yen,
-                occurred_at: current.occurred_at,
-                merchant: current.merchant.clone(),
-                source_filename: linked_filename,
-            });
         }
         if batch_len < 101 {
             break;

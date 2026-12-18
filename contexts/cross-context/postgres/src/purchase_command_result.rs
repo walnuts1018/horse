@@ -201,45 +201,95 @@ pub async fn load_purchase_command_result(
             Option<String>,
         )>(&mut *conn)
         .await?;
+    let item_ids = item_rows.iter().map(|row| row.0).collect::<Vec<_>>();
+    // 明細ごとに割当・タグ・訂正を引くとクエリ数が明細数に比例するため、明細ID群で一括取得してから明細へ割り当てる。
+    let allocation_rows = if item_ids.is_empty() {
+        Vec::new()
+    } else {
+        allocations::purchase_allocations
+            .inner_join(pools::pools.on(pools::id.eq(allocations::pool_id)))
+            .filter(allocations::household_id.eq(household_id))
+            .filter(allocations::purchase_id.eq(purchase_id))
+            .filter(allocations::item_id.eq_any(&item_ids))
+            .select((
+                allocations::item_id,
+                allocations::pool_id,
+                pools::name,
+                allocations::weight,
+                allocations::amount_yen,
+            ))
+            .order_by((allocations::item_id, allocations::pool_id))
+            .load::<(Uuid, Uuid, String, i64, i64)>(&mut *conn)
+            .await?
+    };
+    let mut allocations_by_item = std::collections::HashMap::new();
+    for (item_id, pool_id, pool_name, weight, amount_yen) in allocation_rows {
+        allocations_by_item
+            .entry(item_id)
+            .or_insert_with(Vec::new)
+            .push(PurchaseItemAllocationCommandResult {
+                pool_id,
+                pool_name,
+                weight,
+                amount_yen,
+            });
+    }
+    let tag_rows = if item_ids.is_empty() {
+        Vec::new()
+    } else {
+        item_tags::purchase_item_tags
+            .inner_join(tags::tags.on(tags::id.eq(item_tags::tag_id)))
+            .filter(item_tags::household_id.eq(household_id))
+            .filter(item_tags::purchase_id.eq(purchase_id))
+            .filter(item_tags::item_id.eq_any(&item_ids))
+            .select((
+                item_tags::item_id,
+                tags::id,
+                tags::name,
+                tags::archived,
+                tags::revision,
+            ))
+            .order_by((item_tags::item_id, tags::id))
+            .load::<(Uuid, Uuid, String, bool, i64)>(&mut *conn)
+            .await?
+    };
+    let mut tags_by_item = std::collections::HashMap::new();
+    for (item_id, tag_id, name, archived, revision) in tag_rows {
+        tags_by_item
+            .entry(item_id)
+            .or_insert_with(Vec::new)
+            .push((tag_id, name, archived, revision));
+    }
+    // 明細別の訂正合計と購入全体の訂正合計は同じ行から求まるため、一度だけ取得して両方を集計する。
+    let correction_rows = corrections::purchase_corrections
+        .filter(corrections::household_id.eq(household_id))
+        .filter(corrections::purchase_id.eq(purchase_id))
+        .select((corrections::item_id, corrections::amount_delta_yen))
+        .load::<(Option<Uuid>, i64)>(&mut *conn)
+        .await?;
+    let mut item_correction_totals = std::collections::HashMap::<Uuid, i64>::new();
+    let mut correction_amount_yen = 0_i64;
+    for (item_id, amount_delta_yen) in &correction_rows {
+        correction_amount_yen = correction_amount_yen
+            .checked_add(*amount_delta_yen)
+            .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;
+        if let Some(item_id) = item_id {
+            let total = item_correction_totals.entry(*item_id).or_default();
+            *total = total
+                .checked_add(*amount_delta_yen)
+                .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;
+        }
+    }
     let mut item_results = Vec::with_capacity(item_rows.len());
     let mut total_yen = 0_i64;
     for row in item_rows {
         total_yen = total_yen
             .checked_add(row.2)
             .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;
-        let allocation_rows = allocations::purchase_allocations
-            .inner_join(pools::pools.on(pools::id.eq(allocations::pool_id)))
-            .filter(allocations::household_id.eq(household_id))
-            .filter(allocations::purchase_id.eq(purchase_id))
-            .filter(allocations::item_id.eq(row.0))
-            .select((
-                allocations::pool_id,
-                pools::name,
-                allocations::weight,
-                allocations::amount_yen,
-            ))
-            .order_by(allocations::pool_id)
-            .load::<(Uuid, String, i64, i64)>(&mut *conn)
-            .await?;
-        let tag_rows = item_tags::purchase_item_tags
-            .inner_join(tags::tags.on(tags::id.eq(item_tags::tag_id)))
-            .filter(item_tags::household_id.eq(household_id))
-            .filter(item_tags::purchase_id.eq(purchase_id))
-            .filter(item_tags::item_id.eq(row.0))
-            .select((tags::id, tags::name, tags::archived, tags::revision))
-            .order_by(tags::id)
-            .load::<(Uuid, String, bool, i64)>(&mut *conn)
-            .await?;
-        let item_correction_amount = corrections::purchase_corrections
-            .filter(corrections::household_id.eq(household_id))
-            .filter(corrections::purchase_id.eq(purchase_id))
-            .filter(corrections::item_id.eq(Some(row.0)))
-            .select(corrections::amount_delta_yen)
-            .load::<i64>(&mut *conn)
-            .await?
-            .into_iter()
-            .try_fold(0_i64, |total, value| total.checked_add(value))
-            .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;
+        let item_correction_amount = item_correction_totals
+            .get(&row.0)
+            .copied()
+            .unwrap_or_default();
         let remaining_refundable_amount_yen = row
             .2
             .checked_add(item_correction_amount)
@@ -258,16 +308,8 @@ pub async fn load_purchase_command_result(
             printed_unit_price_quantity_numerator: row.10,
             printed_unit_price_quantity_denominator: row.11,
             printed_unit_price_unit: row.12,
-            allocations: allocation_rows
-                .into_iter()
-                .map(|allocation| PurchaseItemAllocationCommandResult {
-                    pool_id: allocation.0,
-                    pool_name: allocation.1,
-                    weight: allocation.2,
-                    amount_yen: allocation.3,
-                })
-                .collect(),
-            tags: tag_rows,
+            allocations: allocations_by_item.remove(&row.0).unwrap_or_default(),
+            tags: tags_by_item.remove(&row.0).unwrap_or_default(),
             remaining_refundable_amount_yen,
         });
     }
@@ -357,16 +399,6 @@ pub async fn load_purchase_command_result(
             .await
             .optional()?
             .is_some();
-    let correction_rows = corrections::purchase_corrections
-        .filter(corrections::household_id.eq(household_id))
-        .filter(corrections::purchase_id.eq(purchase_id))
-        .select(corrections::amount_delta_yen)
-        .load::<i64>(&mut *conn)
-        .await?;
-    let correction_amount_yen = correction_rows.iter().try_fold(0_i64, |sum, amount| {
-        sum.checked_add(*amount)
-            .ok_or(PurchaseCommandResultError::NumericOutOfRange)
-    })?;
     let remaining_refundable_amount_yen = total_yen
         .checked_add(correction_amount_yen)
         .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;

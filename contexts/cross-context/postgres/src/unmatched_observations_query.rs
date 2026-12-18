@@ -1,7 +1,8 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
 use diesel::{
-    BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl,
-    result::Error as DieselError,
+    BoolExpressionMethods, ExpressionMethods, JoinOnDsl, QueryDsl, result::Error as DieselError,
 };
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -201,26 +202,65 @@ pub async fn unmatched_observations(
         (start, end.min(start.saturating_add(size)))
     };
     let selected = &all[page_start..page_end];
+    // 行ごとに確認と訂正を引くとクエリ数がページ件数に比例するため、ページ内の対象をまとめて取得してから行へ割り当てる。
+    let document_ids = selected.iter().map(|item| item.0).collect::<Vec<_>>();
+    let source_references = selected
+        .iter()
+        .map(|item| item.1.clone())
+        .collect::<Vec<_>>();
+    let confirmation_rows = if selected.is_empty() {
+        Vec::new()
+    } else {
+        confirmations::table
+            .filter(confirmations::household_id.eq(household_id))
+            .filter(confirmations::source_document_id.eq_any(&document_ids))
+            .filter(confirmations::source_reference.eq_any(&source_references))
+            .select((
+                confirmations::source_document_id,
+                confirmations::source_reference,
+                confirmations::purchase_id,
+                confirmations::correction_id,
+            ))
+            .load::<(Uuid, String, Option<Uuid>, Option<Uuid>)>(&mut *conn)
+            .await?
+    };
+    let confirmations_by_source = confirmation_rows
+        .into_iter()
+        .map(
+            |(document_id, source_reference, purchase_id, correction_id)| {
+                (
+                    (document_id, source_reference),
+                    (purchase_id, correction_id),
+                )
+            },
+        )
+        .collect::<HashMap<_, _>>();
+    let correction_ids = confirmations_by_source
+        .values()
+        .filter_map(|(_, correction_id)| *correction_id)
+        .collect::<Vec<_>>();
+    let purchase_id_by_correction = if correction_ids.is_empty() {
+        HashMap::new()
+    } else {
+        public::purchase_corrections::table
+            .filter(public::purchase_corrections::id.eq_any(&correction_ids))
+            .filter(public::purchase_corrections::household_id.eq(household_id))
+            .select((
+                public::purchase_corrections::id,
+                public::purchase_corrections::purchase_id,
+            ))
+            .load::<(Uuid, Uuid)>(&mut *conn)
+            .await?
+            .into_iter()
+            .collect::<HashMap<_, _>>()
+    };
     let mut rows = Vec::with_capacity(selected.len());
     for item in selected {
-        let confirmation = confirmations::table
-            .filter(confirmations::household_id.eq(household_id))
-            .filter(confirmations::source_document_id.eq(item.0))
-            .filter(confirmations::source_reference.eq(&item.1))
-            .select((confirmations::purchase_id, confirmations::correction_id))
-            .first::<(Option<Uuid>, Option<Uuid>)>(&mut *conn)
-            .await
-            .optional()?;
-        let purchase_id = if let Some((Some(purchase_id), _)) = confirmation.as_ref() {
+        let confirmation = confirmations_by_source.get(&(item.0, item.1.clone()));
+        let purchase_id = if let Some((Some(purchase_id), _)) = confirmation {
             Some(*purchase_id)
-        } else if let Some((_, Some(correction_id))) = confirmation.as_ref() {
-            public::purchase_corrections::table
-                .filter(public::purchase_corrections::id.eq(*correction_id))
-                .filter(public::purchase_corrections::household_id.eq(household_id))
-                .select(public::purchase_corrections::purchase_id)
-                .first::<Uuid>(&mut *conn)
-                .await
-                .optional()?
+        } else if let Some((_, Some(correction_id))) = confirmation {
+            purchase_id_by_correction.get(correction_id).copied()
         } else {
             None
         };

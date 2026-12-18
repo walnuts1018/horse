@@ -191,15 +191,23 @@ pub(crate) async fn calculate_review_preview_with_connection(
     period: &str,
     policy: &mut impl PolicySettlementData,
 ) -> Result<ReviewSettlementPreview, SettlementPreviewPersistenceError> {
-    let confirmed = calculate_preview_with_connection(conn, household_id, period, policy).await?;
-    let including_pending = calculate_scoped_preview(
+    let household_id = Uuid::parse_str(household_id)
+        .map_err(|_| SettlementPreviewPersistenceError::InvalidUuid)?;
+    let (target_start, _) = period_bounds(period)?;
+    // 2つの表示は同じ月次データから作れるため、1回の月次ループで両方の繰越を進める。
+    let mut results = calculate_scopes_preview(
         conn,
         household_id,
-        period,
+        target_start,
         policy,
-        PurchaseReviewScope::IncludingPending,
+        &[
+            PurchaseReviewScope::ConfirmedOnly,
+            PurchaseReviewScope::IncludingPending,
+        ],
     )
     .await?;
+    let including_pending = results.pop().unwrap_or_default();
+    let confirmed = results.pop().unwrap_or_default();
     // 未精算額が残る退会済みメンバーは片方の表示にしか現れないため、もう片方の金額は0円として差額を出す。
     let mut difference_yen_by_member = confirmed
         .iter()
@@ -252,7 +260,39 @@ async fn calculate_scoped_preview(
     let household_id = Uuid::parse_str(household_id)
         .map_err(|_| SettlementPreviewPersistenceError::InvalidUuid)?;
     let (target_start, _) = period_bounds(period)?;
+    Ok(
+        calculate_scopes_preview(conn, household_id, target_start, policy, &[review_scope])
+            .await?
+            .pop()
+            .unwrap_or_default(),
+    )
+}
 
+struct MonthPreviewData {
+    obligations: Vec<PreviewObligation>,
+    schedules: Vec<PreviewSchedule>,
+    adjustments: Vec<PreviewAdjustment>,
+    purchase_expenses: PurchaseExpenseRows,
+}
+
+struct ScopedPreviewState {
+    review_scope: PurchaseReviewScope,
+    first_period: NaiveDate,
+    previous_due_by_member: BTreeMap<String, i64>,
+    result: Vec<PreviewAmount>,
+}
+
+/// 対象期間までの各月を1回だけ読み、指定された表示スコープごとに繰越を進める。
+async fn calculate_scopes_preview(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_id: Uuid,
+    target_start: NaiveDate,
+    policy: &mut impl PolicySettlementData,
+    review_scopes: &[PurchaseReviewScope],
+) -> Result<Vec<Vec<PreviewAmount>>, SettlementPreviewPersistenceError> {
+    use public::funding_obligations::dsl as obligations;
+    use public::purchases::dsl as purchases;
+    use public::settlement_adjustments::dsl as adjustments;
     use public::settlement_run_lines::dsl as lines;
     use public::settlement_runs::dsl as runs;
 
@@ -300,61 +340,7 @@ async fn calculate_scoped_preview(
         None
     };
 
-    let earliest = earliest_period(conn, household_id, review_scope, policy).await?;
-    let first_period = previous_period
-        .map(first_of_next_month)
-        .or(earliest)
-        .unwrap_or(target_start)
-        .min(target_start);
-
-    let mut result = Vec::new();
-    let mut month = first_period;
-    while month <= target_start {
-        let month_end = first_of_next_month(month);
-        let period = format!("{:04}-{:02}", month.year(), month.month());
-        let (obligations, schedules, adjustments, purchases, funding_rules) = load_month(
-            conn,
-            household_id,
-            month,
-            month_end,
-            &member_index,
-            review_scope,
-            policy,
-        )
-        .await?;
-        let input = PreviewInput {
-            period: period.clone(),
-            members: members_data.clone(),
-            obligations,
-            schedules,
-            adjustments,
-            purchase_adjustments: Vec::<PreviewPurchaseAdjustment>::new(),
-            purchases,
-            funding_rules,
-        };
-        result = calculate_settlement_preview(input, &previous_due_by_member)?;
-        previous_due_by_member = result
-            .iter()
-            .map(|line| (line.member_id.clone(), line.amount_due_yen))
-            .collect();
-        if month == target_start {
-            break;
-        }
-        month = month_end;
-    }
-    Ok(result)
-}
-
-async fn earliest_period(
-    conn: &mut diesel_async::AsyncPgConnection,
-    household_id: Uuid,
-    review_scope: PurchaseReviewScope,
-    policy: &mut impl PolicySettlementData,
-) -> Result<Option<NaiveDate>, SettlementPreviewPersistenceError> {
-    use public::funding_obligations::dsl as obligations;
-    use public::purchases::dsl as purchases;
-    use public::settlement_adjustments::dsl as adjustments;
-
+    // 入金義務・調整・入金予定の最古月は表示スコープに依存しないため、1回だけ取得する。
     let obligation_period = obligations::funding_obligations
         .filter(obligations::household_id.eq(household_id))
         .select(min(obligations::period_start))
@@ -366,23 +352,105 @@ async fn earliest_period(
         .first::<Option<NaiveDate>>(conn)
         .await?;
     let schedule_start = policy.earliest_schedule_start(conn, household_id).await?;
-    let purchase_start = purchases::purchases
+    let common_earliest = [obligation_period, adjustment_period, schedule_start]
+        .into_iter()
+        .flatten()
+        .min();
+
+    // 購入の最古月はレビュー状態ごとに異なるため、状態別の最小値を1クエリで求め、スコープごとに合成する。
+    let review_statuses = review_scopes
+        .iter()
+        .flat_map(|scope| scope.statuses().iter().copied())
+        .collect::<Vec<_>>();
+    let purchase_min_rows = purchases::purchases
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::status.eq("POSTED"))
-        .filter(purchases::review_status.eq_any(review_scope.statuses()))
-        .select(diesel::dsl::min(purchases::occurred_at))
-        .first::<Option<DateTime<Utc>>>(conn)
-        .await?
-        .map(accounting_period_start);
-    Ok([
-        obligation_period,
-        adjustment_period,
-        schedule_start,
-        purchase_start,
-    ]
-    .into_iter()
-    .flatten()
-    .min())
+        .filter(purchases::review_status.eq_any(&review_statuses))
+        .group_by(purchases::review_status)
+        .select((purchases::review_status, min(purchases::occurred_at)))
+        .load::<(String, Option<DateTime<Utc>>)>(conn)
+        .await?;
+
+    let mut states = review_scopes
+        .iter()
+        .map(|review_scope| {
+            let purchase_start = purchase_min_rows
+                .iter()
+                .filter(|(status, _)| review_scope.statuses().contains(&status.as_str()))
+                .filter_map(|(_, occurred_at)| *occurred_at)
+                .map(accounting_period_start)
+                .min();
+            let earliest = [common_earliest, purchase_start]
+                .into_iter()
+                .flatten()
+                .min();
+            let first_period = previous_period
+                .map(first_of_next_month)
+                .or(earliest)
+                .unwrap_or(target_start)
+                .min(target_start);
+            ScopedPreviewState {
+                review_scope: *review_scope,
+                first_period,
+                previous_due_by_member: previous_due_by_member.clone(),
+                result: Vec::new(),
+            }
+        })
+        .collect::<Vec<_>>();
+
+    let mut month = states
+        .iter()
+        .map(|state| state.first_period)
+        .min()
+        .unwrap_or(target_start);
+    while month <= target_start {
+        let month_end = first_of_next_month(month);
+        let active_scopes = states
+            .iter()
+            .filter(|state| month >= state.first_period)
+            .map(|state| state.review_scope)
+            .collect::<Vec<_>>();
+        let month_data = load_month(
+            conn,
+            household_id,
+            month,
+            month_end,
+            &member_index,
+            &active_scopes,
+            policy,
+        )
+        .await?;
+        let period = format!("{:04}-{:02}", month.year(), month.month());
+        for state in states
+            .iter_mut()
+            .filter(|state| month >= state.first_period)
+        {
+            // 取得済みの行からスコープごとに組み立てることで、検証対象も元のスコープの購入だけに保つ。
+            let (purchases, funding_rules) =
+                build_purchase_expenses(&month_data.purchase_expenses, state.review_scope)?;
+            let input = PreviewInput {
+                period: period.clone(),
+                members: members_data.clone(),
+                obligations: month_data.obligations.clone(),
+                schedules: month_data.schedules.clone(),
+                adjustments: month_data.adjustments.clone(),
+                purchase_adjustments: Vec::<PreviewPurchaseAdjustment>::new(),
+                purchases,
+                funding_rules,
+            };
+            state.result = calculate_settlement_preview(input, &state.previous_due_by_member)?;
+            state.previous_due_by_member = state
+                .result
+                .iter()
+                .map(|line| (line.member_id.clone(), line.amount_due_yen))
+                .collect();
+        }
+        if month == target_start {
+            break;
+        }
+        month = month_end;
+    }
+    Ok(states.into_iter().map(|state| state.result).collect())
 }
 
 async fn load_month(
@@ -391,18 +459,9 @@ async fn load_month(
     start: NaiveDate,
     end: NaiveDate,
     member_index: &BTreeMap<Uuid, usize>,
-    review_scope: PurchaseReviewScope,
+    review_scopes: &[PurchaseReviewScope],
     policy: &mut impl PolicySettlementData,
-) -> Result<
-    (
-        Vec<PreviewObligation>,
-        Vec<PreviewSchedule>,
-        Vec<PreviewAdjustment>,
-        Vec<PreviewPurchase>,
-        Vec<PreviewFundingRule>,
-    ),
-    SettlementPreviewPersistenceError,
-> {
+) -> Result<MonthPreviewData, SettlementPreviewPersistenceError> {
     use public::funding_obligations::dsl as obligations;
     use public::settlement_adjustments::dsl as adjustments;
 
@@ -487,56 +546,80 @@ async fn load_month(
         })
         .collect::<Result<Vec<_>, SettlementPreviewPersistenceError>>()?;
 
-    let (purchase_data, funding_rules) =
-        load_purchase_expenses(conn, household_id, start, end, review_scope, policy).await?;
-    Ok((
-        obligation_data,
-        schedule_data,
-        adjustment_data,
-        purchase_data,
-        funding_rules,
-    ))
+    let purchase_expenses =
+        load_purchase_expense_rows(conn, household_id, start, end, review_scopes, policy).await?;
+    Ok(MonthPreviewData {
+        obligations: obligation_data,
+        schedules: schedule_data,
+        adjustments: adjustment_data,
+        purchase_expenses,
+    })
 }
 
-async fn load_purchase_expenses(
+type PurchaseSnapshotRow = (Uuid, i32, Uuid, Uuid, i32, i64, Option<String>, String);
+
+struct PurchaseExpenseRows {
+    purchase_rows: Vec<(Uuid, String)>,
+    item_rows: Vec<(Uuid, Uuid, i64)>,
+    payment_rows: Vec<(Uuid, i32, i64)>,
+    snapshot_rows: Vec<PurchaseSnapshotRow>,
+    burden_rows: Vec<(Uuid, Uuid, Uuid, Uuid, i64, i32, i64)>,
+    historical_rules: BTreeMap<(Uuid, i32), Option<Uuid>>,
+    historical_shares: BTreeMap<(Uuid, i32, Uuid), i64>,
+}
+
+async fn load_purchase_expense_rows(
     conn: &mut diesel_async::AsyncPgConnection,
     household_id: Uuid,
     start: NaiveDate,
     end: NaiveDate,
-    review_scope: PurchaseReviewScope,
+    review_scopes: &[PurchaseReviewScope],
     policy: &mut impl PolicySettlementData,
-) -> Result<(Vec<PreviewPurchase>, Vec<PreviewFundingRule>), SettlementPreviewPersistenceError> {
+) -> Result<PurchaseExpenseRows, SettlementPreviewPersistenceError> {
     use public::purchase_items::dsl as items;
     use public::purchase_member_burdens::dsl as burdens;
     use public::purchase_payment_funding_snapshots::dsl as snapshots;
     use public::purchase_payments::dsl as payments;
     use public::purchases::dsl as purchases;
 
+    let review_statuses = review_scopes
+        .iter()
+        .flat_map(|scope| scope.statuses().iter().copied())
+        .collect::<Vec<_>>();
     let (from, until) = timestamp_bounds(start, end);
     let purchase_rows = purchases::purchases
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::status.eq("POSTED"))
-        .filter(purchases::review_status.eq_any(review_scope.statuses()))
+        .filter(purchases::review_status.eq_any(&review_statuses))
         .filter(purchases::occurred_at.ge(from))
         .filter(purchases::occurred_at.lt(until))
         .order(purchases::id)
-        .select(purchases::id)
-        .load::<Uuid>(conn)
+        .select((purchases::id, purchases::review_status))
+        .load::<(Uuid, String)>(conn)
         .await?;
     if purchase_rows.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(PurchaseExpenseRows {
+            purchase_rows,
+            item_rows: Vec::new(),
+            payment_rows: Vec::new(),
+            snapshot_rows: Vec::new(),
+            burden_rows: Vec::new(),
+            historical_rules: BTreeMap::new(),
+            historical_shares: BTreeMap::new(),
+        });
     }
+    let purchase_ids = purchase_rows.iter().map(|row| row.0).collect::<Vec<_>>();
 
     let item_rows = items::purchase_items
         .filter(items::household_id.eq(household_id))
-        .filter(items::purchase_id.eq_any(&purchase_rows))
+        .filter(items::purchase_id.eq_any(&purchase_ids))
         .order((items::purchase_id, items::id))
         .select((items::purchase_id, items::id, items::amount_yen))
         .load::<(Uuid, Uuid, i64)>(conn)
         .await?;
     let payment_rows = payments::purchase_payments
         .filter(payments::household_id.eq(household_id))
-        .filter(payments::purchase_id.eq_any(&purchase_rows))
+        .filter(payments::purchase_id.eq_any(&purchase_ids))
         .order((payments::purchase_id, payments::line_no))
         .select((
             payments::purchase_id,
@@ -547,7 +630,7 @@ async fn load_purchase_expenses(
         .await?;
     let snapshot_rows = snapshots::purchase_payment_funding_snapshots
         .filter(snapshots::household_id.eq(household_id))
-        .filter(snapshots::purchase_id.eq_any(&purchase_rows))
+        .filter(snapshots::purchase_id.eq_any(&purchase_ids))
         .order((
             snapshots::purchase_id,
             snapshots::payment_line_no,
@@ -563,11 +646,11 @@ async fn load_purchase_expenses(
             snapshots::settlement_policy,
             snapshots::snapshot_source,
         ))
-        .load::<(Uuid, i32, Uuid, Uuid, i32, i64, Option<String>, String)>(conn)
+        .load::<PurchaseSnapshotRow>(conn)
         .await?;
     let burden_rows = burdens::purchase_member_burdens
         .filter(burdens::household_id.eq(household_id))
-        .filter(burdens::purchase_id.eq_any(&purchase_rows))
+        .filter(burdens::purchase_id.eq_any(&purchase_ids))
         .order((
             burdens::purchase_id,
             burdens::item_id,
@@ -595,6 +678,60 @@ async fn load_purchase_expenses(
         .into_iter()
         .map(|(pool, version, member, weight)| ((pool, version, member), weight))
         .collect::<BTreeMap<_, _>>();
+    Ok(PurchaseExpenseRows {
+        purchase_rows,
+        item_rows,
+        payment_rows,
+        snapshot_rows,
+        burden_rows,
+        historical_rules,
+        historical_shares,
+    })
+}
+
+fn build_purchase_expenses(
+    rows: &PurchaseExpenseRows,
+    review_scope: PurchaseReviewScope,
+) -> Result<(Vec<PreviewPurchase>, Vec<PreviewFundingRule>), SettlementPreviewPersistenceError> {
+    let purchase_rows = rows
+        .purchase_rows
+        .iter()
+        .filter(|(_, status)| review_scope.statuses().contains(&status.as_str()))
+        .map(|(purchase_id, _)| *purchase_id)
+        .collect::<Vec<_>>();
+    if purchase_rows.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let purchase_ids = purchase_rows
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    let item_rows = rows
+        .item_rows
+        .iter()
+        .filter(|row| purchase_ids.contains(&row.0))
+        .cloned()
+        .collect::<Vec<_>>();
+    let payment_rows = rows
+        .payment_rows
+        .iter()
+        .filter(|row| purchase_ids.contains(&row.0))
+        .cloned()
+        .collect::<Vec<_>>();
+    let snapshot_rows = rows
+        .snapshot_rows
+        .iter()
+        .filter(|row| purchase_ids.contains(&row.0))
+        .cloned()
+        .collect::<Vec<_>>();
+    let burden_rows = rows
+        .burden_rows
+        .iter()
+        .filter(|row| purchase_ids.contains(&row.0))
+        .cloned()
+        .collect::<Vec<_>>();
+    let historical_rules = &rows.historical_rules;
+    let historical_shares = &rows.historical_shares;
     let mut snapshots_by_payment = BTreeMap::<(Uuid, i32), Vec<_>>::new();
     for row in snapshot_rows {
         snapshots_by_payment
