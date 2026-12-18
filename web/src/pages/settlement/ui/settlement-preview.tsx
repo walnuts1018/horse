@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeftRight, Wallet } from "lucide-react";
+import { Wallet } from "lucide-react";
 
 import type { Household } from "../../../shared/api";
 import type { SettlementEvidence, SettlementWithEvidence } from "../api/read-settlement";
@@ -56,6 +56,10 @@ export function SettlementPreview({
 
   const reference = settlement?.__typename === "OpenSettlement" ? settlement.pendingPreview : null;
   const referenceDue = reference ? settlementFundingDue(reference.lines) : 0;
+  const closed = settlement?.__typename === "ClosedSettlement";
+  const differences = reference?.differences.filter(
+    ({ amountDueDifferenceYen }) => amountDueDifferenceYen !== 0,
+  );
   const memberNames = new Map(
     [...(reference?.lines ?? []), ...(settlement?.lines ?? [])].map(({ memberId, memberName }) => [
       memberId,
@@ -65,47 +69,44 @@ export function SettlementPreview({
 
   return (
     <>
-      <section className="settlement-hero">
-        <div>
-          <span>次回の入金</span>
-          <h2>{formatSettlementYen(totalDue)}</h2>
-          <small>
-            {settlement?.__typename === "ClosedSettlement"
-              ? "この期間は締め済み"
-              : `${settlementPeriodLabel(period)}分`}
-          </small>
-        </div>
-        <div className="settlement-mark">
-          <ArrowLeftRight size={32} />
-        </div>
-      </section>
-      {reference && (
-        <section className="panel settlement-panel" aria-label="未確認の会計を含めた参考額">
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">未確認の会計を含む</span>
-              <h2>入金の参考額</h2>
-            </div>
-            <b>{formatSettlementYen(referenceDue)}</b>
+      <section className="panel settlement-hero" aria-label="精算の合計">
+        <header className="settlement-total-heading">
+          <h2>次回の入金</h2>
+          <small>{closed ? "締め済み" : `${settlementPeriodLabel(period)}分`}</small>
+        </header>
+        <dl className="settlement-totals">
+          <div>
+            <dt>{closed ? "確定額" : "確認済みの会計のみ"}</dt>
+            <dd>{settlement ? formatSettlementYen(totalDue) : "—"}</dd>
           </div>
-          <p>確認済みとの差額: {formatSettlementYen(referenceDue - totalDue)}</p>
-          {reference.differences.some(
-            ({ amountDueDifferenceYen }) => amountDueDifferenceYen !== 0,
-          ) && (
-            <details className="settlement-disclosure">
-              <summary className="settlement-disclosure-summary">メンバー別の差額</summary>
-              <dl className="settlement-breakdown">
-                {reference.differences.map(({ memberId, amountDueDifferenceYen }) => (
-                  <div key={memberId}>
-                    <dt>{memberNames.get(memberId) ?? "メンバー"}</dt>
-                    <dd>{formatSettlementYen(amountDueDifferenceYen)}</dd>
-                  </div>
-                ))}
-              </dl>
-            </details>
+          {!closed && (
+            <div>
+              <dt>未確認分を含む参考額</dt>
+              <dd>{reference ? formatSettlementYen(referenceDue) : "—"}</dd>
+            </div>
           )}
-        </section>
-      )}
+        </dl>
+        {!closed && (
+          <div className="settlement-total-detail">
+            <span>
+              {reference ? `差額 ${formatSettlementYen(referenceDue - totalDue)}` : "計算中"}
+            </span>
+            {differences && differences.length > 0 && (
+              <details className="settlement-disclosure">
+                <summary className="settlement-disclosure-summary">メンバー別の差額</summary>
+                <dl className="settlement-breakdown">
+                  {differences.map(({ memberId, amountDueDifferenceYen }) => (
+                    <div key={memberId}>
+                      <dt>{memberNames.get(memberId) ?? "メンバー"}</dt>
+                      <dd>{formatSettlementYen(amountDueDifferenceYen)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            )}
+          </div>
+        )}
+      </section>
       <section className="panel settlement-panel">
         <div className="panel-heading">
           <div>
