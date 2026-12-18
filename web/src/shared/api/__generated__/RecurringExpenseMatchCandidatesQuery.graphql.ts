@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b0067d3fc79b9dad6e95005aa6280c46>>
+ * @generated SignedSource<<726c2c16be6a2104d378ed65d6e01c2f>>
  * @lightSyntaxTransform
  */
 
@@ -31,6 +31,7 @@ export type PurchaseFilter = {
   uncategorized?: boolean | null | undefined;
 };
 export type RecurringExpenseMatchCandidatesQuery$variables = {
+  after?: string | null | undefined;
   filter: PurchaseFilter;
   first?: number | null | undefined;
 };
@@ -45,6 +46,10 @@ export type RecurringExpenseMatchCandidatesQuery$data = {
         readonly totalYen: any;
       };
     }>;
+    readonly pageInfo: {
+      readonly endCursor: string | null | undefined;
+      readonly hasNextPage: boolean;
+    };
   };
 };
 export type RecurringExpenseMatchCandidatesQuery = {
@@ -53,22 +58,30 @@ export type RecurringExpenseMatchCandidatesQuery = {
 };
 
 const node: ConcreteRequest = (function(){
-var v0 = [
-  {
-    "defaultValue": null,
-    "kind": "LocalArgument",
-    "name": "filter"
-  },
-  {
-    "defaultValue": null,
-    "kind": "LocalArgument",
-    "name": "first"
-  }
-],
-v1 = [
+var v0 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "after"
+},
+v1 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "filter"
+},
+v2 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "first"
+},
+v3 = [
   {
     "alias": null,
     "args": [
+      {
+        "kind": "Variable",
+        "name": "after",
+        "variableName": "after"
+      },
       {
         "kind": "Variable",
         "name": "filter",
@@ -141,6 +154,31 @@ v1 = [
           }
         ],
         "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "PageInfo",
+        "kind": "LinkedField",
+        "name": "pageInfo",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "hasNextPage",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "endCursor",
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
       }
     ],
     "storageKey": null
@@ -148,32 +186,40 @@ v1 = [
 ];
 return {
   "fragment": {
-    "argumentDefinitions": (v0/*:: as any*/),
+    "argumentDefinitions": [
+      (v0/*:: as any*/),
+      (v1/*:: as any*/),
+      (v2/*:: as any*/)
+    ],
     "kind": "Fragment",
     "metadata": null,
     "name": "RecurringExpenseMatchCandidatesQuery",
-    "selections": (v1/*:: as any*/),
+    "selections": (v3/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
-    "argumentDefinitions": (v0/*:: as any*/),
+    "argumentDefinitions": [
+      (v1/*:: as any*/),
+      (v0/*:: as any*/),
+      (v2/*:: as any*/)
+    ],
     "kind": "Operation",
     "name": "RecurringExpenseMatchCandidatesQuery",
-    "selections": (v1/*:: as any*/)
+    "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "7aa831e4a0fcae2059dc40ce65c042f5",
+    "cacheID": "d321add5c7899351ece0e3526bd6f7a9",
     "id": null,
     "metadata": {},
     "name": "RecurringExpenseMatchCandidatesQuery",
     "operationKind": "query",
-    "text": "query RecurringExpenseMatchCandidatesQuery(\n  $filter: PurchaseFilter!\n  $first: Int\n) {\n  purchases(filter: $filter, first: $first) {\n    edges {\n      node {\n        id\n        occurredAt\n        merchant\n        totalYen\n        status\n      }\n    }\n  }\n}\n"
+    "text": "query RecurringExpenseMatchCandidatesQuery(\n  $filter: PurchaseFilter!\n  $after: String\n  $first: Int\n) {\n  purchases(filter: $filter, after: $after, first: $first) {\n    edges {\n      node {\n        id\n        occurredAt\n        merchant\n        totalYen\n        status\n      }\n    }\n    pageInfo {\n      hasNextPage\n      endCursor\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "dc5ad0b4eef65f875b1ee61ce031cf70";
+(node as any).hash = "7df71075e25a1a6ded21f7d67f768475";
 
 export default node;

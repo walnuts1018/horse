@@ -1,4 +1,3 @@
-import { BarChart3 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Household } from "../../../shared/api";
@@ -19,6 +18,8 @@ import { ItemPricePanel } from "./item-price-panel";
 import { RecurringExpensePanel } from "./recurring-expense-panel";
 
 import "./analysis-page.css";
+
+const MAX_AUTO_LEDGER_PAGES = 5;
 
 const sum = (numbers: number[]) => numbers.reduce((total, value) => total + value, 0);
 const formatTokyoDate = () =>
@@ -61,14 +62,39 @@ export function AnalysisPage({ household }: { household: Household }) {
     (entry) => entry.occurredAt.slice(0, 7) < months[0],
   );
   const ledgerHistoryComplete = hasOlderLedgerEntry || !hasMoreLedgerEntries;
+  const ledgerScopeKey = `${household.id}:${months[0]}`;
+  const [autoLedgerState, setAutoLedgerState] = useState({
+    key: ledgerScopeKey,
+    pages: 0,
+  });
+  if (autoLedgerState.key !== ledgerScopeKey) {
+    setAutoLedgerState({ key: ledgerScopeKey, pages: 0 });
+  }
+  const autoLoadedLedgerPages = autoLedgerState.key === ledgerScopeKey ? autoLedgerState.pages : 0;
+
   useEffect(() => {
-    if (hasMoreLedgerEntries && !loadingMoreLedgerEntries && !ledgerError && !hasOlderLedgerEntry) {
+    if (
+      hasMoreLedgerEntries &&
+      !loadingMoreLedgerEntries &&
+      !ledgerError &&
+      !hasOlderLedgerEntry &&
+      autoLoadedLedgerPages < MAX_AUTO_LEDGER_PAGES
+    ) {
+      queueMicrotask(() => {
+        setAutoLedgerState((current) =>
+          current.key === ledgerScopeKey
+            ? { key: ledgerScopeKey, pages: current.pages + 1 }
+            : { key: ledgerScopeKey, pages: 1 },
+        );
+      });
       loadMoreLedgerEntries();
     }
   }, [
+    autoLoadedLedgerPages,
     hasOlderLedgerEntry,
     hasMoreLedgerEntries,
     ledgerError,
+    ledgerScopeKey,
     loadingMoreLedgerEntries,
     loadMoreLedgerEntries,
   ]);
@@ -77,45 +103,33 @@ export function AnalysisPage({ household }: { household: Household }) {
     purchaseAnalytics,
     itemPriceObservations,
     spending,
-    spendingLoading,
-    spendingError,
     memberSpending,
     hasUnattributedPurchases,
-    memberSpendingLoading,
-    memberSpendingError,
     budgetPeriods,
-    budgetError,
     recurringExpenses,
     recurringError,
   } = useAnalysisData(household.id, months[0], finalMonth, dimension, itemMetric);
   const evidence = useAnalysisEvidence(household.id, months[0], finalMonth);
 
-  const usesPurchases = dimension !== "category" && dimension !== "member";
-  const aggregateError = dimension === "category" ? spendingError : memberSpendingError;
-  const aggregateLoading = dimension === "category" ? spendingLoading : memberSpendingLoading;
-  const aggregateReady = !aggregateError && !aggregateLoading;
-  const data = aggregateReady && usesPurchases ? purchaseAnalytics : null;
-  const categories = aggregateReady
-    ? sorted(
-        Array.from(
-          spending
-            .reduce((totals, entry) => {
-              const id = entry.categoryId ?? "uncategorized";
-              const current = totals.get(id) ?? {
-                id,
-                name: entry.categoryName ?? "未分類",
-                amount: 0,
-                count: 0,
-              };
-              current.amount += entry.amountYen;
-              totals.set(id, current);
-              return totals;
-            }, new Map<string, AnalyticsRow>())
-            .values(),
-        ),
-        (a, b) => b.amount - a.amount,
-      )
-    : [];
+  const categories = sorted(
+    Array.from(
+      spending
+        .reduce((totals, entry) => {
+          const id = entry.categoryId ?? "uncategorized";
+          const current = totals.get(id) ?? {
+            id,
+            name: entry.categoryName ?? "未分類",
+            amount: 0,
+            count: 0,
+          };
+          current.amount += entry.amountYen;
+          totals.set(id, current);
+          return totals;
+        }, new Map<string, AnalyticsRow>())
+        .values(),
+    ),
+    (a, b) => b.amount - a.amount,
+  );
   const categorySeries = categories.slice(0, 5).map((category, index) => ({
     id: category.id,
     name: category.name,
@@ -132,55 +146,47 @@ export function AnalysisPage({ household }: { household: Household }) {
     amounts.set(id, (amounts.get(id) ?? 0) + entry.amountYen);
     categoryAmountsByMonth.set(entry.period, amounts);
   }
-  const members = aggregateReady
-    ? Array.from(
-        memberSpending
-          .reduce((totals, entry) => {
-            const current = totals.get(entry.memberId) ?? {
-              id: entry.memberId,
-              name: entry.memberName,
-              amount: 0,
-              count: 0,
-            };
-            current.amount += entry.amountYen;
-            current.count += 1;
-            totals.set(entry.memberId, current);
-            return totals;
-          }, new Map<string, AnalyticsRow>())
-          .values(),
-      )
-    : [];
+  const members = Array.from(
+    memberSpending
+      .reduce((totals, entry) => {
+        const current = totals.get(entry.memberId) ?? {
+          id: entry.memberId,
+          name: entry.memberName,
+          amount: 0,
+          count: 0,
+        };
+        current.amount += entry.amountYen;
+        current.count += 1;
+        totals.set(entry.memberId, current);
+        return totals;
+      }, new Map<string, AnalyticsRow>())
+      .values(),
+  );
   const selectedRows =
     dimension === "category"
       ? categories
       : dimension === "member"
         ? members
-        : data
-          ? Array.from(data.rows[dimension].values())
-          : [];
+        : Array.from(purchaseAnalytics.rows[dimension].values());
   const rows = sorted(selectedRows, (a, b) => b.amount - a.amount).slice(0, 8);
-  const monthly = aggregateReady
-    ? months.map((month) => ({
-        month,
-        amount:
-          dimension === "category"
-            ? sum(
-                spending.filter((entry) => entry.period === month).map((entry) => entry.amountYen),
-              )
-            : dimension === "member"
-              ? sum(
-                  memberSpending
-                    .filter((entry) => entry.period === month)
-                    .map((entry) => entry.amountYen),
-                )
-              : sum(
-                  data!.monthly[dimension]
-                    .filter((entry) => entry.month === month)
-                    .map((entry) => entry.amount),
-                ),
-      }))
-    : [];
-  const total = aggregateReady ? sum(monthly.map((row) => row.amount)) : 0;
+  const monthly = months.map((month) => ({
+    month,
+    amount:
+      dimension === "category"
+        ? sum(spending.filter((entry) => entry.period === month).map((entry) => entry.amountYen))
+        : dimension === "member"
+          ? sum(
+              memberSpending
+                .filter((entry) => entry.period === month)
+                .map((entry) => entry.amountYen),
+            )
+          : sum(
+              purchaseAnalytics.monthly[dimension]
+                .filter((entry) => entry.month === month)
+                .map((entry) => entry.amount),
+            ),
+  }));
+  const total = sum(monthly.map((row) => row.amount));
   const displayedPeriodCount = months.length;
   const max = Math.max(...monthly.map((row) => row.amount), 1);
   const categoryMonthTotals = Array.from(categoryAmountsByMonth.values()).map((amounts) =>
@@ -196,7 +202,7 @@ export function AnalysisPage({ household }: { household: Household }) {
   const maxCategoryPositive = Math.max(...categoryMonthTotals.map(({ positive }) => positive), 1);
   const maxCategoryNegative = Math.max(...categoryMonthTotals.map(({ negative }) => negative), 1);
   const peakRow = rows[0];
-  const loadError = budgetError || recurringError;
+  const loadError = recurringError;
   const [today, setToday] = useState(formatTokyoDate);
   useEffect(() => {
     const timer = window.setInterval(() => setToday(formatTokyoDate()), 60_000);
@@ -227,23 +233,14 @@ export function AnalysisPage({ household }: { household: Household }) {
         setDimension={setDimension}
       />
       {loadError && <InlineError message={loadError} />}
-      {aggregateError && <InlineError message={aggregateError} />}
-      {aggregateLoading && (
-        <div className="empty-state compact">
-          <BarChart3 />
-          <span>集計中</span>
-        </div>
-      )}
-      {aggregateReady && (
-        <AnalysisSummary
-          annual={annual}
-          annualYear={annualYear}
-          periodCount={displayedPeriodCount}
-          total={total}
-          dimension={dimension}
-          peakRow={peakRow}
-        />
-      )}
+      <AnalysisSummary
+        annual={annual}
+        annualYear={annualYear}
+        periodCount={displayedPeriodCount}
+        total={total}
+        dimension={dimension}
+        peakRow={peakRow}
+      />
       <AnalysisBudgetPanel budgetPeriods={budgetPeriods} household={household} />
       <RecurringExpensePanel
         expenses={activeRecurringExpenses}
@@ -254,22 +251,23 @@ export function AnalysisPage({ household }: { household: Household }) {
         entries={ledgerEntries}
         months={months}
         complete={ledgerHistoryComplete}
+        hasMore={hasMoreLedgerEntries}
+        loadingMore={loadingMoreLedgerEntries}
+        onLoadMore={loadMoreLedgerEntries}
         error={ledgerError}
       />
-      {aggregateReady && (
-        <AnalysisBreakdown
-          dimension={dimension}
-          monthly={monthly}
-          categorySeries={categorySeries}
-          remainingCategories={remainingCategories}
-          categoryAmountsByMonth={categoryAmountsByMonth}
-          max={max}
-          maxCategoryPositive={maxCategoryPositive}
-          maxCategoryNegative={maxCategoryNegative}
-          rows={rows}
-          hasUnattributedPurchases={hasUnattributedPurchases}
-        />
-      )}
+      <AnalysisBreakdown
+        dimension={dimension}
+        monthly={monthly}
+        categorySeries={categorySeries}
+        remainingCategories={remainingCategories}
+        categoryAmountsByMonth={categoryAmountsByMonth}
+        max={max}
+        maxCategoryPositive={maxCategoryPositive}
+        maxCategoryNegative={maxCategoryNegative}
+        rows={rows}
+        hasUnattributedPurchases={hasUnattributedPurchases}
+      />
       {dimension === "item" && (
         <ItemPricePanel
           rows={rows}

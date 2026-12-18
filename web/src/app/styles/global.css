@@ -1198,9 +1198,6 @@ a {
   padding: 10px 12px;
   font-size: 13px;
   line-height: 1.5;
-}
-
-.inline-error {
   background: var(--danger-bg);
   color: var(--danger);
 }

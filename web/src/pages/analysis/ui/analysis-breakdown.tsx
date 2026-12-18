@@ -192,19 +192,25 @@ export function AnalysisBreakdown({
             <span>この期間の記録はありません</span>
           </div>
         ) : (
-          rows.map((row, index) => (
-            <div className="category-row" key={row.id}>
-              <span className={`category-swatch swatch-${index % 6}`} />
-              <span title={row.name}>{row.name}</span>
-              <i className="signed-breakdown-bar" aria-hidden="true">
-                <b
-                  className={row.amount < 0 ? "negative" : "positive"}
-                  style={{ width: `${signedBarScale(row.amount, maxRowMagnitude) * 50}%` }}
-                />
-              </i>
-              <strong>{yen(row.amount)}</strong>
-            </div>
-          ))
+          rows.map((row, index) => {
+            const swatchIndex =
+              dimension === "category"
+                ? (categorySeries.find((series) => series.id === row.id)?.colorIndex ?? 5)
+                : Math.min(index, 5);
+            return (
+              <div className="category-row" key={row.id}>
+                <span className={`category-swatch swatch-${swatchIndex}`} />
+                <span title={row.name}>{row.name}</span>
+                <i className="signed-breakdown-bar" aria-hidden="true">
+                  <b
+                    className={row.amount < 0 ? "negative" : "positive"}
+                    style={{ width: `${signedBarScale(row.amount, maxRowMagnitude) * 50}%` }}
+                  />
+                </i>
+                <strong>{yen(row.amount)}</strong>
+              </div>
+            );
+          })
         )}
       </section>
     </div>

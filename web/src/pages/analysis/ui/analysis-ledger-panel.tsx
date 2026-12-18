@@ -16,11 +16,17 @@ export function AnalysisLedgerPanel({
   entries,
   months,
   complete,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   error,
 }: {
   entries: LedgerEntry[];
   months: string[];
   complete: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   error: string;
 }) {
   const firstMonth = months[0];
@@ -43,8 +49,15 @@ export function AnalysisLedgerPanel({
       </div>
       {error ? (
         <p className="analysis-ledger-empty">履歴を最後まで取得できませんでした</p>
-      ) : !complete ? (
+      ) : !complete && loadingMore ? (
         <p className="analysis-ledger-empty">履歴を取得中</p>
+      ) : !complete && hasMore && onLoadMore ? (
+        <div className="analysis-ledger-empty">
+          <p>表示期間の履歴がまだ読み込まれていません。</p>
+          <button type="button" className="text-button" onClick={onLoadMore}>
+            さらに過去の履歴を読み込む
+          </button>
+        </div>
       ) : history.length === 0 ? (
         <p className="analysis-ledger-empty">この期間の記録はありません</p>
       ) : (
