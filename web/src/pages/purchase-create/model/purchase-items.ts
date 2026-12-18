@@ -32,7 +32,7 @@ export function suggestedPurchaseItemCategory(
   const categoryIds = new Set(matches.map((item) => item.categoryId ?? ""));
   if (categoryIds.size !== 1) return "";
 
-  const [match] = categoryIds;
+  const [match = ""] = categoryIds;
   return isEnabledCategory(match) ? match : "";
 }
 

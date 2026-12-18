@@ -19,8 +19,6 @@ type RefundPayment = {
   amountYen: string;
 };
 
-
-
 export function PurchaseCorrection({
   householdId,
   accounts,
@@ -80,12 +78,15 @@ export function PurchaseCorrection({
       return;
     }
     if (
-      refundPayments.some(
-        (payment, index) =>
+      refundPayments.some((payment, index) => {
+        const allocation = paymentAllocations[index];
+        return (
           !payment.paymentAccountId ||
-          !Number.isSafeInteger(paymentAllocations[index].amountYen) ||
-          paymentAllocations[index].amountYen < 1,
-      ) ||
+          !allocation ||
+          !Number.isSafeInteger(allocation.amountYen) ||
+          allocation.amountYen < 1
+        );
+      }) ||
       (paymentAllocations.length > 0 && refundTotal !== amountYen)
     ) {
       setError("返金先と返金額を確認してください");

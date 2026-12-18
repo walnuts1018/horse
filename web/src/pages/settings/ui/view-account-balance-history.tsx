@@ -37,7 +37,7 @@ const currentMonth = () =>
     month: "2-digit",
   }).format(new Date());
 const monthIndex = (month: string) => {
-  const [year, number] = month.split("-").map(Number);
+  const [year = 0, number = 1] = month.split("-").map(Number);
   return year * 12 + number - 1;
 };
 const shiftMonth = (month: string, offset: number) => {

@@ -3,8 +3,8 @@ import type { ReactNode, Ref } from "react";
 import type { Household, Purchase } from "../../../shared/api";
 import type { PurchaseItemsValue } from "../model/purchase-items";
 
-import { EditPurchaseItems, type EditPurchaseItemsCommands } from "./edit-purchase-items";
 import { formatYen } from "../../../shared/lib";
+import { EditPurchaseItems, type EditPurchaseItemsCommands } from "./edit-purchase-items";
 
 export function PurchaseItemsComposer({
   householdId,
@@ -33,14 +33,14 @@ export function PurchaseItemsComposer({
   itemTotal: number;
   itemActions: ReactNode;
   classNames: {
-    items: string;
-    itemHeading: string;
-    itemTable: string;
-    itemList: string;
-    entryForm: string;
-    entryHint: string;
-    entryInputTarget: string;
-    bottom: string;
+    items?: string;
+    itemHeading?: string;
+    itemTable?: string;
+    itemList?: string;
+    entryForm?: string;
+    entryHint?: string;
+    entryInputTarget?: string;
+    bottom?: string;
   };
   onChange: (value: PurchaseItemsValue) => void;
   onDirty: () => void;
@@ -83,5 +83,3 @@ export function PurchaseItemsComposer({
     </>
   );
 }
-
-

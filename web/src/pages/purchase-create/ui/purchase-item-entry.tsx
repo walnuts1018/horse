@@ -50,7 +50,7 @@ export function PurchaseItemEntry({
   selectedProductVariantId: string;
   suggestionsDismissed: boolean;
   focused: "name" | "amount" | null;
-  classNames: { entryForm: string; entryHint: string; entryInputTarget: string };
+  classNames: { entryForm?: string; entryHint?: string; entryInputTarget?: string };
   nameRef: RefObject<HTMLInputElement | null>;
   amountRef: RefObject<HTMLInputElement | null>;
   onNameChange: (name: string) => void;

@@ -2,8 +2,8 @@ import { ChevronDown } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import type { Purchase } from "../../../shared/api";
-import { formatYen } from "../../../shared/lib";
 
+import { formatYen } from "../../../shared/lib";
 
 const padDatePart = (value: number) => String(value).padStart(2, "0");
 
@@ -57,10 +57,10 @@ export function EditPurchaseDetails({
   detailsExpanded: boolean;
   onToggleDetails: () => void;
   classNames: {
-    details: string;
-    summary: string;
-    summaryToggle: string;
-    detailsFields: string;
+    details?: string;
+    summary?: string;
+    summaryToggle?: string;
+    detailsFields?: string;
   };
   onOccurredAtChange: (value: string) => void;
   onCopyPurchase: (purchase: Purchase, mode: "replace" | "append") => void;

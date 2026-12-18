@@ -91,18 +91,22 @@ export function usePurchaseSubmission({
       setMessage("");
       return;
     }
+    const lastPayment = paymentRows[paymentRows.length - 1];
+    const firstPayment = paymentRows[0];
     if (
       autoRemainderKey &&
       paymentRows.length > 1 &&
-      submittedPaymentAmount(paymentRows[paymentRows.length - 1]) < 1
+      lastPayment &&
+      firstPayment &&
+      submittedPaymentAmount(lastPayment) < 1
     ) {
-      setFieldError({ field: "paymentAmount", paymentKey: paymentRows[0].key });
+      setFieldError({ field: "paymentAmount", paymentKey: firstPayment.key });
       setMessage("");
       return;
     }
     if (submittedPaymentDifference !== 0) {
       const editablePayments = paymentRows.filter((payment) => payment.key !== autoRemainderKey);
-      if (editablePayments.length === 1) {
+      if (editablePayments.length === 1 && editablePayments[0]) {
         setFieldError({ field: "paymentAmount", paymentKey: editablePayments[0].key });
         setMessage("");
         return;

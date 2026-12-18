@@ -398,6 +398,6 @@ function SharedPurchaseDraftEditor({
       sharedSync={sharedSync}
     />
   ) : (
-    <div className="loading-screen" role="status" aria-label="読み込み中" />
+    <output className="loading-screen" aria-label="読み込み中" />
   );
 }

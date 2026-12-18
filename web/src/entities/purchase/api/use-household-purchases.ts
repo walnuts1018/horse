@@ -43,8 +43,8 @@ type Options = {
   tagId?: string;
   paymentAccountId?: string;
   poolId?: string;
-  minimumAmount?: number;
-  maximumAmount?: number;
+  minimumAmount?: number | null;
+  maximumAmount?: number | null;
   amountTarget?: PurchaseAmountTarget | null;
   loadAll?: boolean;
 };

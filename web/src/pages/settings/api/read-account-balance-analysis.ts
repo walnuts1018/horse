@@ -37,8 +37,8 @@ function mapAccountBalanceAnalysis(record: AccountBalanceAnalysisRecord): Accoun
     currency: record.currency,
     from: record.from,
     to: record.to,
-    openingBalanceYen: Number(record.openingBalanceYen),
-    closingBalanceYen: Number(record.closingBalanceYen),
+    openingBalanceYen: record.openingBalanceYen,
+    closingBalanceYen: record.closingBalanceYen,
     changes: {
       edges: record.changes.edges.map(({ cursor, node }) => ({
         cursor,
@@ -46,8 +46,8 @@ function mapAccountBalanceAnalysis(record: AccountBalanceAnalysisRecord): Accoun
           occurredAt: node.occurredAt,
           source: mapBalanceChangeSource(node.source),
           description: node.description,
-          changeYen: Number(node.changeYen),
-          balanceYen: Number(node.balanceYen),
+          changeYen: node.changeYen,
+          balanceYen: node.balanceYen,
         },
       })),
       pageInfo: {

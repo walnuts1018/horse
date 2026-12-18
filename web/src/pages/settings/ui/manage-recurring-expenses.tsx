@@ -27,7 +27,6 @@ const localDate = () =>
     day: "2-digit",
   }).format(new Date());
 
-
 export function ManageRecurringExpenses({
   householdId,
   categories,
@@ -348,7 +347,7 @@ export function ManageRecurringExpenses({
                     {matchCandidates.map((candidate) => (
                       <option key={candidate.id} value={candidate.id}>
                         {candidate.occurredAt.slice(0, 10)} · {candidate.merchant || "店舗なし"} ·{" "}
-                        {formatYen(Number(candidate.totalYen))}
+                        {formatYen(candidate.totalYen)}
                       </option>
                     ))}
                   </select>

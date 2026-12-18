@@ -27,7 +27,7 @@ import { PurchaseBulkActions } from "./purchase-bulk-actions";
 import "./ledger-page.css";
 
 const nextMonth = (month: string) => {
-  const [year, monthNumber] = month.split("-").map(Number);
+  const [year = 0, monthNumber = 1] = month.split("-").map(Number);
   const serial = year * 12 + monthNumber;
   return `${Math.floor(serial / 12)}-${String((serial % 12) + 1).padStart(2, "0")}`;
 };

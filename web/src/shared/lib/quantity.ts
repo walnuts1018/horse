@@ -20,12 +20,13 @@ export function parseQuantity(value: string, unitValue: string): Quantity | null
   let numerator: bigint;
   let denominator: bigint;
   const fraction = /^(\d+)\s*\/\s*(\d+)$/.exec(raw);
-  if (fraction) {
+  if (fraction && fraction[1] !== undefined && fraction[2] !== undefined) {
     numerator = BigInt(fraction[1]);
     denominator = BigInt(fraction[2]);
   } else {
     const decimal = /^(\d+)(?:\.(\d+))?$/.exec(raw);
-    if (!decimal) throw new Error("数量は整数、小数、分数で入力してください");
+    if (!decimal || decimal[1] === undefined)
+      throw new Error("数量は整数、小数、分数で入力してください");
     // 小数部グループは小数がないとundefinedになる
     const decimalPart = decimal.at(2);
     const places = decimalPart?.length ?? 0;

@@ -15,7 +15,7 @@ describe("aggregatePurchaseAnalytics", () => {
         id: "store-1",
         name: "旧店舗名",
         period: "2025-04",
-        amountYen: "1000",
+        amountYen: 1000,
         count: 2,
       },
       {
@@ -23,7 +23,7 @@ describe("aggregatePurchaseAnalytics", () => {
         id: "store-1",
         name: "店舗名",
         period: "2025-05",
-        amountYen: "1500",
+        amountYen: 1500,
         count: 3,
       },
       {
@@ -31,7 +31,7 @@ describe("aggregatePurchaseAnalytics", () => {
         id: "variant\0個",
         name: "商品 · 個",
         period: "2025-05",
-        amountYen: "400",
+        amountYen: 400,
         count: 1,
       },
       {
@@ -39,7 +39,7 @@ describe("aggregatePurchaseAnalytics", () => {
         id: "pool-1",
         name: "A個人",
         period: "2025-05",
-        amountYen: "1000",
+        amountYen: 1000,
         count: 1,
       },
       {
@@ -47,7 +47,7 @@ describe("aggregatePurchaseAnalytics", () => {
         id: "pool-1",
         name: "A個人",
         period: "2025-05",
-        amountYen: "-250",
+        amountYen: -250,
         count: 1,
       },
     ]);
@@ -76,8 +76,8 @@ describe("itemPriceSeries", () => {
         {
           itemId,
           occurredAt: "2025-05-01T00:00:00Z",
-          amountYen: "100",
-          remainingRefundableAmountYen: "100",
+          amountYen: 100,
+          remainingRefundableAmountYen: 100,
           effectiveUnitPriceNumeratorYen: "100",
           effectiveUnitPriceDenominator: "1",
           printedUnitPriceYen: null,

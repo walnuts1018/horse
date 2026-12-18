@@ -54,28 +54,27 @@ export function reconcileFundingDrafts(
   currentHouseholdId: string,
   current: FundingDrafts,
 ): FundingDrafts {
-  return Object.fromEntries(
-    household.pools.map((pool) => {
-      const initial = initialFundingDraft(pool, household);
-      const existing = currentHouseholdId === household.id ? current[pool.id] : undefined;
-      if (!existing) return [pool.id, initial];
-
-      return [
-        pool.id,
-        {
-          ...existing,
-          weights: Object.fromEntries(
-            household.members.map((member) => [
-              member.id,
-              member.id in existing.weights
-                ? existing.weights[member.id]
-                : initial.weights[member.id],
-            ]),
-          ),
-        },
-      ];
-    }),
-  );
+  const drafts: FundingDrafts = {};
+  for (const pool of household.pools) {
+    const initial = initialFundingDraft(pool, household);
+    const existing = currentHouseholdId === household.id ? current[pool.id] : undefined;
+    if (!existing) {
+      drafts[pool.id] = initial;
+      continue;
+    }
+    const weights: Record<string, string> = {};
+    for (const member of household.members) {
+      weights[member.id] =
+        member.id in existing.weights
+          ? (existing.weights[member.id] ?? "")
+          : (initial.weights[member.id] ?? "");
+    }
+    drafts[pool.id] = {
+      ...existing,
+      weights,
+    };
+  }
+  return drafts;
 }
 
 export function useAccountSettings({

@@ -105,7 +105,7 @@ export function RegisterPurchasePaymentAccount({
   const ownerId = householdMemberId(memberId);
   const isOwner = household.members.some(({ id, role }) => id === ownerId && role === "OWNER");
   const canSetUpInitialPool = household.pools.length === 0 && isOwner;
-  const selectedPoolId = pools.length === 1 ? pools[0].id : poolId;
+  const selectedPoolId = pools.length === 1 ? (pools[0]?.id ?? "") : poolId;
   const canRegister =
     !!name.trim() && (canSetUpInitialPool || pools.some((pool) => pool.id === selectedPoolId));
   const pendingPersonalPool = useRef<
@@ -164,7 +164,7 @@ export function RegisterPurchasePaymentAccount({
             id: configured.id,
             name: configured.name,
             fundingRuleVersion: configured.fundingRuleVersion,
-            defaultShareWeight: Number(configured.defaultShareWeight),
+            defaultShareWeight: configured.defaultShareWeight,
             ownerMemberId: ownerId,
             fundingShares: [],
           };

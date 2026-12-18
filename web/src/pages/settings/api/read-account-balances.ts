@@ -18,7 +18,7 @@ export async function readAccountBalances(householdId: string): Promise<AccountB
   if (!data) throw new Error("口座残高を取得できませんでした");
   return data.accountBalances.map((balance) => ({
     accountId: balance.accountId,
-    balanceYen: Number(balance.balanceYen),
+    balanceYen: balance.balanceYen,
     currency: balance.currency,
   }));
 }

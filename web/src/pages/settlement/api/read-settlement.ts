@@ -85,17 +85,17 @@ function mapSettlement(record: SettlementRecord): SettlementWithEvidence {
     lines: record.lines.map((line) => ({
       memberId: line.memberId,
       memberName: line.memberName,
-      scheduledYen: Number(line.scheduledYen),
-      paidYen: Number(line.paidYen),
-      carryYen: Number(line.carryYen),
-      priorBalanceYen: Number(line.priorBalanceYen),
-      monthlyAdjustmentYen: Number(line.monthlyAdjustmentYen),
-      advanceCreditYen: Number(line.advanceCreditYen),
-      amountDueYen: Number(line.amountDueYen),
+      scheduledYen: line.scheduledYen,
+      paidYen: line.paidYen,
+      carryYen: line.carryYen,
+      priorBalanceYen: line.priorBalanceYen,
+      monthlyAdjustmentYen: line.monthlyAdjustmentYen,
+      advanceCreditYen: line.advanceCreditYen,
+      amountDueYen: line.amountDueYen,
       evidence: line.evidence.map((item) => ({
         kind: item.kind,
         label: item.label,
-        amountYen: Number(item.amountYen),
+        amountYen: item.amountYen,
         sourceId: item.sourceId,
         purchaseId: item.purchaseId ?? null,
         occurredAt: item.occurredAt ?? null,
@@ -112,11 +112,11 @@ function mapSettlement(record: SettlementRecord): SettlementWithEvidence {
           lines: record.pendingPreview.lines.map((line) => ({
             memberId: line.memberId,
             memberName: line.memberName,
-            amountDueYen: Number(line.amountDueYen),
+            amountDueYen: line.amountDueYen,
           })),
           differences: record.pendingPreview.differences.map((line) => ({
             memberId: line.memberId,
-            amountDueDifferenceYen: Number(line.amountDueDifferenceYen),
+            amountDueDifferenceYen: line.amountDueDifferenceYen,
           })),
         },
       };
@@ -133,8 +133,8 @@ function mapLoanBalance(record: LoanBalanceRecord): LoanBalance {
     id: record.id,
     lenderMemberId: record.lenderMemberId,
     borrowerMemberId: record.borrowerMemberId,
-    principalYen: Number(record.principalYen),
-    repaidYen: Number(record.repaidYen),
-    balanceYen: Number(record.balanceYen),
+    principalYen: record.principalYen,
+    repaidYen: record.repaidYen,
+    balanceYen: record.balanceYen,
   };
 }

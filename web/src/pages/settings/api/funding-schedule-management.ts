@@ -116,7 +116,7 @@ function mapFundingSchedule(record: FundingScheduleRecord): FundingSchedule {
     id: record.id,
     memberId: record.memberId,
     poolId: record.poolId,
-    amountYen: Number(record.amountYen),
+    amountYen: record.amountYen,
     cadence,
     startsOn: record.startsOn,
     endsOn: record.endsOn ?? null,

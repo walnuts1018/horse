@@ -30,7 +30,7 @@ export function amountInputCaret(value: string, caret: number): number {
   const formatted = formatAmountInput(value);
   let seen = 0;
   for (let index = 0; index < formatted.length; index += 1) {
-    if (/\d/.test(formatted[index])) seen += 1;
+    if (/\d/.test(formatted[index] ?? "")) seen += 1;
     if (seen === digitCount) {
       let position = index + 1;
       while (formatted.startsWith(groupSeparator, position)) position += groupSeparator.length;

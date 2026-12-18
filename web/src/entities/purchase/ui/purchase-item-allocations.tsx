@@ -58,8 +58,8 @@ export function EditPurchaseItemAllocations({
   const allocationName = () => {
     if (allocations.length === 0 || areAllocationsEquivalent(allocations, defaultAllocations))
       return defaultLabel;
-    if (allocations.length === 1)
-      return `${pools.find((pool) => pool.id === allocations[0].poolId)?.name ?? "口座"} 100%`;
+    if (allocations.length === 1 && allocations[0])
+      return `${pools.find((pool) => pool.id === allocations[0]?.poolId)?.name ?? "口座"} 100%`;
     const labelWeight = allocations.reduce((sum, allocation) => sum + allocation.weight, 0);
     return allocations
       .map((allocation) => {

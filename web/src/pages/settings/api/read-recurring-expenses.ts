@@ -41,7 +41,7 @@ function mapRecurringExpense(record: RecurringExpenseRecord): RecurringExpense {
     householdId: record.householdId,
     name: record.name,
     merchant: record.merchant,
-    amountYen: Number(record.amountYen),
+    amountYen: record.amountYen,
     currency: record.currency,
     categoryId: record.categoryId,
     paymentAccountId: record.paymentAccountId,

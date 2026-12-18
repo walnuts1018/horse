@@ -26,7 +26,7 @@ export type ItemPriceObservation = {
   occurredAt: string;
   amountYen: number;
   remainingRefundableAmountYen: number;
-  effectiveUnitPriceNumeratorYen: number | null | undefined;
+  effectiveUnitPriceNumeratorYen: string | null | undefined;
   effectiveUnitPriceDenominator: string | null | undefined;
   printedUnitPriceYen: number | null | undefined;
   printedUnitPriceQuantityNumerator: string | null | undefined;
@@ -83,7 +83,7 @@ export function aggregatePurchaseAnalytics(entries: readonly PurchaseAnalyticsEn
   for (const entry of entries) {
     if (!isPurchaseDimension(entry.dimension)) continue;
     const dimension = entry.dimension;
-    const amount = Number(entry.amountYen);
+    const amount = entry.amountYen;
     const current = rows[dimension].get(entry.id) ?? {
       id: entry.id,
       name: entry.name,

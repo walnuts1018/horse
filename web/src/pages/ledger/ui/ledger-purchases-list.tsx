@@ -4,6 +4,7 @@ import type { Household, Purchase } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
 
 import { useHouseholdPurchases } from "../../../entities/purchase";
+import { formatYen } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
@@ -18,9 +19,6 @@ import { PurchaseOverview } from "./purchase-overview";
 import { PurchaseReviewActions } from "./purchase-review-actions";
 
 import styles from "./ledger-search.module.css";
-import { formatYen } from "../../../shared/lib";
-
-
 
 function summarizePayments(purchase: Purchase, accounts: Household["accounts"]) {
   const totals = new Map<string, { id: string; name: string; amount: number }>();
@@ -149,7 +147,7 @@ export function LedgerPurchasesList({
     onFiltersChange({ purchaseId });
     if (
       purchaseId &&
-      (!Object.hasOwn(correctionPages, purchaseId) || correctionPages[purchaseId].error)
+      (!Object.hasOwn(correctionPages, purchaseId) || correctionPages[purchaseId]?.error)
     ) {
       void loadCorrections(purchaseId);
     }
@@ -311,8 +309,7 @@ export function LedgerPurchasesList({
                     purchase.reviewStatus !== "REJECTED" && (
                       <section className="panel ledger-evidence-panel">
                         <div className="panel-heading">
-                          <div>
-                          </div>
+                          <div></div>
                           <button
                             className="button button-primary"
                             type="button"
@@ -384,34 +381,39 @@ export function LedgerPurchasesList({
                     </div>
                   ))}
                   {correctionPages[purchase.id]?.loading && <small>訂正履歴を取得中</small>}
-                  {correctionPages[purchase.id]?.error && (
-                    <>
-                      <InlineError message={correctionPages[purchase.id].error} />
-                      <button
-                        className="text-button"
-                        type="button"
-                        disabled={correctionPages[purchase.id].loading}
-                        onClick={() => void loadCorrections(purchase.id)}
-                      >
-                        再試行
-                      </button>
-                    </>
-                  )}
-                  {correctionPages[purchase.id]?.hasNextPage && (
-                    <button
-                      className="text-button"
-                      type="button"
-                      disabled={correctionPages[purchase.id].loading}
-                      onClick={() =>
-                        void loadCorrections(
-                          purchase.id,
-                          correctionPages[purchase.id].after ?? undefined,
-                        )
-                      }
-                    >
-                      {correctionPages[purchase.id].loading ? "読み込み中" : "過去の訂正を読み込む"}
-                    </button>
-                  )}
+                  {(() => {
+                    const correctionPage = correctionPages[purchase.id];
+                    if (!correctionPage) return null;
+                    return (
+                      <>
+                        {correctionPage.error && (
+                          <>
+                            <InlineError message={correctionPage.error} />
+                            <button
+                              className="text-button"
+                              type="button"
+                              disabled={correctionPage.loading}
+                              onClick={() => void loadCorrections(purchase.id)}
+                            >
+                              再試行
+                            </button>
+                          </>
+                        )}
+                        {correctionPage.hasNextPage && (
+                          <button
+                            className="text-button"
+                            type="button"
+                            disabled={correctionPage.loading}
+                            onClick={() =>
+                              void loadCorrections(purchase.id, correctionPage.after ?? undefined)
+                            }
+                          >
+                            {correctionPage.loading ? "読み込み中" : "過去の訂正を読み込む"}
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
                   {editing !== purchase.id &&
                     purchase.items.map((item) => (
                       <div
@@ -449,7 +451,7 @@ export function LedgerPurchasesList({
                         </span>
                         <b>{formatYen(item.amountYen)}</b>
                         <span>
-                          {item.allocations.length === 1
+                          {item.allocations.length === 1 && item.allocations[0]
                             ? item.allocations[0].poolName
                             : item.allocations
                                 .map((allocation) => `${allocation.poolName} ${allocation.weight}`)

@@ -138,8 +138,8 @@ export function productSuggestionsForQuery<
     return [];
   }
 
-  if (response.suggestions.length === 0) return [];
   const first = response.suggestions[0];
+  if (!first) return [];
   return first.matchedName.trim().toLocaleLowerCase() === currentQuery.toLocaleLowerCase()
     ? [first]
     : response.suggestions;

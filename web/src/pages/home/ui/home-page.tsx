@@ -19,7 +19,6 @@ import { SetupGuidance } from "./setup-guidance";
 
 import "./home-page.css";
 
-
 const sum = (numbers: number[]) => numbers.reduce((total, value) => total + value, 0);
 const millisecondsUntilJapanMidnight = (date: Date) => {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -86,17 +85,14 @@ export function HomePage({
   const monthTotal = sum(
     dashboard.monthlyCategorySpending
       .filter((entry) => entry.period === currentMonth)
-      .map((entry) => Number(entry.amountYen)),
+      .map((entry) => entry.amountYen),
   );
   const settlement = dashboard.settlement;
   const settlementDues = summarizeSettlementDues(
-    settlement.lines.map((line) => ({ amountDueYen: Number(line.amountDueYen) })),
+    settlement.lines.map((line) => ({ amountDueYen: line.amountDueYen })),
   );
   const accountBalanceById = new Map(
-    accountBalances.accountBalances.map((balance) => [
-      balance.accountId,
-      Number(balance.balanceYen),
-    ]),
+    accountBalances.accountBalances.map((balance) => [balance.accountId, balance.balanceYen]),
   );
   const sharedPoolIds = new Set(household.pools.filter(isSharedPool).map((pool) => pool.id));
   const sharedAccounts = household.accounts.filter(
@@ -112,7 +108,7 @@ export function HomePage({
     settlement.__typename === "ClosedSettlement" ||
     settlementDues.fundingDueYen !== 0 ||
     settlementDues.creditYen !== 0 ||
-    accountBalances.accountBalances.some(({ balanceYen }) => Number(balanceYen) !== 0);
+    accountBalances.accountBalances.some(({ balanceYen }) => balanceYen !== 0);
   if (!hasRecords) {
     return (
       <div className="home-page">

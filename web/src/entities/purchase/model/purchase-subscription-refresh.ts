@@ -11,8 +11,8 @@ export type PurchaseChangeFilters = {
   tagId?: string;
   paymentAccountId?: string;
   poolId?: string;
-  minimumAmount?: number;
-  maximumAmount?: number;
+  minimumAmount?: number | null;
+  maximumAmount?: number | null;
 };
 
 export function purchaseChangeAffectsMembership(

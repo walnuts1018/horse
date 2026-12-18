@@ -64,7 +64,7 @@ export function useAnalysisEvidence(householdId: string, fromMonth: string, toMo
       id: node.id,
       occurredAt: node.occurredAt,
       merchant: node.merchant,
-      totalYen: Number(node.totalYen),
+      totalYen: node.totalYen,
     })),
     unbackedCount: unbacked.data.purchases.totalCount,
     hasMoreUnbacked: unbacked.hasNext,
@@ -86,7 +86,7 @@ export function useAnalysisEvidence(householdId: string, fromMonth: string, toMo
         sourceKind: node.sourceKind,
         merchant: node.merchant,
         occurredAt: node.occurredAt ?? null,
-        amountYen: Number(node.amountYen),
+        amountYen: node.amountYen,
         orderId: node.orderId,
         transactionId: node.transactionId,
       };
@@ -111,7 +111,7 @@ export function useAnalysisEvidence(householdId: string, fromMonth: string, toMo
           id: node.id,
           sourceKind: node.sourceKind,
           merchant: node.merchant,
-          amountYen: Number(node.amountYen),
+          amountYen: node.amountYen,
           orderId: node.orderId,
           transactionId: node.transactionId,
         };

@@ -67,7 +67,7 @@ export function useAnalysisData(
     period: entry.period,
     categoryId: entry.categoryId,
     categoryName: entry.categoryName,
-    amountYen: Number(entry.amountYen),
+    amountYen: entry.amountYen,
   }));
   const memberSpending =
     dimension === "member"
@@ -75,7 +75,7 @@ export function useAnalysisData(
           period: entry.period,
           memberId: entry.memberId,
           memberName: entry.memberName,
-          amountYen: Number(entry.amountYen),
+          amountYen: entry.amountYen,
         }))
       : [];
   const hasUnattributedPurchases =
@@ -107,9 +107,9 @@ export function useAnalysisData(
       householdId: node.householdId,
       categoryId: node.categoryId,
       name: node.name,
-      amountYen: Number(node.amountYen),
-      actualYen: Number(node.actualYen),
-      remainingYen: Number(node.remainingYen),
+      amountYen: node.amountYen,
+      actualYen: node.actualYen,
+      remainingYen: node.remainingYen,
       startsOn: node.startsOn,
       endsOn: node.endsOn,
       archived: node.archived,
@@ -122,7 +122,7 @@ export function useAnalysisData(
       householdId: node.householdId,
       name: node.name,
       merchant: node.merchant,
-      amountYen: Number(node.amountYen),
+      amountYen: node.amountYen,
       currency: node.currency,
       categoryId: node.categoryId,
       paymentAccountId: node.paymentAccountId,

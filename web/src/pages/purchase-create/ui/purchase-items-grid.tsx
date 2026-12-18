@@ -32,7 +32,7 @@ export function PurchaseItemsGrid({
     label: string;
   };
   enabledCategories: Household["categories"];
-  classNames: { itemTable: string; itemList: string };
+  classNames: { itemTable?: string; itemList?: string };
   selectedKeys: ReadonlySet<string>;
   mobileSelectionMode: boolean;
   gridRef: RefObject<HTMLDivElement | null>;

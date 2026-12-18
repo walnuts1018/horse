@@ -249,11 +249,12 @@ export function useLedgerItemBulkEdit({
         groups.set(key, [...(groups.get(key) ?? []), { index, entry }]);
       });
       for (const group of groups.values()) {
-        if (!group.length) continue;
+        const firstGroup = group[0];
+        if (!firstGroup) continue;
         await mutateBulkUpdatePurchaseItems({
           input: {
             targets: group.map(({ entry: { itemId, baseRevision } }) => ({ itemId, baseRevision })),
-            patch: group[0].entry.patch,
+            patch: firstGroup.entry.patch,
           },
         });
         group.forEach(({ index }) => completed.add(index));

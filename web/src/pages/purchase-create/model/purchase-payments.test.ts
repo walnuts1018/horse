@@ -55,9 +55,9 @@ describe("purchase payment allocation", () => {
     });
 
     expect(allocated.autoTotal).toBe(true);
-    expect(purchasePaymentAmount(allocated, allocated.rows[1], 1000)).toBe(650);
+    expect(purchasePaymentAmount(allocated, allocated.rows[1]!, 1000)).toBe(650);
     expect(purchasePaymentDifference(allocated, 1000)).toBe(0);
-    expect(purchasePaymentAmount(allocated, allocated.rows[1], 1200)).toBe(850);
+    expect(purchasePaymentAmount(allocated, allocated.rows[1]!, 1200)).toBe(850);
   });
 
   it("reports an over-allocation when the automatic remainder is negative", () => {
@@ -72,7 +72,7 @@ describe("purchase payment allocation", () => {
       value: { amountYen: "1250" },
     });
 
-    expect(purchasePaymentAmount(overAllocated, overAllocated.rows[1], 1000)).toBe(-250);
+    expect(purchasePaymentAmount(overAllocated, overAllocated.rows[1]!, 1000)).toBe(-250);
     expect(purchasePaymentDifference(overAllocated, 1000)).toBe(-250);
   });
 
@@ -94,7 +94,7 @@ describe("purchase payment allocation", () => {
     });
 
     expect(manual.autoTotal).toBe(false);
-    expect(manual.rows[1].amountYen).toBe("580");
+    expect(manual.rows[1]!.amountYen).toBe("580");
     expect(purchasePaymentDifference(manual, 1000)).toBe(0);
   });
 
@@ -117,9 +117,9 @@ describe("purchase payment allocation", () => {
     const reduced = reducePurchasePayments(restoredAuto, { type: "remove", key: "third" });
 
     expect(restoredAuto.autoTotal).toBe(true);
-    expect(purchasePaymentAmount(restoredAuto, restoredAuto.rows[2], 1400)).toBe(400);
+    expect(purchasePaymentAmount(restoredAuto, restoredAuto.rows[2]!, 1400)).toBe(400);
     expect(reduced.autoTotal).toBe(true);
-    expect(purchasePaymentAmount(reduced, reduced.rows[1], 1400)).toBe(400);
+    expect(purchasePaymentAmount(reduced, reduced.rows[1]!, 1400)).toBe(400);
   });
 
   it("keeps automatic total active when removing the automatic remainder row", () => {
@@ -136,7 +136,7 @@ describe("purchase payment allocation", () => {
     const restored = reducePurchasePayments(edited, { type: "remove", key: "second" });
 
     expect(restored.autoTotal).toBe(true);
-    expect(purchasePaymentAmount(restored, restored.rows[0], 1500)).toBe(1500);
+    expect(purchasePaymentAmount(restored, restored.rows[0]!, 1500)).toBe(1500);
   });
 
   it("uses the complete total when returning from manual split to one account", () => {
@@ -153,7 +153,7 @@ describe("purchase payment allocation", () => {
     const restored = reducePurchasePayments(split, { type: "remove", key: "second" });
 
     expect(restored.autoTotal).toBe(true);
-    expect(purchasePaymentAmount(restored, restored.rows[0], 1500)).toBe(1500);
+    expect(purchasePaymentAmount(restored, restored.rows[0]!, 1500)).toBe(1500);
   });
 
   it("restores an earlier split but returns to the full total if one account remains", () => {
@@ -182,8 +182,8 @@ describe("purchase payment allocation", () => {
     const onePayment = reducePurchasePayments(restoredIntent, { type: "remove", key: "second" });
 
     expect(restoredIntent.autoTotal).toBe(false);
-    expect(purchasePaymentAmount(restoredIntent, restoredIntent.rows[0], 1500)).toBe(700);
+    expect(purchasePaymentAmount(restoredIntent, restoredIntent.rows[0]!, 1500)).toBe(700);
     expect(onePayment.autoTotal).toBe(true);
-    expect(purchasePaymentAmount(onePayment, onePayment.rows[0], 1500)).toBe(1500);
+    expect(purchasePaymentAmount(onePayment, onePayment.rows[0]!, 1500)).toBe(1500);
   });
 });

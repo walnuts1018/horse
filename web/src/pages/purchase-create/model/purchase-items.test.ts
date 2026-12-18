@@ -29,15 +29,15 @@ describe("purchase allocation rule selection", () => {
     const concepts = new Map([["variant", "concept"]]);
     expect(
       resolvePurchaseAllocations(rules, concepts, "  SUPER  A ", "category", "variant"),
-    ).toEqual(rules[3].allocations);
+    ).toEqual(rules[3]!.allocations);
     expect(
       resolvePurchaseAllocations(rules.slice(0, 3), concepts, "スーパー A", "category", "variant"),
-    ).toEqual(rules[2].allocations);
+    ).toEqual(rules[2]!.allocations);
     expect(
       resolvePurchaseAllocations(rules.slice(0, 2), concepts, "スーパー A", "category"),
-    ).toEqual(rules[1].allocations);
+    ).toEqual(rules[1]!.allocations);
     expect(resolvePurchaseAllocations(rules.slice(0, 1), concepts, "スーパー  A", "")).toEqual(
-      rules[0].allocations,
+      rules[0]!.allocations,
     );
   });
 
@@ -147,7 +147,7 @@ describe("purchase item conversion", () => {
           draftItems.reduce((total, item) => total + Number(item.amount), 0),
         );
         for (const [index, item] of converted.entries()) {
-          const allocations = draftItems[index].allocations;
+          const allocations = draftItems[index]!.allocations;
           expect(item.allocations).toEqual(
             allocations.length ? allocations.filter(({ weight }) => weight > 0) : null,
           );

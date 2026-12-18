@@ -59,7 +59,7 @@ export function parsePastedPurchaseItems(text: string): ParsedPurchaseItemPaste 
       field = "";
       closedQuote = false;
     } else if (closedQuote) {
-      if (!/\s/.test(character)) invalidSyntax = true;
+      if (!/\s/.test(character ?? "")) invalidSyntax = true;
       else field += character;
     } else {
       field += character;

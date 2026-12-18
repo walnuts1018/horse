@@ -225,7 +225,7 @@ function paymentAccountForMerchant(
 }
 
 function uniqueAccountId(accountIds: string[]): string {
-  return accountIds.length === 1 ? accountIds[0] : "";
+  return accountIds.length === 1 ? (accountIds[0] ?? "") : "";
 }
 
 function validMerchantAccounts(value: unknown): Record<string, string> {

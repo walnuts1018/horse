@@ -82,7 +82,7 @@ function mapRule(
 function mapAllocations(
   allocations: PurchaseAllocationRulesQuery$data["allocationRules"]["edges"][number]["node"]["allocations"],
 ) {
-  return allocations.map(({ poolId, weight }) => ({ poolId, weight: Number(weight) }));
+  return allocations.map(({ poolId, weight }) => ({ poolId, weight: weight }));
 }
 
 function productConceptIds(products: ProductConcept[]) {

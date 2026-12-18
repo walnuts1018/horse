@@ -15,8 +15,9 @@ export function SettingsTabs({
     <Tabs.Root
       value={activeTab}
       onValueChange={(value) => {
-        if (settingsTabs.some((tab) => tab.id === value)) {
-          onSelect(value as SettingsTab);
+        const nextTab = settingsTabs.find((tab) => tab.id === value);
+        if (nextTab) {
+          onSelect(nextTab.id);
         }
       }}
     >

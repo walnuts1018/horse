@@ -5,7 +5,12 @@ import type { EditPurchaseItemsCommands } from "./edit-purchase-items";
 
 import { readHouseholdPurchases } from "../../../entities/purchase";
 import { type Household, type Purchase } from "../../../shared/api";
-import { errorMessage, usePurchaseOutbox, type PurchaseDraft, formatYen } from "../../../shared/lib";
+import {
+  errorMessage,
+  usePurchaseOutbox,
+  type PurchaseDraft,
+  formatYen,
+} from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
   loadPaymentAccountForMerchant,
@@ -28,7 +33,6 @@ import { PurchaseItemsComposer } from "./purchase-items-composer";
 
 import "./purchase-create-page.css";
 import styles from "./purchase-create-page.module.css";
-
 
 const localDateTime = () => {
   const now = new Date();
@@ -215,6 +219,7 @@ function PurchaseCreatePageContent({
     if (
       paymentAccountId &&
       payments.rows.length === 1 &&
+      payments.rows[0] &&
       !payments.rows[0].paymentAccountId &&
       !payments.rows[0].amountYen
     ) {
@@ -236,11 +241,13 @@ function PurchaseCreatePageContent({
     const paymentAccountId =
       serverPaymentAccountId ??
       loadPaymentAccountForMerchant(memberId, household.id, value, accountIds);
+    const firstRow = payments.rows[0];
     if (
-      paymentAccountId !== payments.rows[0].paymentAccountId &&
+      firstRow &&
+      paymentAccountId !== firstRow.paymentAccountId &&
       (serverPaymentAccountId !== undefined || paymentAccountId)
     ) {
-      payments.patch(payments.rows[0].key, { paymentAccountId });
+      payments.patch(firstRow.key, { paymentAccountId });
     }
   };
   const resetPayments = payments.reset;
@@ -280,9 +287,9 @@ function PurchaseCreatePageContent({
           loaded.paymentAllocations.map((payment) => ({
             key: crypto.randomUUID(),
             paymentAccountId:
-              loaded.paymentAllocations?.length === 1
+              (loaded.paymentAllocations?.length === 1
                 ? resolveInitialPaymentAccountId(accountIds, payment.paymentAccountId)
-                : payment.paymentAccountId,
+                : payment.paymentAccountId) ?? "",
             amountYen: payment.amountYen,
           })),
         );
@@ -295,10 +302,9 @@ function PurchaseCreatePageContent({
         payments.setRows([
           {
             key: crypto.randomUUID(),
-            paymentAccountId: resolveInitialPaymentAccountId(
-              accountIds,
-              loaded.paymentAccountId || undefined,
-            ),
+            paymentAccountId:
+              resolveInitialPaymentAccountId(accountIds, loaded.paymentAccountId || undefined) ??
+              "",
             amountYen: "",
           },
         ]);
@@ -366,7 +372,7 @@ function PurchaseCreatePageContent({
     onQueued,
     idempotencyKey: sharedDraftId,
     onSaved: (clearedDraftFingerprint) => {
-      const paymentAccountId = paymentRows[0].paymentAccountId;
+      const paymentAccountId = paymentRows[0]?.paymentAccountId ?? "";
       savePurchaseDefaults(memberId, household.id, {
         merchant: merchant.trim(),
         paymentAccountId,
@@ -430,9 +436,10 @@ function PurchaseCreatePageContent({
         ? submittedItemTotal -
           paymentRows.slice(0, -1).reduce((total, row) => total + (Number(row.amountYen) || 0), 0)
         : payments.amount(payment);
+    const lastSubmittedPayment = paymentRows[paymentRows.length - 1];
     const submittedAutoRemainder =
-      paymentAutoTotal && paymentRows.length > 1
-        ? submittedPaymentAmount(paymentRows[paymentRows.length - 1])
+      paymentAutoTotal && paymentRows.length > 1 && lastSubmittedPayment
+        ? submittedPaymentAmount(lastSubmittedPayment)
         : undefined;
     const submittedPaymentDifference =
       submittedAutoRemainder !== undefined && submittedAutoRemainder < 0
@@ -469,9 +476,9 @@ function PurchaseCreatePageContent({
   };
   if (!storageReady)
     return (
-      <div className="loading-screen" role="status">
+      <output className="loading-screen">
         <span>{message || "下書きを読み込んでいます"}</span>
-      </div>
+      </output>
     );
   return (
     <form ref={composerRef} className={`composer ${styles.composer}`} onSubmit={handleSubmit}>
@@ -712,7 +719,9 @@ function PurchaseCreatePageContent({
                   <b>{entry.input.merchant || "店名未入力"}</b>
                   <small>
                     {status} ·{" "}
-                    {formatYen(entry.input.items.reduce((total, item) => total + item.amountYen, 0))}
+                    {formatYen(
+                      entry.input.items.reduce((total, item) => total + item.amountYen, 0),
+                    )}
                   </small>
                   {entry.lastError && (
                     <small className={styles.outboxError}>{entry.lastError}</small>

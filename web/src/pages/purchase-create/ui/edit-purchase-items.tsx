@@ -80,12 +80,12 @@ export function EditPurchaseItems({
   commandsRef: Ref<EditPurchaseItemsCommands>;
   itemActions: ReactNode;
   classNames: {
-    itemHeading: string;
-    itemTable: string;
-    itemList: string;
-    entryForm: string;
-    entryHint: string;
-    entryInputTarget: string;
+    itemHeading?: string;
+    itemTable?: string;
+    itemList?: string;
+    entryForm?: string;
+    entryHint?: string;
+    entryInputTarget?: string;
   };
   onChange: (value: PurchaseItemsValue) => void;
   onDirty: () => void;

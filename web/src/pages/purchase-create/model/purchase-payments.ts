@@ -106,9 +106,10 @@ export function purchasePaymentDifference(state: PurchasePaymentsState, itemTota
     (sum, payment) => sum + purchasePaymentAmount(state, payment, itemTotal),
     0,
   );
+  const lastRow = state.rows[state.rows.length - 1];
   const autoRemainder =
-    state.autoTotal && state.rows.length > 1
-      ? purchasePaymentAmount(state, state.rows[state.rows.length - 1], itemTotal)
+    state.autoTotal && state.rows.length > 1 && lastRow
+      ? purchasePaymentAmount(state, lastRow, itemTotal)
       : undefined;
   return autoRemainder !== undefined && autoRemainder < 0 ? autoRemainder : itemTotal - total;
 }
@@ -172,10 +173,11 @@ export function usePurchasePayments(
 function createPayment(household: Household, paymentAccountId?: string): PaymentDraft {
   return {
     key: crypto.randomUUID(),
-    paymentAccountId: resolveInitialPaymentAccountId(
-      household.accounts.map((account) => account.id),
-      paymentAccountId,
-    ),
+    paymentAccountId:
+      resolveInitialPaymentAccountId(
+        household.accounts.map((account) => account.id),
+        paymentAccountId,
+      ) ?? "",
     amountYen: "",
   };
 }

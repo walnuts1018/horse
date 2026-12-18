@@ -86,6 +86,7 @@ it("serves the offline shell script from Cache Storage without intercepting MCP"
     },
   });
   const response = vi.fn();
+  if (!handlers.fetch) throw new Error("fetch handler not registered");
   handlers.fetch({
     request: {
       url: "https://horse.sample.walnuts.dev/offline-shell.js",
@@ -95,7 +96,7 @@ it("serves the offline shell script from Cache Storage without intercepting MCP"
     respondWith: response,
   });
   expect(response).toHaveBeenCalledTimes(1);
-  await expect(response.mock.calls[0][0]).resolves.toBe("cached offline editor");
+  await expect(response.mock.calls[0]?.[0]).resolves.toBe("cached offline editor");
   expect(match).toHaveBeenCalledWith("/offline-shell.js");
   expect(fetch).not.toHaveBeenCalled();
 
