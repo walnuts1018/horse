@@ -31,9 +31,7 @@ describe("date parsing", () => {
   it("returns null instead of throwing for invalid dates", () => {
     expect(parseDateTimeInput("")).toBeNull();
     expect(parseDateTimeInput("not-a-date")).toBeNull();
-    expect(parseDateTimeInput("2026-03-01T12:00")).toBe(
-      new Date("2026-03-01T12:00").toISOString(),
-    );
+    expect(parseDateTimeInput("2026-03-01T12:00")).toBe(new Date("2026-03-01T12:00").toISOString());
   });
 
   it("formats and parses datetime-local values in Asia/Tokyo", () => {

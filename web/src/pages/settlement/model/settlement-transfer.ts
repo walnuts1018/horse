@@ -1,10 +1,6 @@
 import { useEffect, useState, type SubmitEvent } from "react";
 
-import {
-  makeIdempotencyKey,
-  MutationUserError,
-  type Household,
-} from "../../../shared/api";
+import { makeIdempotencyKey, MutationUserError, type Household } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
 import { recordSettlementTransfer } from "../api/settlement-mutations";
 import {

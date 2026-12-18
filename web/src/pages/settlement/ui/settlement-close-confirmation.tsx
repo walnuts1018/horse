@@ -1,6 +1,6 @@
 import type { OpenSettlement } from "../../../shared/api";
-import { ConfirmDialog } from "../../../shared/ui/confirm-dialog";
 
+import { ConfirmDialog } from "../../../shared/ui/confirm-dialog";
 import { formatSettlementYen, settlementPeriodLabel } from "../model/settlement-view";
 
 export function SettlementCloseConfirmation({

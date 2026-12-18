@@ -244,7 +244,9 @@ function SharedPurchaseDraftEditor({
 
   // 購読の開始位置は初回だけ決める。以降のリビジョンで張り直すと更新のたびに接続を失う。
   const recordRevisionRef = useRef(record.revision);
-  recordRevisionRef.current = record.revision;
+  useEffect(() => {
+    recordRevisionRef.current = record.revision;
+  }, [record.revision]);
   useEffect(() => {
     if (!recoveryInitialized) return;
     let active = true;

@@ -673,7 +673,11 @@ export function EditPurchaseItems({
             pools={household.pools}
             onChange={applyBulkAllocation}
           />
-          <button className="button button-danger-outline" type="button" onClick={removeSelectedItems}>
+          <button
+            className="button button-danger-outline"
+            type="button"
+            onClick={removeSelectedItems}
+          >
             削除
           </button>
           <button className="text-button" type="button" onClick={clearSelection}>

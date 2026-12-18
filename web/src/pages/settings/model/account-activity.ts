@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { makeIdempotencyKey, MutationUserError } from "../../../shared/api";
-import {
-  errorMessage,
-  parsePositiveYen,
-  parseTokyoDateTimeLocal,
-} from "../../../shared/lib";
+import { errorMessage, parsePositiveYen, parseTokyoDateTimeLocal } from "../../../shared/lib";
 import {
   readAccountActivity,
   readMoreAccountIncomes,

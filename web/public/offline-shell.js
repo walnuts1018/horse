@@ -531,7 +531,8 @@ async function start() {
                 status.textContent = "別の下書きとして保存しました。確定はオンラインで行えます。";
               }
             } else if (active) {
-              status.textContent = "下書きを保存できませんでした。通信状態を確認して再試行してください。";
+              status.textContent =
+                "下書きを保存できませんでした。通信状態を確認して再試行してください。";
             }
             return;
           }

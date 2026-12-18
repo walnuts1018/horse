@@ -44,10 +44,7 @@ export function assertGraphQLMutationSuccess(
 ): void {
   if (response.__typename === successType) return;
   if (response.__typename === "MutationError" || response.__typename.endsWith("UserError")) {
-    throw new MutationUserError(
-      response.message ?? failureMessage,
-      response.code ?? undefined,
-    );
+    throw new MutationUserError(response.message ?? failureMessage, response.code ?? undefined);
   }
   throw new Error(
     typeof unknownTypeMessage === "string"

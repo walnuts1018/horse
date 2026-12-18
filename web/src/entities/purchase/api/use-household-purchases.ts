@@ -344,10 +344,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         setRefreshState({
           requestKey: activeRequestKey.current,
           pending: false,
-          error:
-            reason instanceof Error
-              ? reason.message
-              : "購入履歴の更新を購読できませんでした",
+          error: reason instanceof Error ? reason.message : "購入履歴の更新を購読できませんでした",
         });
       },
     });

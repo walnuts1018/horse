@@ -1,5 +1,6 @@
-import { Tabs } from "@base-ui/react/tabs";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+
+import { Tabs } from "@base-ui/react/tabs";
 
 import { SettingsTabs } from "./settings-tabs";
 

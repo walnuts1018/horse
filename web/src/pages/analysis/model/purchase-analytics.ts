@@ -42,7 +42,7 @@ export function signedBarScale(amount: number, maxAmount: number) {
 export function topPriceItemIDs(rows: Iterable<AnalyticsRow>) {
   return Array.from(rows)
     .filter((row) => row.id.includes("\0"))
-    .sort((left, right) => right.amount - left.amount)
+    .toSorted((left, right) => right.amount - left.amount)
     .slice(0, 5)
     .map((row) => row.id);
 }

@@ -456,7 +456,6 @@ export function useLedgerPurchaseEditor({
       const draft = itemDrafts[item.id];
       if (!draft) continue;
       const amountYen = parseNonNegativeYen(draft.amountYen);
-      const amountChanged = amountYen !== item.amountYen;
       if (!draft.name.trim() || amountYen === null) {
         setEditError("品名と金額を確認してください");
         return null;
@@ -693,9 +692,9 @@ export function useLedgerPurchaseEditor({
                 setDirty(hasLaterChanges);
                 changeConflict(null);
                 onDirtyChange(hasLaterChanges);
-              } catch (reason) {
+              } catch (retryError) {
                 // 競合解決の再送はイベントハンドラから呼ばれるため、失敗を放置すると未処理のrejectになる。
-                setEditError(errorMessage(reason));
+                setEditError(errorMessage(retryError));
               } finally {
                 savingPurchaseRef.current = false;
                 setSavingPurchase(false);
