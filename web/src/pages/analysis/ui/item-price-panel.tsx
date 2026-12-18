@@ -24,6 +24,10 @@ function formatPrice(value: string) {
   return denominator ? formatExactYen(numerator, denominator) : yen(Number(value));
 }
 
+type UnitPriceResult =
+  | { kind: "ready"; observations: readonly ItemPriceObservation[] }
+  | { kind: "error" };
+
 type PriceScope = { householdId: string; from: string; to: string };
 
 export function ItemPricePanel({
@@ -120,28 +124,28 @@ function UnitPriceResults({
   renderItemName: (name: string) => ReactNode;
 }) {
   const environment = useRelayEnvironment();
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<
-    { kind: "ready"; observations: readonly ItemPriceObservation[] } | { kind: "error" } | null
-  >(null);
+  const [{ attempt, result }, setRequest] = useState<{
+    attempt: number;
+    result: UnitPriceResult | null;
+  }>({ attempt: 0, result: null });
   useEffect(() => {
+    const settle = (outcome: UnitPriceResult) => {
+      setRequest((current) =>
+        current.attempt === attempt ? { attempt, result: outcome } : current,
+      );
+    };
     const subscription = fetchQuery<AnalysisPurchasePriceObservationsQuery>(
       environment,
       analysisPurchasePriceObservationsQuery,
       { householdId, from, to, itemIds },
     ).subscribe({
-      next: (data) => setResult({ kind: "ready", observations: data.purchasePriceObservations }),
-      error: () => setResult({ kind: "error" }),
+      next: (data) => settle({ kind: "ready", observations: data.purchasePriceObservations }),
+      error: () => settle({ kind: "error" }),
     });
     return () => subscription.unsubscribe();
   }, [attempt, environment, from, householdId, itemIds, to]);
 
-  if (!result)
-    return (
-      <p className={styles.message} role="status">
-        単価を取得中…
-      </p>
-    );
+  if (!result) return <output className={styles.loading}>単価を取得中…</output>;
   if (result.kind === "error") {
     return (
       <div>
@@ -151,10 +155,7 @@ function UnitPriceResults({
         <button
           className="button button-outline"
           type="button"
-          onClick={() => {
-            setResult(null);
-            setAttempt((value) => value + 1);
-          }}
+          onClick={() => setRequest((current) => ({ attempt: current.attempt + 1, result: null }))}
         >
           単価を再取得
         </button>

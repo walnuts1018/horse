@@ -48,8 +48,7 @@ export function useHouseholdSession({
     householdLoadErrorState && householdLoadErrorState.id === householdId
       ? householdLoadErrorState.message
       : "";
-  const redirectHouseholdId =
-    !hasRequestedHousehold ? households[0]?.id : undefined;
+  const redirectHouseholdId = !hasRequestedHousehold ? households[0]?.id : undefined;
 
   const loadHousehold = useCallback((id: string, clearError = true) => {
     const requestSequence = ++householdRequestSequence.current;

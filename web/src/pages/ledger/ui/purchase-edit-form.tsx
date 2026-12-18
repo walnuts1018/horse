@@ -5,10 +5,8 @@ import { Plus, X } from "lucide-react";
 import type { Household, Purchase } from "../../../shared/api";
 import type { PurchaseDraft } from "../model/purchase-draft";
 
-import { purchaseDraftTotalYen } from "../model/purchase-draft-total";
 import { formatYen } from "../../../shared/lib";
-
-
+import { purchaseDraftTotalYen } from "../model/purchase-draft-total";
 
 export function PurchaseEditForm({
   purchase,

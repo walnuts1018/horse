@@ -134,67 +134,60 @@ export function LedgerFilters({
     const range = getLedgerMonthPresetRange(key);
     return fromMonth === range.fromMonth && toMonth === range.toMonth;
   })?.key;
-  const activeFilters: { label: string; clear: () => void }[] = [];
-  const addActiveFilter = (label: string, clear: () => void) =>
-    activeFilters.push({ label, clear });
+  const activeFilters: { label: string; updates: Partial<LedgerSearch> }[] = [];
+  const addActiveFilter = (label: string, updates: Partial<LedgerSearch>) =>
+    activeFilters.push({ label, updates });
 
-  if (fromMonth) addActiveFilter(`開始: ${fromMonth}`, () => updateFilters({ fromMonth: "" }));
-  if (toMonth) addActiveFilter(`終了: ${toMonth}`, () => updateFilters({ toMonth: "" }));
+  if (fromMonth) addActiveFilter(`開始: ${fromMonth}`, { fromMonth: "" });
+  if (toMonth) addActiveFilter(`終了: ${toMonth}`, { toMonth: "" });
   if (recordMode === "purchases") {
-    if (search) {
-      addActiveFilter(`検索: ${search}`, () => {
-        resetSearchDraft();
-        updateFilters({ search: "" });
-      });
-    }
+    if (search) addActiveFilter(`検索: ${search}`, { search: "" });
     if (categoryFilter) {
       const categoryName =
         categoryFilter === "__uncategorized"
           ? "未分類"
           : (household.categories.find((category) => category.id === categoryFilter)?.name ??
             "カテゴリ");
-      addActiveFilter(`カテゴリ: ${categoryName}`, () => updateFilters({ categoryFilter: "" }));
+      addActiveFilter(`カテゴリ: ${categoryName}`, { categoryFilter: "" });
     }
     if (poolFilter) {
       const poolName = household.pools.find((pool) => pool.id === poolFilter)?.name ?? "負担先";
-      addActiveFilter(`負担先: ${poolName}`, () => updateFilters({ poolFilter: "" }));
+      addActiveFilter(`負担先: ${poolName}`, { poolFilter: "" });
     }
     if (accountFilter) {
       const accountName =
         household.accounts.find((account) => account.id === accountFilter)?.name ?? "決済元";
-      addActiveFilter(`決済元: ${accountName}`, () => updateFilters({ accountFilter: "" }));
+      addActiveFilter(`決済元: ${accountName}`, { accountFilter: "" });
     }
     if (tagFilter) {
       const tagName = tags.find((tag) => tag.id === tagFilter)?.name ?? "タグ";
-      addActiveFilter(`タグ: ${tagName}`, () => updateFilters({ tagFilter: "" }));
+      addActiveFilter(`タグ: ${tagName}`, { tagFilter: "" });
     }
     if (originFilter) {
       const originName = { AI: "AI入力", MANUAL: "手入力", UNKNOWN: "不明" }[originFilter];
-      addActiveFilter(`入力元: ${originName}`, () => updateFilters({ originFilter: "" }));
+      addActiveFilter(`入力元: ${originName}`, { originFilter: "" });
     }
     if (reviewStatusFilter) {
       const statusName = { PENDING: "未確認", CONFIRMED: "確認済み", REJECTED: "却下済み" }[
         reviewStatusFilter
       ];
-      addActiveFilter(`確認: ${statusName}`, () => updateFilters({ reviewStatusFilter: "" }));
+      addActiveFilter(`確認: ${statusName}`, { reviewStatusFilter: "" });
     }
     if (evidenceFilter) {
-      addActiveFilter(`原本: ${evidenceFilter === "true" ? "あり" : "なし"}`, () =>
-        updateFilters({ evidenceFilter: "" }),
-      );
+      addActiveFilter(`原本: ${evidenceFilter === "true" ? "あり" : "なし"}`, {
+        evidenceFilter: "",
+      });
     }
     if (minimumAmount) {
-      addActiveFilter(`最低額: ${minimumAmount}円`, () => updateFilters({ minimumAmount: "" }));
+      addActiveFilter(`最低額: ${minimumAmount}円`, { minimumAmount: "" });
     }
     if (maximumAmount) {
-      addActiveFilter(`最高額: ${maximumAmount}円`, () => updateFilters({ maximumAmount: "" }));
+      addActiveFilter(`最高額: ${maximumAmount}円`, { maximumAmount: "" });
     }
   } else {
     if (observationStateFilter !== "UNMATCHED") {
       const stateName = observationStateFilter === "CONFIRMED" ? "照合済み" : "すべて";
-      addActiveFilter(`状態: ${stateName}`, () =>
-        updateFilters({ observationStateFilter: "UNMATCHED" }),
-      );
+      addActiveFilter(`状態: ${stateName}`, { observationStateFilter: "UNMATCHED" });
     }
     if (observationSourceFilter) {
       const sourceName = {
@@ -204,9 +197,7 @@ export function LedgerFilters({
         CARD: "カード",
         BANK: "銀行",
       }[observationSourceFilter];
-      addActiveFilter(`入力元: ${sourceName}`, () =>
-        updateFilters({ observationSourceFilter: "" }),
-      );
+      addActiveFilter(`入力元: ${sourceName}`, { observationSourceFilter: "" });
     }
   }
 
@@ -509,21 +500,18 @@ export function LedgerFilters({
           </button>
         </div>
       </div>
-      {recordCount && (
-        <p className={styles.recordCount} role="status">
-          {recordCount}
-        </p>
-      )}
+      {recordCount && <output className={styles.recordCount}>{recordCount}</output>}
       {activeFilters.length > 0 && (
-        <div className={styles.activeFilters} role="group" aria-label="適用中の条件">
-          {activeFilters.map(({ label, clear }) => (
+        <fieldset className={styles.activeFilters} aria-label="適用中の条件">
+          {activeFilters.map(({ label, updates }) => (
             <button
               key={label}
               className={styles.filterChip}
               type="button"
               aria-label={`${label}を解除`}
               onClick={() => {
-                clear();
+                if ("search" in updates) resetSearchDraft();
+                updateFilters(updates);
                 disclosureButton.current?.focus();
               }}
             >
@@ -557,7 +545,7 @@ export function LedgerFilters({
           >
             条件をすべて解除
           </button>
-        </div>
+        </fieldset>
       )}
     </>
   );

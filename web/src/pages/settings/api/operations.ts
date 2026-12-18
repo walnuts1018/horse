@@ -1,7 +1,11 @@
 import { graphql } from "react-relay";
 
 export const recurringExpenseMatchCandidatesQuery = graphql`
-  query RecurringExpenseMatchCandidatesQuery($filter: PurchaseFilter!, $after: String, $first: Int) {
+  query RecurringExpenseMatchCandidatesQuery(
+    $filter: PurchaseFilter!
+    $after: String
+    $first: Int
+  ) {
     purchases(filter: $filter, after: $after, first: $first) {
       edges {
         node {
