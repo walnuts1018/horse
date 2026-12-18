@@ -133,7 +133,7 @@ export function PurchaseItemEntry({
               autoComplete="off"
             />
             <Combobox.Portal>
-              <Combobox.Positioner>
+              <Combobox.Positioner className="floating-positioner">
                 <Combobox.Popup className="suggestions product-suggestions product-variant-select__popup">
                   <ProductCandidateList
                     label="確認済み商品、購入履歴、推定商品候補"

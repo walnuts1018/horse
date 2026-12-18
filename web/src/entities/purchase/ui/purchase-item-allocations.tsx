@@ -77,7 +77,7 @@ export function EditPurchaseItemAllocations({
         <ChevronDown size={12} />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner sideOffset={6}>
+        <Popover.Positioner sideOffset={6} className="floating-positioner">
           <Popover.Popup className="allocation-popup">
             <Popover.Title>負担割合</Popover.Title>
             {pools.map((pool) => (

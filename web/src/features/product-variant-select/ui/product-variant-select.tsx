@@ -99,7 +99,7 @@ export function ProductVariantSelect({
             onFocus={onFocus}
           />
           <Combobox.Portal>
-            <Combobox.Positioner>
+            <Combobox.Positioner className="floating-positioner">
               <Combobox.Popup className="product-variant-select__popup">
                 <ProductCandidateList
                   empty={!loading && !error && search.length >= 2 && "商品候補がありません"}

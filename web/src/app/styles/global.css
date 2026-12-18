@@ -39,9 +39,12 @@
   --chart-4: #5a949a;
   --chart-5: #8c867c;
   --z-topbar: 10;
+  --z-dock: 18;
+  --z-scrim: 19;
   --z-sidebar: 20;
   --z-toast: 50;
   --z-dialog: 1100;
+  --z-popover: 1150;
   --z-skip-link: 1200;
   --shadow: 0 1px 2px rgb(26 25 23 / 0.04);
   --shadow-lg: 0 14px 36px rgb(26 25 23 / 0.16);
@@ -468,6 +471,11 @@ a {
 .icon-button:hover:not(:disabled) {
   background: var(--surface-muted);
   color: var(--accent-dark);
+}
+
+/* Floating layers */
+.floating-positioner {
+  z-index: var(--z-popover);
 }
 
 /* Dialog */
@@ -1364,7 +1372,7 @@ a {
     inset: 0;
     background: rgb(26 25 23 / 0.42);
     border: 0;
-    z-index: 19;
+    z-index: var(--z-scrim);
     transition: opacity var(--overlay-motion);
   }
 
@@ -1486,7 +1494,7 @@ a {
 
   .mobile-dock {
     position: fixed;
-    z-index: 18;
+    z-index: var(--z-dock);
     left: 0;
     right: 0;
 
