@@ -1,6 +1,6 @@
 use diesel::{
     QueryableByName, sql_query,
-    sql_types::{Jsonb, Text, Uuid as SqlUuid},
+    sql_types::{Array, Jsonb, Text, Uuid as SqlUuid},
 };
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 
@@ -183,4 +183,141 @@ async fn memo_edits_keep_originals_and_reject_all_changes_on_conflict() {
     let editor = sql_query("SELECT edited_by_member_id FROM source_document_memo_revisions WHERE document_id = $1 AND revision = 2")
         .bind::<SqlUuid, _>(id_uuid).get_result::<Editor>(&mut conn).await.unwrap();
     assert_eq!(editor.edited_by_member_id, writer_household[0].actor_id);
+
+    let updated_memo = list(json!([id])).await;
+    conn.batch_execute(
+        "INSERT INTO households (id, name)
+         VALUES ('00000000-0000-0000-0000-000000000002', 'Different household');
+         INSERT INTO household_members (household_id, member_id, role)
+         VALUES ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000010', 'OWNER');
+         INSERT INTO purchases
+             (id, household_id, occurred_at, merchant, status, allocation_rule_version, created_by, review_status)
+         VALUES
+             ('00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000001',
+              '2026-12-19T00:00:00Z', 'Linked memo', 'DRAFT', 0, '00000000-0000-0000-0000-000000000010', 'pending'),
+             ('00000000-0000-0000-0000-000000000031', '00000000-0000-0000-0000-000000000001',
+              '2026-12-19T00:00:00Z', 'No memo', 'DRAFT', 0, '00000000-0000-0000-0000-000000000010', 'pending'),
+             ('00000000-0000-0000-0000-000000000032', '00000000-0000-0000-0000-000000000002',
+              '2026-12-19T00:00:00Z', 'Outside selected household', 'DRAFT', 0, '00000000-0000-0000-0000-000000000010', 'pending');
+         INSERT INTO purchase_items (id, household_id, purchase_id, name, amount_yen)
+         VALUES ('00000000-0000-0000-0000-000000000033', '00000000-0000-0000-0000-000000000001',
+                 '00000000-0000-0000-0000-000000000030', 'Item with same memo', 500);",
+    ).await.unwrap();
+    sql_query(
+        "INSERT INTO evidence_links (id, household_id, source_document_id, entity_kind, entity_id, item_id, created_by)
+         VALUES (gen_random_uuid(), $1, $2, 'purchase', $3, NULL, $4),
+                (gen_random_uuid(), $1, $2, 'purchase', $3, $5, $4)",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<SqlUuid, _>(id_uuid)
+    .bind::<SqlUuid, _>(Uuid::from_u128(0x30))
+    .bind::<SqlUuid, _>(Uuid::from_u128(0x10))
+    .bind::<SqlUuid, _>(Uuid::from_u128(0x33))
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let purchase_id = |id| node_id::encode(NodeKind::Purchase, Uuid::from_u128(id)).0;
+    let lookup_args = |purchase_ids: Value| {
+        json!({"household_id":household_id,"purchase_ids":purchase_ids})
+            .as_object()
+            .cloned()
+    };
+    let by_purchase = execute(
+        &pool,
+        &writer,
+        &writer_household,
+        GET,
+        lookup_args(json!([
+            purchase_id(0x30),
+            Uuid::from_u128(0x31),
+            purchase_id(0x32)
+        ])),
+    )
+    .await
+    .unwrap()
+    .structured_content
+    .unwrap();
+    assert_eq!(by_purchase["memos"], updated_memo["memos"]);
+    assert_eq!(
+        by_purchase["purchases"],
+        json!([
+            {"purchase_id":purchase_id(0x30),"document_ids":[id]},
+            {"purchase_id":purchase_id(0x31),"document_ids":[]}
+        ])
+    );
+    let duplicate = execute(
+        &pool,
+        &writer,
+        &writer_household,
+        GET,
+        lookup_args(json!([purchase_id(0x30), Uuid::from_u128(0x30)])),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(duplicate.data.unwrap()["code"], "INVALID_INPUT");
+
+    let mut extra_documents = Vec::new();
+    for seq in 0..MAX_MEMOS {
+        let source = register(json!({"kind":"text","text": format!("Extra memo {seq}")})).await;
+        extra_documents.push(Uuid::parse_str(source["document_id"].as_str().unwrap()).unwrap());
+    }
+    sql_query(
+        "INSERT INTO evidence_links (id, household_id, source_document_id, entity_kind, entity_id, created_by)
+         SELECT gen_random_uuid(), $1, doc, 'purchase', $2, $3
+         FROM unnest($4::uuid[]) AS doc",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<SqlUuid, _>(Uuid::from_u128(0x30))
+    .bind::<SqlUuid, _>(Uuid::from_u128(0x10))
+    .bind::<Array<SqlUuid>, _>(&extra_documents)
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let first = execute(
+        &pool,
+        &writer,
+        &writer_household,
+        GET,
+        lookup_args(json!([
+            purchase_id(0x30),
+            purchase_id(0x31),
+            purchase_id(0x32)
+        ])),
+    )
+    .await
+    .unwrap()
+    .structured_content
+    .unwrap();
+    let next = execute(
+        &pool,
+        &writer,
+        &writer_household,
+        GET,
+        json!({
+            "household_id": household_id,
+            "purchase_ids": [purchase_id(0x30), purchase_id(0x31), purchase_id(0x32)],
+            "cursor": first["next_cursor"]
+        })
+        .as_object()
+        .cloned(),
+    )
+    .await
+    .unwrap()
+    .structured_content
+    .unwrap();
+    assert_eq!(first["memos"].as_array().unwrap().len(), MAX_MEMOS);
+    assert_eq!(next["memos"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        next["purchases"][1],
+        json!({"purchase_id":purchase_id(0x31),"document_ids":[]})
+    );
+    assert_eq!(next["purchases"].as_array().unwrap().len(), 2);
+    assert!(next["next_cursor"].is_null());
+    let combined = [&first, &next]
+        .into_iter()
+        .flat_map(|page| page["purchases"][0]["document_ids"].as_array().unwrap())
+        .map(|id| Uuid::parse_str(id.as_str().unwrap()).unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    extra_documents.push(id_uuid);
+    assert_eq!(combined, extra_documents.into_iter().collect());
 }

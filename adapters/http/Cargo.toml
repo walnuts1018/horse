@@ -38,5 +38,7 @@ uuid = { workspace = true, features = ["serde"] }
 url = "2"
 
 [dev-dependencies]
+bookkeeping-postgres = { path = "../../contexts/bookkeeping/postgres" }
+household-application = { path = "../../contexts/household/application" }
 horse-test-infra = { path = "../../platform/test-infra" }
 tower = { version = "0.5", features = ["util"] }
