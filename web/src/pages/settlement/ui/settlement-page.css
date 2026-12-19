@@ -38,6 +38,70 @@
   overflow-wrap: anywhere;
 }
 
+.settlement-deposit-plan {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.5rem 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.settlement-deposit-plan li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding-block: 0.625rem;
+}
+
+.settlement-deposit-plan li + li,
+.settlement-credit-detail {
+  border-block-start: 1px solid var(--line);
+}
+
+.settlement-plan-amount {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.settlement-plan-amount b {
+  color: var(--accent-dark);
+  font-size: 1.25rem;
+}
+
+.settlement-plan-outlook {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.settlement-deposit-plan button,
+.settlement-credit-detail summary {
+  min-block-size: 44px;
+}
+
+.settlement-credit-detail {
+  margin-block-start: 0.75rem;
+}
+
+.settlement-credit-detail summary {
+  padding-block: 0.75rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.settlement-unallocated {
+  width: fit-content;
+  border-radius: 0.25rem;
+  padding-inline: 0.25rem;
+  background: var(--warning-bg);
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .settlement-members,
 .settlement-retries,
 .settlement-evidence-list {

@@ -404,3 +404,92 @@ async fn deposit_retries_are_exact_and_household_scoped_without_pool_setup() {
     drop(conn);
     postgres.terminate().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_shared_deposit_clears_the_payer_shortfall_without_erasing_the_other_members_credit() {
+    let postgres = TestPostgres::start().await.unwrap();
+    apply_migrations(postgres.connection_url()).unwrap();
+    let pool = connect(postgres.connection_url()).await.unwrap();
+    let mut conn = pool.get().await.unwrap();
+    conn.batch_execute(
+        "INSERT INTO households (id, name) VALUES (lpad('1', 32, '0')::uuid, 'Test');
+         INSERT INTO members (id, oidc_subject, display_name) VALUES
+           (lpad('10', 32, '0')::uuid, 'a', 'A'),
+           (lpad('11', 32, '0')::uuid, 'b', 'B');
+         INSERT INTO household_members (household_id, member_id, role) VALUES
+           (lpad('1', 32, '0')::uuid, lpad('10', 32, '0')::uuid, 'OWNER'),
+           (lpad('1', 32, '0')::uuid, lpad('11', 32, '0')::uuid, 'MEMBER');
+         INSERT INTO purchases
+            (id, household_id, occurred_at, merchant, status, revision, allocation_rule_version,
+             created_by, review_status)
+         SELECT lpad(id, 32, '0')::uuid, lpad('1', 32, '0')::uuid,
+            '2026-10-02T00:00:00Z', 'Market', 'POSTED', 1, 0,
+            lpad('10', 32, '0')::uuid, 'confirmed'
+         FROM (VALUES ('20'), ('21')) AS purchase(id);
+         INSERT INTO purchase_items (id, household_id, purchase_id, name, amount_yen)
+         SELECT lpad(id, 32, '0')::uuid, lpad('1', 32, '0')::uuid,
+            lpad(purchase, 32, '0')::uuid, 'Item', amount
+         FROM (VALUES ('30','20',1000), ('31','21',500)) AS item(id, purchase, amount);
+         INSERT INTO purchase_payers (purchase_id, household_id, kind, member_id) VALUES
+           (lpad('20', 32, '0')::uuid, lpad('1', 32, '0')::uuid, 'MEMBER', lpad('10', 32, '0')::uuid),
+           (lpad('21', 32, '0')::uuid, lpad('1', 32, '0')::uuid, 'SHARED', NULL);
+         INSERT INTO purchase_item_member_allocations
+            (household_id, purchase_id, item_id, member_id, weight, amount_yen)
+         SELECT lpad('1', 32, '0')::uuid, lpad(purchase, 32, '0')::uuid, lpad(item, 32, '0')::uuid,
+            lpad(member, 32, '0')::uuid, amount, amount
+         FROM (VALUES ('20','30','10',400), ('20','30','11',600),
+            ('21','31','10',300), ('21','31','11',200)) AS burden(purchase,item,member,amount);",
+    )
+    .await
+    .unwrap();
+
+    let (household, creditor, payer) = (
+        Uuid::from_u128(1),
+        Uuid::from_u128(0x10),
+        Uuid::from_u128(0x11),
+    );
+    let handler = PostgresFundingMutationHandler::new(pool.clone());
+    let command = |member_id, amount_yen, key: &str| RecordSharedDeposit {
+        household_id: household,
+        actor_id: creditor,
+        member_id,
+        amount_yen,
+        occurred_at: "2026-10-02T00:00:00Z".parse().unwrap(),
+        idempotency_key: key.into(),
+        description: None,
+    };
+    handler
+        .record_shared_deposit(command(creditor, 750, "before-a"))
+        .await
+        .unwrap();
+    handler
+        .record_shared_deposit(command(payer, 50, "before-b"))
+        .await
+        .unwrap();
+
+    let as_of = "2026-10-03T00:00:00Z".parse().unwrap();
+    let before =
+        bookkeeping_postgres::settlement_query::live_outstanding(&mut conn, household, as_of)
+            .await
+            .unwrap();
+    assert_eq!(before.members[&payer.to_string()].net_yen, -750);
+    assert_eq!(before.members[&creditor.to_string()].net_yen, 1050);
+    assert_eq!(before.shared_carry_yen, 300);
+
+    handler
+        .record_shared_deposit(command(payer, 750, "clear-shortfall"))
+        .await
+        .unwrap();
+    let after =
+        bookkeeping_postgres::settlement_query::live_outstanding(&mut conn, household, as_of)
+            .await
+            .unwrap();
+    assert_eq!(after.members[&payer.to_string()].net_yen, 0);
+    assert_eq!(
+        after.members[&creditor.to_string()],
+        before.members[&creditor.to_string()]
+    );
+    assert_eq!(after.shared_carry_yen, 1050);
+    drop(conn);
+    postgres.terminate().await.unwrap();
+}

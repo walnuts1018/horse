@@ -31,7 +31,27 @@ export function isPurchaseEvidenceMemo(value: unknown): value is PurchaseEvidenc
   );
 }
 
+export type PurchaseEvidenceRationale = {
+  text: string;
+  revision: number;
+};
+
+export function isPurchaseEvidenceRationale(value: unknown): value is PurchaseEvidenceRationale {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "text" in value &&
+    typeof value.text === "string" &&
+    "revision" in value &&
+    typeof value.revision === "number" &&
+    Number.isInteger(value.revision) &&
+    value.revision >= 0
+  );
+}
+
 export type PurchaseEvidence = {
+  linkId?: string;
+  rationale?: PurchaseEvidenceRationale | null;
   documentId: string;
   itemId?: string | null;
   sourceKind: string;

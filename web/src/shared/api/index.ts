@@ -280,6 +280,8 @@ export type {
 export {
   inlineEvidenceKinds,
   isPurchaseEvidenceMemo,
+  isPurchaseEvidenceRationale,
   type PurchaseEvidence,
   type PurchaseEvidenceMemo,
+  type PurchaseEvidenceRationale,
 } from "./purchase-evidence";

@@ -18,10 +18,12 @@ export function SettlementDeposits({
   household,
   funding,
   pending,
+  hasPrefill,
 }: {
   household: Household;
   funding: ReturnType<typeof useSettlementFunding>;
   pending: boolean;
+  hasPrefill: boolean;
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   const formHintId = useId();
@@ -57,18 +59,29 @@ export function SettlementDeposits({
         >
           {canStart && (
             <Dialog.Trigger
-              className="button button-primary"
+              className={hasPrefill ? "button button-soft" : "button button-primary"}
               type="button"
               disabled={pending || allMembersHaveRetries}
+              onClick={() => {
+                funding.entryTrigger.current = null;
+              }}
               aria-describedby={allMembersHaveRetries ? retryHintId : undefined}
             >
               <Plus size={16} aria-hidden="true" />
-              入金を記録
+              {funding.hasUnsavedFunding
+                ? "入金の入力を再開"
+                : hasPrefill
+                  ? "別の入金を記録"
+                  : "入金を記録"}
             </Dialog.Trigger>
           )}
           <Dialog.Portal>
             <Dialog.Backdrop className="dialog-backdrop" />
-            <Dialog.Popup className="dialog-popup settlement-deposit-dialog" initialFocus={title}>
+            <Dialog.Popup
+              className="dialog-popup settlement-deposit-dialog"
+              initialFocus={title}
+              finalFocus={() => funding.entryTrigger.current}
+            >
               <div className="dialog-header">
                 <Dialog.Title ref={title} tabIndex={-1}>
                   共用への入金
