@@ -13,7 +13,7 @@ use bookkeeping_postgres::{
 };
 use chrono::{NaiveDate, TimeZone, Utc};
 use diesel::{ExpressionMethods, QueryDsl, insert_into};
-use diesel_async::RunQueryDsl;
+use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_postgres_common::{AsyncPgConnection, connect};
 use horse_test_infra::{TestPostgres, apply_migrations};
 use uuid::Uuid;
@@ -163,7 +163,7 @@ impl PolicySettlementData for FundingPolicy {
 }
 
 #[tokio::test]
-async fn closed_periods_persist_unpaid_partial_and_split_funding() {
+async fn live_settlement_counts_actual_funding_without_changing_saved_snapshots() {
     let postgres = TestPostgres::start().await.unwrap();
     apply_migrations(postgres.connection_url()).unwrap();
     let pool = connect(postgres.connection_url()).await.unwrap();
@@ -248,7 +248,9 @@ async fn closed_periods_persist_unpaid_partial_and_split_funding() {
     .await
     .unwrap();
     let evidence = &preview[0].evidence;
-    assert_eq!(preview[0].lines[0].scheduled_yen, 10_000);
+    assert_eq!(preview[0].lines[0].scheduled_yen, 0);
+    assert_eq!(preview[0].lines[0].amount_due_yen, 0);
+    assert_eq!(preview[0].actuals.cumulative.shared_deposits_yen, 0);
     assert_eq!(evidence.len(), 1);
     assert_eq!(evidence[0].source_id, schedule_id.to_string());
     assert_eq!(evidence[0].amount_yen, 10_000);
@@ -326,4 +328,59 @@ async fn closed_periods_persist_unpaid_partial_and_split_funding() {
             .unwrap();
         assert_eq!(obligation, (10_000, paid_yen));
     }
+
+    let mut conn = pool.get().await.unwrap();
+    let saved = || {
+        use public::{settlement_run_lines as lines, settlement_runs as runs};
+        runs::table
+            .inner_join(lines::table.on(lines::settlement_run_id.eq(runs::id)))
+            .filter(runs::household_id.eq(household_id))
+            .order(runs::period_start)
+            .select((
+                runs::status,
+                lines::scheduled_yen,
+                lines::paid_yen,
+                lines::amount_due_yen,
+            ))
+    };
+    let snapshots = saved()
+        .load::<(String, i64, i64, i64)>(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(snapshots.len(), 3);
+    assert_eq!(
+        snapshots
+            .iter()
+            .map(|(status, scheduled, paid, _)| (status.as_str(), *scheduled, *paid))
+            .collect::<Vec<_>>(),
+        vec![
+            ("CLOSED", 10_000, 0),
+            ("CLOSED", 10_000, 4_000),
+            ("CLOSED", 10_000, 5_000)
+        ],
+    );
+
+    conn.batch_execute(include_str!(
+        "../../../../rust-migrations/20261219150000_keep_accounting_months_editable.sql"
+    ))
+    .await
+    .unwrap();
+    let as_of = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+    let live = settlement_query::live_outstanding(&mut conn, household_id, as_of)
+        .await
+        .unwrap();
+    assert_eq!(live.shared_deposits_yen, 9_000);
+    assert_eq!(live.shared_carry_yen, 9_000);
+    assert_eq!(
+        live.members[&member_id.to_string()].shared_deposits_yen,
+        9_000
+    );
+    assert_eq!(live.members[&member_id.to_string()].net_yen, 9_000);
+    assert_eq!(
+        saved()
+            .load::<(String, i64, i64, i64)>(&mut conn)
+            .await
+            .unwrap(),
+        snapshots
+    );
 }
