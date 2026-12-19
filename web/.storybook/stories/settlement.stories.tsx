@@ -49,6 +49,7 @@ const meta = {
     }
     Object.defineProperty(globalThis, "EventSource", { value: FixtureEventSource, writable: true });
     let netYen = 600;
+    let depositYen = 0;
     let holdReply: Promise<void> | undefined;
     let resumeReply: (() => void) | undefined;
     const receiveBalance = (event: Event) => {
@@ -72,6 +73,7 @@ const meta = {
       return {
         settlement: {
           ...settlement,
+          pendingPreview: { ...settlement.pendingPreview, differences: [] },
           actuals: {
             ...settlement.actuals,
             members: settlement.actuals.members.map((member, index) =>
@@ -95,6 +97,29 @@ const meta = {
         ...(parameters.live && { SettlementQuery: liveSettlement }),
         ...(parameters.recordTransfer && { SettlementRecordTransferMutation: recordTransfer }),
         ...(parameters.recordDeposit && { SettlementRecordSharedDepositMutation: recordDeposit }),
+        ...(parameters.suggestedDeposit && {
+          SettlementQuery: (variables: Record<string, unknown>) => {
+            const { settlement } = householdGraphql.SettlementQuery(variables);
+            return {
+              settlement: {
+                ...settlement,
+                actuals: {
+                  ...settlement.actuals,
+                  sharedCarryYen: depositYen,
+                  members: settlement.actuals.members.map((member, index) => ({
+                    ...member,
+                    netYen: index === 1 ? member.netYen + depositYen : member.netYen,
+                  })),
+                },
+              },
+            };
+          },
+          SettlementRecordSharedDepositMutation: (variables: Record<string, unknown>) => {
+            const input = variables.input as { amountYen: number };
+            depositYen += input.amountYen;
+            return recordDeposit(variables);
+          },
+        }),
         ...(parameters.legacyFunding && { SettlementRecordFundingMutation: recordLegacyFunding }),
       },
     });
@@ -256,7 +281,9 @@ export const Mixed: Story = {
   args: { household: { ...storyHousehold, id: "story-settlement-mixed" } },
   parameters: { settlementBalances: [2750, -4200] },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByText("共用の繰越", { exact: true })).toBeVisible();
+    await expect(
+      await canvas.findByText("共用口座の残り（記録上）", { exact: true }),
+    ).toBeVisible();
     await expect(canvas.queryByText("未確認を含む")).not.toBeInTheDocument();
   },
 };
@@ -271,4 +298,8 @@ export const PendingPurchases: Story = {
       expect.stringContaining("reviewStatusFilter=PENDING"),
     );
   },
+};
+
+export const SuggestedDeposit: Story = {
+  parameters: { suggestedDeposit: true },
 };
