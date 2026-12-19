@@ -525,3 +525,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "mcp_purchase_id_db_test.rs"]
+mod purchase_id_db_test;
