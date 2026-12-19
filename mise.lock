@@ -51,43 +51,43 @@ specifiers = ["2.7.0"]
 
 [tools.jactionlint."platforms.linux-arm64"]
 checksum = "sha256:a615936cb17f36a9a6472d3a402a0752403b49c5cf18c1820cdbc74012759fa4"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.2/jactionlint_2.7.0_linux_arm64.tar.gz"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_linux_arm64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
 [tools.jactionlint."platforms.linux-arm64-musl"]
 checksum = "sha256:a615936cb17f36a9a6472d3a402a0752403b49c5cf18c1820cdbc74012759fa4"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.2/jactionlint_2.7.0_linux_arm64.tar.gz"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_linux_arm64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
 [tools.jactionlint."platforms.linux-x64"]
 checksum = "sha256:a86405db17b2dd04c0b431d07da7c4cc3ff49f13f5b3c0f72d732d72af4bee7a"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.2/jactionlint_2.7.0_linux_amd64.tar.gz"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_linux_amd64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
 [tools.jactionlint."platforms.linux-x64-musl"]
 checksum = "sha256:a86405db17b2dd04c0b431d07da7c4cc3ff49f13f5b3c0f72d732d72af4bee7a"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.2/jactionlint_2.7.0_linux_amd64.tar.gz"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_linux_amd64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
 [tools.jactionlint."platforms.macos-arm64"]
 checksum = "sha256:2d5b5cad53212b5d6eee235596715c24d25acbcdbe73e347fe49785395458814"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.2/jactionlint_2.7.0_darwin_arm64.tar.gz"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_darwin_arm64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
 [tools.jactionlint."platforms.macos-x64"]
 checksum = "sha256:a383f17a2d5cc1b26bc5a0e531175704a94ac2b08abbb5f6d46027f36fa3a244"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.2/jactionlint_2.7.0_darwin_amd64.tar.gz"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_darwin_amd64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
 [tools.jactionlint."platforms.windows-x64"]
 checksum = "sha256:61909e844575bf04f0418df0d1e1aa2674bff760597f85fa64eccbcee5cfdc86"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.2/jactionlint_2.7.0_windows_amd64.zip"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_windows_amd64.zip"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
@@ -131,43 +131,43 @@ specifiers = ["12.11.2"]
 
 [tools.pnpm."platforms.linux-arm64"]
 checksum = "sha256:ad444fa06d7ff344d74ba1e4933f2ed71cc6357cc2d33707a5c60958b7d83085"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-linux-arm64.tar.gz"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.11.2/pnpm-linux-arm64.tar.gz"
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/625613171"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.linux-arm64-musl"]
 checksum = "sha256:abf111d90e1ab8bc1485f853bf83f6e86b028ab5badc393203014e50c4a1cf7d"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-linux-arm64-musl.tar.gz"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.11.2/pnpm-linux-arm64-musl.tar.gz"
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/625613170"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.linux-x64"]
 checksum = "sha256:358f30541b42371360c0d48a8daddc0c0850a90c36fcbea598032a9850e2c9ab"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-linux-x64.tar.gz"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.11.2/pnpm-linux-x64.tar.gz"
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/625613177"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.linux-x64-musl"]
 checksum = "sha256:64e35fe0854494dc56c24311d97f13cfe73fcfd8e3cb65b7c0f5c359da6a0fd8"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-linux-x64-musl.tar.gz"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.11.2/pnpm-linux-x64-musl.tar.gz"
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/625613182"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.macos-arm64"]
 checksum = "sha256:2f4701dbd4a7b81827789e94225272355fcc17c4eb9f5add08ed26f943003b67"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-darwin-arm64.tar.gz"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.11.2/pnpm-darwin-arm64.tar.gz"
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/625613178"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.macos-x64"]
 checksum = "sha256:409f9754f68500719db9b17bd750d091790f1d846f61707b4716c73110f5de52"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-darwin-x64.tar.gz"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.11.2/pnpm-darwin-x64.tar.gz"
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/625613179"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.windows-x64"]
 checksum = "sha256:66cac6b725bfc75fadac959fc435821048558adb50b89c82d0d2d5e57465a1dd"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-win32-x64.zip"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.11.2/pnpm-win32-x64.zip"
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/625613173"
 provenance = "github-attestations"
 
