@@ -439,11 +439,15 @@ function PurchaseCreatePageContent({
             <button
               type="button"
               className="button button-soft"
+              aria-describedby={hasDraftContent ? undefined : "purchase-share-reason"}
               disabled={sharing || !hasDraftContent}
               onClick={() => void shareDraft()}
             >
               {sharing ? "共有中" : "共有する"}
             </button>
+          )}
+          {!sharedDraft && onShareDraft && !hasDraftContent && (
+            <small id="purchase-share-reason">内容を入力すると共有できます。</small>
           )}
           {sharedSync?.status === "saving" && <output>同期中</output>}
         </div>
@@ -641,25 +645,29 @@ function PurchaseCreatePageContent({
         onDirty={markUnsaved}
         onHistoryAvailabilityChange={setHistoryAvailability}
       >
-        {message && (
+        {(message || outbox.storageError) && (
           <p id="purchase-submit-error" className="composer-submit-error" role="alert">
-            {message}
+            {message || outbox.storageError}
           </p>
         )}
         {(recording || household.accounts.length > 0) && (
           <button
             type="submit"
             className="button button-primary"
-            aria-describedby={message ? "purchase-submit-error" : undefined}
+            aria-describedby={message || outbox.storageError ? "purchase-submit-error" : undefined}
             disabled={pending || submissionQueued || !outbox.ready || Boolean(outbox.storageError)}
           >
             {pending
               ? "保存中…"
               : submissionQueued
                 ? "送信待ち"
-                : outbox.online
-                  ? "記録する"
-                  : "送信待ちにする"}
+                : outbox.storageError
+                  ? "保存できません"
+                  : !outbox.ready
+                    ? "保存の準備中…"
+                    : outbox.online
+                      ? "記録する"
+                      : "送信待ちにする"}
             <Check size={16} aria-hidden="true" />
           </button>
         )}
@@ -737,9 +745,8 @@ function PurchaseCreatePageContent({
             下書きを復元 ({new Date(recovery.savedAt).toLocaleString("ja-JP")})
           </button>
         ))}
-      {(outbox.storageError || draftSaveError || sharedSync?.recoveryError) && (
+      {(draftSaveError || sharedSync?.recoveryError) && (
         <div>
-          {outbox.storageError && <InlineError message={outbox.storageError} />}
           {sharedSync?.recoveryError && <InlineError message={sharedSync.recoveryError} />}
           {draftSaveError && (
             <div className={styles.draftSaveFailure} role="alert">

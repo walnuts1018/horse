@@ -57,15 +57,18 @@ function ReviewStory({
   empty = false,
   initiallyDeleted = false,
   withEvidence = false,
+  missingPayer = false,
 }: {
   empty?: boolean;
   initiallyDeleted?: boolean;
   withEvidence?: boolean;
+  missingPayer?: boolean;
 }) {
   const [records, setRecords] = useState<Purchase[]>(() => {
     if (empty) return [];
     const large = purchase("large", "中央市場", 4000);
     large.hasEvidence = withEvidence;
+    if (missingPayer) large.payer = null;
     if (initiallyDeleted) {
       large.reviewStatus = "DELETED";
       large.revision = 2;
@@ -228,6 +231,8 @@ export const Reconnect: Story = {
     </StorySurface>
   ),
 };
+
+export const MissingPayer: Story = { args: { missingPayer: true } };
 
 export const WithDeleted: Story = { args: { initiallyDeleted: true } };
 
