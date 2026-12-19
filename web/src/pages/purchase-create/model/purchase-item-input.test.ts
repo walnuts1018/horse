@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { normalizeYenDigits } from "./purchase-item-input";
+import { invalidPurchaseItemField, normalizeYenDigits } from "./purchase-item-input";
 
 describe("normalizeYenDigits", () => {
   it("keeps half-width and full-width digits while removing separators", () => {
@@ -15,4 +15,12 @@ describe("normalizeYenDigits", () => {
     expect(normalizeYenDigits("-100")).toBe("-100");
     expect(normalizeYenDigits("12.50")).toBe("12.50");
   });
+});
+
+it("validates edited rows without coercing a missing amount into a zero-yen item", () => {
+  expect(invalidPurchaseItemField({ name: "  ", amount: "100" })).toBe("name");
+  expect(invalidPurchaseItemField({ name: "a".repeat(241), amount: "100" })).toBe("name");
+  expect(invalidPurchaseItemField({ name: "りんご", amount: "" })).toBe("amount");
+  expect(invalidPurchaseItemField({ name: "りんご", amount: "1000000000001" })).toBe("amount");
+  expect(invalidPurchaseItemField({ name: "おまけ", amount: "0" })).toBeNull();
 });

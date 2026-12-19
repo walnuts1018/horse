@@ -4,13 +4,14 @@ import { useRef, type KeyboardEvent, type RefObject } from "react";
 import type { Household } from "../../../shared/api";
 import type { PurchaseDraftItem } from "../../../shared/lib";
 
-import { normalizeYenDigits } from "../model/purchase-item-input";
+import { invalidPurchaseItemField, normalizeYenDigits } from "../model/purchase-item-input";
 import { EditPurchaseItemAllocations } from "./edit-purchase-item-allocations";
 
 import styles from "./edit-purchase-items.module.css";
 
 export function PurchaseItemsGrid({
   items,
+  validate,
   copiedPrices,
   household,
   allocationDefaultsForItem,
@@ -25,6 +26,7 @@ export function PurchaseItemsGrid({
   onRemove,
 }: {
   items: PurchaseDraftItem[];
+  validate: boolean;
   copiedPrices: ReadonlyMap<string, { amount: string; occurredAt: string }>;
   household: Household;
   allocationDefaultsForItem: (item: PurchaseDraftItem) => {
@@ -62,6 +64,8 @@ export function PurchaseItemsGrid({
       >
         {items.map((item, index) => {
           const copiedPrice = copiedPrices.get(item.key);
+          const invalid = validate ? invalidPurchaseItemField(item) : null;
+          const errorId = `purchase-item-error-${item.key}`;
           const allocationDefaults = allocationDefaultsForItem(item);
           return (
             <div className={`item-entry ${styles.itemEntry}`} key={item.key}>
@@ -95,6 +99,8 @@ export function PurchaseItemsGrid({
                 <input
                   className={styles.selectionName}
                   aria-label="品名"
+                  aria-invalid={invalid === "name"}
+                  aria-describedby={invalid === "name" ? errorId : undefined}
                   data-grid-row={index}
                   data-grid-column="name"
                   value={item.name}
@@ -105,6 +111,8 @@ export function PurchaseItemsGrid({
                   <span>¥</span>
                   <input
                     aria-label="金額"
+                    aria-invalid={invalid === "amount"}
+                    aria-describedby={invalid === "amount" ? errorId : undefined}
                     data-grid-row={index}
                     data-grid-column="amount"
                     inputMode="numeric"
@@ -145,6 +153,11 @@ export function PurchaseItemsGrid({
                   <X size={15} />
                 </button>
               </div>
+              {invalid && (
+                <p className={styles.gridError} id={errorId} role="alert">
+                  {invalid === "name" ? "品名は1〜240文字" : "金額は0円以上の整数"}
+                </p>
+              )}
               <details className="item-measure-details">
                 <summary>数量</summary>
                 <label>

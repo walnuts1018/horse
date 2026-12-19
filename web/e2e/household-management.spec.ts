@@ -185,3 +185,30 @@ test("設定で変更した家計簿名がメニューとホームに反映さ�
   await page.reload();
   await expect(page.getByRole("heading", { name: updatedName })).toBeVisible();
 });
+
+test("開けない家計簿リンクから別の家計簿に無断で移動しない", async ({ page, request, baseURL }) => {
+  const name = `リンク確認 ${crypto.randomUUID().slice(0, 6)}`;
+  const id = await seedHousehold(page, request, baseURL!, name);
+  const unavailable = `/households/${crypto.randomUUID()}/ledger`;
+  await page.goto(unavailable);
+  await expect(page.getByRole("heading", { name: "家計簿を開けません" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${unavailable}$`));
+  await page.getByRole("button", { name, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/households/${id}/ledger$`));
+  await expect(page.getByRole("heading", { name: "帳簿" })).toBeVisible();
+});
+
+test("セッション取得が一時的に失敗したときは再ログインを要求しない", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const name = `再試行 ${crypto.randomUUID().slice(0, 6)}`;
+  const id = await seedHousehold(page, request, baseURL!, name);
+  await page.route("**/auth/me", (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await page.goto(`/households/${id}`);
+  await expect(page.getByRole("heading", { name: "家計簿を読み込めませんでした" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "ログイン" })).toHaveCount(0);
+  await page.getByRole("button", { name: "再試行" }).click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+});

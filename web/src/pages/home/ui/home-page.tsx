@@ -149,6 +149,7 @@ export function HomePage({
           className="home-metric"
           to="/households/$householdId/analysis"
           params={{ householdId: household.id }}
+          search={{ period: 1, month: currentMonth, dimension: "category" }}
         >
           <span>{Number(currentMonth.slice(5))}月の支出</span>
           <strong>{formatYen(monthTotal)}</strong>

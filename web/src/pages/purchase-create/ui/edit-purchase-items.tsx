@@ -27,7 +27,11 @@ import {
   type PurchaseEditHistory,
   type PurchaseEditSnapshot,
 } from "../model/purchase-edit-history";
-import { normalizeYenDigits, purchaseItemSchema } from "../model/purchase-item-input";
+import {
+  invalidPurchaseItemField,
+  normalizeYenDigits,
+  purchaseItemSchema,
+} from "../model/purchase-item-input";
 import {
   emptyPurchaseItemsValue,
   suggestedPurchaseItemCategory,
@@ -102,6 +106,7 @@ export function EditPurchaseItems({
   >(() => new Map());
   const [focused, setFocused] = useState<"name" | "amount" | null>(null);
   const [invalidEntryField, setInvalidEntryField] = useState<"name" | "amount" | null>(null);
+  const [validateGrid, setValidateGrid] = useState(false);
   const [categoryManuallySelected, setCategoryManuallySelected] = useState(false);
   const [allocationDataState, setAllocationDataState] = useState<{
     householdId: string;
@@ -477,6 +482,16 @@ export function EditPurchaseItems({
   );
   const prepareForSubmit = useCallback(() => {
     const current = draftRef.current;
+    for (const [index, item] of current.items.entries()) {
+      const field = invalidPurchaseItemField(item);
+      if (!field) continue;
+      setValidateGrid(true);
+      itemGridRef.current
+        ?.querySelector<HTMLInputElement>(`[data-grid-row="${index}"][data-grid-column="${field}"]`)
+        ?.focus();
+      return null;
+    }
+    setValidateGrid(false);
     if (!current.itemName && !current.itemAmount) {
       if (current.items.length) {
         setInvalidEntryField(null);
@@ -492,7 +507,11 @@ export function EditPurchaseItems({
       amount: current.itemAmount,
     });
     if (!parsed.success) {
-      const field = current.itemName.trim() ? "amount" : "name";
+      const field = invalidPurchaseItemField({
+        name: current.itemName,
+        amount: current.itemAmount,
+      });
+      if (!field) return null;
       setInvalidEntryField(field);
       setFocused(field);
       (field === "name" ? nameRef : amountRef).current?.focus();
@@ -687,6 +706,7 @@ export function EditPurchaseItems({
       )}
       <PurchaseItemsGrid
         items={draft.items}
+        validate={validateGrid}
         copiedPrices={copiedPrices}
         household={household}
         allocationDefaultsForItem={allocationDefaultsForItem}

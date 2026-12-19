@@ -292,6 +292,14 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   await expect(page.getByRole("heading", { name: /品目\s*2/ })).toBeVisible();
   const saveButton = page.getByRole("button", { name: "記録する" });
   await expect(saveButton).toBeEnabled();
+  const editedAmount = page.locator('[data-grid-row="0"][data-grid-column="amount"]');
+  await editedAmount.fill("");
+  await saveButton.click();
+  await expect(editedAmount).toBeFocused();
+  await expect(editedAmount).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText("送信待ちに保存しました")).toHaveCount(0);
+  await editedAmount.fill("198");
+  await expect(editedAmount).toHaveAttribute("aria-invalid", "false");
   const responsePromise = page.waitForResponse(
     (response) => {
       const graphqlRequest = response.request();
@@ -336,6 +344,9 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   await expect(page.getByRole("heading", { name: "帳簿" })).toBeVisible();
   await page.reload();
   await expect(page.getByText("E2Eスーパー").first()).toBeVisible();
+  await page.goto(`/households/${householdId}/new`);
+  await expect(page.getByRole("combobox", { name: "店名" })).toHaveValue("");
+  await page.goto(`/households/${householdId}/ledger`);
   await page.getByRole("button", { name: /E2Eスーパー/ }).click();
   await page.getByRole("button", { name: "買い物を編集" }).click();
   const purchaseDate = page.getByLabel("購入日時", { exact: true });
@@ -349,7 +360,11 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   await editedItem.press("Enter");
   await expect(page.getByText("保存済み", { exact: true })).toBeVisible();
   await page.reload();
-  const filtersButton = page.getByRole("button", { name: "絞り込み", exact: true });
+  const filtersButton = page.getByRole("button", {
+    name: "絞り込み",
+    exact: true,
+    includeHidden: true,
+  });
   await expect(page.getByLabel("開始月")).toBeHidden();
   await filtersButton.click();
   await page.getByRole("button", { name: "今月", exact: true }).click();
@@ -358,8 +373,12 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
     "aria-pressed",
     "true",
   );
+  await page
+    .getByRole("dialog", { name: "絞り込み" })
+    .getByRole("button", { name: "適用" })
+    .click();
+  await expect(page.getByRole("dialog", { name: "絞り込み" })).toBeHidden();
   await page.getByRole("button", { name: "条件をすべて解除" }).click();
-  await filtersButton.click();
   await page.getByRole("button", { name: "品目", exact: true }).click();
   await expect(page.getByText("青りんご", { exact: true })).toBeVisible();
   await expect(page.getByText("牛乳").first()).toBeVisible();

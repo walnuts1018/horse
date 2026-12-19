@@ -104,12 +104,50 @@
   font: 650 11px var(--font-amount);
 }
 
-.filterPanel {
-  margin-block: 8px 12px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
+div.filterDialog {
+  display: flex;
+  flex-direction: column;
+  width: min(568px, var(--safe-dialog-width));
+  padding: 0;
+  overflow: hidden;
+}
+
+.filterHeader,
+.filterScroll,
+.filterActions {
+  padding-inline: max(20px, var(--safe-left)) max(20px, var(--safe-right));
+}
+
+.filterHeader {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 12px;
+  border-block-end: 1px solid var(--line);
+}
+
+.filterHeader h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 18px;
+}
+
+.filterForm,
+.filterScroll {
+  min-block-size: 0;
+}
+
+.filterForm {
+  display: flex;
+  flex-direction: column;
+}
+
+.filterScroll {
+  padding-block: 16px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 .dateFilters,
@@ -168,8 +206,23 @@
 
 .filterActions {
   display: flex;
-  justify-content: end;
-  padding-block-start: 12px;
+  flex: none;
+  flex-direction: column;
+  align-items: end;
+  gap: 8px;
+  padding-block: 12px;
+  border-block-start: 1px solid var(--line);
+}
+
+.filterActions output {
+  align-self: stretch;
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.filterActions button {
+  min-block-size: 44px;
 }
 
 .field {
@@ -271,7 +324,16 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
   }
 
-  :is(.toolbar, .filterPanel, .activeFilters) :is(button, input, select) {
+  div.filterDialog {
+    width: 100%;
+  }
+
+  .filterActions {
+    align-items: stretch;
+    padding-block-end: calc(12px + var(--safe-bottom));
+  }
+
+  :is(.toolbar, .activeFilters) :is(button, input, select) {
     scroll-margin-block: 12px calc(76px + env(safe-area-inset-bottom));
   }
 }

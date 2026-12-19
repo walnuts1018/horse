@@ -39,11 +39,13 @@ export function HorseSignIn({
 
 export function HouseholdSelection({
   households,
+  unavailable = false,
   onSelect,
   onCreated,
   onCreate,
 }: {
   households: Array<{ id: string; name: string }>;
+  unavailable?: boolean;
   onSelect: (id: string) => void;
   onCreated: (created: { id: string; name: string }) => void;
   onCreate: (name: string) => Promise<{ id: string; name: string }>;
@@ -79,7 +81,13 @@ export function HouseholdSelection({
   };
   return (
     <section className="welcome-panel">
-      <h1 className={styles.heading}>{households.length > 0 ? "家計簿を選ぶ" : "最初の家計簿"}</h1>
+      <h1 className={styles.heading}>
+        {unavailable
+          ? "家計簿を開けません"
+          : households.length > 0
+            ? "家計簿を選ぶ"
+            : "最初の家計簿"}
+      </h1>
       {households.length > 0 && (
         <ul className={`household-options ${styles.options}`}>
           {households.map((item) => (

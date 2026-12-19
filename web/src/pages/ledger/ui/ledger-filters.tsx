@@ -1,3 +1,4 @@
+import { Dialog } from "@base-ui/react/dialog";
 import { Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -117,8 +118,28 @@ export function LedgerFilters({
   };
 
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const disclosureId = useId();
+  const [filterEdits, setFilterEdits] = useState<Partial<LedgerSearch>>({});
+  const rangeErrorId = useId();
   const disclosureButton = useRef<HTMLButtonElement>(null);
+  const dialogTitle = useRef<HTMLHeadingElement>(null);
+  const draft = { ...filters, ...filterEdits };
+  const stageFilters = (updates: Partial<LedgerSearch>) =>
+    setFilterEdits((current) => ({ ...current, ...updates }));
+  const invalidMonths = Boolean(
+    draft.fromMonth && draft.toMonth && draft.fromMonth > draft.toMonth,
+  );
+  const invalidAmounts =
+    recordMode === "purchases" &&
+    Boolean(
+      draft.minimumAmount &&
+      draft.maximumAmount &&
+      Number(draft.minimumAmount) > Number(draft.maximumAmount),
+    );
+  const rangeError = invalidMonths
+    ? "終了月は開始月以降にしてください"
+    : invalidAmounts
+      ? "上限は下限以上にしてください"
+      : "";
   const displayedMode = recordMode === "observations" ? recordMode : viewMode;
   const displayModes = [
     { value: "purchases", label: "購入" },
@@ -132,7 +153,7 @@ export function LedgerFilters({
   ];
   const activeMonthPreset = monthPresets.find(({ key }) => {
     const range = getLedgerMonthPresetRange(key);
-    return fromMonth === range.fromMonth && toMonth === range.toMonth;
+    return draft.fromMonth === range.fromMonth && draft.toMonth === range.toMonth;
   })?.key;
   const activeFilters: { label: string; updates: Partial<LedgerSearch> }[] = [];
   const addActiveFilter = (label: string, updates: Partial<LedgerSearch>) =>
@@ -247,257 +268,307 @@ export function LedgerFilters({
             </label>
           )}
 
-          <button
-            ref={disclosureButton}
-            className={styles.disclosure}
-            type="button"
-            aria-expanded={filtersOpen}
-            aria-controls={disclosureId}
-            onClick={() => setFiltersOpen((open) => !open)}
-          >
-            <SlidersHorizontal size={16} aria-hidden="true" />
-            絞り込み
-            {activeFilters.length > 0 && <span aria-hidden="true">{activeFilters.length}</span>}
-          </button>
-        </div>
-      </div>
-      <div id={disclosureId} hidden={!filtersOpen} className={styles.filterPanel}>
-        <div className={styles.dateFilters}>
-          <fieldset className={styles.monthPresets}>
-            <legend>期間</legend>
-            {monthPresets.map(({ key, label }) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={activeMonthPreset === key}
-                onClick={() => updateFilters(getLedgerMonthPresetRange(key))}
-              >
-                {label}
-              </button>
-            ))}
-          </fieldset>
-          <label className={styles.field}>
-            <span>開始</span>
-            <input
-              aria-label="開始月"
-              type="month"
-              value={fromMonth}
-              onChange={(event) => updateFilters({ fromMonth: event.target.value })}
-            />
-          </label>
-          <label className={styles.field}>
-            <span>終了</span>
-            <input
-              aria-label="終了月"
-              type="month"
-              value={toMonth}
-              onChange={(event) => updateFilters({ toMonth: event.target.value })}
-            />
-          </label>
-        </div>
-
-        <div className={styles.filters}>
-          {recordMode === "purchases" ? (
-            <>
-              <label className={styles.field}>
-                <span>確認状態</span>
-                <select
-                  value={reviewStatusFilter}
-                  onChange={(event) => {
-                    const status = event.target.value;
-                    if (status === "" || isOneOf(status, ["PENDING", "CONFIRMED", "REJECTED"])) {
-                      updateFilters({ reviewStatusFilter: status, purchaseId: "" });
-                    }
-                  }}
-                >
-                  <option value="">通常の一覧</option>
-                  <option value="PENDING">未確認</option>
-                  <option value="CONFIRMED">確認済み</option>
-                  <option value="REJECTED">却下済み</option>
-                </select>
-              </label>
-              <label className={styles.field}>
-                <span>カテゴリ</span>
-                <select
-                  value={categoryFilter}
-                  onChange={(event) => updateFilters({ categoryFilter: event.target.value })}
-                >
-                  <option value="">すべて</option>
-                  <option value="__uncategorized">未分類</option>
-                  {household.categories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={styles.field}>
-                <span>負担先</span>
-                <select
-                  value={poolFilter}
-                  onChange={(event) => updateFilters({ poolFilter: event.target.value })}
-                >
-                  <option value="">すべて</option>
-                  {household.pools.map((pool) => (
-                    <option key={pool.id} value={pool.id}>
-                      {pool.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={styles.field}>
-                <span>決済元</span>
-                <select
-                  value={accountFilter}
-                  onChange={(event) => updateFilters({ accountFilter: event.target.value })}
-                >
-                  <option value="">すべて</option>
-                  {household.accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={styles.field}>
-                <span>タグ</span>
-                <select
-                  value={tagFilter}
-                  onChange={(event) => updateFilters({ tagFilter: event.target.value })}
-                >
-                  <option value="">すべて</option>
-                  {tags
-                    .filter((tag) => !tag.archived)
-                    .map((tag) => (
-                      <option key={tag.id} value={tag.id}>
-                        {tag.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className={styles.field}>
-                <span>入力元</span>
-                <select
-                  value={originFilter}
-                  onChange={(event) =>
-                    updateFilters({
-                      originFilter: isOneOf(event.target.value, ["AI", "MANUAL", "UNKNOWN"])
-                        ? event.target.value
-                        : "",
-                    })
-                  }
-                >
-                  <option value="">すべて</option>
-                  <option value="AI">AI入力</option>
-                  <option value="MANUAL">手入力</option>
-                  <option value="UNKNOWN">不明</option>
-                </select>
-              </label>
-              <label className={styles.field}>
-                <span>原本</span>
-                <select
-                  value={evidenceFilter}
-                  onChange={(event) =>
-                    updateFilters({
-                      evidenceFilter: isOneOf(event.target.value, ["true", "false"])
-                        ? event.target.value
-                        : "",
-                    })
-                  }
-                >
-                  <option value="">すべて</option>
-                  <option value="true">あり</option>
-                  <option value="false">なし</option>
-                </select>
-              </label>
-              <fieldset className={styles.amountRange}>
-                <legend>{viewMode === "items" ? "品目額" : "購入額"}</legend>
-                <label className={styles.field}>
-                  <span>下限</span>
-                  <input
-                    type="number"
-                    min="0"
-                    inputMode="numeric"
-                    placeholder="円"
-                    value={minimumAmount}
-                    onChange={(event) => updateFilters({ minimumAmount: event.target.value })}
-                  />
-                </label>
-                <label className={styles.field}>
-                  <span>上限</span>
-                  <input
-                    type="number"
-                    min="0"
-                    inputMode="numeric"
-                    placeholder="円"
-                    value={maximumAmount}
-                    onChange={(event) => updateFilters({ maximumAmount: event.target.value })}
-                  />
-                </label>
-              </fieldset>
-            </>
-          ) : (
-            <>
-              <label className={styles.field}>
-                <span>状態</span>
-                <select
-                  value={observationStateFilter}
-                  onChange={(event) =>
-                    updateFilters({
-                      observationStateFilter: isOneOf(event.target.value, [
-                        "CONFIRMED",
-                        "UNMATCHED",
-                      ])
-                        ? event.target.value
-                        : "",
-                    })
-                  }
-                >
-                  <option value="UNMATCHED">未照合</option>
-                  <option value="CONFIRMED">照合済み</option>
-                  <option value="">すべて</option>
-                </select>
-              </label>
-              <label className={styles.field}>
-                <span>入力元</span>
-                <select
-                  value={observationSourceFilter}
-                  onChange={(event) =>
-                    updateFilters({
-                      observationSourceFilter: isOneOf(event.target.value, [
-                        "RECEIPT",
-                        "ORDER",
-                        "EMAIL",
-                        "CARD",
-                        "BANK",
-                      ])
-                        ? event.target.value
-                        : "",
-                    })
-                  }
-                >
-                  <option value="">すべて</option>
-                  <option value="RECEIPT">レシート</option>
-                  <option value="ORDER">注文</option>
-                  <option value="EMAIL">メール</option>
-                  <option value="CARD">カード</option>
-                  <option value="BANK">銀行</option>
-                </select>
-              </label>
-            </>
-          )}
-        </div>
-        <div className={styles.filterActions}>
-          <button
-            className={styles.disclosure}
-            type="button"
-            onClick={() => {
-              setFiltersOpen(false);
-              disclosureButton.current?.focus();
+          <Dialog.Root
+            open={filtersOpen}
+            onOpenChange={(open) => {
+              if (open) setFilterEdits({});
+              setFiltersOpen(open);
             }}
           >
-            閉じる
-          </button>
+            <Dialog.Trigger ref={disclosureButton} className={styles.disclosure} type="button">
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              絞り込み
+              {activeFilters.length > 0 && <span aria-hidden="true">{activeFilters.length}</span>}
+            </Dialog.Trigger>
+            <Dialog.Portal>
+              <Dialog.Backdrop className="dialog-backdrop" />
+              <Dialog.Popup
+                className={`dialog-popup ${styles.filterDialog}`}
+                initialFocus={dialogTitle}
+                finalFocus={disclosureButton}
+              >
+                <div className={styles.filterHeader}>
+                  <Dialog.Title ref={dialogTitle} tabIndex={-1}>
+                    絞り込み
+                  </Dialog.Title>
+                  <Dialog.Close
+                    className="icon-button"
+                    render={<button type="button" aria-label="閉じる" />}
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </Dialog.Close>
+                </div>
+                <form
+                  className={styles.filterForm}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (rangeError) return;
+                    if (Object.keys(filterEdits).length > 0) updateFilters(filterEdits);
+                    setFiltersOpen(false);
+                  }}
+                >
+                  <div className={styles.filterScroll}>
+                    <div className={styles.dateFilters}>
+                      <fieldset className={styles.monthPresets}>
+                        <legend>期間</legend>
+                        {monthPresets.map(({ key, label }) => (
+                          <button
+                            key={key}
+                            type="button"
+                            aria-pressed={activeMonthPreset === key}
+                            onClick={() => stageFilters(getLedgerMonthPresetRange(key))}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </fieldset>
+                      <label className={styles.field}>
+                        <span>開始</span>
+                        <input
+                          aria-label="開始月"
+                          type="month"
+                          value={draft.fromMonth}
+                          onChange={(event) => stageFilters({ fromMonth: event.target.value })}
+                        />
+                      </label>
+                      <label className={styles.field}>
+                        <span>終了</span>
+                        <input
+                          aria-label="終了月"
+                          type="month"
+                          value={draft.toMonth}
+                          aria-invalid={invalidMonths}
+                          aria-describedby={invalidMonths ? rangeErrorId : undefined}
+                          onChange={(event) => stageFilters({ toMonth: event.target.value })}
+                        />
+                      </label>
+                    </div>
+
+                    <div className={styles.filters}>
+                      {recordMode === "purchases" ? (
+                        <>
+                          <label className={styles.field}>
+                            <span>確認状態</span>
+                            <select
+                              value={draft.reviewStatusFilter}
+                              onChange={(event) => {
+                                const status = event.target.value;
+                                if (
+                                  status === "" ||
+                                  isOneOf(status, ["PENDING", "CONFIRMED", "REJECTED"])
+                                ) {
+                                  stageFilters({ reviewStatusFilter: status, purchaseId: "" });
+                                }
+                              }}
+                            >
+                              <option value="">通常の一覧</option>
+                              <option value="PENDING">未確認</option>
+                              <option value="CONFIRMED">確認済み</option>
+                              <option value="REJECTED">却下済み</option>
+                            </select>
+                          </label>
+                          <label className={styles.field}>
+                            <span>カテゴリ</span>
+                            <select
+                              value={draft.categoryFilter}
+                              onChange={(event) =>
+                                stageFilters({ categoryFilter: event.target.value })
+                              }
+                            >
+                              <option value="">すべて</option>
+                              <option value="__uncategorized">未分類</option>
+                              {household.categories.map((category) => (
+                                <option key={category.id} value={category.id}>
+                                  {category.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className={styles.field}>
+                            <span>負担先</span>
+                            <select
+                              value={draft.poolFilter}
+                              onChange={(event) => stageFilters({ poolFilter: event.target.value })}
+                            >
+                              <option value="">すべて</option>
+                              {household.pools.map((pool) => (
+                                <option key={pool.id} value={pool.id}>
+                                  {pool.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className={styles.field}>
+                            <span>決済元</span>
+                            <select
+                              value={draft.accountFilter}
+                              onChange={(event) =>
+                                stageFilters({ accountFilter: event.target.value })
+                              }
+                            >
+                              <option value="">すべて</option>
+                              {household.accounts.map((account) => (
+                                <option key={account.id} value={account.id}>
+                                  {account.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className={styles.field}>
+                            <span>タグ</span>
+                            <select
+                              value={draft.tagFilter}
+                              onChange={(event) => stageFilters({ tagFilter: event.target.value })}
+                            >
+                              <option value="">すべて</option>
+                              {tags
+                                .filter((tag) => !tag.archived)
+                                .map((tag) => (
+                                  <option key={tag.id} value={tag.id}>
+                                    {tag.name}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
+                          <label className={styles.field}>
+                            <span>入力元</span>
+                            <select
+                              value={draft.originFilter}
+                              onChange={(event) =>
+                                stageFilters({
+                                  originFilter: isOneOf(event.target.value, [
+                                    "AI",
+                                    "MANUAL",
+                                    "UNKNOWN",
+                                  ])
+                                    ? event.target.value
+                                    : "",
+                                })
+                              }
+                            >
+                              <option value="">すべて</option>
+                              <option value="AI">AI入力</option>
+                              <option value="MANUAL">手入力</option>
+                              <option value="UNKNOWN">不明</option>
+                            </select>
+                          </label>
+                          <label className={styles.field}>
+                            <span>原本</span>
+                            <select
+                              value={draft.evidenceFilter}
+                              onChange={(event) =>
+                                stageFilters({
+                                  evidenceFilter: isOneOf(event.target.value, ["true", "false"])
+                                    ? event.target.value
+                                    : "",
+                                })
+                              }
+                            >
+                              <option value="">すべて</option>
+                              <option value="true">あり</option>
+                              <option value="false">なし</option>
+                            </select>
+                          </label>
+                          <fieldset className={styles.amountRange}>
+                            <legend>{viewMode === "items" ? "品目額" : "購入額"}</legend>
+                            <label className={styles.field}>
+                              <span>下限</span>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                pattern="[0-9]{1,12}"
+                                maxLength={12}
+                                placeholder="円"
+                                value={draft.minimumAmount}
+                                onChange={(event) =>
+                                  stageFilters({ minimumAmount: event.target.value })
+                                }
+                              />
+                            </label>
+                            <label className={styles.field}>
+                              <span>上限</span>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                pattern="[0-9]{1,12}"
+                                maxLength={12}
+                                placeholder="円"
+                                value={draft.maximumAmount}
+                                aria-invalid={invalidAmounts}
+                                aria-describedby={invalidAmounts ? rangeErrorId : undefined}
+                                onChange={(event) =>
+                                  stageFilters({ maximumAmount: event.target.value })
+                                }
+                              />
+                            </label>
+                          </fieldset>
+                        </>
+                      ) : (
+                        <>
+                          <label className={styles.field}>
+                            <span>状態</span>
+                            <select
+                              value={draft.observationStateFilter}
+                              onChange={(event) =>
+                                stageFilters({
+                                  observationStateFilter: isOneOf(event.target.value, [
+                                    "CONFIRMED",
+                                    "UNMATCHED",
+                                  ])
+                                    ? event.target.value
+                                    : "",
+                                })
+                              }
+                            >
+                              <option value="UNMATCHED">未照合</option>
+                              <option value="CONFIRMED">照合済み</option>
+                              <option value="">すべて</option>
+                            </select>
+                          </label>
+                          <label className={styles.field}>
+                            <span>入力元</span>
+                            <select
+                              value={draft.observationSourceFilter}
+                              onChange={(event) =>
+                                stageFilters({
+                                  observationSourceFilter: isOneOf(event.target.value, [
+                                    "RECEIPT",
+                                    "ORDER",
+                                    "EMAIL",
+                                    "CARD",
+                                    "BANK",
+                                  ])
+                                    ? event.target.value
+                                    : "",
+                                })
+                              }
+                            >
+                              <option value="">すべて</option>
+                              <option value="RECEIPT">レシート</option>
+                              <option value="ORDER">注文</option>
+                              <option value="EMAIL">メール</option>
+                              <option value="CARD">カード</option>
+                              <option value="BANK">銀行</option>
+                            </select>
+                          </label>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className={styles.filterActions}>
+                    {rangeError && <output id={rangeErrorId}>{rangeError}</output>}
+                    <button
+                      className="button button-primary"
+                      type="submit"
+                      disabled={Boolean(rangeError)}
+                    >
+                      適用
+                    </button>
+                  </div>
+                </form>
+              </Dialog.Popup>
+            </Dialog.Portal>
+          </Dialog.Root>
         </div>
       </div>
       {recordCount && <output className={styles.recordCount}>{recordCount}</output>}
