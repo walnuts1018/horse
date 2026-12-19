@@ -9,6 +9,8 @@ export const purchaseReviewLabel = (status: Purchase["reviewStatus"]) => {
       return "確定";
     case "REJECTED":
       return "却下";
+    case "DELETED":
+      return "削除済み";
     case "PENDING":
     case "%future added value":
     case undefined:
