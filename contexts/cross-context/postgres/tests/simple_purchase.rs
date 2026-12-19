@@ -98,14 +98,15 @@ async fn payer_drives_review_and_monthly_totals_without_creating_legacy_accounts
         },
     };
 
-    let draft = record_simple_purchase(&pool, command(draft_id, None))
-        .await
-        .unwrap();
+    let mut draft_input = command(draft_id, None);
+    draft_input.purchase.date_precision = DatePrecision::DateTime;
+    let draft = record_simple_purchase(&pool, draft_input).await.unwrap();
     assert!(draft.created);
     let draft = load_purchase_command_result(&pool, household_id, draft_id)
         .await
         .unwrap();
     assert_eq!(draft.status, "DRAFT");
+    assert_eq!(draft.date_precision, "DATE_TIME");
     assert_eq!(draft.payer, Some(PurchasePayer::Unknown));
     let shared = record_simple_purchase(&pool, command(shared_id, Some(PurchasePayer::Shared)))
         .await
@@ -168,6 +169,7 @@ async fn payer_drives_review_and_monthly_totals_without_creating_legacy_accounts
         .unwrap();
     assert_eq!(revised.status, "DRAFT");
     assert_eq!(revised.revision, 2);
+    assert_eq!(revised.date_precision, "DATE_ONLY");
     assert_eq!(revised.items[0].id, draft.items[0].id);
     assert_eq!(revised.items[0].member_allocations[0].amount_yen, 105);
     assert_eq!(revised.items[0].member_allocations[1].amount_yen, 35);

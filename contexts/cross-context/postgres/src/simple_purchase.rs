@@ -377,6 +377,10 @@ async fn edit_pending_purchase_in_transaction(
     update(purchases::table.find(purchase_id))
         .set((
             purchases::occurred_at.eq(occurred_at),
+            purchases::date_precision.eq(match purchase.date_precision {
+                bookkeeping_domain::purchase_commands::DatePrecision::DateOnly => "DATE_ONLY",
+                bookkeeping_domain::purchase_commands::DatePrecision::DateTime => "DATE_TIME",
+            }),
             purchases::merchant.eq(purchase.merchant.trim()),
             purchases::revision.eq(next_revision),
             purchases::updated_at.eq(Utc::now()),
