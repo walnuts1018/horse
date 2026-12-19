@@ -527,7 +527,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod database_tests {
     use diesel_async::SimpleAsyncConnection;
     use horse_test_infra::{TestPostgres, apply_migrations};
 

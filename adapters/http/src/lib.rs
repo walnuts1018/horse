@@ -2634,6 +2634,7 @@ impl EventsStreamState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn retry_delay(&self) -> std::time::Duration {
         self.retry_delay
     }
