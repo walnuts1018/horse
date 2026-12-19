@@ -34,7 +34,11 @@ export function ManageDefaultAllocationSection({
   );
   const [loaded, setLoaded] = useState<LoadedAllocation | null>(null);
   const [draft, setDraft] = useState<LoadedAllocation | null>(null);
-  const [loadError, setLoadError] = useState<{ date: string; message: string } | null>(null);
+  const [loadError, setLoadError] = useState<{
+    date: string;
+    attempt: number;
+    message: string;
+  } | null>(null);
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
 
@@ -52,7 +56,7 @@ export function ManageDefaultAllocationSection({
           });
       },
       (error: unknown) => {
-        if (active) setLoadError({ date, message: errorMessage(error) });
+        if (active) setLoadError({ date, attempt: retry, message: errorMessage(error) });
       },
     );
     return () => {
@@ -72,7 +76,7 @@ export function ManageDefaultAllocationSection({
     allocations.every(
       ({ weight }) => Number.isInteger(weight) && weight >= 0 && weight <= 2147483647,
     );
-  const error = loadError?.date === date ? loadError.message : null;
+  const error = loadError?.date === date && loadError.attempt === retry ? loadError.message : null;
 
   const save = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -89,8 +93,8 @@ export function ManageDefaultAllocationSection({
       setDraft(null);
       onFormClean(FORM_ID);
       onNotice("標準の負担割合を保存しました", "success");
-    } catch (error) {
-      onNotice(errorMessage(error), "error");
+    } catch (cause) {
+      onNotice(errorMessage(cause), "error");
     } finally {
       setSaving(false);
       onPendingChange(false);

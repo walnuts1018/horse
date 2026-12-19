@@ -1,9 +1,14 @@
 extend type Query {
-  memberAllocationDefaults(householdId: ID! @nodeID(of: "Household"), asOf: Date!): [MemberAllocationEntry!]!
+  memberAllocationDefaults(
+    householdId: ID! @nodeID(of: "Household")
+    asOf: Date!
+  ): [MemberAllocationEntry!]!
 }
 
 extend type Mutation {
-  setMemberAllocationDefaults(input: SetMemberAllocationDefaultsInput!): SetMemberAllocationDefaultsResult!
+  setMemberAllocationDefaults(
+    input: SetMemberAllocationDefaultsInput!
+  ): SetMemberAllocationDefaultsResult!
 }
 
 type MemberAllocationEntry {
@@ -22,7 +27,9 @@ input SetMemberAllocationDefaultsInput {
   allocations: [MemberAllocationInput!]!
 }
 
-union SetMemberAllocationDefaultsResult = SetMemberAllocationDefaultsSuccess | SetMemberAllocationDefaultsUserError
+union SetMemberAllocationDefaultsResult =
+  | SetMemberAllocationDefaultsSuccess
+  | SetMemberAllocationDefaultsUserError
 
 type SetMemberAllocationDefaultsSuccess {
   effectiveFrom: Date!

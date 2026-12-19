@@ -79,8 +79,8 @@ export function CorrectRecordedPurchaseForm({
     try {
       await correctRecordedPurchase({ ...input, idempotencyKey: attempt.current.key });
       await onSaved();
-    } catch (reason) {
-      setError(errorMessage(reason));
+    } catch (cause) {
+      setError(errorMessage(cause));
     } finally {
       busy.current = false;
       setPending(false);

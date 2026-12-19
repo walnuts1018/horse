@@ -25,7 +25,6 @@ type RecordFundingUserError implements MutationError {
   message: String!
 }
 
-
 input RecordSharedDepositInput {
   householdId: ID! @nodeID(of: "Household")
   memberId: ID! @nodeID(of: "Member")

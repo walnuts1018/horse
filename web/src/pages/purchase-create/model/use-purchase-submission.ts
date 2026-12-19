@@ -26,6 +26,9 @@ type SubmissionFieldError =
   | { field: "occurredAt" }
   | { field: "paymentAccount" | "paymentAmount"; paymentKey: string };
 
+const invalidWeights = (weights: PurchaseRecordingInput["memberAllocations"]) =>
+  Boolean(weights?.length && !positiveMemberWeights(weights));
+
 export function usePurchaseSubmission({
   memberId,
   household,
@@ -84,8 +87,6 @@ export function usePurchaseSubmission({
       return;
     }
     if (recording) {
-      const invalidWeights = (weights: PurchaseRecordingInput["memberAllocations"]) =>
-        Boolean(weights?.length && !positiveMemberWeights(weights));
       if (invalidWeights(recording.memberAllocations)) {
         setMessage("会計の負担割合を1人以上に設定してください");
         return;

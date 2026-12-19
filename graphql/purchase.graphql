@@ -96,7 +96,6 @@ extend type Query {
   ): PurchaseConnection!
 }
 
-
 type PurchasePayer {
   kind: PurchasePayerKind!
   memberId: ID

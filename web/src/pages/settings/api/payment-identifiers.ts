@@ -1,10 +1,12 @@
 import { fetchQuery, graphql } from "react-relay";
 
-import type { PaymentIdentifiersDeleteMutation } from "../../../shared/api/__generated__/PaymentIdentifiersDeleteMutation.graphql";
-import type { PaymentIdentifiersQuery } from "../../../shared/api/__generated__/PaymentIdentifiersQuery.graphql";
-import type { PaymentIdentifiersSaveMutation } from "../../../shared/api/__generated__/PaymentIdentifiersSaveMutation.graphql";
-
-import { commitGraphQLMutation, getRelayEnvironment } from "../../../shared/api";
+import {
+  commitGraphQLMutation,
+  getRelayEnvironment,
+  type PaymentIdentifiersDeleteMutation,
+  type PaymentIdentifiersQuery,
+  type PaymentIdentifiersSaveMutation,
+} from "../../../shared/api";
 
 export type Identifier = PaymentIdentifiersQuery["response"]["paymentIdentifiers"][number];
 export type IdentifierInput = PaymentIdentifiersSaveMutation["variables"]["input"];

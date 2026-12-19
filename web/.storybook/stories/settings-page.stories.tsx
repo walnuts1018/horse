@@ -7,6 +7,7 @@ import type { SettingsTab } from "../../src/pages/settings/model/settings-naviga
 
 import { SettingsPage } from "../../src/pages/settings/ui/settings-page";
 import { householdMemberId, type Household } from "../../src/shared/api";
+import { isRecord } from "../../src/shared/lib";
 import { Notice, type NoticeKind } from "../../src/shared/ui";
 import {
   mockStoryApi,
@@ -36,7 +37,8 @@ const graphQL = {
   SetMemberAllocationDefaultsMutation: ({ input }: Record<string, unknown>) => ({
     setMemberAllocationDefaults: {
       __typename: "SetMemberAllocationDefaultsSuccess",
-      effectiveFrom: (input as { effectiveFrom: string }).effectiveFrom,
+      effectiveFrom:
+        isRecord(input) && typeof input.effectiveFrom === "string" ? input.effectiveFrom : null,
     },
   }),
   PaymentIdentifiersQuery: () => ({

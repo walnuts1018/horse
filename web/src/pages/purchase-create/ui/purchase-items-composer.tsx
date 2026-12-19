@@ -17,7 +17,6 @@ export function PurchaseItemsComposer({
   commandsRef,
   itemTotal,
   itemActions,
-  memberAllocation,
   classNames,
   onChange,
   onDirty,

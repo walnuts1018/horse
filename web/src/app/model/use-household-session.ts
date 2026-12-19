@@ -26,7 +26,7 @@ export function useHouseholdSession({
   const [household, setHousehold] = useState<Household | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [sessionAttempt, setSessionAttempt] = useState(0);
+  const sessionRequest = useRef<AbortController>(null);
   const [householdLoadErrorState, setHouseholdLoadErrorState] = useState<{
     id: string;
     message: string;
@@ -83,33 +83,39 @@ export function useHouseholdSession({
     loadingHouseholdId.current = undefined;
   }, []);
 
-  useEffect(() => {
-    let active = true;
+  const loadSession = useCallback(() => {
+    sessionRequest.current?.abort();
+    const request = new AbortController();
+    sessionRequest.current = request;
     void Promise.all([getViewer(), readHouseholds()])
       .then(([session, householdList]) => {
-        if (!active) return;
+        if (request.signal.aborted) return;
         setViewer(session);
         setHouseholds(householdList);
       })
       .catch((reason: unknown) => {
-        if (!active) return;
+        if (request.signal.aborted) return;
         const err = toError(reason);
         // GraphQLのUNAUTHENTICATEDはHTTP 200で返るため、statusだけでなくcodeも見る。
         if (err instanceof ApiError && (err.status === 401 || err.code === "UNAUTHENTICATED")) {
           clearOfflineDraftScope();
         } else setError(err.message || "データを読み込めませんでした");
       })
-      .finally(() => active && setLoading(false));
-    return () => {
-      active = false;
-    };
-  }, [sessionAttempt]);
+      .finally(() => {
+        if (!request.signal.aborted) setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    loadSession();
+    return () => sessionRequest.current?.abort();
+  }, [loadSession]);
 
   const retrySession = useCallback(() => {
     setLoading(true);
     setError("");
-    setSessionAttempt((current) => current + 1);
-  }, []);
+    loadSession();
+  }, [loadSession]);
 
   useEffect(() => {
     if (!households.length) return;

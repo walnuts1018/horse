@@ -93,9 +93,9 @@ it("builds a scoped outbox purchase using both saved and currently entered items
     ],
     paymentAllocations: [{ paymentAccountId: "account", amountYen: 250 }],
   });
-  expect(() => makeInput({ ...draft, occurredAt: "invalid" }, scope, "account", "purchase-id")).toThrow(
-    "購入日時",
-  );
+  expect(() =>
+    makeInput({ ...draft, occurredAt: "invalid" }, scope, "account", "purchase-id"),
+  ).toThrow("購入日時");
   expect(() => makeInput(draft, scope, "foreign-account", "purchase-id")).toThrow("決済元");
   expect(() => makeInput({ ...draft, itemAmount: "" }, scope, "account", "purchase-id")).toThrow(
     "品目名と金額",

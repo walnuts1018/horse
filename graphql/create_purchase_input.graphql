@@ -46,7 +46,6 @@ input CreatePurchaseAllocationInput {
   weight: Long!
 }
 
-
 enum PurchasePayerKind {
   MEMBER
   SHARED

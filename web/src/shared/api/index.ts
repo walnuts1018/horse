@@ -226,3 +226,6 @@ export { readMemberAllocationDefaults } from "./member-allocation-defaults";
 export type { SetMemberAllocationDefaultsMutation } from "./__generated__/SetMemberAllocationDefaultsMutation.graphql";
 export type { EditPendingPurchaseMutation } from "./__generated__/EditPendingPurchaseMutation.graphql";
 export type { CorrectRecordedPurchaseMutation } from "./__generated__/CorrectRecordedPurchaseMutation.graphql";
+export type { PaymentIdentifiersDeleteMutation } from "./__generated__/PaymentIdentifiersDeleteMutation.graphql";
+export type { PaymentIdentifiersQuery } from "./__generated__/PaymentIdentifiersQuery.graphql";
+export type { PaymentIdentifiersSaveMutation } from "./__generated__/PaymentIdentifiersSaveMutation.graphql";

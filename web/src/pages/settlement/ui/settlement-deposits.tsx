@@ -102,7 +102,7 @@ export function SettlementDeposits({
                   <input
                     type="date"
                     required
-                    min={`${settlement?.period ?? japanMonth(new Date())}-01`}
+                    min={`${settlement?.period ?? funding.maxDate.slice(0, 7)}-01`}
                     max={funding.maxDate}
                     value={funding.date}
                     disabled={pending}
