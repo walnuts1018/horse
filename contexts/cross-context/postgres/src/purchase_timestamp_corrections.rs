@@ -178,7 +178,7 @@ async fn correct_one(
     .bind::<SqlUuid, _>(actor.household_id)
     .bind::<SqlUuid, _>(request.purchase_id)
     .get_result::<Purchase>(conn)
-    .await?
+    .await
     .optional()?
     .ok_or_else(|| reject(Error::Forbidden))?;
 
@@ -197,7 +197,7 @@ async fn correct_one(
     .bind::<SqlUuid, _>(request.purchase_id)
     .bind::<BigInt, _>(request.expected_revision)
     .get_result::<Prior>(conn)
-    .await?
+    .await
     .optional()?
     {
         if prior.member_id != actor.member_id || prior.occurred_at != occurred_at {

@@ -219,7 +219,9 @@ fn sorted_ids(mut ids: Vec<Uuid>) -> Result<Vec<Uuid>, Error> {
         return Err(Error::InvalidInput);
     }
     ids.sort_unstable();
-    if ids.first().is_some_and(Uuid::is_nil) || ids.windows(2).any(|pair| pair[0] == pair[1]) {
+    if ids.as_slice().first().is_some_and(Uuid::is_nil)
+        || ids.windows(2).any(|pair| pair[0] == pair[1])
+    {
         return Err(Error::InvalidInput);
     }
     Ok(ids)
