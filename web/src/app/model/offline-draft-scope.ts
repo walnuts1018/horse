@@ -71,7 +71,7 @@ export function readOfflineDraftScope(storage?: Pick<Storage, "getItem">) {
 export function writeOfflineDraftScope(
   memberId: string,
   householdId: string,
-  storage: Pick<Storage, "setItem"> | undefined = undefined,
+  storage?: Pick<Storage, "setItem">,
   accounts?: readonly { id: string; name: string }[],
   members?: readonly { id: string; name: string }[],
 ) {

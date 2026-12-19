@@ -25,11 +25,12 @@ it("本人の家計簿だけを記憶し、閲覧できなくなった家計簿�
   expect(chooseHousehold([], current)).toBeUndefined();
 });
 
+function denyStorage(): never {
+  throw new Error("storage disabled");
+}
+
 it("保存が拒否されたときは利用できる家計簿を開く", () => {
-  const fail = () => {
-    throw new Error("storage disabled");
-  };
-  const unavailable = { getItem: fail, setItem: fail };
+  const unavailable = { getItem: denyStorage, setItem: denyStorage };
   expect(() => rememberHousehold("viewer", "other", unavailable)).not.toThrow();
   expect(chooseHousehold([{ id: "first" }], readLastHousehold("viewer", unavailable))).toBe(
     "first",
