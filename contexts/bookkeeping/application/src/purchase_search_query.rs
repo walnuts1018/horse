@@ -16,6 +16,7 @@ pub struct PurchaseSearchFilter {
     pub spending_scope: Option<PurchaseSpendingScope>,
     pub has_evidence: Option<bool>,
     pub search: Option<String>,
+    pub reporting_merchant: Option<String>,
     pub category_id: Option<Uuid>,
     pub uncategorized: bool,
     pub tag_id: Option<Uuid>,

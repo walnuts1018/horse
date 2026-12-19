@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 
 import { SpendingAnalysis, SpendingCharts } from "../../src/pages/analysis";
+import { MerchantSpending } from "../../src/pages/analysis/ui/merchant-spending";
 import { StorySurface } from "./fixtures";
 
 const meta = { title: "画面/支出分析", component: SpendingAnalysis } satisfies Meta<
@@ -86,6 +87,7 @@ function Screen({ crowded = false }: { crowded?: boolean }) {
         colors={crowded ? { food: 4 } : undefined}
         pendingWithoutItemsCount={selection.includePending && selection.month === january ? 1 : 0}
       />
+      <MerchantSpending householdId={householdId} {...selection} />
     </SpendingAnalysis>
   );
 }

@@ -169,6 +169,8 @@ export function saveTransferIntent(scope: SettlementIntentScope, intent: Transfe
   writeIntent(storageKey(scope, "transfer"), intent);
 }
 
-export function clearTransferIntent(scope: SettlementIntentScope) {
-  window.localStorage.removeItem(storageKey(scope, "transfer"));
+export function clearTransferIntent(scope: SettlementIntentScope, expectedKey?: string) {
+  const key = storageKey(scope, "transfer");
+  if (expectedKey !== undefined && getTransferIntent(scope)?.idempotencyKey !== expectedKey) return;
+  window.localStorage.removeItem(key);
 }

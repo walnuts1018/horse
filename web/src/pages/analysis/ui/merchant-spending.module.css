@@ -11,19 +11,30 @@
 }
 
 .rows > li {
-  display: flex;
-  gap: 8px 14px;
-  justify-content: space-between;
-  padding-block: 8px;
   border-block-end: 1px solid var(--line);
 }
 
-.rows > li > span {
+.rows a {
+  display: flex;
+  gap: 8px 14px;
+  justify-content: space-between;
+  align-items: center;
+  min-block-size: 44px;
+  padding: 8px 4px;
+  border-radius: var(--radius-sm);
+}
+
+.rows a > span {
+  flex: 1;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 
-.rows > li > strong {
+.rows a > strong {
   flex: none;
   font-variant-numeric: tabular-nums;
+}
+
+.rows a:hover {
+  background: var(--surface-tint);
 }

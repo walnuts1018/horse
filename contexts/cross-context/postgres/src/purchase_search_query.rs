@@ -6,7 +6,7 @@ use diesel::{
     OptionalExtension, PgTextExpressionMethods, QueryDsl,
     dsl::{exists, max, sql},
     result::Error as DieselError,
-    sql_types::{BigInt, Bool, Nullable, Text, Uuid as SqlUuid},
+    sql_types::{BigInt, Bool, Nullable, Text, Timestamptz, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
 use std::collections::HashMap;
@@ -37,6 +37,7 @@ pub struct PurchaseSearchFilter {
     pub spending_scope: Option<PurchaseSpendingScope>,
     pub has_evidence: Option<bool>,
     pub search: Option<String>,
+    pub reporting_merchant: Option<String>,
     pub category_id: Option<Uuid>,
     pub uncategorized: bool,
     pub tag_id: Option<Uuid>,
@@ -128,6 +129,7 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
                 spending_scope: filter.spending_scope,
                 has_evidence: filter.has_evidence,
                 search: filter.search,
+                reporting_merchant: filter.reporting_merchant,
                 category_id: filter.category_id,
                 uncategorized: filter.uncategorized,
                 tag_id: filter.tag_id,
@@ -437,11 +439,22 @@ async fn purchases(
             .filter(purchases::review_status.ne(ReviewStatus::Rejected.as_str()))
             .filter(purchases::review_status.ne(ReviewStatus::Deleted.as_str())),
     };
-    if let Some(from) = filter.from {
-        query = query.filter(purchases::occurred_at.ge(from));
+    // 店舗別集計は訂正が発生した月に計上するため、集計から開いた一覧も同じ明細の日付で絞る。
+    let by_merchant_spending =
+        filter.reporting_merchant.is_some() && filter.spending_scope.is_some();
+    if !by_merchant_spending {
+        if let Some(from) = filter.from {
+            query = query.filter(purchases::occurred_at.ge(from));
+        }
+        if let Some(to) = filter.to {
+            query = query.filter(purchases::occurred_at.lt(to));
+        }
     }
-    if let Some(to) = filter.to {
-        query = query.filter(purchases::occurred_at.lt(to));
+    if let Some(merchant) = &filter.reporting_merchant {
+        query = query.filter(
+            sql::<Text>("merchant_reporting_name(purchases.household_id, purchases.merchant)")
+                .eq(merchant),
+        );
     }
     if let Some(include_evidence) = filter.has_evidence {
         let evidence_exists = exists(
@@ -569,7 +582,13 @@ async fn purchases(
             .bind::<Bool, _>(filter.category_id.is_some() || filter.uncategorized)
             .sql(" OR fact.category_id IS NOT DISTINCT FROM ")
             .bind::<Nullable<SqlUuid>, _>(filter.category_id)
-            .sql("))"),
+            .sql(") AND (NOT ")
+            .bind::<Bool, _>(by_merchant_spending)
+            .sql(" OR (fact.occurred_at >= COALESCE(")
+            .bind::<Nullable<Timestamptz>, _>(filter.from)
+            .sql(", '-infinity'::timestamptz) AND fact.occurred_at < COALESCE(")
+            .bind::<Nullable<Timestamptz>, _>(filter.to)
+            .sql(", 'infinity'::timestamptz))))"),
         );
     }
     // 集計から開いた帳簿では、品目がなく訂正額だけが分類に含まれる会計も表示する。

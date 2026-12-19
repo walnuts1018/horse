@@ -28,3 +28,38 @@ test("店舗の別表記を登録し、解除できる", async ({ page }) => {
     { action: "remove", alias_name: entry.alias_name, expected_display_name: entry.display_name },
   ]);
 });
+
+test("店舗別から代表店舗と集計条件を指定した帳簿を開ける", async ({ page }) => {
+  await page.route("**/purchases/merchant-spending/*", async (route) => {
+    await route.fulfill({
+      json: {
+        merchants: [
+          { name: "スーパー北口", amount_yen: 1000 },
+          { name: "", amount_yen: 400 },
+        ],
+      },
+    });
+  });
+  await page.goto("/iframe.html?id=画面-支出分析--monthly&viewMode=story");
+  await page.getByText("店舗別", { exact: true }).click();
+  const merchant = page.getByRole("link", { name: /^スーパー北口/ });
+  await merchant.focus();
+  const filters = async (link: typeof merchant) => {
+    const href = await link.getAttribute("href");
+    if (!href) throw new Error("帳簿へのリンクがありません");
+    return new URL(href, page.url()).searchParams;
+  };
+  const confirmed = await filters(merchant);
+  expect(confirmed.get("merchantFilter")).toBe("スーパー北口");
+  expect(confirmed.get("fromMonth")).toBe("2027-01");
+  expect(confirmed.get("toMonth")).toBe("2027-01");
+  expect(confirmed.get("spendingScope")).toBe("CONFIRMED");
+  expect(confirmed.has("search")).toBe(false);
+  const unnamed = await filters(page.getByRole("link", { name: /^店舗未入力/ }));
+  expect(unnamed.get("merchantFilter")).toBe("");
+
+  await page.getByRole("button", { name: "未確認を含む" }).click();
+  await expect(merchant).toHaveAttribute("href", /spendingScope=INCLUDING_PENDING/);
+  await page.getByRole("button", { name: "前月" }).click();
+  await expect(merchant).toHaveAttribute("href", /fromMonth=2026-12/);
+});

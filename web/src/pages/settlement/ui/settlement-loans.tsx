@@ -1,7 +1,12 @@
 import { ArrowLeftRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
-import { makeIdempotencyKey, type Household, type LoanBalance } from "../../../shared/api";
+import {
+  makeIdempotencyKey,
+  MutationUserError,
+  type Household,
+  type LoanBalance,
+} from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
 import { EmptyState, InlineError } from "../../../shared/ui";
 import { readLoanBalances } from "../api/read-settlement";
@@ -169,6 +174,7 @@ export function SettlementLoans({
     setPending(true);
     setError("");
     setSuccess("");
+    let submittedKey: string | undefined;
     try {
       const existingIntent = getTransferIntent(intentScope);
       if (existingIntent && existingIntent.input.kind !== "REPAYMENT") {
@@ -200,6 +206,7 @@ export function SettlementLoans({
       onPendingIntentChange(true);
       const input = intent.input;
       if (input.kind !== "REPAYMENT") throw new Error("返済情報が不正です");
+      submittedKey = intent.idempotencyKey;
       await recordSettlementRepayment({
         householdId: input.householdId,
         fromMemberId: input.fromMemberId,
@@ -212,7 +219,7 @@ export function SettlementLoans({
         idempotencyKey: input.idempotencyKey,
         loanId: input.loanId,
       });
-      clearTransferIntent(intentScope);
+      clearTransferIntent(intentScope, submittedKey);
       setPendingIntent(null);
       onPendingIntentChange(false);
       setAmount("");
@@ -225,6 +232,13 @@ export function SettlementLoans({
       await load();
       onRecorded();
     } catch (reason) {
+      if (submittedKey && reason instanceof MutationUserError) {
+        clearTransferIntent(intentScope, submittedKey);
+        setPendingIntent(null);
+        onPendingIntentChange(false);
+        setHasUnsavedForm(true);
+        await load();
+      }
       setError(errorMessage(reason));
     } finally {
       setPending(false);

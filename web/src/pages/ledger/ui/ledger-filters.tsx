@@ -48,6 +48,7 @@ export function LedgerFilters({
     fromMonth,
     toMonth,
     categoryFilter,
+    merchantFilter,
     payerFilter,
     allocationFilter,
     sourceFilter,
@@ -106,6 +107,9 @@ export function LedgerFilters({
   if (toMonth) addActiveFilter(`終了: ${toMonth}`, { toMonth: "" });
   if (recordMode === "purchases") {
     if (search) addActiveFilter(`検索: ${search}`, { search: "" });
+    if (merchantFilter !== undefined) {
+      addActiveFilter(`店舗: ${merchantFilter || "店舗未入力"}`, { merchantFilter: undefined });
+    }
     if (categoryFilter) {
       const categoryName =
         categoryFilter === "__uncategorized"
@@ -619,6 +623,7 @@ export function LedgerFilters({
                 fromMonth: "",
                 toMonth: "",
                 categoryFilter: "",
+                merchantFilter: undefined,
                 payerFilter: "",
                 allocationFilter: "",
                 sourceFilter: "",

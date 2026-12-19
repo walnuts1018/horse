@@ -229,6 +229,7 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
         spending_scope: None,
         has_evidence: None,
         search: None,
+        reporting_merchant: None,
         category_id: None,
         uncategorized: false,
         tag_id: None,

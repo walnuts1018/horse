@@ -1,9 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
 import { z } from "zod";
 
 import { formatYen } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
+import { spendingLedgerPeriod } from "../model/spending-analysis";
 
 import css from "./merchant-spending.module.css";
 
@@ -60,8 +63,18 @@ export function MerchantSpending({
           <ul className={css.rows} aria-labelledby={label}>
             {result.data.map(({ name, amount_yen }) => (
               <li key={name}>
-                <span>{name || "店舗未入力"}</span>
-                <strong>{formatYen(amount_yen)}</strong>
+                <Link
+                  to="/households/$householdId/ledger"
+                  params={{ householdId }}
+                  search={{
+                    ...spendingLedgerPeriod(month, includePending),
+                    merchantFilter: name,
+                  }}
+                >
+                  <span>{name || "店舗未入力"}</span>
+                  <strong>{formatYen(amount_yen)}</strong>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Link>
               </li>
             ))}
           </ul>

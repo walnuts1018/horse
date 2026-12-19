@@ -45,6 +45,7 @@ type Options = {
   spendingScope?: "CONFIRMED" | "INCLUDING_PENDING";
   hasEvidence?: boolean;
   search?: string;
+  reportingMerchant?: string;
   categoryId?: string;
   uncategorized?: boolean;
   tagId?: string;
@@ -108,6 +109,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         spendingScope: options.spendingScope,
         hasEvidence: options.hasEvidence,
         search: options.search,
+        reportingMerchant: options.reportingMerchant,
         categoryId: options.categoryId,
         uncategorized: options.uncategorized,
         tagId: options.tagId,
@@ -135,6 +137,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       options.spendingScope,
       options.hasEvidence,
       options.search,
+      options.reportingMerchant,
       options.categoryId,
       options.uncategorized,
       options.tagId,

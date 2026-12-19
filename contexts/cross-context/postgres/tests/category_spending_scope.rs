@@ -124,6 +124,7 @@ async fn chart_and_ledger_use_the_same_jst_category_facts() {
                     spending_scope: Some(scope),
                     has_evidence: None,
                     search: None,
+                    reporting_merchant: None,
                     category_id: None,
                     uncategorized: true,
                     tag_id: None,

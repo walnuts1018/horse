@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<3880e0c0581cf79ddbe16bfa45abe5a0>>
+ * @generated SignedSource<<e7c399b1cf0957ba2a7b7ce698a00994>>
  * @lightSyntaxTransform
  */
 
@@ -33,6 +33,7 @@ export type PurchaseFilter = {
   paymentAccountId?: string | null | undefined;
   pendingReason?: PurchasePendingReason | null | undefined;
   poolId?: string | null | undefined;
+  reportingMerchant?: string | null | undefined;
   reviewStatus?: ReviewPurchaseStatus | null | undefined;
   search?: string | null | undefined;
   sourceKind?: SourceKind | null | undefined;

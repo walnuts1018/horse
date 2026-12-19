@@ -27,6 +27,7 @@ const meta = {
     const graphql = Array.isArray(parameters.settlementBalances)
       ? withBalances(parameters.settlementBalances)
       : householdGraphql;
+    let repaymentAttempts = 0;
     const savedEventSource = globalThis.EventSource;
     class FixtureEventSource extends EventTarget {
       onopen: (() => void) | null = null;
@@ -134,6 +135,21 @@ const meta = {
           },
         }),
         ...(parameters.legacyFunding && { SettlementRecordFundingMutation: recordLegacyFunding }),
+        ...(parameters.rejectRepaymentOnce && {
+          SettlementRecordRepaymentMutation: () => {
+            repaymentAttempts += 1;
+            return {
+              recordRepayment:
+                repaymentAttempts === 1
+                  ? {
+                      __typename: "MutationError",
+                      code: "CONFLICT",
+                      message: "貸付残高が更新されました。",
+                    }
+                  : { __typename: "RecordRepaymentSuccess", result: { id: "story-repayment" } },
+            };
+          },
+        }),
       },
     });
     return () => {
@@ -315,4 +331,21 @@ export const PendingPurchases: Story = {
 
 export const SuggestedDeposit: Story = {
   parameters: { suggestedDeposit: true },
+};
+
+export const RepaymentRejected: Story = {
+  parameters: { rejectRepaymentOnce: true },
+  args: { household: { ...storyHousehold, id: "story-repayment-rejected" } },
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "返済を記録", exact: true }));
+    const amount = canvas.getByRole("textbox", { name: /^金額/ });
+    await userEvent.type(amount, "1200");
+    await userEvent.click(canvas.getByRole("button", { name: "返済を記録", exact: true }).last());
+    await expect(await canvas.findByText("貸付残高が更新されました。")).toBeVisible();
+    await expect(amount).toBeEnabled();
+    await userEvent.clear(amount);
+    await userEvent.type(amount, "600");
+    await userEvent.click(canvas.getByRole("button", { name: "返済を記録", exact: true }).last());
+    await expect(await canvas.findByText("返済を記録しました")).toBeVisible();
+  },
 };

@@ -81,6 +81,7 @@ function LedgerPurchaseResults({
     fromMonth,
     toMonth,
     categoryFilter,
+    merchantFilter,
     payerFilter,
     allocationFilter,
     sourceFilter,
@@ -110,6 +111,7 @@ function LedgerPurchaseResults({
     fromMonth ||
     toMonth ||
     categoryFilter ||
+    merchantFilter !== undefined ||
     payerFilter ||
     allocationFilter ||
     sourceFilter ||
@@ -147,6 +149,7 @@ function LedgerPurchaseResults({
     spendingScope: spendingScope || undefined,
     hasEvidence: evidenceFilter === "" ? undefined : evidenceFilter === "true",
     search: displayedSearch || undefined,
+    reportingMerchant: merchantFilter,
     fetchKey,
     payerKind,
     payerMemberId: payerKind === "MEMBER" ? payerFilter : undefined,

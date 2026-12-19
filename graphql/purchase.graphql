@@ -77,6 +77,7 @@ input PurchaseFilter {
   spendingScope: PurchaseSpendingScope
   hasEvidence: Boolean
   search: String
+  reportingMerchant: String
   categoryId: ID @nodeID(of: "Category")
   payerKind: PurchasePayerKind
   payerMemberId: ID @nodeID(of: "Member")

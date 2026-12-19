@@ -35,17 +35,21 @@ export function spendingMonths(month: string) {
 
 export const monthLabel = (month: string) => `${month.slice(0, 4)}年${Number(month.slice(5))}月`;
 
+export const spendingLedgerPeriod = (month: string, includePending: boolean) =>
+  ({
+    fromMonth: month,
+    toMonth: month,
+    spendingScope: includePending ? "INCLUDING_PENDING" : "CONFIRMED",
+  }) as const;
+
 export const spendingLedgerSearch = (
   month: string,
   categoryId: string | null | undefined,
   includePending: boolean,
-) =>
-  ({
-    fromMonth: month,
-    toMonth: month,
-    categoryFilter: categoryId ?? "__uncategorized",
-    spendingScope: includePending ? "INCLUDING_PENDING" : "CONFIRMED",
-  }) as const;
+) => {
+  const { spendingScope, ...period } = spendingLedgerPeriod(month, includePending);
+  return { ...period, categoryFilter: categoryId ?? "__uncategorized", spendingScope };
+};
 
 type SpendingCategory = SpendingRow & { key: string; color: number };
 type SpendingTotals = { expenseYen: number; refundYen: number; amountYen: number };

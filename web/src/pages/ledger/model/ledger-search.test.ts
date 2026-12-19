@@ -128,3 +128,13 @@ describe("ledger search", () => {
     });
   });
 });
+
+it("店舗未入力を、店舗条件なしと区別してURLに残す", () => {
+  expect(serializeLedgerSearch(parseLedgerSearch({ merchantFilter: "" }))).toEqual({
+    merchantFilter: "",
+  });
+  expect(serializeLedgerSearch(parseLedgerSearch({ merchantFilter: "スーパー北口" }))).toEqual({
+    merchantFilter: "スーパー北口",
+  });
+  expect(serializeLedgerSearch(parseLedgerSearch({}))).toEqual({});
+});

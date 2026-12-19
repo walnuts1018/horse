@@ -30,6 +30,7 @@ export type LedgerSearch = {
   fromMonth: string;
   toMonth: string;
   categoryFilter: string;
+  merchantFilter?: string;
   payerFilter: string;
   allocationFilter: string;
   sourceFilter: SourceKind | "";
@@ -153,6 +154,7 @@ export function parseLedgerSearch(search: Record<string, unknown>): LedgerSearch
     fromMonth,
     toMonth,
     categoryFilter: stringValue(search.categoryFilter, 128),
+    merchantFilter: typeof search.merchantFilter === "string" ? search.merchantFilter : undefined,
     payerFilter: stringValue(search.payerFilter, 128),
     allocationFilter: stringValue(search.allocationFilter, 128),
     sourceFilter: enumKey(sourceLabels, search.sourceFilter),
@@ -216,6 +218,7 @@ export function serializeLedgerSearch(filters: LedgerSearch): Omit<
   if (filters.toMonth !== defaultLedgerSearch.toMonth) result.toMonth = filters.toMonth;
   if (filters.categoryFilter !== defaultLedgerSearch.categoryFilter)
     result.categoryFilter = filters.categoryFilter;
+  if (filters.merchantFilter !== undefined) result.merchantFilter = filters.merchantFilter;
   if (filters.payerFilter) result.payerFilter = filters.payerFilter;
   if (filters.allocationFilter) result.allocationFilter = filters.allocationFilter;
   if (filters.sourceFilter) result.sourceFilter = filters.sourceFilter;

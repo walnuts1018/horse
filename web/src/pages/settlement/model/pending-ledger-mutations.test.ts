@@ -69,6 +69,10 @@ it("only restores the signed-in user's intents for the current household", () =>
 
   clearTransferIntent(member);
   expect(getTransferIntent(owner)).toEqual(transfer);
+  clearTransferIntent(owner, "old-key");
+  expect(getTransferIntent(owner)).toEqual(transfer);
+  clearTransferIntent(owner, transfer.idempotencyKey);
+  expect(getTransferIntent(owner)).toBeNull();
   expect(values.has(legacy)).toBe(true);
   expect(values.has(legacyFunding)).toBe(true);
 });
