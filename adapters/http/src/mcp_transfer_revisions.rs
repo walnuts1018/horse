@@ -9,7 +9,7 @@ use horse_graphql_api::node_id::{NodeKind, decode};
 use horse_postgres_common::PgPool;
 use rmcp::{
     ErrorData,
-    model::{CallToolResult, Content, MetaObject, Tool, ToolAnnotations},
+    model::{CallToolResult, ContentBlock, MetaObject, Tool, ToolAnnotations},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -437,7 +437,7 @@ fn personal_failure(error: personal::Error) -> CallToolResult {
         personal::Error::Database(error) => Error::Database(error),
         personal::Error::Pool(error) => Error::Pool(error),
         personal::Error::Unsupported => {
-            return CallToolResult::error(vec![Content::text(
+            return CallToolResult::error(vec![ContentBlock::text(
                 "unsupported: This transfer is linked to an account or pool, or is not a normally confirmed transfer. Its journal cannot be revised here.",
             )]);
         }
@@ -504,5 +504,5 @@ fn failure(error: Error) -> CallToolResult {
             ("internal", "Transfer records are temporarily unavailable.")
         }
     };
-    CallToolResult::error(vec![Content::text(format!("{code}: {message}"))])
+    CallToolResult::error(vec![ContentBlock::text(format!("{code}: {message}"))])
 }
