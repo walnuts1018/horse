@@ -4,9 +4,9 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   const story = encodeURIComponent("画面-精算--balances");
   await page.goto(`/iframe.html?id=${story}&viewMode=story`);
   const outstanding = page.getByRole("region", { name: "現在の未精算額" });
-  const directions = outstanding.getByRole("list", { name: "メンバー間の未精算額" });
-  await expect(directions.getByRole("listitem").first()).toHaveText(/太郎から花子へ.*￥500/);
-  await expect(page.getByText("共用の残り", { exact: true })).toBeVisible();
+  const directions = outstanding.getByRole("list", { name: "共用口座への入金の目安" });
+  await expect(directions.getByRole("listitem").first()).toHaveText(/太郎が共用口座へ.*￥500/);
+  await expect(page.getByText("共用口座の残り（記録上）", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "前の月" })).toHaveCount(0);
   await expect(page.getByText("月別の内訳", { exact: true })).toHaveCount(0);
 
@@ -34,7 +34,7 @@ test("別の操作による精算更新で編集中の送金を維持する", as
     `/iframe.html?id=${encodeURIComponent("画面-精算--live-balances")}&viewMode=story`,
   );
   const outstanding = page.getByRole("region", { name: "現在の未精算額" });
-  const directions = outstanding.getByRole("list", { name: "メンバー間の未精算額" });
+  const directions = outstanding.getByRole("list", { name: "共用口座への入金の目安" });
   const balance = directions.getByRole("listitem").first();
   await expect(balance).toContainText("￥600");
   await page.getByRole("button", { name: "送金を記録" }).click();
@@ -128,4 +128,28 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
   await expect(form.getByText("金額を入力してください。")).toHaveCount(0);
   await submit.click();
   await expect(page.getByText("送金を記録しました", { exact: true })).toBeVisible();
+});
+
+test("確定分の共用入金を開き、確認して記録すると不足分だけ解消する", async ({ page }) => {
+  await page.goto(
+    `/iframe.html?id=${encodeURIComponent("画面-精算--suggested-deposit")}&viewMode=story`,
+  );
+  const outstanding = page.getByRole("region", { name: "現在の未精算額" });
+  await expect(outstanding.getByText(/太郎が共用口座へ.*￥500/)).toBeVisible({
+    timeout: 15_000,
+  });
+  await outstanding.getByRole("button", { name: "太郎の入金を記録" }).click();
+  const dialog = page.getByRole("dialog", { name: "共用への入金" });
+  await expect(dialog.getByRole("combobox", { name: "入金した人" })).toHaveValue("story-taro");
+  await expect(dialog.getByRole("textbox", { name: "入金額" })).toHaveValue("500");
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(page.viewportSize()?.width ?? 320);
+  await dialog.getByRole("button", { name: "入金を記録" }).click();
+  await expect(outstanding.getByText("確定分の入金は不要です。")).toBeVisible();
+  await expect(outstanding.getByText("共用口座の残り（記録上）")).toBeVisible();
+  await outstanding.getByText("立替・過入金の差額").click();
+  await expect(outstanding.getByRole("listitem").filter({ hasText: "花子" })).toContainText(
+    "￥500",
+  );
 });
