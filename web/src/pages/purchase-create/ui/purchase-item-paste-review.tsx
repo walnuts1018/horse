@@ -1,9 +1,10 @@
-import type { ParsedPurchaseItemPaste } from "../model/parse-pasted-purchase-items";
+import {
+  reviewedPurchaseItems,
+  validatePastedPurchaseItem,
+  type ParsedPurchaseItemPaste,
+} from "../model/parse-pasted-purchase-items";
 
 import styles from "./purchase-item-paste-review.module.css";
-
-const normalizeAmount = (amount: string) => amount.replace(/[¥,]/g, "");
-const isValidAmount = (amount: string) => /^-?\d+$/.test(normalizeAmount(amount));
 
 export function PurchaseItemPasteReview({
   review,
@@ -49,43 +50,40 @@ export function PurchaseItemPasteReview({
           <span role="alert">引用符を確認してください</span>
         </div>
       ) : (
-        review.parsed.invalidRows.map((row, index) => (
-          <div className={styles.invalidRow} key={row.rowNumber}>
-            <span>行{row.rowNumber}</span>
-            <label>
-              <span>品名</span>
-              <input
-                value={row.name}
-                aria-label={`行${row.rowNumber}の品名`}
-                aria-invalid={!row.name.trim()}
-                onChange={(event) => onInvalidRowChange(index, "name", event.target.value)}
-              />
-              {!row.name.trim() && <small>品名を入力</small>}
-            </label>
-            <label>
-              <span>金額</span>
-              <input
-                inputMode="numeric"
-                value={row.amount}
-                aria-label={`行${row.rowNumber}の金額`}
-                aria-invalid={!isValidAmount(row.amount)}
-                onChange={(event) => onInvalidRowChange(index, "amount", event.target.value)}
-              />
-              {!isValidAmount(row.amount) && <small>正の金額を入力</small>}
-            </label>
-          </div>
-        ))
+        review.parsed.invalidRows.map((row, index) => {
+          const { name, amount } = validatePastedPurchaseItem(row);
+          return (
+            <div className={styles.invalidRow} key={row.rowNumber}>
+              <span>行{row.rowNumber}</span>
+              <label>
+                <span>品名</span>
+                <input
+                  value={row.name}
+                  aria-label={`行${row.rowNumber}の品名`}
+                  aria-invalid={!name.success}
+                  onChange={(event) => onInvalidRowChange(index, "name", event.target.value)}
+                />
+                {!name.success && <small>240文字以内の品名を入力</small>}
+              </label>
+              <label>
+                <span>金額</span>
+                <input
+                  inputMode="numeric"
+                  value={row.amount}
+                  aria-label={`行${row.rowNumber}の金額`}
+                  aria-invalid={!amount.success}
+                  onChange={(event) => onInvalidRowChange(index, "amount", event.target.value)}
+                />
+                {!amount.success && <small>1兆円以内の整数を入力</small>}
+              </label>
+            </div>
+          );
+        })
       )}
       <button
         type="button"
         className="button button-primary"
-        disabled={
-          review.parsed.invalidSyntax ||
-          (!review.parsed.items.length && !review.parsed.invalidRows.length) ||
-          review.parsed.invalidRows.some(
-            ({ name, amount }) => !name.trim() || !isValidAmount(amount),
-          )
-        }
+        disabled={!reviewedPurchaseItems(review.parsed)}
         onClick={onAdd}
       >
         品目に追加

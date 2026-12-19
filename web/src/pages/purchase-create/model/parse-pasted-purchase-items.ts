@@ -1,12 +1,33 @@
 import { normalizeYenDigits, purchaseItemSchema } from "./purchase-item-input";
 
+type PastedRow = { rowNumber: number; name: string; amount: string };
+
 export type ParsedPurchaseItemPaste = {
-  items: { rowNumber: number; name: string; amount: string }[];
-  invalidRows: { rowNumber: number; name: string; amount: string }[];
+  items: PastedRow[];
+  invalidRows: PastedRow[];
   invalidRowCount: number;
   invalidSyntax: boolean;
   structured: boolean;
 };
+
+export function validatePastedPurchaseItem(row: Pick<PastedRow, "name" | "amount">) {
+  const name = purchaseItemSchema.shape.name.safeParse(row.name);
+  const amount = purchaseItemSchema.shape.amount.safeParse(normalizeYenDigits(row.amount));
+  return { name, amount };
+}
+
+export function reviewedPurchaseItems(parsed: ParsedPurchaseItemPaste): PastedRow[] | null {
+  if (parsed.invalidSyntax) return null;
+  const items = [...parsed.items];
+  for (const row of parsed.invalidRows) {
+    const { name, amount } = validatePastedPurchaseItem(row);
+    if (!name.success || !amount.success) return null;
+    items.push({ rowNumber: row.rowNumber, name: name.data, amount: amount.data });
+  }
+  // ES2022ではtoSortedを使えないため、コピーした配列を行番号で並べ直す。
+  // oxlint-disable-next-line unicorn/no-array-sort
+  return items.length ? items.sort((a, b) => a.rowNumber - b.rowNumber) : null;
+}
 
 export function parsePastedPurchaseItems(text: string): ParsedPurchaseItemPaste {
   const delimiter = text.includes("\t") ? "\t" : ",";
@@ -78,14 +99,18 @@ export function parsePastedPurchaseItems(text: string): ParsedPurchaseItemPaste 
     if (cells.length === 1 && cells[0] === "") continue;
     const name = cells[0]?.trim() ?? "";
     const amount = cells[1]?.trim() ?? "";
-    const valid = purchaseItemSchema.safeParse({ name, amount: normalizeYenDigits(amount) });
-    if (cells.length === 2 && valid.success) hasValidCSVRow = true;
-    if (cells.length !== 2 || !valid.success) {
+    const validated = validatePastedPurchaseItem({ name, amount });
+    if (cells.length !== 2 || !validated.name.success || !validated.amount.success) {
       invalidRowCount += 1;
       invalidRows.push({ rowNumber: index + 1, name, amount });
       continue;
     }
-    items.push({ rowNumber: index + 1, ...valid.data });
+    hasValidCSVRow = true;
+    items.push({
+      rowNumber: index + 1,
+      name: validated.name.data,
+      amount: validated.amount.data,
+    });
   }
 
   return {

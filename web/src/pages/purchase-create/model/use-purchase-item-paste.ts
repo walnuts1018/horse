@@ -5,12 +5,10 @@ import type { PurchaseDraftItem } from "../../../shared/lib";
 
 import {
   parsePastedPurchaseItems,
+  reviewedPurchaseItems,
   type ParsedPurchaseItemPaste,
 } from "./parse-pasted-purchase-items";
 import { suggestedPurchaseItemCategory, type PurchaseItemsValue } from "./purchase-items";
-
-const normalizePastedAmount = (amount: string) => amount.replace(/[¥,]/g, "");
-const isValidPastedAmount = (amount: string) => /^-?\d+$/.test(normalizePastedAmount(amount));
 
 type PasteReview = { rawText: string; parsed: ParsedPurchaseItemPaste };
 
@@ -45,14 +43,8 @@ export function usePurchaseItemPaste({
     setPasteReview({ rawText, parsed: parsePastedPurchaseItems(rawText) });
   }, []);
   const addPastedItems = useCallback(() => {
-    if (!pasteReview || pasteReview.parsed.invalidSyntax) return;
-    const repairedItems = pasteReview.parsed.invalidRows.map(({ name, amount }) => ({
-      name: name.trim(),
-      amount: normalizePastedAmount(amount),
-    }));
-    if (repairedItems.some(({ name, amount }) => !name || !isValidPastedAmount(amount))) return;
-    const itemsToAdd = [...pasteReview.parsed.items, ...repairedItems];
-    if (!itemsToAdd.length) return;
+    const itemsToAdd = pasteReview && reviewedPurchaseItems(pasteReview.parsed);
+    if (!itemsToAdd) return;
     markDirty();
     recordUndo({ items: draft.items });
     replaceItems([

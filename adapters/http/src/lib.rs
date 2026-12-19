@@ -1575,10 +1575,18 @@ async fn read_purchase_evidence(
     let Some(purchase_id) = decode_relay_uuid(&raw_purchase_id, "Purchase") else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    purchase_evidence_representation(&state.pool, principal.member_id, purchase_id).await
+}
+
+async fn purchase_evidence_representation(
+    pool: &PgPool,
+    member_id: uuid::Uuid,
+    purchase_id: uuid::Uuid,
+) -> Response {
     use horse_postgres_common::schema::public::{
         evidence_links, household_members, purchases, source_documents,
     };
-    let mut pooled = match state.pool.get().await {
+    let mut pooled = match pool.get().await {
         Ok(pooled) => pooled,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
@@ -1588,7 +1596,7 @@ async fn read_purchase_evidence(
                 .on(household_members::household_id.eq(purchases::household_id)),
         )
         .filter(purchases::id.eq(purchase_id))
-        .filter(household_members::member_id.eq(principal.member_id))
+        .filter(household_members::member_id.eq(member_id))
         .filter(household_members::left_at.is_null())
         .select(purchases::household_id)
         .first::<uuid::Uuid>(&mut *pooled)
@@ -1600,9 +1608,17 @@ async fn read_purchase_evidence(
     };
     let rows = evidence_links::table
         .inner_join(
-            source_documents::table.on(source_documents::id.eq(evidence_links::source_document_id)),
+            source_documents::table.on(source_documents::id
+                .eq(evidence_links::source_document_id)
+                .and(source_documents::household_id.eq(evidence_links::household_id))),
+        )
+        .inner_join(
+            household_members::table
+                .on(household_members::household_id.eq(evidence_links::household_id)),
         )
         .filter(evidence_links::household_id.eq(household_id))
+        .filter(household_members::member_id.eq(member_id))
+        .filter(household_members::left_at.is_null())
         .filter(evidence_links::entity_kind.eq("purchase"))
         .filter(evidence_links::entity_id.eq(purchase_id))
         .order_by(evidence_links::created_at.asc())
@@ -1614,6 +1630,9 @@ async fn read_purchase_evidence(
             source_documents::source_kind,
             source_documents::mime_type,
             source_documents::sha256,
+            source_documents::original_filename,
+            source_documents::object_key,
+            source_documents::metadata,
             evidence_links::evidence_region,
             evidence_links::observation,
             evidence_links::created_at,
@@ -1624,6 +1643,9 @@ async fn read_purchase_evidence(
             String,
             String,
             String,
+            String,
+            String,
+            Value,
             Option<Value>,
             Value,
             chrono::DateTime<chrono::Utc>,
@@ -1640,6 +1662,9 @@ async fn read_purchase_evidence(
                         source_kind,
                         mime_type,
                         sha256,
+                        filename,
+                        object_key,
+                        metadata,
                         region,
                         observation,
                         created_at,
@@ -1654,6 +1679,8 @@ async fn read_purchase_evidence(
                             "sourceKind": source_kind,
                             "mimeType": mime_type,
                             "sha256": sha256,
+                            "filename": filename,
+                            "inline": inline_purchase_evidence(&object_key, &metadata),
                             "region": region,
                             "transform": transform,
                             "observation": observation,
@@ -1662,13 +1689,34 @@ async fn read_purchase_evidence(
                     },
                 )
                 .collect::<Vec<_>>();
-            Json(json!({"evidence": evidence})).into_response()
+            (
+                [(header::CACHE_CONTROL, "private, no-store")],
+                Json(json!({"evidence": evidence})),
+            )
+                .into_response()
         }
         Err(error) => {
             tracing::error!(error = ?error, "Purchase evidence lookup failed");
             StatusCode::SERVICE_UNAVAILABLE.into_response()
         }
     }
+}
+
+fn inline_purchase_evidence(object_key: &str, metadata: &Value) -> Option<Value> {
+    if !object_key.starts_with(evidence_postgres::observation_ingestion::INLINE_OBJECT_PREFIX) {
+        return None;
+    }
+    let kind = metadata.get("source")?.get("kind")?.as_str()?;
+    if !matches!(
+        kind,
+        "text" | "url" | "external_reference" | "personal_statement"
+    ) {
+        return None;
+    }
+    Some(json!({
+        "kind": kind,
+        "text": metadata.get("inlineText")?.as_str()?,
+    }))
 }
 
 fn decode_relay_uuid(value: &str, expected_type: &str) -> Option<uuid::Uuid> {

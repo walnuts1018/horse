@@ -1,4 +1,5 @@
-import type { SubmitEvent } from "react";
+import { ArrowRightLeft } from "lucide-react";
+import { useId, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
@@ -22,12 +23,17 @@ export function SettlementTransferForm({
   transferPaymentAccountId,
   transferDestinationAccountId,
   transferAmount,
+  transferDate,
+  maxTransferDate,
   transferDescription,
   invalidTransferAmount,
+  invalidTransferDate,
   onSubmit,
   onKindChange,
   onFromChange,
   onToChange,
+  onSwap,
+  onDateChange,
   onPaymentAccountChange,
   onDestinationAccountChange,
   onAmountChange,
@@ -42,17 +48,26 @@ export function SettlementTransferForm({
   transferPaymentAccountId: string;
   transferDestinationAccountId: string;
   transferAmount: string;
+  transferDate: string;
+  maxTransferDate: string;
   transferDescription: string;
   invalidTransferAmount: boolean;
+  invalidTransferDate: boolean;
   onSubmit: (event: SubmitEvent<HTMLFormElement>) => void;
   onKindChange: (kind: "ADVANCE" | "LOAN" | "GIFT") => void;
   onFromChange: (memberId: string) => void;
   onToChange: (memberId: string) => void;
+  onSwap: () => void;
+  onDateChange: (date: string) => void;
   onPaymentAccountChange: (accountId: string) => void;
   onDestinationAccountChange: (accountId: string) => void;
   onAmountChange: (amount: string) => void;
   onDescriptionChange: (description: string) => void;
 }) {
+  const fromId = useId();
+  const toId = useId();
+  const destinations = household.accounts.filter((account) => account.kind !== "CARD");
+  const readOnly = pending || hasPendingTransfer;
   return (
     <form className="transfer-form settlement-transfer-entry-form" onSubmit={onSubmit}>
       <fieldset className="transfer-kind">
@@ -65,7 +80,7 @@ export function SettlementTransferForm({
                 name="transfer-kind"
                 value={kind}
                 checked={transferKind === kind}
-                disabled={pending || hasPendingTransfer}
+                disabled={readOnly}
                 onChange={() => onKindChange(kind)}
               />
               <span>{label}</span>
@@ -73,72 +88,100 @@ export function SettlementTransferForm({
           ))}
         </div>
       </fieldset>
-      <label>
-        {transferKind === "LOAN" ? "貸主" : transferKind === "GIFT" ? "贈与者" : "立替者"}
-        <select
-          value={transferFrom}
-          disabled={pending || hasPendingTransfer}
-          onChange={(event) => onFromChange(event.target.value)}
+      <div className="transfer-direction">
+        <div className="transfer-direction-member">
+          <label htmlFor={fromId}>送金元</label>
+          <select
+            id={fromId}
+            value={transferFrom}
+            disabled={readOnly}
+            onChange={(event) => onFromChange(event.currentTarget.value)}
+          >
+            {household.members.map((member) => (
+              <option value={member.id} key={member.id} disabled={member.id === transferTo}>
+                {member.displayName}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="送金元と送金先を入れ替える"
+          title="送金元と送金先を入れ替える"
+          disabled={readOnly || !transferFrom || !transferTo}
+          onClick={onSwap}
         >
-          {household.members.map((member) => (
-            <option value={member.id} key={member.id} disabled={member.id === transferTo}>
-              {member.displayName}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        {transferKind === "LOAN" ? "借主" : transferKind === "GIFT" ? "受贈者" : "受益者"}
-        <select
-          value={transferTo}
-          disabled={pending || hasPendingTransfer}
-          onChange={(event) => onToChange(event.target.value)}
-        >
-          {household.members.map((member) => (
-            <option value={member.id} key={member.id} disabled={member.id === transferFrom}>
-              {member.displayName}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        支払元
-        <select
-          value={transferPaymentAccountId}
-          disabled={pending || hasPendingTransfer}
-          onChange={(event) => onPaymentAccountChange(event.target.value)}
-        >
-          <option value="">現金など口座外</option>
-          {household.accounts.map((account) => (
-            <option value={account.id} key={account.id}>
-              {account.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        入金先
-        <select
-          value={transferDestinationAccountId}
-          disabled={pending || hasPendingTransfer}
-          onChange={(event) => onDestinationAccountChange(event.target.value)}
-        >
-          <option value="">口座外</option>
-          {household.accounts
-            .filter((account) => account.kind !== "CARD")
-            .map((account) => (
+          <ArrowRightLeft size={18} aria-hidden="true" />
+        </button>
+        <div className="transfer-direction-member">
+          <label htmlFor={toId}>送金先</label>
+          <select
+            id={toId}
+            value={transferTo}
+            disabled={readOnly}
+            onChange={(event) => onToChange(event.currentTarget.value)}
+          >
+            {household.members.map((member) => (
+              <option value={member.id} key={member.id} disabled={member.id === transferFrom}>
+                {member.displayName}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {household.accounts.length > 0 && (
+        <label>
+          支払口座
+          <select
+            value={transferPaymentAccountId}
+            disabled={readOnly}
+            onChange={(event) => onPaymentAccountChange(event.currentTarget.value)}
+          >
+            <option value="">口座外</option>
+            {household.accounts.map((account) => (
               <option value={account.id} key={account.id}>
                 {account.name}
               </option>
             ))}
-        </select>
+          </select>
+        </label>
+      )}
+      {destinations.length > 0 && (
+        <label>
+          入金口座
+          <select
+            value={transferDestinationAccountId}
+            disabled={readOnly}
+            onChange={(event) => onDestinationAccountChange(event.currentTarget.value)}
+          >
+            <option value="">口座外</option>
+            {destinations.map((account) => (
+              <option value={account.id} key={account.id}>
+                {account.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        送金日
+        <input
+          type="date"
+          max={maxTransferDate}
+          value={transferDate}
+          disabled={readOnly}
+          aria-invalid={invalidTransferDate}
+          onChange={(event) => onDateChange(event.currentTarget.value)}
+          required
+        />
       </label>
       <label>
         金額
         <input
           inputMode="numeric"
           value={transferAmount}
-          disabled={pending || hasPendingTransfer}
+          disabled={readOnly}
           aria-invalid={transferAmount !== "" && invalidTransferAmount}
           onChange={(event) => onAmountChange(normalizeSettlementYen(event.currentTarget.value))}
           required
@@ -148,7 +191,7 @@ export function SettlementTransferForm({
         摘要
         <input
           value={transferDescription}
-          disabled={pending || hasPendingTransfer}
+          disabled={readOnly}
           onChange={(event) => onDescriptionChange(event.target.value)}
         />
       </label>
@@ -159,6 +202,7 @@ export function SettlementTransferForm({
           pending ||
           household.members.length < 2 ||
           transferFrom === transferTo ||
+          (!hasPendingTransfer && invalidTransferDate) ||
           invalidTransferAmount
         }
       >

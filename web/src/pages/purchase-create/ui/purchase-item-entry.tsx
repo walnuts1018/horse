@@ -243,9 +243,7 @@ export function PurchaseItemEntry({
       >
         {invalidEntryField ? (
           <small className="entry-error" id="purchase-item-entry-error" role="alert">
-            {invalidEntryField === "name"
-              ? "品名を入力してください"
-              : "1円以上の整数を入力してください"}
+            {invalidEntryField === "name" ? "240文字以内の品名を入力" : "1兆円以内の整数を入力"}
           </small>
         ) : recentPurchasePrice ? (
           <div className="recent-price-action">

@@ -78,3 +78,99 @@ test("保存済みの削除は画面を開き直しても戻せる", async ({ pa
   await page.getByRole("button", { name: "未確認に戻す" }).click();
   await expect(page.getByRole("heading", { name: "中央市場" })).toBeVisible();
 });
+
+const evidenceStory =
+  "/iframe.html?id=" + encodeURIComponent("画面-確認--with-evidence") + "&viewMode=story";
+
+test("取引と品目のメモ・本人申告・外部参照・推定を確認画面で読める", async ({ page }) => {
+  const base = { mimeType: "text/plain", sourceKind: "other" };
+  const externalUrl = "https://not-fetched.invalid/" + "long".repeat(30);
+  const externalRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().startsWith("https://not-fetched.invalid/"))
+      externalRequests.push(request.url());
+  });
+  await page.route("**/purchases/large/evidence", (route) =>
+    route.fulfill({
+      json: {
+        evidence: [
+          {
+            ...base,
+            documentId: "note",
+            itemId: "large-item",
+            inline: { kind: "text", text: "5kgを注文" },
+          },
+          {
+            ...base,
+            documentId: "claim",
+            inline: { kind: "personal_statement", text: "二人分をまとめて購入" },
+            observation: {
+              origin: "mcp",
+              rationale: "家族カードの記載と一致",
+              confidence: "medium",
+            },
+          },
+          { ...base, documentId: "url", inline: { kind: "url", text: externalUrl } },
+          {
+            ...base,
+            documentId: "reference",
+            inline: { kind: "external_reference", text: "外部明細\n番号123" },
+          },
+          { ...base, documentId: "receipt", mimeType: "application/pdf", filename: "領収書.pdf" },
+        ],
+      },
+    }),
+  );
+  await page.goto(evidenceStory);
+  const region = page.getByRole("region", { name: "レシート・添付" });
+  await expect(region.getByRole("article").filter({ hasText: "5kgを注文" })).toContainText("お米");
+  await expect(region.getByRole("article").filter({ hasText: "本人申告" })).toContainText(
+    "取引全体",
+  );
+  await expect(region.getByText("二人分をまとめて購入", { exact: true })).toBeVisible();
+  await expect(region.getByText("推定(中)", { exact: true })).toBeVisible();
+  await expect(region.getByText("家族カードの記載と一致", { exact: true })).toBeVisible();
+  await expect(region.getByText("外部参照", { exact: true })).toBeVisible();
+  await expect(region.getByText("外部明細 番号123", { exact: true })).toBeVisible();
+  await expect(region.getByText(externalUrl, { exact: true })).toBeVisible();
+  await expect(region.getByRole("link")).toHaveCount(1);
+  await expect(region.getByRole("link", { name: "領収書.pdfを開く" })).toHaveAttribute(
+    "href",
+    "/documents/receipt/content",
+  );
+  expect(externalRequests).toEqual([]);
+  expect(await page.locator("html").evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+});
+
+test("添付のアクセスが失効すると、取得済みの本文を表示しない", async ({ page }) => {
+  let status = 200;
+  await page.route("**/purchases/large/evidence", (route) =>
+    route.fulfill({
+      status,
+      json: {
+        evidence: [
+          {
+            documentId: "private",
+            mimeType: "text/plain",
+            sourceKind: "other",
+            inline: { kind: "personal_statement", text: "非公開メモ" },
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(evidenceStory);
+  await expect(page.getByText("非公開メモ", { exact: true })).toBeVisible();
+  status = 404;
+  await page.getByRole("button", { name: "確定", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "駅前店" })).toBeVisible();
+  await page.getByText("確認を取り消す (1件)", { exact: true }).click();
+  await page.getByRole("button", { name: "未確認に戻す" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "添付を取得できませんでした。" }),
+  ).toBeVisible();
+  await expect(page.getByText("非公開メモ", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "編集", exact: true })).toBeDisabled();
+});

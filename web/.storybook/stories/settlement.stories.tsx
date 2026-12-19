@@ -93,6 +93,7 @@ const meta = {
       graphql: {
         ...graphql,
         ...(parameters.live && { SettlementQuery: liveSettlement }),
+        ...(parameters.recordTransfer && { SettlementRecordTransferMutation: recordTransfer }),
         ...(parameters.recordDeposit && { SettlementRecordSharedDepositMutation: recordDeposit }),
         ...(parameters.legacyFunding && { SettlementRecordFundingMutation: recordLegacyFunding }),
       },
@@ -113,6 +114,18 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Balances: Story = {};
+
+const recordTransfer = fn(() => ({
+  recordTransfer: {
+    __typename: "RecordTransferSuccess",
+    result: { __typename: "AdvanceTransferLedgerEntry", id: "story-transfer" },
+  },
+}));
+
+export const MemberTransfer: Story = {
+  args: { household: { ...storyHousehold, id: "story-member-transfer", accounts: [] } },
+  parameters: { recordTransfer: true },
+};
 
 export const LiveBalances: Story = { parameters: { live: true } };
 

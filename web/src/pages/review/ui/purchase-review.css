@@ -89,3 +89,23 @@
 .review-attachment-preview > img {
   object-fit: contain;
 }
+
+.review-evidence {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.review-evidence + .review-evidence {
+  padding-block-start: 0.75rem;
+}
+
+.review-evidence p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.review-evidence-target {
+  font-size: 0.875rem;
+}

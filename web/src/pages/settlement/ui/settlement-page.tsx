@@ -109,9 +109,7 @@ export function SettlementPage({
             type="button"
             aria-expanded={transfer.transferOpen}
             disabled={pending || loanState.hasPendingRepayment || household.members.length < 2}
-            onClick={() => {
-              transfer.toggle(loanState.hasPendingRepayment);
-            }}
+            onClick={transfer.toggle}
           >
             {!transfer.transferOpen && <Plus size={16} aria-hidden="true" />}
             {transfer.transferOpen ? "入力を閉じる" : "送金を記録"}
@@ -128,13 +126,15 @@ export function SettlementPage({
             transferPaymentAccountId={transfer.transferPaymentAccountId}
             transferDestinationAccountId={transfer.transferDestinationAccountId}
             transferAmount={transfer.transferAmount}
+            transferDate={transfer.transferDate}
+            maxTransferDate={transfer.maxTransferDate}
             transferDescription={transfer.transferDescription}
             invalidTransferAmount={invalidTransferAmount}
+            invalidTransferDate={transfer.invalidTransferDate}
             onSubmit={transfer.save}
             onKindChange={(kind) => {
               transfer.markUnsaved();
               transfer.setTransferKind(kind);
-              transfer.setTransferAmount("");
               setError("");
             }}
             onFromChange={(memberId) => {
@@ -144,6 +144,11 @@ export function SettlementPage({
             onToChange={(memberId) => {
               transfer.markUnsaved();
               transfer.setTransferTo(memberId);
+            }}
+            onSwap={transfer.swapParticipants}
+            onDateChange={(date) => {
+              transfer.markUnsaved();
+              transfer.setTransferDate(date);
             }}
             onPaymentAccountChange={(accountId) => {
               transfer.markUnsaved();

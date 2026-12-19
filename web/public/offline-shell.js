@@ -197,9 +197,10 @@ function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
     const amountYen = Number(row.amount);
     if (
       !name ||
+      Array.from(name).length > 240 ||
       !(recorded ? /^-?\d+$/ : /^\d+$/).test(row.amount.trim()) ||
       !Number.isSafeInteger(amountYen) ||
-      (recorded ? amountYen === 0 : amountYen < 1) ||
+      (!recorded && amountYen < 1) ||
       Math.abs(amountYen) > 1_000_000_000_000
     )
       throw new Error("品目名と金額を確認してください。");
@@ -289,6 +290,30 @@ function addInput(parent, labelText, name, value, type = "text", inputMode) {
   if (inputMode) input.inputMode = inputMode;
   label.append(input);
   parent.append(label);
+  return input;
+}
+
+function addAmountSignButton(input) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary offline-amount-sign";
+  button.setAttribute("aria-label", "金額の正負を切り替える");
+  button.textContent = "±";
+  const label = input.closest("label");
+  const field = document.createElement("div");
+  field.className = "offline-field";
+  const controls = document.createElement("div");
+  controls.className = "offline-amount-control";
+  input.id = `offline-${input.name}`;
+  label.htmlFor = input.id;
+  label.replaceWith(field);
+  controls.append(button, input);
+  field.append(label, controls);
+  button.addEventListener("click", () => {
+    input.value = input.value.startsWith("-") ? input.value.slice(1) : `-${input.value}`;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+  });
 }
 
 function showMessage(title, message) {
@@ -466,7 +491,15 @@ async function start() {
         legend.textContent = `品目 ${index + 1}`;
         fieldset.append(legend);
         addInput(fieldset, "商品名", `item-${index}-name`, item.name);
-        addInput(fieldset, "金額", `item-${index}-amount`, item.amount, "text", "numeric");
+        const amount = addInput(
+          fieldset,
+          "金額",
+          `item-${index}-amount`,
+          item.amount,
+          "text",
+          "numeric",
+        );
+        if (recorded) addAmountSignButton(amount);
         const remove = document.createElement("button");
         remove.className = "secondary";
         remove.type = "button";
@@ -490,8 +523,13 @@ async function start() {
       occurredAt.type = includeTime.checked ? "datetime-local" : "date";
       occurredAt.value = includeTime.checked && date ? `${date}T${time}` : date;
     });
-    form.elements.namedItem("itemName").value = currentDraft.itemName;
-    form.elements.namedItem("itemAmount").value = currentDraft.itemAmount;
+    const itemName = form.elements.namedItem("itemName");
+    const itemAmount = form.elements.namedItem("itemAmount");
+    itemName.value = currentDraft.itemName;
+    itemName.enterKeyHint = "next";
+    itemAmount.value = currentDraft.itemAmount;
+    itemAmount.enterKeyHint = "done";
+    if (recorded) addAmountSignButton(itemAmount);
     renderItems();
     form.hidden = false;
     openDraft.hidden = true;
@@ -700,9 +738,7 @@ async function start() {
       }
     };
 
-    document.querySelector("#add-item").addEventListener("click", () => {
-      const itemName = form.elements.namedItem("itemName");
-      const itemAmount = form.elements.namedItem("itemAmount");
+    const addItem = () => {
       if (!itemName.value && !itemAmount.value) {
         itemName.focus();
         return;
@@ -723,7 +759,18 @@ async function start() {
       renderItems();
       scheduleSave();
       itemName.focus();
-    });
+    };
+    document.querySelector("#add-item").addEventListener("click", addItem);
+    for (const [input, advance] of [
+      [itemName, () => itemAmount.focus()],
+      [itemAmount, addItem],
+    ]) {
+      input.addEventListener("keydown", (event) => {
+        if (event.isComposing || event.keyCode === 229 || event.key !== "Enter") return;
+        event.preventDefault();
+        advance();
+      });
+    }
     itemList.addEventListener("click", (event) => {
       const button = event.target.closest("[data-remove-item]");
       if (!button) return;

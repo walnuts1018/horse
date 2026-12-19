@@ -274,3 +274,5 @@ export type {
 
 export type { McpReviewPermissionsMutation } from "./__generated__/McpReviewPermissionsMutation.graphql";
 export type { McpReviewPermissionsQuery } from "./__generated__/McpReviewPermissionsQuery.graphql";
+
+export { inlineEvidenceKinds, type PurchaseEvidence } from "./purchase-evidence";

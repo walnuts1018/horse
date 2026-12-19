@@ -5,7 +5,7 @@ import { fn } from "storybook/test";
 
 import type { Purchase } from "../../src/shared/api";
 
-import { EditPendingPurchaseForm } from "../../src/pages/ledger";
+import { EditPendingPurchaseForm, readPurchaseEvidence } from "../../src/pages/ledger";
 import { PurchaseReviewQueue, PurchaseReviewQueueView, ReviewPage } from "../../src/pages/review";
 import {
   mockStoryApi,
@@ -56,13 +56,16 @@ const purchase = (id: string, merchant: string, totalYen: number): Purchase => (
 function ReviewStory({
   empty = false,
   initiallyDeleted = false,
+  withEvidence = false,
 }: {
   empty?: boolean;
   initiallyDeleted?: boolean;
+  withEvidence?: boolean;
 }) {
   const [records, setRecords] = useState<Purchase[]>(() => {
     if (empty) return [];
     const large = purchase("large", "中央市場", 4000);
+    large.hasEvidence = withEvidence;
     if (initiallyDeleted) {
       large.reviewStatus = "DELETED";
       large.revision = 2;
@@ -87,7 +90,7 @@ function ReviewStory({
           purchases={records}
           deleted={records.filter(({ reviewStatus }) => reviewStatus === "DELETED")}
           onUnsavedChanges={fn()}
-          readAttachments={async () => []}
+          readAttachments={withEvidence ? readPurchaseEvidence : async () => []}
           renderEditor={(options) => (
             <EditPendingPurchaseForm {...options} household={storyHousehold} />
           )}
@@ -227,3 +230,5 @@ export const Reconnect: Story = {
 };
 
 export const WithDeleted: Story = { args: { initiallyDeleted: true } };
+
+export const WithEvidence: Story = { args: { withEvidence: true } };

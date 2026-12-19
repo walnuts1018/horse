@@ -1,7 +1,7 @@
 import { useEffect, useState, type SubmitEvent } from "react";
 
 import { makeIdempotencyKey, MutationUserError, type Household } from "../../../shared/api";
-import { errorMessage } from "../../../shared/lib";
+import { errorMessage, formatTokyoDate, parseTokyoDateTimeLocal } from "../../../shared/lib";
 import { recordSettlementTransfer } from "../api/settlement-mutations";
 import {
   clearTransferIntent,
@@ -30,6 +30,14 @@ export function useSettlementTransfer({
   const [transferTo, setTransferTo] = useState(household.members[1]?.id ?? "");
   const [transferKind, setTransferKind] = useState<"ADVANCE" | "LOAN" | "GIFT">("ADVANCE");
   const [transferAmount, setTransferAmount] = useState("");
+  const [transferDateInput, setTransferDate] = useState<string | null>(null);
+  const [today, setToday] = useState(() => formatTokyoDate(new Date().toISOString()));
+  const transferDate = transferDateInput ?? today;
+  const transferOccurredAt = parseTokyoDateTimeLocal(`${transferDate}T00:00`);
+  const invalidTransferDate =
+    !transferOccurredAt ||
+    formatTokyoDate(transferOccurredAt) !== transferDate ||
+    transferDate > today;
   const [transferDescription, setTransferDescription] = useState("");
   const [transferPaymentAccountId, setTransferPaymentAccountId] = useState("");
   const [transferDestinationAccountId, setTransferDestinationAccountId] = useState("");
@@ -49,6 +57,7 @@ export function useSettlementTransfer({
             setTransferFrom(input.fromMemberId);
             setTransferTo(input.toMemberId);
             setTransferAmount(String(input.amountYen));
+            setTransferDate(formatTokyoDate(input.occurredAt));
             setTransferDescription(input.description);
             setTransferPaymentAccountId(input.paymentAccountId ?? "");
             setTransferDestinationAccountId(input.destinationAccountId ?? "");
@@ -65,12 +74,21 @@ export function useSettlementTransfer({
   }, [household.id, setError]);
 
   const markUnsaved = () => setHasUnsavedTransfer(true);
-  const toggle = (hasPendingLoanRepayment: boolean) => {
-    if (transferOpen || hasPendingTransfer || hasPendingLoanRepayment) setHasUnsavedTransfer(false);
-    else markUnsaved();
-    setTransferOpen(!transferOpen);
+  const toggle = () => {
+    setToday(formatTokyoDate(new Date().toISOString()));
+    setTransferOpen((open) => !open);
+  };
+  const swapParticipants = () => {
+    if (hasPendingTransfer || !transferFrom || !transferTo) return;
+    setTransferFrom(transferTo);
+    setTransferTo(transferFrom);
+    // 送金の向きが変わると、それまで指定した口座は元の送金元と送金先に対応しなくなる。
+    setTransferPaymentAccountId("");
+    setTransferDestinationAccountId("");
+    markUnsaved();
   };
   const prepareLoan = () => {
+    setToday(formatTokyoDate(new Date().toISOString()));
     markUnsaved();
     setTransferKind("LOAN");
     setTransferAmount("");
@@ -89,9 +107,12 @@ export function useSettlementTransfer({
         throw new Error("貸付残高から返済を再試行してください");
       }
       const amountYen = existingIntent?.input.amountYen ?? parseSettlementYen(transferAmount);
+      const occurredAt = existingIntent?.input.occurredAt ?? transferOccurredAt;
       if (
         amountYen === null ||
-        (!existingIntent && (!transferFrom || !transferTo || transferFrom === transferTo))
+        occurredAt === null ||
+        (!existingIntent &&
+          (!transferFrom || !transferTo || transferFrom === transferTo || invalidTransferDate))
       ) {
         return;
       }
@@ -105,7 +126,7 @@ export function useSettlementTransfer({
           paymentAccountId: transferPaymentAccountId || null,
           destinationAccountId: transferDestinationAccountId || null,
           amountYen,
-          occurredAt: new Date().toISOString(),
+          occurredAt,
           description: transferDescription.trim() || "メンバー間の送金",
           idempotencyKey,
           kind: transferKind,
@@ -120,6 +141,7 @@ export function useSettlementTransfer({
       clearTransferIntent(household.id);
       setPendingTransfer(null);
       setTransferAmount("");
+      setTransferDate(null);
       setTransferDescription("");
       setTransferPaymentAccountId("");
       setTransferDestinationAccountId("");
@@ -142,11 +164,15 @@ export function useSettlementTransfer({
   return {
     hasPendingTransfer,
     hasUnsavedTransfer,
+    invalidTransferDate,
     markUnsaved,
+    maxTransferDate: today,
     pendingTransfer,
     prepareLoan,
     save,
+    swapParticipants,
     transferAmount,
+    transferDate,
     transferDescription,
     transferDestinationAccountId,
     transferFrom,
@@ -156,6 +182,7 @@ export function useSettlementTransfer({
     transferTo,
     toggle,
     setTransferAmount,
+    setTransferDate,
     setTransferDescription,
     setTransferDestinationAccountId,
     setTransferFrom,

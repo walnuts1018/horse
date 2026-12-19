@@ -529,7 +529,7 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
     request,
     baseURL!,
     "はじめての家計簿",
-    [],
+    ["共同"],
   );
   const homeUrl = `/households/${householdId}`;
   await page.goto(homeUrl);
@@ -550,6 +550,12 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   await page.getByLabel("金額", { exact: true }).first().fill("30");
   await page.getByRole("button", { name: "金額の正負を切り替える", exact: true }).click();
   await page.getByRole("button", { name: "品目を追加" }).click();
+  await page.getByRole("button", { name: /値引きの負担割合/ }).click();
+  await page.getByRole("button", { name: "円額を指定" }).click();
+  await page.getByLabel("E2E Testerの負担額", { exact: true }).fill("0");
+  await page.getByLabel("共同の負担額", { exact: true }).fill("30");
+  await page.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(page.getByRole("button", { name: /値引きの負担割合.*共同.*30/ })).toBeVisible();
   await page.getByLabel("品名", { exact: true }).first().fill("試供品");
   await page.getByLabel("金額", { exact: true }).first().fill("0");
   const payer = page.getByLabel("支払い元", { exact: true });
@@ -575,9 +581,13 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   expect(input.items.map((item: { amountYen: number }) => item.amountYen)).toEqual([230, -30, 0]);
   expect(input).not.toHaveProperty("paymentAllocations");
   expect(input.items[0]).not.toHaveProperty("allocations");
+  expect(input.items[1].memberAllocations).toEqual([{ memberId: expect.any(String), weight: 1 }]);
   const result = await response.json();
   expect(result.errors).toBeUndefined();
   expect(result.data.createAndPostPurchase.__typename).toBe("CreateAndPostPurchaseSuccess");
+  expect(result.data.createAndPostPurchase.result.items[1].memberAllocations).toEqual([
+    { memberId: input.items[1].memberAllocations[0].memberId, weight: 1, amountYen: -30 },
+  ]);
   await expect(page.getByText("パン屋").first()).toBeVisible();
   await page.goto(homeUrl);
   await expect(page.getByRole("heading", { name: "最近の買い物" })).toBeVisible();

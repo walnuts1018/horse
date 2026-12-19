@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parsePastedPurchaseItems } from "./parse-pasted-purchase-items";
+import { parsePastedPurchaseItems, reviewedPurchaseItems } from "./parse-pasted-purchase-items";
 
 describe("pasted purchase items", () => {
   it("TSVの金額に含まれるカンマを保持する", () => {
@@ -51,4 +51,20 @@ describe("pasted purchase items", () => {
       invalidRowCount: 1,
     });
   });
+});
+
+it("貼り付け後に修正した明細も同じ制約と元の行順で追加する", () => {
+  const parsed = parsePastedPurchaseItems("牛乳\t248\n返品\t金額\n試供品\t0");
+  const row = { rowNumber: 2, name: "返品", amount: "−￥４０円" };
+  expect(reviewedPurchaseItems({ ...parsed, invalidRows: [row] })).toEqual([
+    { rowNumber: 1, name: "牛乳", amount: "248" },
+    { rowNumber: 2, name: "返品", amount: "-40" },
+    { rowNumber: 3, name: "試供品", amount: "0" },
+  ]);
+  expect(
+    reviewedPurchaseItems({ ...parsed, invalidRows: [{ ...row, amount: "1000000000001" }] }),
+  ).toBeNull();
+  expect(
+    reviewedPurchaseItems({ ...parsed, invalidRows: [{ ...row, name: "あ".repeat(241) }] }),
+  ).toBeNull();
 });

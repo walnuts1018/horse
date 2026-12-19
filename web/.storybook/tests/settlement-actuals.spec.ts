@@ -106,3 +106,27 @@ test("別の操作による精算更新で月と編集中の送金を維持す�
   });
   await expect(balance).toContainText("+￥50");
 });
+
+test("2人の送金を逆方向・過去の日付で記録し、入力を閉じても内容を保持する", async ({ page }) => {
+  await page.goto(
+    `/iframe.html?id=${encodeURIComponent("画面-精算--member-transfer")}&viewMode=story`,
+  );
+  await page.getByRole("button", { name: "送金を記録", exact: true }).click();
+  const form = page.locator(".settlement-transfer-entry-form");
+  const from = form.getByRole("combobox", { name: "送金元" });
+  const to = form.getByRole("combobox", { name: "送金先" });
+  const date = form.getByLabel("送金日");
+  const amount = form.getByRole("textbox", { name: "金額", exact: true });
+  await expect(form.getByRole("combobox")).toHaveCount(2);
+  await form.getByRole("button", { name: "送金元と送金先を入れ替える" }).click();
+  await expect(from).toHaveValue("story-taro");
+  await expect(to).toHaveValue("story-hanako");
+  await date.fill("2026-12-10");
+  await amount.fill("680");
+  await page.getByRole("button", { name: "入力を閉じる" }).click();
+  await page.getByRole("button", { name: "送金を記録", exact: true }).click();
+  await expect(date).toHaveValue("2026-12-10");
+  await expect(amount).toHaveValue("680");
+  await form.getByRole("button", { name: "送金を記録", exact: true }).click();
+  await expect(page.getByText("送金を記録しました", { exact: true })).toBeVisible();
+});

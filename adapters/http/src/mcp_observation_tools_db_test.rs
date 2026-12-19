@@ -22,6 +22,7 @@ async fn exercise(pool: &PgPool) {
     let household = Uuid::now_v7();
     let member = Uuid::now_v7();
     let other_household = Uuid::now_v7();
+    let outsider = Uuid::now_v7();
     let purchase = Uuid::now_v7();
     let subject = format!("observations-{member}");
     {
@@ -46,6 +47,24 @@ async fn exercise(pool: &PgPool) {
             .values((
                 household_members::household_id.eq(household),
                 household_members::member_id.eq(member),
+                household_members::role.eq("MEMBER"),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        insert_into(members::table)
+            .values((
+                members::id.eq(outsider),
+                members::oidc_subject.eq("observations-outsider"),
+                members::display_name.eq("Outsider"),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        insert_into(household_members::table)
+            .values((
+                household_members::household_id.eq(other_household),
+                household_members::member_id.eq(outsider),
                 household_members::role.eq("MEMBER"),
             ))
             .execute(&mut conn)
@@ -114,6 +133,20 @@ async fn exercise(pool: &PgPool) {
     .unwrap();
     assert_eq!(made_link["state"], "linked");
     assert_eq!(made_link["linked_entity_id"], purchase.to_string());
+
+    let response = crate::purchase_evidence_representation(pool, member, purchase).await;
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let payload = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let payload: Value = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(
+        payload["evidence"][0]["inline"],
+        json!({"kind": "text", "text": "カード明細の抜粋\nMarket 500円"})
+    );
+    let hidden = crate::purchase_evidence_representation(pool, outsider, purchase).await;
+    assert_eq!(hidden.status(), axum::http::StatusCode::NOT_FOUND);
 
     let replay = call("register_observations", rows.clone()).await.unwrap();
     let existing = &replay["observations"][0];
@@ -208,5 +241,8 @@ async fn exercise(pool: &PgPool) {
         .execute(&mut conn)
         .await
         .unwrap();
+    drop(conn);
     assert!(call("register_observations", rows).await.is_err());
+    let revoked = crate::purchase_evidence_representation(pool, member, purchase).await;
+    assert_eq!(revoked.status(), axum::http::StatusCode::NOT_FOUND);
 }

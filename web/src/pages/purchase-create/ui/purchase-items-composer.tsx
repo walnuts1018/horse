@@ -17,6 +17,7 @@ export function PurchaseItemsComposer({
   commandsRef,
   itemTotal,
   itemActions,
+  memberAllocation,
   classNames,
   onChange,
   onDirty,
@@ -62,6 +63,7 @@ export function PurchaseItemsComposer({
           value={value}
           commandsRef={commandsRef}
           itemActions={itemActions}
+          memberAllocation={memberAllocation}
           classNames={{
             itemHeading: classNames.itemHeading,
             itemTable: classNames.itemTable,

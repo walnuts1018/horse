@@ -118,7 +118,10 @@ it("keeps a signed recorded purchase, payer, and member shares without legacy ac
     merchant: "店舗",
     itemName: "",
     itemAmount: "",
-    items: [{ name: "返品", amount: "-100", allocations: [], memberAllocations: weights }],
+    items: [
+      { name: "返品", amount: "-100", allocations: [], memberAllocations: weights },
+      { name: "試供品", amount: "0", allocations: [] },
+    ],
     recording: {
       payer: { kind: "SHARED" },
       paymentIdentifier: "末尾 1234",
@@ -130,7 +133,10 @@ it("keeps a signed recorded purchase, payer, and member shares without legacy ac
     occurredAt: "2026-12-17T15:00:00.000Z",
     datePrecision: "DATE_ONLY",
     recording: draft.recording,
-    items: [{ name: "返品", amountYen: -100, memberAllocations: weights }],
+    items: [
+      { name: "返品", amountYen: -100, memberAllocations: weights },
+      { name: "試供品", amountYen: 0 },
+    ],
   });
   expect(queued).not.toHaveProperty("paymentAllocations");
   expect(makeInput({ ...draft, recording: undefined }, scope, "", "new-id")).toMatchObject({

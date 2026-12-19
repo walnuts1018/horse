@@ -14,11 +14,13 @@ import {
   MutationUserError,
   type Household,
   type Purchase,
+  type PurchaseEvidence,
 } from "../../../shared/api";
 import { errorMessage, formatYen } from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import { canConfirmPurchase, pendingPurchasesByAmount } from "../model/review-queue";
 import { ReviewBatch } from "./review-batch";
+import { ReviewEvidence } from "./review-evidence";
 
 import "./purchase-review.css";
 
@@ -39,12 +41,6 @@ type EditorOptions = {
   onSaved: () => void;
   linkedItems: Set<string>;
 };
-type Attachment = {
-  documentId: string;
-  itemId?: string | null;
-  mimeType: string;
-};
-
 export function ReviewPage({ children, tabs }: { children: ReactNode; tabs: ReactNode }) {
   return (
     <section className="review-page">
@@ -68,7 +64,10 @@ export function PurchaseReviewQueue({
 }: {
   household: Household;
   onUnsavedChanges: (value: boolean) => void;
-  readAttachments: (purchaseId: string, signal?: AbortSignal) => Promise<readonly Attachment[]>;
+  readAttachments: (
+    purchaseId: string,
+    signal?: AbortSignal,
+  ) => Promise<readonly PurchaseEvidence[]>;
   renderEditor: (props: EditorOptions) => ReactNode;
   review: Reviewer;
 }) {
@@ -144,7 +143,10 @@ export function PurchaseReviewQueueView({
 }: {
   household: Household;
   onUnsavedChanges: (value: boolean) => void;
-  readAttachments: (purchaseId: string, signal?: AbortSignal) => Promise<readonly Attachment[]>;
+  readAttachments: (
+    purchaseId: string,
+    signal?: AbortSignal,
+  ) => Promise<readonly PurchaseEvidence[]>;
   renderEditor: (props: EditorOptions) => ReactNode;
   review: Reviewer;
   purchases: readonly Purchase[];
@@ -408,10 +410,6 @@ function ReviewRecovery({
   );
 }
 
-function attachmentContentUrl(id: string) {
-  return `/documents/${encodeURIComponent(id)}/content`;
-}
-
 function PurchaseReviewCard({
   household,
   purchase,
@@ -428,7 +426,10 @@ function PurchaseReviewCard({
 }: {
   household: Household;
   purchase: Purchase;
-  readAttachments: (purchaseId: string, signal?: AbortSignal) => Promise<readonly Attachment[]>;
+  readAttachments: (
+    purchaseId: string,
+    signal?: AbortSignal,
+  ) => Promise<readonly PurchaseEvidence[]>;
   renderEditor: (props: EditorOptions) => ReactNode;
   review: Reviewer;
   dirty: boolean;
@@ -447,16 +448,14 @@ function PurchaseReviewCard({
   const attempt = useRef<{ decision: Decision; revision: number; key: string }>(null);
   const [conflict, setConflict] = useState<number>();
   const attachments = useQuery({
-    queryKey: ["review-attachments", household.id, purchase.id],
+    queryKey: ["review-attachments", household.id, purchase.id, purchase.revision],
     queryFn: ({ signal }) => readAttachments(purchase.id, signal),
     enabled: purchase.hasEvidence,
+    gcTime: 0,
+    retry: false,
   });
-  const linkedItems = new Set(
-    (attachments.data ?? []).flatMap(({ itemId }) => (itemId ? [itemId] : [])),
-  );
-  const documents = [
-    ...new Map((attachments.data ?? []).map((entry) => [entry.documentId, entry])).values(),
-  ];
+  const evidence = purchase.hasEvidence && attachments.isSuccess ? attachments.data : [];
+  const linkedItems = new Set(evidence.flatMap(({ itemId }) => (itemId ? [itemId] : [])));
   const stale = conflict === purchase.revision;
   const submit = async (decision: Decision) => {
     if (
@@ -509,7 +508,7 @@ function PurchaseReviewCard({
   return (
     <>
       <div className="review-workbench">
-        <section className="panel" aria-label="レシートと添付">
+        <section className="panel" aria-label="レシート・添付">
           <h3>レシート・添付</h3>
           {attachments.isError && <InlineError message="添付を取得できませんでした。" />}
           {attachments.isError && (
@@ -522,19 +521,10 @@ function PurchaseReviewCard({
             </button>
           )}
           {purchase.hasEvidence && attachments.isPending && <output>読み込み中…</output>}
-          {!purchase.hasEvidence && <p>添付なし</p>}
-          {documents.map(({ documentId, mimeType }, index) => (
-            <div key={documentId}>
-              <a href={attachmentContentUrl(documentId)} target="_blank" rel="noreferrer">
-                添付 {index + 1}を開く
-              </a>
-              {mimeType.startsWith("image/") && (
-                <div className="review-attachment-preview">
-                  <img alt={`添付 ${index + 1}`} src={attachmentContentUrl(documentId)} />
-                </div>
-              )}
-            </div>
-          ))}
+          {(!purchase.hasEvidence || (attachments.isSuccess && !evidence.length)) && (
+            <p>添付なし</p>
+          )}
+          <ReviewEvidence entries={evidence} items={purchase.items} />
         </section>
         <section className="panel" aria-label="取引の内容">
           <h3>支払元 {payerLabel || "未確認"}</h3>

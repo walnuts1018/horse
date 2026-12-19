@@ -293,7 +293,8 @@ details[open] > .settlement-disclosure-row > svg {
   gap: 14px 12px;
 }
 
-.transfer-form > label {
+.transfer-form > label,
+.transfer-direction-member {
   display: grid;
   min-width: 0;
   gap: 6px;
@@ -303,7 +304,8 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 .transfer-form > label > input,
-.transfer-form > label > select {
+.transfer-form > label > select,
+.transfer-direction-member > select {
   width: 100%;
   min-width: 0;
   min-height: 44px;
