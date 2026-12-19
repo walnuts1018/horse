@@ -171,13 +171,7 @@ async fn transient_polling_errors_keep_the_stream_alive_with_backoff() {
     let pool = horse_postgres_common::connect(postgres.connection_url())
         .await
         .unwrap();
-    let mut state = super::EventsStreamState::new(
-        pool,
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-        [3; 32],
-        0,
-    );
+    let mut state = super::EventsStreamState::new(pool, Uuid::now_v7(), Uuid::now_v7(), [3; 32], 0);
     let event = tokio::time::timeout(std::time::Duration::from_secs(5), state.next_event())
         .await
         .expect("stream must not end on a transient database error")

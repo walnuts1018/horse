@@ -668,7 +668,9 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.message, "shared purchase draft not found");
         assert_eq!(
-            query.revision_calls.load(std::sync::atomic::Ordering::SeqCst),
+            query
+                .revision_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
             0
         );
     }

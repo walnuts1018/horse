@@ -56,12 +56,8 @@ impl McpGatewayConfig {
 }
 
 fn parse_assertion_header(value: &str) -> Result<HeaderName, Error> {
-    let name = HeaderName::try_from(value.trim()).map_err(|_| {
-        Error::new(
-            ErrorKind::InvalidInput,
-            "Invalid MCP JWT header name",
-        )
-    })?;
+    let name = HeaderName::try_from(value.trim())
+        .map_err(|_| Error::new(ErrorKind::InvalidInput, "Invalid MCP JWT header name"))?;
     // CookieやHostをアサーション用に取り除くと、後続の処理が本来のリクエスト情報を失う。
     if name == header::COOKIE || name == header::HOST {
         return Err(Error::new(
@@ -173,7 +169,10 @@ mod tests {
             headers.insert(name.clone(), HeaderValue::from_static(subject));
             assert!(assertion_header(&headers, &name).is_none());
         }
-        headers.insert(name.clone(), HeaderValue::from_str(&"x".repeat(8193)).unwrap());
+        headers.insert(
+            name.clone(),
+            HeaderValue::from_str(&"x".repeat(8193)).unwrap(),
+        );
         assert!(assertion_header(&headers, &name).is_none());
         headers.insert(name.clone(), HeaderValue::from_static("000123456789"));
         assert_eq!(assertion_header(&headers, &name), Some("000123456789"));

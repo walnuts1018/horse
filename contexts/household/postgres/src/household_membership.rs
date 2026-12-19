@@ -633,11 +633,9 @@ async fn delete_household_inner(
     (*pooled)
         .transaction::<PersistedMembershipChange, HouseholdMembershipError, _>(async |conn| {
             let mut operations = PostgresMembershipOperations::new(conn);
-            let household_id = household_application::membership::delete_household(
-                &mut operations,
-                command,
-            )
-            .await?;
+            let household_id =
+                household_application::membership::delete_household(&mut operations, command)
+                    .await?;
             Ok(PersistedMembershipChange { household_id })
         })
         .await
@@ -645,7 +643,8 @@ async fn delete_household_inner(
 
 fn map_workflow_failure(
     error: HouseholdMembershipError,
-) -> WorkflowFailure<MembershipError, HouseholdMembershipError> {    match error {
+) -> WorkflowFailure<MembershipError, HouseholdMembershipError> {
+    match error {
         HouseholdMembershipError::InvalidUuid(_) => {
             WorkflowFailure::Decision(MembershipError::InvalidIdentifier)
         }

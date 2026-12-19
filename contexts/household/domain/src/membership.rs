@@ -249,9 +249,7 @@ mod tests {
     fn only_owners_can_delete_a_household() {
         let actor_id = ActorId::new(Uuid::from_u128(1).to_string()).unwrap();
         let household_id = HouseholdId::new(Uuid::from_u128(2).to_string()).unwrap();
-        assert!(
-            decide_delete_household(actor_id, household_id, Some("OWNER")).is_ok()
-        );
+        assert!(decide_delete_household(actor_id, household_id, Some("OWNER")).is_ok());
         for role in [Some("MEMBER"), None] {
             assert_eq!(
                 decide_delete_household(actor_id, household_id, role),

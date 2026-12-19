@@ -228,6 +228,7 @@ pub async fn delete_household<O: DeleteHouseholdOperations>(
     let actor_role = operations
         .load_actor_role(&command.household_id, &command.actor_id)
         .await?;
-    let decision = membership::decide_delete_household(actor_id, household_id, actor_role.as_deref())?;
+    let decision =
+        membership::decide_delete_household(actor_id, household_id, actor_role.as_deref())?;
     operations.delete(decision).await
 }

@@ -47,9 +47,9 @@ impl AppConfig {
         let read = |name: &'static str| match lookup(name) {
             Ok(value) => Ok(Some(value)),
             Err(env::VarError::NotPresent) => Ok(None),
-            Err(env::VarError::NotUnicode(_)) => Err(ConfigError::Invalid(format!(
-                "{name} must be valid UTF-8"
-            ))),
+            Err(env::VarError::NotUnicode(_)) => {
+                Err(ConfigError::Invalid(format!("{name} must be valid UTF-8")))
+            }
         };
         let required = |name: &'static str| {
             read(name)?
@@ -63,9 +63,7 @@ impl AppConfig {
                 .parse::<u16>()
                 .ok()
                 .filter(|port| *port != 0)
-                .ok_or_else(|| {
-                    ConfigError::Invalid("PORT must be a non-zero u16".to_owned())
-                })?,
+                .ok_or_else(|| ConfigError::Invalid("PORT must be a non-zero u16".to_owned()))?,
             None => 8080,
         };
         let database_url = required("DATABASE_URL")?;
@@ -170,7 +168,11 @@ mod tests {
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect::<HashMap<_, _>>();
-        AppConfig::from_lookup(|name| vars.get(name).cloned().ok_or(std::env::VarError::NotPresent))
+        AppConfig::from_lookup(|name| {
+            vars.get(name)
+                .cloned()
+                .ok_or(std::env::VarError::NotPresent)
+        })
     }
 
     fn base() -> Vec<(&'static str, &'static str)> {
@@ -213,7 +215,10 @@ mod tests {
         ));
         assert!(matches!(
             load(&[
-                ("DATABASE_URL", "postgres://horse:horse@127.0.0.1:25432/horse"),
+                (
+                    "DATABASE_URL",
+                    "postgres://horse:horse@127.0.0.1:25432/horse"
+                ),
                 ("FRONTEND_ORIGIN", "http://localhost:3000"),
             ]),
             Err(ConfigError::Missing("PUBLIC_ORIGIN"))
@@ -247,7 +252,10 @@ mod tests {
             ("MCP_JWT_HEADER", "x-custom-assertion"),
             ("MCP_JWT_ISSUER", "https://auth.example/realms/horse"),
             ("MCP_JWT_AUDIENCE", "horse-mcp-client"),
-            ("MCP_JWT_JWKS_URL", "https://auth.example/realms/horse/certs"),
+            (
+                "MCP_JWT_JWKS_URL",
+                "https://auth.example/realms/horse/certs",
+            ),
             ("MCP_JWT_USER_ID_CLAIM", "zitadel_sub"),
         ]))
         .unwrap();

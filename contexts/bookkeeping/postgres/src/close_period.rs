@@ -85,10 +85,8 @@ pub async fn close_period(
         policy,
     };
     // 家計ロックを待つ間に完了した記帳や月締めを集計に含めるため、ロック取得後の各クエリで最新のコミットを参照する。
-    let transaction_result = horse_postgres_common::with_read_committed_retry(
-        pool,
-        &mut attempt,
-        |attempt, conn| {
+    let transaction_result =
+        horse_postgres_common::with_read_committed_retry(pool, &mut attempt, |attempt, conn| {
             Box::pin(async move {
                 let mut operations = PgClosePeriodOperations {
                     conn,
@@ -104,9 +102,8 @@ pub async fn close_period(
                     .await
                     .map_err(TransactionError::Workflow)
             })
-        },
-    )
-    .await;
+        })
+        .await;
     match transaction_result {
         Ok(result) => Ok(result),
         Err(TransactionError::Workflow(error)) => Err(match error {
@@ -742,9 +739,8 @@ async fn persist_close_period_in_transaction(
         .iter()
         .map(|snapshot| {
             let purchase_id = parse_decision_uuid(snapshot.id.as_str())?;
-            let purchase_revision = i64::try_from(snapshot.revision).map_err(|_| {
-                ClosePeriodPersistenceError::NumericOutOfRange("purchase revision")
-            })?;
+            let purchase_revision = i64::try_from(snapshot.revision)
+                .map_err(|_| ClosePeriodPersistenceError::NumericOutOfRange("purchase revision"))?;
             Ok((
                 public::settlement_run_purchase_snapshots::household_id.eq(household_id),
                 public::settlement_run_purchase_snapshots::settlement_run_id.eq(settlement_run_id),
@@ -843,7 +839,7 @@ fn settlement_line_is_valid(line: &SettlementLine) -> bool {
     }
     // 永続化前の決定をドメイン層と同じ範囲・同じ計算式で検証し、層ごとに許容額がずれないようにする。
     let calculated =
-        bookkeeping_domain::settlement::calculate_settlement(bookkeeping_domain::settlement::SettlementInput {
+        bookkeeping_domain::calculate_settlement(bookkeeping_domain::SettlementInput {
             scheduled_yen: line.scheduled_yen,
             paid_yen: line.paid_yen,
             previous_owed_yen: line.carry_yen,

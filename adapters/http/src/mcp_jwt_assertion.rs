@@ -96,9 +96,8 @@ impl JwtAssertionVerifier {
                 "MCP JWT audience must not be empty",
             ));
         }
-        let jwks_url = parse_https(jwks_url).ok_or_else(|| {
-            Error::new(ErrorKind::InvalidInput, "Invalid MCP JWKS URL")
-        })?;
+        let jwks_url = parse_https(jwks_url)
+            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Invalid MCP JWKS URL"))?;
         let user_id_claim = user_id_claim.trim();
         if user_id_claim.is_empty() {
             return Err(Error::new(
@@ -347,7 +346,11 @@ mod tests {
 
     #[tokio::test]
     async fn assertions_require_the_expected_signature_issuer_audience_deadline_and_alias() {
-        let verifier = verifier("https://horse.example/", "horse.example", "horse_zitadel_subject");
+        let verifier = verifier(
+            "https://horse.example/",
+            "horse.example",
+            "horse_zitadel_subject",
+        );
         let fixtures: serde_json::Value =
             serde_json::from_str(include_str!("fixtures/pomerium_assertions.json")).unwrap();
         let jwks = serde_json::from_value(fixtures["jwks"].clone()).unwrap();
@@ -400,7 +403,12 @@ mod tests {
         );
         for (issuer, audience, jwks, claim) in [
             ("", "audience", "https://auth.example/jwks", "sub"),
-            ("http://auth.example", "audience", "https://auth.example/jwks", "sub"),
+            (
+                "http://auth.example",
+                "audience",
+                "https://auth.example/jwks",
+                "sub",
+            ),
             (
                 "https://auth.example",
                 "",
@@ -439,7 +447,10 @@ mod tests {
         );
         assert_eq!(subject_from_claims(&claims, "absent"), None);
         assert_eq!(
-            subject_from_claims(&Map::from_iter([("sub".to_owned(), Value::String("x".to_owned()))]), "zitadel_sub"),
+            subject_from_claims(
+                &Map::from_iter([("sub".to_owned(), Value::String("x".to_owned()))]),
+                "zitadel_sub"
+            ),
             None
         );
         let ambiguous = Map::from_iter([(
@@ -454,13 +465,22 @@ mod tests {
 
     #[tokio::test]
     async fn cached_key_keeps_working_while_jwks_fetch_is_backing_off() {
-        let verifier = verifier("https://horse.example/", "horse.example", "horse_zitadel_subject");
+        let verifier = verifier(
+            "https://horse.example/",
+            "horse.example",
+            "horse_zitadel_subject",
+        );
         let fixtures: serde_json::Value =
             serde_json::from_str(include_str!("fixtures/pomerium_assertions.json")).unwrap();
         let jwks = serde_json::from_value(fixtures["jwks"].clone()).unwrap();
         let stale = Instant::now() - JWKS_CACHE_AGE - Duration::from_secs(1);
         *verifier.0.cache.write().await = Some((stale, jwks));
-        verifier.0.fetch_failure.write().await.record(Instant::now());
+        verifier
+            .0
+            .fetch_failure
+            .write()
+            .await
+            .record(Instant::now());
 
         // 取得バックオフ中はJWKSを取りに行かず、古いキャッシュの鍵で正当な表明を検証できる。
         assert_eq!(
@@ -487,7 +507,8 @@ mod tests {
             failure.record(now);
         }
         assert!(
-            failure.retry_at.unwrap() <= now + JWKS_FETCH_FAILURE_MAX_BACKOFF + Duration::from_millis(250)
+            failure.retry_at.unwrap()
+                <= now + JWKS_FETCH_FAILURE_MAX_BACKOFF + Duration::from_millis(250)
         );
         failure.reset();
         assert!(!failure.is_cooling_down(now));
