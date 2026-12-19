@@ -667,4 +667,34 @@ mod tests {
         assert_eq!(decoded_id, document_id);
         assert_eq!(reference, "receipt/2026-01");
     }
+
+    #[test]
+    fn decoded_node_ids_reject_nil_and_classify_settlements() {
+        use super::DecodedNodeId;
+        use crate::node_id::{NodeKind, encode, encode_str};
+        use async_graphql::ID;
+
+        let purchase_id = Uuid::now_v7();
+        assert!(matches!(
+            DecodedNodeId::decode(&encode(NodeKind::Purchase, purchase_id)).unwrap(),
+            DecodedNodeId::Uuid {
+                kind: NodeKind::Purchase,
+                id
+            } if id == purchase_id
+        ));
+        assert!(DecodedNodeId::decode(&encode(NodeKind::Purchase, Uuid::nil())).is_err());
+        assert!(DecodedNodeId::decode(&ID(encode_str("Unknown", purchase_id).into())).is_err());
+
+        let settlement_id = ID(URL_SAFE_NO_PAD.encode(format!("Settlement:{purchase_id}:2026-01")));
+        match DecodedNodeId::decode(&settlement_id).unwrap() {
+            DecodedNodeId::Settlement {
+                household_id,
+                period,
+            } => {
+                assert_eq!(household_id, purchase_id);
+                assert_eq!(period, "2026-01");
+            }
+            _ => panic!("Settlement:のIDはSettlementとして分類される必要がある"),
+        }
+    }
 }

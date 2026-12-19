@@ -434,10 +434,13 @@ pub async fn review_purchase(
                     MutationErrorCode::Conflict,
                     "締め済み期間の会計は訂正仕訳で変更してください。",
                 ),
-                Rejection::InvalidInput => (MutationErrorCode::BadInput, "入力を確認してください。"),
-                Rejection::MissingItems => {
-                    (MutationErrorCode::BadInput, "会計に品目を追加してください。")
+                Rejection::InvalidInput => {
+                    (MutationErrorCode::BadInput, "入力を確認してください。")
                 }
+                Rejection::MissingItems => (
+                    MutationErrorCode::BadInput,
+                    "会計に品目を追加してください。",
+                ),
                 Rejection::AllocationMismatch => (
                     MutationErrorCode::BadInput,
                     "品目の負担配分と金額を一致させてください。",
