@@ -1,4 +1,4 @@
-import { useRef, useState, type SubmitEvent } from "react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
@@ -60,7 +60,23 @@ export function SettingsMembersSection({
     setNameDraft(householdName);
   }
 
+  const renameHintId = useId();
+  const memberHintId = useId();
   const invalidHouseholdName = !!nameDraft.trim() && !isValidHouseholdName(nameDraft);
+  const unchangedHouseholdName = nameDraft.trim() === householdName;
+  const renameHint = invalidHouseholdName
+    ? "家計簿名が長すぎます"
+    : !nameDraft.trim()
+      ? "家計簿名を入力してください。"
+      : "";
+  const memberName = memberEdit?.name.trim() ?? "";
+  const originalMemberName = members.find((member) => member.id === memberEdit?.id)?.displayName;
+  const unchangedMemberName = memberName === originalMemberName;
+  const memberHint = !memberName
+    ? "表示名を入力してください。"
+    : !isValidHouseholdName(memberName)
+      ? "表示名が長すぎます。"
+      : "";
   const begin = (trackPending = false) => {
     if (disabled || pendingRef.current) return false;
     pendingRef.current = true;
@@ -84,7 +100,7 @@ export function SettingsMembersSection({
   const handleRename = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = nameDraft.trim();
-    if (!isValidHouseholdName(trimmed) || trimmed === householdName || !begin(true)) return;
+    if (renameHint || unchangedHouseholdName || !begin(true)) return;
     try {
       const renamed = await renameHousehold({ householdId, name: trimmed });
       setNameDraft(renamed.name);
@@ -101,7 +117,7 @@ export function SettingsMembersSection({
 
   const handleRenameMember = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!memberEdit || !isValidHouseholdName(memberEdit.name) || !begin(true)) return;
+    if (!memberEdit || memberHint || unchangedMemberName || !begin(true)) return;
     try {
       await renameHouseholdMember({
         householdId,
@@ -179,9 +195,7 @@ export function SettingsMembersSection({
                 onChange={(event) => setNameDraft(event.currentTarget.value)}
                 disabled={disabled || pending}
                 aria-invalid={invalidHouseholdName}
-                aria-describedby={
-                  invalidHouseholdName ? "settings-household-name-error" : undefined
-                }
+                aria-describedby={!pending && renameHint ? renameHintId : undefined}
                 required
               />
             </label>
@@ -189,14 +203,10 @@ export function SettingsMembersSection({
               <button
                 type="submit"
                 className="button button-soft"
-                disabled={
-                  disabled ||
-                  pending ||
-                  !isValidHouseholdName(nameDraft) ||
-                  nameDraft.trim() === householdName
-                }
+                disabled={disabled || pending || unchangedHouseholdName || Boolean(renameHint)}
+                aria-describedby={!pending && renameHint ? renameHintId : undefined}
               >
-                名前を変更
+                {pending ? "保存中…" : unchangedHouseholdName ? "変更なし" : "名前を変更"}
               </button>
               {nameDraft !== householdName && (
                 <button
@@ -212,9 +222,12 @@ export function SettingsMembersSection({
                 </button>
               )}
             </div>
-            {invalidHouseholdName && (
-              <small id="settings-household-name-error">家計簿名が長すぎます</small>
-            )}
+            <small
+              id={renameHintId}
+              className={invalidHouseholdName ? undefined : styles.actionHint}
+            >
+              {pending ? "" : renameHint}
+            </small>
           </form>
         </div>
       )}
@@ -294,20 +307,17 @@ export function SettingsMembersSection({
                     setMemberEdit({ id: member.id, name: event.currentTarget.value })
                   }
                   disabled={disabled || pending}
+                  aria-describedby={!pending && memberHint ? memberHintId : undefined}
                   required
                 />
               </label>
               <button
                 type="submit"
                 className="button button-primary"
-                disabled={
-                  disabled ||
-                  pending ||
-                  !isValidHouseholdName(memberEdit.name) ||
-                  memberEdit.name.trim() === member.displayName
-                }
+                disabled={disabled || pending || unchangedMemberName || Boolean(memberHint)}
+                aria-describedby={!pending && memberHint ? memberHintId : undefined}
               >
-                保存
+                {pending ? "保存中…" : unchangedMemberName ? "変更なし" : "保存"}
               </button>
               <button
                 type="button"
@@ -320,6 +330,9 @@ export function SettingsMembersSection({
               >
                 取消
               </button>
+              <small id={memberHintId} className={styles.actionHint}>
+                {pending ? "" : memberHint}
+              </small>
             </form>
           )}
         </div>

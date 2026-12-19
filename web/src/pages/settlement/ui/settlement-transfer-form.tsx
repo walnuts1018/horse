@@ -66,8 +66,21 @@ export function SettlementTransferForm({
 }) {
   const fromId = useId();
   const toId = useId();
+  const submitHintId = useId();
   const destinations = household.accounts.filter((account) => account.kind !== "CARD");
   const readOnly = pending || hasPendingTransfer;
+  const submitReason =
+    household.members.length < 2
+      ? "送金にはメンバーが2人以上必要です。"
+      : !transferFrom || !transferTo || transferFrom === transferTo
+        ? "送金元と送金先に別のメンバーを選んでください。"
+        : !hasPendingTransfer && invalidTransferDate
+          ? "送金日に今日以前の日付を入力してください。"
+          : invalidTransferAmount
+            ? transferAmount
+              ? "金額を1円以上の整数で入力してください。"
+              : "金額を入力してください。"
+            : "";
   return (
     <form className="transfer-form settlement-transfer-entry-form" onSubmit={onSubmit}>
       <fieldset className="transfer-kind">
@@ -198,16 +211,14 @@ export function SettlementTransferForm({
       <button
         className="button button-primary"
         type="submit"
-        disabled={
-          pending ||
-          household.members.length < 2 ||
-          transferFrom === transferTo ||
-          (!hasPendingTransfer && invalidTransferDate) ||
-          invalidTransferAmount
-        }
+        disabled={pending || Boolean(submitReason)}
+        aria-describedby={submitReason && !pending ? submitHintId : undefined}
       >
-        {hasPendingTransfer ? "再試行" : "送金を記録"}
+        {pending ? "記録中…" : hasPendingTransfer ? "再試行" : "送金を記録"}
       </button>
+      <small id={submitHintId} className="settlement-action-hint">
+        {pending ? "" : submitReason}
+      </small>
     </form>
   );
 }

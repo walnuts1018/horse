@@ -51,14 +51,17 @@ export function useSettlementFunding({
   const isOpen = settlement?.__typename === "OpenSettlement";
   const date = draft.date ?? today;
   const occurredAt = parseTokyoDateTimeLocal(`${date}T12:00`);
-  const canSubmit =
-    isOpen &&
-    occurredAt !== null &&
-    date <= today &&
-    formatTokyoDate(occurredAt) === date &&
-    household.members.some(({ id }) => id === memberId) &&
-    amountYen !== null &&
-    !pendingFunding[memberId];
+  const formIssue: "settlement" | "member" | "retry" | "date" | "amount" | null = !isOpen
+    ? "settlement"
+    : !household.members.some(({ id }) => id === memberId)
+      ? "member"
+      : pendingFunding[memberId]
+        ? "retry"
+        : occurredAt === null || date > today || formatTokyoDate(occurredAt) !== date
+          ? "date"
+          : amountYen === null
+            ? "amount"
+            : null;
 
   useEffect(() => {
     const updateMonth = () => setToday(formatTokyoDate(new Date().toISOString()));
@@ -147,7 +150,13 @@ export function useSettlementFunding({
   };
 
   const record = async () => {
-    if (!canSubmit || date > formatTokyoDate(new Date().toISOString())) return;
+    if (
+      formIssue ||
+      amountYen === null ||
+      occurredAt === null ||
+      date > formatTokyoDate(new Date().toISOString())
+    )
+      return;
     try {
       if (getFundingIntent(household.id, memberId)) {
         setEntryError("先にこのメンバーの未送信の入金を再試行してください");
@@ -190,7 +199,8 @@ export function useSettlementFunding({
     amount: draft.amount,
     entryOpen,
     entryError,
-    canSubmit,
+    canSubmit: formIssue === null,
+    formIssue,
     hasUnsavedFunding: Boolean(draft.amount || draft.memberId || draft.date),
     pendingFunding,
     patchDraft,

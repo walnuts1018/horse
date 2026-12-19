@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useId, useState, type SubmitEvent } from "react";
 
 import {
   readMemberAllocationDefaults,
@@ -82,6 +82,18 @@ export function ManageDefaultAllocationSection({
       ({ weight }) => Number.isInteger(weight) && weight >= 0 && weight <= 2147483647,
     );
   const error = loadError?.date === date && loadError.attempt === retry ? loadError.message : null;
+
+  const saveHintId = useId();
+  const saveHint =
+    saving || error
+      ? ""
+      : !date
+        ? "適用開始日を入力してください。"
+        : !ready
+          ? "標準の負担割合を読み込み中です。"
+          : !valid
+            ? "0〜2,147,483,647を入力し、少なくとも1人を1以上にしてください。"
+            : "";
 
   const save = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -192,11 +204,17 @@ export function ManageDefaultAllocationSection({
               className={`button button-primary ${styles.settingsSaveButton}`}
               type="submit"
               disabled={!ready || !valid || saving}
+              aria-describedby={saveHint ? saveHintId : undefined}
             >
               <Check size={16} />
-              保存
+              {saving ? "保存中…" : "保存"}
             </button>
           </div>
+        )}
+        {isOwner && (
+          <small id={saveHintId} className={styles.actionHint}>
+            {saveHint}
+          </small>
         )}
       </form>
       {enabled && <AllocationHistory householdId={household.id} revision={historyRevision} />}

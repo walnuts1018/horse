@@ -110,6 +110,10 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
   const to = form.getByRole("combobox", { name: "送金先" });
   const date = form.getByLabel("送金日");
   const amount = form.getByRole("textbox", { name: "金額", exact: true });
+  const submit = form.getByRole("button", { name: "送金を記録", exact: true });
+  await expect(submit).toBeDisabled();
+  await expect(submit).toHaveAccessibleDescription("金額を入力してください。");
+  await expect(form.getByText("金額を入力してください。")).toBeVisible();
   await expect(form.getByRole("combobox")).toHaveCount(2);
   await form.getByRole("button", { name: "送金元と送金先を入れ替える" }).click();
   await expect(from).toHaveValue("story-taro");
@@ -120,6 +124,8 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
   await page.getByRole("button", { name: "送金を記録", exact: true }).click();
   await expect(date).toHaveValue("2026-12-10");
   await expect(amount).toHaveValue("680");
-  await form.getByRole("button", { name: "送金を記録", exact: true }).click();
+  await expect(submit).toBeEnabled();
+  await expect(form.getByText("金額を入力してください。")).toHaveCount(0);
+  await submit.click();
   await expect(page.getByText("送金を記録しました", { exact: true })).toBeVisible();
 });
