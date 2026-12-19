@@ -148,9 +148,19 @@ export function CorrectRecordedPurchaseForm({
         ? memberName(value.slice(7))
         : "未確認";
 
+  const cancellingPurchase = confirmation?.replacementTotalYen === 0;
+  const heading = discard
+    ? "訂正内容を破棄しますか？"
+    : cancellingPurchase
+      ? "会計を取り消しますか？"
+      : confirmation || detailConfirmation
+        ? "訂正内容の確認"
+        : "会計の訂正";
+
   useEffect(() => {
-    if (open) title.current?.focus({ preventScroll: true });
-  }, [confirmation, detailConfirmation, discard, open]);
+    const element = title.current;
+    if (open && element?.textContent === heading) element.focus({ preventScroll: true });
+  }, [heading, open]);
 
   const change = (update: Partial<Draft>) => {
     onDirty();
@@ -242,7 +252,6 @@ export function CorrectRecordedPurchaseForm({
       setPending(false);
     }
   };
-  const cancellingPurchase = confirmation?.replacementTotalYen === 0;
   const editableWeights = baseline?.weights ?? [];
   const extraPayer =
     originalPayer.startsWith("member:") &&
@@ -283,13 +292,7 @@ export function CorrectRecordedPurchaseForm({
         >
           <header className={styles.header}>
             <Dialog.Title ref={title} tabIndex={-1}>
-              {discard
-                ? "訂正内容を破棄しますか？"
-                : cancellingPurchase
-                  ? "会計を取り消しますか？"
-                  : confirmation || detailConfirmation
-                    ? "訂正内容の確認"
-                    : "会計の訂正"}
+              {heading}
             </Dialog.Title>
             {!discard && !confirmation && !detailConfirmation && (
               <Dialog.Close className="icon-button" aria-label="閉じる" disabled={pending}>

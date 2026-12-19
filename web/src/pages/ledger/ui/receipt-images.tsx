@@ -32,6 +32,7 @@ export function ReceiptImages({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const previewTitle = useRef<HTMLHeadingElement>(null);
   const selected = images.find(({ entry }) => entry.documentId === selectedId);
   const label = images.every(({ entry }) => entry.sourceKind === "receipt")
     ? "レシート画像"
@@ -40,7 +41,9 @@ export function ReceiptImages({
     image.entry.filename || `画像 ${index + 1}`;
 
   useEffect(() => {
-    if (open) title.current?.focus({ preventScroll: true });
+    if (!open) return;
+    const heading = selectedId === null ? title.current : (previewTitle.current ?? title.current);
+    heading?.focus({ preventScroll: true });
   }, [open, selectedId]);
 
   if (images.length === 0) return null;
@@ -94,7 +97,9 @@ export function ReceiptImages({
                     ダウンロード
                   </a>
                 </div>
-                <h3>{imageTitle}</h3>
+                <h3 ref={previewTitle} tabIndex={-1}>
+                  {imageTitle}
+                </h3>
                 <div className="evidence-image-stage">
                   <img src={contentUrl} alt={imageTitle} />
                   {selected.entries.map(({ itemId, region }) =>

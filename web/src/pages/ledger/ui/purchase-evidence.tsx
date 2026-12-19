@@ -191,8 +191,8 @@ export function PurchaseEvidence({
                                   memoEditingId !== null && memoEditingId !== `memo:${documentId}`
                                 }
                                 editing={memoEditingId === `memo:${documentId}`}
-                                onEditingChange={(editing) =>
-                                  changeEditing(editing ? `memo:${documentId}` : null)
+                                onEditingChange={(active) =>
+                                  changeEditing(active ? `memo:${documentId}` : null)
                                 }
                                 onSaved={async (memo) => onMemoSaved(documentId, memo)}
                                 readLatest={async () =>

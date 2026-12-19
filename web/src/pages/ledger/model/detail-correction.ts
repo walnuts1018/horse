@@ -71,9 +71,12 @@ function originalWeights(item: EditableCorrectionBaseline["items"][number]) {
   );
 }
 
+function canonicalClock(clock: string) {
+  return clock.length === 5 ? clock + ":00" : clock;
+}
+
 function sameClock(left: string, right: string) {
-  const canonical = (clock: string) => (clock.length === 5 ? clock + ":00" : clock);
-  return canonical(left) === canonical(right);
+  return canonicalClock(left) === canonicalClock(right);
 }
 
 export function correctionDetailChanges(
@@ -99,7 +102,7 @@ export function correctionDetailChanges(
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return { patch: null, issue: "日付を入力してください。" };
     if (!time) patch.occurredOn = day;
     else {
-      const clock = time.length === 5 ? time + ":00" : time;
+      const clock = canonicalClock(time);
       const local = day + "T" + clock;
       if (!parseTokyoDateTimeLocal(local))
         return { patch: null, issue: "時刻を確認してください。" };

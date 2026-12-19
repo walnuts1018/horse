@@ -126,7 +126,8 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         )
         .route(
             "/purchases/merchant-aliases/{household}",
-            get(merchant_aliases::list).post(merchant_aliases::change.layer(same_origin.clone())),
+            get(merchant_aliases::list)
+                .merge(post(merchant_aliases::change).layer::<_, Infallible>(same_origin.clone())),
         )
         .route(
             "/purchases/merchant-spending/{household}",

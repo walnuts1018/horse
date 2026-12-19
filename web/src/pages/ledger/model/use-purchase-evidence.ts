@@ -5,9 +5,8 @@ import type { PurchaseEvidenceMemo, PurchaseEvidenceRationale } from "../../../s
 import { errorMessage } from "../../../shared/lib";
 import { readPurchaseEvidence, type PurchaseEvidence } from "../api/purchase-evidence";
 
-// 取得結果をpurchaseId付きで保持し、purchaseIdと一致しない結果は導出値として破棄する
 type PurchaseEvidenceResult = {
-  purchaseId: string | null;
+  requestKey: string;
   evidence: PurchaseEvidence[];
   error: string;
 };
@@ -17,8 +16,9 @@ export function usePurchaseEvidence(
   refreshing: boolean,
   hasEvidence: boolean | undefined,
 ) {
+  const requestKey = JSON.stringify([purchaseId, hasEvidence]);
   const [result, setResult] = useState<PurchaseEvidenceResult>(() => ({
-    purchaseId: null,
+    requestKey,
     evidence: [],
     error: "",
   }));
@@ -28,20 +28,21 @@ export function usePurchaseEvidence(
     const controller = new AbortController();
     void readPurchaseEvidence(purchaseId, controller.signal)
       .then((evidence) => {
-        if (!controller.signal.aborted) setResult({ purchaseId, evidence, error: "" });
+        if (!controller.signal.aborted) setResult({ requestKey, evidence, error: "" });
       })
       .catch((reason) => {
         if (!controller.signal.aborted)
-          setResult({ purchaseId, evidence: [], error: errorMessage(reason) });
+          setResult({ requestKey, evidence: [], error: errorMessage(reason) });
       });
     return () => controller.abort();
-  }, [purchaseId, refreshing, hasEvidence]);
+  }, [purchaseId, refreshing, requestKey]);
 
-  const evidence = result.purchaseId === purchaseId ? result.evidence : [];
-  const error = result.purchaseId === purchaseId ? result.error : "";
+  const isCurrent = result.requestKey === requestKey;
+  const evidence = isCurrent ? result.evidence : [];
+  const error = isCurrent ? result.error : "";
   const updateMemo = (documentId: string, memo: PurchaseEvidenceMemo) => {
     setResult((current) =>
-      current.purchaseId === purchaseId
+      current.requestKey === requestKey
         ? {
             ...current,
             evidence: current.evidence.map((entry) =>
@@ -53,7 +54,7 @@ export function usePurchaseEvidence(
   };
   const updateRationale = (linkId: string, rationale: PurchaseEvidenceRationale) => {
     setResult((current) =>
-      current.purchaseId === purchaseId
+      current.requestKey === requestKey
         ? {
             ...current,
             evidence: current.evidence.map((entry) =>

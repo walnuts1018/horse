@@ -138,9 +138,9 @@ export function ManageCategoriesSection({
                 }
               >
                 <option value="">{colorsResult.isPending ? "読込中…" : "自動色"}</option>
-                {categoryColors.map((name, index) => (
-                  <option key={name} value={index}>
-                    {name}
+                {categoryColors.map((colorName, index) => (
+                  <option key={colorName} value={index}>
+                    {colorName}
                   </option>
                 ))}
               </select>

@@ -69,8 +69,8 @@ function McpConnectionDetails() {
     }
   }
 
-  if (url === undefined) return <p role="status">接続先を確認しています</p>;
-  if (url === null) return <p role="status">MCP URLを取得できませんでした</p>;
+  if (url === undefined) return <output>接続先を確認しています</output>;
+  if (url === null) return <output>MCP URLを取得できませんでした</output>;
 
   return (
     <>
@@ -86,9 +86,7 @@ function McpConnectionDetails() {
           <Copy size={15} aria-hidden="true" /> コピー
         </button>
       </div>
-      <p className="home-mcp-feedback" role="status">
-        {message}
-      </p>
+      <output className="home-mcp-feedback">{message}</output>
     </>
   );
 }

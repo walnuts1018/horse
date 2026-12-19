@@ -162,8 +162,10 @@ export const Detailed: Story = {
         }
         if (path.endsWith("/correction-draft")) {
           return request.json().then((body: unknown) => {
+            const patch =
+              typeof body === "object" && body !== null && "patch" in body ? body.patch : undefined;
             if (
-              JSON.stringify((body as { patch?: unknown }).patch) !==
+              JSON.stringify(patch) !==
               JSON.stringify({ items: [{ id: "example-item", amountYen: 120 }] })
             ) {
               return new Response(null, { status: 422 });
