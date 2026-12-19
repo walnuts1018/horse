@@ -158,7 +158,8 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(dialog).toHaveCount(0);
   await expect(page.locator("#main-content")).toBeFocused();
   await expect(page.getByRole("button", { name: createdName, exact: true })).toHaveCount(0);
-  await dock.getByRole("link", { name: "設定", exact: true }).click();
+  await page.getByRole("button", { name: "メニューを開く" }).click();
+  await drawer.getByRole("link", { name: "設定", exact: true }).click();
   await openHouseholdMenu(page, createdName);
   await menu.getByRole("menuitem", { name: originalName, exact: true }).click();
   await expect(page.getByRole("button", { name: originalName, exact: true })).toBeVisible();
@@ -179,7 +180,7 @@ test("設定で変更した家計簿名がメニューとホームに反映さ�
   await page.goto(`/households/${id}`);
   await expect(page.getByRole("heading", { name: originalName })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "メニュー", exact: true });
-  await expect(nav.getByRole("link")).toHaveCount(5);
+  await expect(nav.getByRole("link")).toHaveText(["ホーム", "確認", "帳簿", "精算", "分析", "設定"]);
   const homePositions = await navPositions(nav);
   await nav.getByRole("link", { name: "設定", exact: true }).click();
   const input = page.getByRole("textbox", { name: "名前", exact: true });

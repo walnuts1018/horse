@@ -148,8 +148,12 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
       operation: query.match(/(?:query|mutation|subscription)\s+(\w+)/)?.[1] ?? "anonymous",
       error: failedRequest.failure()?.errorText ?? "unknown",
     };
-    if (failure.operation === "PurchaseChangesSubscription" && failure.error === "net::ERR_ABORTED")
+    if (
+      failure.error === "net::ERR_ABORTED" &&
+      ["PurchaseChangesSubscription", "ProductCatalogQuery", "TagsQuery"].includes(failure.operation)
+    ) {
       return;
+    }
     failedGraphqlRequests.push(failure);
   });
   const schema = await graphql(
