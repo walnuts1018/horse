@@ -216,9 +216,12 @@ export function LedgerFilters({
       addActiveFilter(`入力元: ${originName}`, { originFilter: "" });
     }
     if (reviewStatusFilter) {
-      const statusName = { PENDING: "未確認", CONFIRMED: "確定", REJECTED: "却下" }[
-        reviewStatusFilter
-      ];
+      const statusName = {
+        PENDING: "未確認",
+        CONFIRMED: "確定",
+        REJECTED: "却下",
+        DELETED: "削除済み",
+      }[reviewStatusFilter];
       addActiveFilter(`確認: ${statusName}`, { reviewStatusFilter: "" });
     }
     if (evidenceFilter) {
