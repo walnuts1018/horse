@@ -115,7 +115,15 @@ const meta = {
             };
           },
           SettlementRecordSharedDepositMutation: (variables: Record<string, unknown>) => {
-            const input = variables.input as { amountYen: number };
+            const { input } = variables;
+            if (
+              typeof input !== "object" ||
+              input === null ||
+              !("amountYen" in input) ||
+              typeof input.amountYen !== "number"
+            ) {
+              throw new Error("Expected a numeric shared deposit amount");
+            }
             depositYen += input.amountYen;
             return recordDeposit(variables);
           },

@@ -26,6 +26,7 @@ export function SettlementDeposits({
   hasPrefill: boolean;
 }) {
   const title = useRef<HTMLHeadingElement>(null);
+  const openedManually = useRef(false);
   const formHintId = useId();
   const retryHintId = useId();
   const formHints = {
@@ -63,7 +64,7 @@ export function SettlementDeposits({
               type="button"
               disabled={pending || allMembersHaveRetries}
               onClick={() => {
-                funding.entryTrigger.current = null;
+                openedManually.current = true;
               }}
               aria-describedby={allMembersHaveRetries ? retryHintId : undefined}
             >
@@ -80,7 +81,11 @@ export function SettlementDeposits({
             <Dialog.Popup
               className="dialog-popup settlement-deposit-dialog"
               initialFocus={title}
-              finalFocus={() => funding.entryTrigger.current}
+              finalFocus={() => {
+                const target = openedManually.current ? null : funding.entryTrigger.current;
+                openedManually.current = false;
+                return target;
+              }}
             >
               <div className="dialog-header">
                 <Dialog.Title ref={title} tabIndex={-1}>
