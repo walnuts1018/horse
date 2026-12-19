@@ -1,17 +1,16 @@
 use std::sync::Arc;
 
 use bookkeeping_domain::{
-    ItemId, PurchaseId, Yen,
+    ItemId, PurchaseId, RecordedYen,
     purchase_commands::{
-        CategoryId, CreatePurchaseCommand, CreatePurchaseItem, DatePrecision, PurchaseOccurredAt,
-        PurchaseOrigin,
+        CategoryId, CreatePurchaseCommand, CreatePurchaseItem, PurchaseOccurredAt, PurchaseOrigin,
     },
     purchase_payer::PurchasePayer,
 };
-use chrono::{FixedOffset, NaiveDate, TimeZone, Utc};
 use cross_context_postgres::create_purchase_workflow::{
-    McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, McpPurchaseRequestError,
-    RecordedItemAllocation, SimplePurchaseDetails, create_mcp_pending_purchase,
+    McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, McpPurchaseEvidence,
+    McpPurchaseRequestError, RecordedItemAllocation, SimplePurchaseDetails,
+    create_mcp_pending_purchase,
 };
 use horse_graphql_api::node_id::{decode_category_id, decode_member_id};
 use horse_postgres_common::PgPool;
@@ -24,7 +23,13 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{HouseholdContext, VerifiedMcpActor};
+use super::{
+    HouseholdContext, VerifiedMcpActor,
+    purchase_values::{
+        PurchaseMeasureInput, PurchaseUnitPriceInput, measure_schema, purchase_time,
+        unit_price_schema,
+    },
+};
 
 const NAME: &str = "create_purchase";
 const LEGACY_NAME: &str = "create_purchase_draft";
@@ -41,15 +46,23 @@ pub(super) fn tools() -> impl Iterator<Item = Tool> {
 #[serde(deny_unknown_fields)]
 struct PendingInput {
     household_id: Uuid,
-    occurred_on: String,
-    merchant: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    occurred_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    occurred_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    merchant: Option<String>,
     items: Vec<PendingItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recording: Option<Recording>,
-    document_id: Uuid,
-    source_reference: String,
-    rationale: String,
-    confidence: Confidence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rationale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confidence: Option<Confidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_display_name: Option<String>,
     idempotency_key: String,
@@ -62,6 +75,10 @@ struct PendingItem {
     amount_yen: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     category_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quantity: Option<PurchaseMeasureInput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    printed_unit_price: Option<PurchaseUnitPriceInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     member_allocations: Vec<MemberWeight>,
 }
@@ -113,12 +130,13 @@ fn tool(name: &'static str) -> Tool {
     let schema = json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["household_id", "occurred_on", "merchant", "items", "document_id",
-                     "source_reference", "rationale", "confidence", "idempotency_key"],
+        "required": ["household_id", "items", "idempotency_key"],
+        "oneOf": [{"required": ["occurred_on"]}, {"required": ["occurred_at"]}],
         "properties": {
             "household_id": {"type": "string", "format": "uuid"},
-            "occurred_on": {"type": "string", "format": "date"},
-            "merchant": {"type": "string", "maxLength": 240},
+            "occurred_on": {"type": "string", "format": "date", "description": "Date in Japan when the time is not known."},
+            "occurred_at": {"type": "string", "format": "date-time", "description": "Exact transaction time with its UTC offset, if known. Do not provide occurred_on as well."},
+            "merchant": {"type": "string", "maxLength": 240, "description": "Omit when unknown; do not invent a merchant."},
             "recording": {
                 "type": "object", "additionalProperties": false,
                 "properties": {
@@ -131,7 +149,7 @@ fn tool(name: &'static str) -> Tool {
                         ]
                     },
                     "payment_identifier": {"type": "string", "maxLength": 120,
-                        "description": "Optional saved label used only when no payer was provided. No match means unknown."},
+                        "description": "Optional saved label used only when no payer was provided. Include document_id so the lookup result can be recorded with the attachment. No match means unknown."},
                     "member_allocations": allocations_schema
                 }
             },
@@ -142,18 +160,20 @@ fn tool(name: &'static str) -> Tool {
                     "required": ["name", "amount_yen"],
                     "properties": {
                         "name": {"type": "string", "minLength": 1},
-                        "amount_yen": {"type": "integer", "minimum": -bookkeeping_domain::MAX_YEN, "maximum": bookkeeping_domain::MAX_YEN, "description": "Signed yen. A negative amount is a discount or refund and requires recording."},
+                        "amount_yen": {"type": "integer", "minimum": -bookkeeping_domain::MAX_YEN, "maximum": bookkeeping_domain::MAX_YEN, "description": "Final payable amount in signed yen. Use a negative amount for a discount or refund. The server does not calculate tax or multiply the quantity by the printed price."},
                         "category_id": {"type": "string", "description": "Category ID as returned by get_household_context."},
+                        "quantity": measure_schema(),
+                        "printed_unit_price": unit_price_schema(),
                         "member_allocations": allocations_schema
                     }
                 }
             },
-            "document_id": {"type": "string", "format": "uuid"},
+            "document_id": {"type": "string", "format": "uuid", "description": "Optional document_id returned by register_evidence. It must belong to this household."},
             "source_reference": {"type": "string", "minLength": 1, "maxLength": 256},
             "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
             "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
             "agent_display_name": {"type": "string", "minLength": 1, "maxLength": 120,
-                "description": "Optional, unverified label for the registering agent. Never determines the authorized user."},
+                "description": "Optional, unverified label for the registering agent, recorded with document_id. Never determines the authorized user."},
             "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 200}
         }
     })
@@ -162,7 +182,11 @@ fn tool(name: &'static str) -> Tool {
     .expect("MCP purchase schema is an object");
     Tool::new(
         name,
-        "Create a purchase awaiting human review using an existing household document. Call find_duplicate_candidates before creating a new draft. This tool does not post a purchase or register a document.",
+        if name == LEGACY_NAME {
+            "Deprecated alias for create_purchase. Same inputs and result; creates an unconfirmed purchase."
+        } else {
+            "Create a purchase awaiting human review. Check find_duplicate_candidates first. Attach a document_id returned by register_evidence when available; no attachment is required. This tool never confirms the purchase."
+        },
         Arc::new(schema),
     )
     .with_annotations(ToolAnnotations::new().read_only(false).destructive(false).idempotent(true).open_world(false))
@@ -191,7 +215,7 @@ pub(super) async fn execute(
         .map_err(|error| match error {
             McpPurchaseError::Forbidden => unavailable(),
             McpPurchaseError::InvalidEvidence => ErrorData::invalid_params(
-                "A document in this household and a source reference and rationale are required.",
+                "If supplied, document_id must refer to an attachment in this household. Source details and payment-identifier inference require document_id.",
                 None,
             ),
             McpPurchaseError::RecordingInvalid => bad_input(),
@@ -216,7 +240,7 @@ fn command(
     input: PendingInput,
 ) -> Result<McpPendingPurchase, ErrorData> {
     if input.household_id.is_nil()
-        || input.document_id.is_nil()
+        || input.document_id.is_some_and(|id| id.is_nil())
         || !(1..=100).contains(&input.items.len())
         || !(1..=200).contains(&input.idempotency_key.len())
         || input.idempotency_key.trim() != input.idempotency_key
@@ -230,60 +254,61 @@ fn command(
     {
         return Err(bad_input());
     }
-    let date =
-        NaiveDate::parse_from_str(&input.occurred_on, "%Y-%m-%d").map_err(|_| bad_input())?;
-    if date.format("%Y-%m-%d").to_string() != input.occurred_on || input.occurred_on.len() != 10 {
-        return Err(bad_input());
+    let (occurred_at, date_precision) =
+        purchase_time(input.occurred_on.as_deref(), input.occurred_at.as_deref())
+            .ok_or_else(bad_input)?;
+    if input.document_id.is_none()
+        && (input.source_reference.is_some()
+            || input.rationale.is_some()
+            || input.confidence.is_some()
+            || input.agent_display_name.is_some()
+            || input.recording.as_ref().is_some_and(|recording| {
+                recording.payer.is_none() && recording.payment_identifier.is_some()
+            }))
+    {
+        return Err(ErrorData::invalid_params(
+            "Set document_id when supplying source details or using payment-identifier inference.",
+            None,
+        ));
     }
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60).expect("valid Tokyo offset");
-    let occurred_at = tokyo
-        .from_local_datetime(&date.and_hms_opt(0, 0, 0).expect("valid midnight"))
-        .single()
-        .ok_or_else(bad_input)?
-        .with_timezone(&Utc);
 
     // 再送のたびに生成するIDを含めると同じ入力でも照合に失敗するため、認証済みの利用者と入力だけをハッシュする。
     let fingerprint = Sha256::digest(
         serde_json::to_vec(&(&caller.0, actor_id, &input)).map_err(|_| bad_input())?,
     )
     .into();
-    if input.recording.is_none()
-        && input
+    let Recording {
+        payer,
+        payment_identifier,
+        member_allocations,
+    } = input.recording.unwrap_or(Recording {
+        payer: None,
+        payment_identifier: None,
+        member_allocations: Vec::new(),
+    });
+    let payer = match payer {
+        Some(ExplicitPayer::Member { member_id }) => Some(PurchasePayer::Member(
+            member_uuid(&member_id).ok_or_else(bad_input)?,
+        )),
+        Some(ExplicitPayer::Shared) => Some(PurchasePayer::Shared),
+        Some(ExplicitPayer::Unknown) => Some(PurchasePayer::Unknown),
+        None => None,
+    };
+    let recording = SimplePurchaseDetails {
+        payer,
+        payment_identifier,
+        allocations: member_weights(&member_allocations)?,
+        item_allocations: input
             .items
             .iter()
-            .any(|item| !item.member_allocations.is_empty())
-    {
-        return Err(bad_input());
-    }
-    let recording = input
-        .recording
-        .map(|recording| {
-            let payer = match recording.payer {
-                Some(ExplicitPayer::Member { member_id }) => Some(PurchasePayer::Member(
-                    member_uuid(&member_id).ok_or_else(bad_input)?,
-                )),
-                Some(ExplicitPayer::Shared) => Some(PurchasePayer::Shared),
-                Some(ExplicitPayer::Unknown) => Some(PurchasePayer::Unknown),
-                None => None,
-            };
-            Ok(SimplePurchaseDetails {
-                payer,
-                payment_identifier: recording.payment_identifier,
-                allocations: member_weights(&recording.member_allocations)?,
-                item_allocations: input
-                    .items
-                    .iter()
-                    .map(|item| {
-                        Ok(RecordedItemAllocation {
-                            amount: bookkeeping_domain::RecordedYen::new(item.amount_yen)
-                                .map_err(|_| bad_input())?,
-                            weights: member_weights(&item.member_allocations)?,
-                        })
-                    })
-                    .collect::<Result<_, ErrorData>>()?,
+            .map(|item| {
+                Ok(RecordedItemAllocation {
+                    amount: RecordedYen::new(item.amount_yen).map_err(|_| bad_input())?,
+                    weights: member_weights(&item.member_allocations)?,
+                })
             })
-        })
-        .transpose()?;
+            .collect::<Result<_, ErrorData>>()?,
+    };
     let items = input
         .items
         .into_iter()
@@ -291,13 +316,9 @@ fn command(
             Ok(CreatePurchaseItem {
                 item_id: ItemId::new(Uuid::now_v7().to_string()).map_err(|_| bad_input())?,
                 name: item.name,
-                amount_yen: if recording.is_some() {
-                    bookkeeping_domain::RecordedYen::new(item.amount_yen)
-                        .map_err(|_| bad_input())?
-                        .magnitude()
-                } else {
-                    Yen::new(item.amount_yen).map_err(|_| bad_input())?
-                },
+                amount_yen: RecordedYen::new(item.amount_yen)
+                    .map_err(|_| bad_input())?
+                    .magnitude(),
                 category_id: item
                     .category_id
                     .as_deref()
@@ -309,31 +330,39 @@ fn command(
                     })
                     .transpose()?,
                 product_variant_id: None,
-                quantity: None,
-                printed_unit_price: None,
+                quantity: item
+                    .quantity
+                    .map(|value| value.measure().ok_or_else(bad_input))
+                    .transpose()?,
+                printed_unit_price: item
+                    .printed_unit_price
+                    .map(|value| value.price().ok_or_else(bad_input))
+                    .transpose()?,
                 requested_allocations: Vec::new(),
             })
         })
         .collect::<Result<_, ErrorData>>()?;
     Ok(McpPendingPurchase {
         household_id: input.household_id,
-        recording,
-        document_id: input.document_id,
-        source_reference: input.source_reference,
-        rationale: input.rationale,
-        agent_display_name: input.agent_display_name,
-        confidence: match input.confidence {
-            Confidence::Low => McpPurchaseConfidence::Low,
-            Confidence::Medium => McpPurchaseConfidence::Medium,
-            Confidence::High => McpPurchaseConfidence::High,
-        },
+        recording: Some(recording),
+        evidence: input.document_id.map(|document_id| McpPurchaseEvidence {
+            document_id,
+            source_reference: input.source_reference,
+            rationale: input.rationale,
+            agent_display_name: input.agent_display_name,
+            confidence: input.confidence.map(|confidence| match confidence {
+                Confidence::Low => McpPurchaseConfidence::Low,
+                Confidence::Medium => McpPurchaseConfidence::Medium,
+                Confidence::High => McpPurchaseConfidence::High,
+            }),
+        }),
         idempotency_key: input.idempotency_key,
         request_fingerprint: fingerprint,
         purchase: CreatePurchaseCommand {
             purchase_id: PurchaseId::new(Uuid::now_v7().to_string()).map_err(|_| bad_input())?,
             occurred_at: PurchaseOccurredAt::new(occurred_at),
-            date_precision: DatePrecision::DateOnly,
-            merchant: input.merchant,
+            date_precision,
+            merchant: input.merchant.unwrap_or_default(),
             origin: PurchaseOrigin::AiAssisted,
             source_document_id: None,
             source_reference: None,
@@ -384,4 +413,92 @@ fn bad_input() -> ErrorData {
         "Arguments do not match the purchase draft input schema.",
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bookkeeping_domain::purchase_commands::DatePrecision;
+
+    const HOUSEHOLD: &str = "01933452-0b05-7613-96d8-7ab289000003";
+    const DOCUMENT: &str = "01933452-0b05-7613-96d8-7ab289000004";
+
+    fn parse(payload: Value) -> Result<McpPendingPurchase, ErrorData> {
+        let caller = VerifiedMcpActor("test-actor".into());
+        command(
+            &caller,
+            Uuid::from_u128(9),
+            serde_json::from_value(payload).map_err(|_| bad_input())?,
+        )
+    }
+
+    #[test]
+    fn no_evidence_shop_or_time_is_required_to_record_known_purchase_data() {
+        let command = parse(json!({
+            "household_id": HOUSEHOLD,
+            "occurred_on": "2026-12-19",
+            "items": [
+                {"name": "りんご", "amount_yen": 480, "quantity": {"numerator": 3, "denominator": 1, "unit":"個"},
+                 "printed_unit_price": {"amount_yen": 160, "basis": {"numerator":1, "denominator":1, "unit":"個"}}},
+                {"name": "値引き", "amount_yen": -30}
+            ],
+            "idempotency_key": "fixture",
+        })).unwrap();
+        assert!(command.evidence.is_none());
+        assert!(command.purchase.merchant.is_empty());
+        assert_eq!(command.purchase.date_precision, DatePrecision::DateOnly);
+        assert_eq!(command.purchase.items[0].quantity.unwrap().numerator(), 3);
+        assert_eq!(
+            command.purchase.items[0]
+                .printed_unit_price
+                .as_ref()
+                .unwrap()
+                .amount_yen
+                .value(),
+            160
+        );
+        assert_eq!(
+            command.recording.unwrap().item_allocations[1]
+                .amount
+                .value(),
+            -30
+        );
+    }
+
+    #[test]
+    fn document_registration_id_and_exact_time_pass_through_without_inventing_source_details() {
+        let mut request = json!({
+            "household_id": HOUSEHOLD,
+            "occurred_at": "2026-12-19T08:12:04+09:00",
+            "document_id": DOCUMENT,
+            "items": [{"name":"Item", "amount_yen":500}],
+            "idempotency_key":"fixture",
+        });
+        let command = parse(request.clone()).unwrap();
+        assert_eq!(command.evidence.unwrap().document_id.to_string(), DOCUMENT);
+        assert_eq!(command.purchase.date_precision, DatePrecision::DateTime);
+        assert_eq!(
+            command.purchase.occurred_at.value().to_rfc3339(),
+            "2026-12-18T23:12:04+00:00"
+        );
+        request["occurred_on"] = json!("2026-12-19");
+        assert!(parse(request).is_err());
+    }
+
+    #[test]
+    fn old_payload_fingerprint_is_unchanged_for_safe_retries() {
+        let input = format!(
+            r#"{{"household_id":"{HOUSEHOLD}","occurred_on":"2026-12-19","merchant":"Shop","items":[{{"name":"Item","amount_yen":500}}],"document_id":"{DOCUMENT}","source_reference":"receipt","rationale":"Known","confidence":"high","idempotency_key":"fixture"}}"#
+        );
+        let command = parse(serde_json::from_str(&input).unwrap()).unwrap();
+        let mut digest = Sha256::new();
+        digest.update(format!(
+            r#"["test-actor","{}",{input}]"#,
+            Uuid::from_u128(9)
+        ));
+        assert_eq!(
+            command.request_fingerprint,
+            <[u8; 32]>::from(digest.finalize())
+        );
+    }
 }

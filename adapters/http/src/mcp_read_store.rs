@@ -3,6 +3,7 @@ use diesel::{
     sql_types::{BigInt, Date, Jsonb, Nullable, Text, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
+use horse_graphql_api::node_id::{NodeKind, encode};
 use horse_postgres_common::{AsyncPgConnection, PgPool};
 use rmcp::ErrorData;
 use serde_json::Value;
@@ -241,12 +242,45 @@ fn query_error(error: impl std::fmt::Display) -> ErrorData {
     ErrorData::internal_error("The requested data could not be loaded.", None)
 }
 
+fn encode_member_fields(row: &mut Value, fields: &[&str]) {
+    for field in fields {
+        if let Some(value) = row.get_mut(*field)
+            && let Some(id) = value.as_str().and_then(|uuid| Uuid::parse_str(uuid).ok())
+        {
+            *value = Value::String(encode(NodeKind::Member, id).to_string());
+        }
+    }
+}
+
+fn encode_member_rows(rows: Option<&mut Value>, fields: &[&str]) {
+    if let Some(rows) = rows.and_then(Value::as_array_mut) {
+        for row in rows {
+            encode_member_fields(row, fields);
+        }
+    }
+}
+
+fn encode_settings_member_ids(settings: &mut Value) {
+    if let Some(defaults) = settings.get_mut("burden_defaults") {
+        encode_member_rows(defaults.pointer_mut("/effective/weights"), &["member_id"]);
+        if let Some(history) = defaults.get_mut("history").and_then(Value::as_array_mut) {
+            for revision in history {
+                encode_member_rows(revision.get_mut("weights"), &["member_id"]);
+            }
+        }
+    }
+    encode_member_rows(
+        settings.get_mut("payment_hints"),
+        &["member_id", "used_by_member_id"],
+    );
+}
+
 pub(super) async fn context_settings(
     pool: &PgPool,
     household: &HouseholdContext,
 ) -> Result<Value, ErrorData> {
     let mut conn = pool.get().await.map_err(query_error)?;
-    let result = sql_query(
+    let mut result = sql_query(
         r"
         WITH allowed AS (
             SELECT role FROM household_members
@@ -284,6 +318,7 @@ pub(super) async fn context_settings(
     .get_result::<ResultJson>(&mut conn)
     .await
     .map_err(query_error)?;
+    encode_settings_member_ids(&mut result.payload);
     Ok(result.payload)
 }
 
@@ -293,7 +328,7 @@ pub(super) async fn purchase_context(
     purchases: &[Uuid],
 ) -> Result<Value, ErrorData> {
     let mut conn = pool.get().await.map_err(query_error)?;
-    let result = sql_query(
+    let mut result = sql_query(
         r"
         SELECT COALESCE(jsonb_object_agg(p.id, jsonb_build_object(
             'registered_by', jsonb_build_object(
@@ -359,15 +394,76 @@ pub(super) async fn purchase_context(
     .get_result::<ResultJson>(&mut conn)
     .await
     .map_err(query_error)?;
+    if let Some(purchases) = result.payload.as_object_mut() {
+        for purchase in purchases.values_mut() {
+            encode_member_fields(&mut purchase["registered_by"], &["member_id"]);
+            encode_member_fields(&mut purchase["confirmed_by"], &["member_id"]);
+            encode_member_fields(&mut purchase["latest_mcp_review"], &["actor_member_id"]);
+            if let Some(proposals) = purchase
+                .get_mut("correction_proposals")
+                .and_then(Value::as_array_mut)
+            {
+                for proposal in proposals {
+                    encode_member_fields(proposal, &["proposed_by"]);
+                    if let Some(payer) = proposal.pointer_mut("/previous/payer") {
+                        encode_member_fields(payer, &["member_id"]);
+                    }
+                    if let Some(items) = proposal
+                        .pointer_mut("/previous/items")
+                        .and_then(Value::as_array_mut)
+                    {
+                        for item in items {
+                            encode_member_rows(item.get_mut("member_allocations"), &["member_id"]);
+                        }
+                    }
+                }
+            }
+        }
+    }
     Ok(result.payload)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::pending_review_reads::{PendingFilters, list_pending};
+    use super::super::pending_review_reads::{PendingFilters, PendingReason, list_pending};
     use super::*;
     use diesel_async::SimpleAsyncConnection;
     use serde_json::json;
+
+    #[test]
+    fn settings_member_references_match_the_member_list_without_changing_hint_ids() {
+        let member = Uuid::from_u128(2);
+        let used_by = Uuid::from_u128(3);
+        let opaque_member = encode(NodeKind::Member, member).to_string();
+        let opaque_used_by = encode(NodeKind::Member, used_by).to_string();
+        let mut settings = json!({
+            "burden_defaults": {
+                "effective": {"weights": [{"member_id": member, "weight": 2}]},
+                "history": [{"weights": [{"member_id": member, "weight": 1}]}]
+            },
+            "payment_hints": [
+                {"id": member, "member_id": member, "used_by_member_id": used_by},
+                {"id": used_by, "member_id": null, "used_by_member_id": null}
+            ]
+        });
+
+        encode_settings_member_ids(&mut settings);
+        assert_eq!(
+            settings["burden_defaults"]["effective"]["weights"][0]["member_id"],
+            opaque_member
+        );
+        assert_eq!(
+            settings["burden_defaults"]["history"][0]["weights"][0]["member_id"],
+            opaque_member
+        );
+        assert_eq!(settings["payment_hints"][0]["id"], member.to_string());
+        assert_eq!(settings["payment_hints"][0]["member_id"], opaque_member);
+        assert_eq!(
+            settings["payment_hints"][0]["used_by_member_id"],
+            opaque_used_by
+        );
+        assert!(settings["payment_hints"][1]["member_id"].is_null());
+    }
 
     #[tokio::test]
     async fn item_search_and_pending_review_use_purchase_status() {
@@ -429,6 +525,29 @@ mod tests {
             Uuid::from_u128(0x51).to_string()
         );
         assert_eq!(pending_reviews["purchases"][0]["merchant"], "Fixture shop");
+        assert_eq!(pending_reviews["purchases"][0]["item_count"], 2);
+        assert_eq!(
+            pending_reviews["purchases"][0]["uncategorized_item_count"],
+            2
+        );
+        for (reason, expected) in [
+            (PendingReason::UncategorizedItems, 1),
+            (PendingReason::NoItems, 0),
+        ] {
+            let filtered = list_pending(
+                &pool,
+                &household,
+                PendingFilters {
+                    reason: Some(reason),
+                    ..PendingFilters::default()
+                },
+                10,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(filtered["count"], expected);
+        }
 
         household.actor_id = Uuid::from_u128(3);
         assert!(

@@ -15,7 +15,11 @@ use bookkeeping_domain::{
 };
 use bookkeeping_postgres::purchase_payer::{load_purchase_payer, update_purchase_payer};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, insert_into, update};
+use diesel::{
+    ExpressionMethods, OptionalExtension, QueryDsl, QueryableByName, insert_into, sql_query,
+    sql_types::{Array, BigInt, Bool, Uuid as SqlUuid},
+    update,
+};
 use diesel_async::RunQueryDsl;
 use horse_authorization::{Operation, authorize};
 use horse_postgres_common::{
@@ -254,15 +258,220 @@ pub(crate) async fn review_in_transaction(
         outcome.revision,
         command.actor_id,
         now,
-        purchase_updated(["reviewStatus", "status", "payer"]).with_payload(json!({
-            "before": { "reviewStatus": "pending" },
-            "canReopen": status == "DRAFT" && command.payer.is_none(),
-            "after": { "reviewStatus": outcome.status.as_str() },
-            "reversalJournalId": reversed_journal_id.map(|id| id.to_string()),
-        })),
+        review_change(
+            outcome.status,
+            status == "DRAFT" && command.payer.is_none(),
+            reversed_journal_id,
+        ),
     )
     .await?;
     Ok(outcome)
+}
+
+fn review_change(
+    status: ReviewStatus,
+    can_reopen: bool,
+    reversed_journal_id: Option<Uuid>,
+) -> horse_household_change::UiChangeDescriptor {
+    purchase_updated(["reviewStatus", "status", "payer"]).with_payload(json!({
+        "before": { "reviewStatus": "pending" },
+        "canReopen": can_reopen,
+        "after": { "reviewStatus": status.as_str() },
+        "reversalJournalId": reversed_journal_id,
+    }))
+}
+
+pub(crate) async fn confirm_member_drafts_in_batch(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    actor_id: Uuid,
+    commands: &[ReviewPurchaseCommand],
+) -> Result<bool, TxError> {
+    use crate::schema::public::purchase_payers;
+    let ids: Vec<_> = commands.iter().map(|command| command.purchase_id).collect();
+    let typed_payers = purchase_payers::table
+        .filter(purchase_payers::household_id.eq(household_id))
+        .filter(purchase_payers::purchase_id.eq_any(&ids))
+        .select(purchase_payers::kind)
+        .load::<String>(conn)
+        .await?;
+    if typed_payers.len() != ids.len() {
+        return Ok(false);
+    }
+    if typed_payers.iter().any(|payer| payer == "UNKNOWN") {
+        return Err(decision(ReviewPurchaseRejection::UnknownPayment));
+    }
+
+    let dates = purchases::table
+        .filter(purchases::household_id.eq(household_id))
+        .filter(purchases::id.eq_any(&ids))
+        .select(purchases::occurred_at)
+        .load::<DateTime<Utc>>(conn)
+        .await?;
+    let period_starts: std::collections::BTreeSet<_> = dates
+        .into_iter()
+        .map(|date| {
+            horse_postgres_common::tokyo_period_start(date)
+                .with_day(1)
+                .ok_or_else(|| decision(ReviewPurchaseRejection::InvalidInput))
+        })
+        .collect::<Result<_, _>>()?;
+    let earliest = period_starts
+        .iter()
+        .next()
+        .copied()
+        .ok_or_else(|| decision(ReviewPurchaseRejection::InvalidInput))?;
+
+    // 月締めと単件レビューが同じ期間行をロックするため、期間を昇順で確保してから購入をID順にロックする。
+    bookkeeping_postgres::period_lock::lock_period_writes(conn, household_id).await?;
+    if bookkeeping_postgres::period_lock::is_period_frozen(conn, household_id, earliest).await? {
+        return Err(decision(ReviewPurchaseRejection::ClosedPeriod));
+    }
+    let periods = period_starts.into_iter().collect::<Vec<_>>();
+    insert_into(accounting_periods::table)
+        .values(
+            periods
+                .iter()
+                .map(|period| {
+                    (
+                        accounting_periods::household_id.eq(household_id),
+                        accounting_periods::period_start.eq(*period),
+                        accounting_periods::status.eq("OPEN"),
+                        accounting_periods::revision.eq(1_i64),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
+        .on_conflict_do_nothing()
+        .execute(conn)
+        .await?;
+    let statuses = accounting_periods::table
+        .filter(accounting_periods::household_id.eq(household_id))
+        .filter(accounting_periods::period_start.eq_any(&periods))
+        .order(accounting_periods::period_start)
+        .for_update()
+        .select(accounting_periods::status)
+        .load::<String>(conn)
+        .await?;
+    if statuses.len() != periods.len() || statuses.iter().any(|status| status != "OPEN") {
+        return Err(decision(ReviewPurchaseRejection::ClosedPeriod));
+    }
+
+    let locked_purchases = purchases::table
+        .filter(purchases::household_id.eq(household_id))
+        .filter(purchases::id.eq_any(&ids))
+        .order(purchases::id)
+        .for_update()
+        .select((
+            purchases::id,
+            purchases::revision,
+            purchases::status,
+            purchases::review_status,
+        ))
+        .load::<(Uuid, i64, String, String)>(conn)
+        .await?;
+    let conflict = || TransactionError::Workflow(WorkflowFailure::Conflict);
+    if locked_purchases.len() != commands.len() {
+        return Err(conflict());
+    }
+    let revisions = locked_purchases
+        .iter()
+        .zip(commands)
+        .map(|((id, revision, status, review), command)| {
+            if *id != command.purchase_id
+                || *revision != command.expected_revision
+                || status != "DRAFT"
+                || review != ReviewStatus::Pending.as_str()
+            {
+                return Err(conflict());
+            }
+            revision.checked_add(1).ok_or_else(conflict)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_member_allocations_for_purchases(conn, household_id, &ids).await?;
+    let now = Utc::now();
+    let review = decide_review(
+        ReviewStatus::Pending,
+        HumanReviewDecision::Confirm(ReviewConfirmation {
+            reviewer: MemberId::new(actor_id.to_string())
+                .map_err(|_| decision(ReviewPurchaseRejection::InvalidInput))?,
+            at: now,
+        }),
+    )
+    .map_err(|_| conflict())?;
+    let confirmed = review.status();
+
+    let recorded = insert_into(idempotency_records::table)
+        .values(
+            commands
+                .iter()
+                .map(|command| {
+                    (
+                        idempotency_records::household_id.eq(household_id),
+                        idempotency_records::operation.eq(OPERATION),
+                        idempotency_records::key.eq(&command.idempotency_key),
+                        idempotency_records::request_fingerprint
+                            .eq(command.request_fingerprint.to_vec()),
+                        idempotency_records::resource_kind.eq("purchase"),
+                        idempotency_records::resource_id.eq(command.purchase_id),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
+        .on_conflict_do_nothing()
+        .execute(conn)
+        .await?;
+    if recorded != ids.len() {
+        return Err(conflict());
+    }
+
+    let updated = update(
+        purchases::table
+            .filter(purchases::household_id.eq(household_id))
+            .filter(purchases::id.eq_any(&ids)),
+    )
+    .set((
+        purchases::status.eq("POSTED"),
+        purchases::review_status.eq(confirmed.as_str()),
+        purchases::confirmed_by_member_id.eq(Some(actor_id)),
+        purchases::confirmed_at.eq(Some(now)),
+        purchases::revision.eq(purchases::revision + 1_i64),
+        purchases::updated_at.eq(now),
+    ))
+    .execute(conn)
+    .await?;
+    if updated != ids.len() {
+        return Err(conflict());
+    }
+
+    let change = review_change(confirmed, true, None);
+    let changed_fields = change
+        .changed_fields
+        .into_iter()
+        .map(Some)
+        .collect::<Vec<_>>();
+    insert_into(household_events::table)
+        .values(
+            ids.into_iter()
+                .zip(revisions)
+                .map(|(id, revision)| {
+                    (
+                        household_events::household_id.eq(household_id),
+                        household_events::event_type.eq(change.event_type),
+                        household_events::entity_kind.eq(change.entity_kind),
+                        household_events::entity_id.eq(id),
+                        household_events::revision.eq(revision),
+                        household_events::changed_fields.eq(&changed_fields),
+                        household_events::payload.eq(&change.payload),
+                        household_events::actor_id.eq(actor_id),
+                        household_events::created_at.eq(now),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
+        .execute(conn)
+        .await?;
+    Ok(true)
 }
 
 async fn reopen_in_transaction(
@@ -393,34 +602,42 @@ async fn validate_member_allocations(
     household_id: Uuid,
     purchase_id: Uuid,
 ) -> Result<(), TxError> {
-    use crate::schema::public::purchase_item_member_allocations;
-    let items = purchase_items::table
-        .filter(purchase_items::household_id.eq(household_id))
-        .filter(purchase_items::purchase_id.eq(purchase_id))
-        .select((purchase_items::id, purchase_items::amount_yen))
-        .load::<(Uuid, i64)>(conn)
-        .await?;
-    if items.is_empty() {
+    validate_member_allocations_for_purchases(conn, household_id, &[purchase_id]).await
+}
+
+#[derive(QueryableByName)]
+struct AllocationCoverage {
+    #[diesel(sql_type = BigInt)]
+    with_items: i64,
+    #[diesel(sql_type = Bool)]
+    mismatch: bool,
+}
+
+async fn validate_member_allocations_for_purchases(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    ids: &[Uuid],
+) -> Result<(), TxError> {
+    let coverage = sql_query(
+        "WITH allocations AS (
+            SELECT purchase_id, item_id, sum(amount_yen) AS amount_yen
+            FROM purchase_item_member_allocations
+            WHERE household_id = $1 AND purchase_id = ANY($2)
+            GROUP BY purchase_id, item_id
+         )
+         SELECT count(DISTINCT i.purchase_id) AS with_items,
+                coalesce(bool_or(i.amount_yen IS DISTINCT FROM a.amount_yen), false) AS mismatch
+         FROM purchase_items i LEFT JOIN allocations a ON a.purchase_id = i.purchase_id AND a.item_id = i.id
+         WHERE i.household_id = $1 AND i.purchase_id = ANY($2)",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<Array<SqlUuid>, _>(ids)
+    .get_result::<AllocationCoverage>(conn)
+    .await?;
+    if usize::try_from(coverage.with_items).ok() != Some(ids.len()) {
         return Err(decision(ReviewPurchaseRejection::MissingItems));
     }
-    let allocations = purchase_item_member_allocations::table
-        .filter(purchase_item_member_allocations::household_id.eq(household_id))
-        .filter(purchase_item_member_allocations::purchase_id.eq(purchase_id))
-        .select((
-            purchase_item_member_allocations::item_id,
-            purchase_item_member_allocations::amount_yen,
-        ))
-        .load::<(Uuid, i64)>(conn)
-        .await?;
-    let mut allocated = BTreeMap::<Uuid, i128>::new();
-    for (item_id, amount) in allocations {
-        *allocated.entry(item_id).or_default() += i128::from(amount);
-    }
-    if items
-        .into_iter()
-        .any(|(id, amount)| allocated.remove(&id) != Some(i128::from(amount)))
-        || !allocated.is_empty()
-    {
+    if coverage.mismatch {
         return Err(decision(ReviewPurchaseRejection::AllocationMismatch));
     }
     Ok(())

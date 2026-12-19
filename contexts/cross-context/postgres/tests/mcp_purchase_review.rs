@@ -103,6 +103,7 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
             actor,
             action,
             preview_id: from.preview_id,
+            selection_fingerprint: None,
             purchases: vec![target],
             total_yen: 900,
             summary: arguments["summary"].as_str().unwrap().to_owned(),
@@ -294,6 +295,7 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
             actor,
             action: McpPurchaseReviewAction::Delete,
             preview_id: deletion.preview_id,
+            selection_fingerprint: None,
             purchases: vec![deletion_target],
             total_yen: 350,
             summary: deletion.execution_arguments(household)["summary"]
@@ -371,4 +373,175 @@ struct ReviewAudit {
     actor_id: Uuid,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
     agent_display_name: Option<String>,
+}
+
+#[tokio::test]
+async fn one_approved_preview_atomically_confirms_337_exact_purchase_revisions() {
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    let mut conn = pool.get().await.unwrap();
+    conn.batch_execute(
+        "INSERT INTO households (id,name) VALUES ('00000000-0000-0000-0000-000000000001','Bulk');
+         INSERT INTO members (id,oidc_subject,display_name) VALUES ('00000000-0000-0000-0000-000000000002','bulk-owner','Owner');
+         INSERT INTO household_members (household_id,member_id,role) VALUES
+            ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','OWNER');
+         INSERT INTO purchases(id,household_id,occurred_at,merchant,status,allocation_rule_version,created_by,review_status,created_by_kind)
+         SELECT lpad(to_hex(num),32,'0')::uuid,'00000000-0000-0000-0000-000000000001',
+             CASE WHEN num % 2 = 0 THEN '2026-01-10'::timestamptz ELSE '2026-02-10'::timestamptz END,
+             'Shop','DRAFT', 0,'00000000-0000-0000-0000-000000000002','pending','agent'
+         FROM generate_series(10,347) AS num;
+         INSERT INTO purchase_items(id,household_id,purchase_id,name,amount_yen)
+         SELECT lpad(to_hex(num+1000),32,'0')::uuid,'00000000-0000-0000-0000-000000000001',
+             lpad(to_hex(num),32,'0')::uuid,'Item',100
+         FROM generate_series(10,347) AS num;
+         INSERT INTO purchase_payers(purchase_id,household_id,kind)
+         SELECT id,household_id,'SHARED' FROM purchases;
+         INSERT INTO purchase_item_member_allocations(household_id,purchase_id,item_id,member_id,weight,amount_yen)
+         SELECT household_id,purchase_id,id,'00000000-0000-0000-0000-000000000002',1,amount_yen
+         FROM purchase_items;",
+    ).await.unwrap();
+    let household = Uuid::from_u128(1);
+    let owner = Uuid::from_u128(2);
+    let actor = ReviewActor {
+        household_id: household,
+        member_id: owner,
+    };
+    let action = McpPurchaseReviewAction::Confirm;
+    let mut targets = (10..347)
+        .rev()
+        .map(|num| ReviewTarget {
+            purchase_id: Uuid::from_u128(num),
+            revision: 1,
+        })
+        .collect::<Vec<_>>();
+    let request = |purchases| PreviewRequest {
+        actor,
+        action,
+        purchases,
+        agent_display_name: None,
+    };
+    let result = preview(&pool, request(targets.clone())).await.unwrap();
+    let execution = |preview: &ReviewPreview| {
+        let args = preview.execution_arguments(household);
+        assert!(args.get("purchases").is_none());
+        assert_eq!(preview.tool_view()["count"], 337);
+        assert_eq!(preview.tool_view()["impact"]["shared_after_yen"], -33_700);
+        let selection_fingerprint = args["selection_fingerprint"].as_str().unwrap();
+        assert!(
+            args["summary"]
+                .as_str()
+                .unwrap()
+                .contains(selection_fingerprint)
+        );
+        ExecuteRequest {
+            actor,
+            action,
+            preview_id: preview.preview_id,
+            purchases: Vec::new(),
+            selection_fingerprint: Some(selection_fingerprint.into()),
+            total_yen: args["total_yen"].as_i64().unwrap(),
+            summary: args["summary"].as_str().unwrap().into(),
+        }
+    };
+    assert!(matches!(
+        execute(
+            &pool,
+            ExecuteRequest {
+                selection_fingerprint: Some("0".repeat(64)),
+                ..execution(&result)
+            }
+        )
+        .await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    diesel::update(purchases::table.find(targets[0].purchase_id))
+        .set(purchases::revision.eq(2))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert!(matches!(
+        execute(&pool, execution(&result)).await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    assert_eq!(
+        purchases::table
+            .filter(purchases::review_status.eq("pending"))
+            .count()
+            .get_result::<i64>(&mut conn)
+            .await
+            .unwrap(),
+        338
+    );
+
+    targets[0].revision = 2;
+    let refreshed = preview(&pool, request(targets)).await.unwrap();
+    let (first, second) = tokio::join!(
+        execute(&pool, execution(&refreshed)),
+        execute(&pool, execution(&refreshed))
+    );
+    assert!(matches!(
+        (first, second),
+        (Ok(_), Err(McpReviewError::ConflictingPreview))
+            | (Err(McpReviewError::ConflictingPreview), Ok(_))
+    ));
+    assert_eq!(
+        purchases::table
+            .filter(purchases::status.eq("POSTED"))
+            .filter(purchases::confirmed_by_member_id.eq(owner))
+            .count()
+            .get_result::<i64>(&mut conn)
+            .await
+            .unwrap(),
+        337
+    );
+    assert_eq!(
+        purchases::table
+            .filter(purchases::id.eq(Uuid::from_u128(347)))
+            .filter(purchases::review_status.eq("pending"))
+            .count()
+            .get_result::<i64>(&mut conn)
+            .await
+            .unwrap(),
+        1
+    );
+    use horse_postgres_common::schema::public::household_events;
+    assert_eq!(
+        household_events::table
+            .filter(household_events::household_id.eq(household))
+            .filter(household_events::event_type.eq("purchase.updated"))
+            .filter(household_events::actor_id.eq(owner))
+            .count()
+            .get_result::<i64>(&mut conn)
+            .await
+            .unwrap(),
+        337
+    );
+    let actual = cross_context_postgres::settlement_query::live_outstanding(
+        &mut conn,
+        household,
+        chrono::Utc::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(actual.members[&owner.to_string()].net_yen, -33_700);
+    #[derive(diesel::QueryableByName)]
+    struct AuditCount {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        count: i64,
+    }
+    let audit = diesel::sql_query(
+        "SELECT count(*) AS count FROM mcp_purchase_review_actions
+         WHERE id = $1 AND household_id = $2 AND actor_id = $3 AND action = 'confirm'
+           AND jsonb_array_length(purchase_rows) = 337",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(refreshed.preview_id)
+    .bind::<diesel::sql_types::Uuid, _>(household)
+    .bind::<diesel::sql_types::Uuid, _>(owner)
+    .get_result::<AuditCount>(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(audit.count, 1);
 }

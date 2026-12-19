@@ -51,13 +51,17 @@ pub struct McpPendingPurchase {
     pub household_id: Uuid,
     pub purchase: CreatePurchaseCommand,
     pub recording: Option<SimplePurchaseDetails>,
-    pub document_id: Uuid,
-    pub source_reference: String,
-    pub rationale: String,
-    pub agent_display_name: Option<String>,
-    pub confidence: McpPurchaseConfidence,
+    pub evidence: Option<McpPurchaseEvidence>,
     pub idempotency_key: String,
     pub request_fingerprint: [u8; 32],
+}
+
+pub struct McpPurchaseEvidence {
+    pub document_id: Uuid,
+    pub source_reference: Option<String>,
+    pub rationale: Option<String>,
+    pub agent_display_name: Option<String>,
+    pub confidence: Option<McpPurchaseConfidence>,
 }
 
 #[derive(Debug)]
@@ -108,12 +112,25 @@ pub async fn create_mcp_pending_purchase(
     verified_subject: &str,
     mut input: McpPendingPurchase,
 ) -> Result<CreatedPurchase, McpPurchaseError> {
-    if !evidence_text(&input.source_reference, 256)
-        || !evidence_text(&input.rationale, 2_000)
-        || input
-            .agent_display_name
-            .as_deref()
-            .is_some_and(|name| !evidence_text(name, 120))
+    if input.evidence.as_ref().is_some_and(|evidence| {
+        evidence.document_id.is_nil()
+            || evidence
+                .source_reference
+                .as_deref()
+                .is_some_and(|value| !evidence_text(value, 256))
+            || evidence
+                .rationale
+                .as_deref()
+                .is_some_and(|value| !evidence_text(value, 2_000))
+            || evidence
+                .agent_display_name
+                .as_deref()
+                .is_some_and(|value| !evidence_text(value, 120))
+    }) || (input.evidence.is_none()
+        && input
+            .recording
+            .as_ref()
+            .is_some_and(|details| details.payer.is_none() && details.payment_identifier.is_some()))
         || input.purchase.source_document_id.is_some()
         || input.purchase.source_reference.is_some()
         || input.purchase.receipt_candidate_id.is_some()
@@ -201,10 +218,10 @@ pub async fn create_mcp_pending_purchase(
             };
 
             // 冪等再送では、証憑の存否が変わっていても最初の登録結果を返す。
-            if created.created {
+            if let Some(evidence) = input.evidence.filter(|_| created.created) {
                 let document_id = source_documents::table
                     .filter(source_documents::household_id.eq(input.household_id))
-                    .filter(source_documents::id.eq(input.document_id))
+                    .filter(source_documents::id.eq(evidence.document_id))
                     .select(source_documents::id)
                     .for_key_share()
                     .first::<Uuid>(conn)
@@ -214,12 +231,14 @@ pub async fn create_mcp_pending_purchase(
                 let purchase_id = Uuid::parse_str(&created.purchase_id)
                     .map_err(|_| McpPurchaseError::InvalidEvidence)?;
                 // 証憑への参照は確認者の判断材料であり、対応の確定を表すsource_confirmationsへは登録しない。
-                let mut observation = json!({
-                    "rationale": input.rationale,
-                    "confidence": input.confidence.as_str(),
-                    "origin": "mcp",
-                });
-                if let Some(agent_display_name) = input.agent_display_name {
+                let mut observation = json!({"origin": "mcp"});
+                if let Some(rationale) = evidence.rationale {
+                    observation["rationale"] = json!(rationale);
+                }
+                if let Some(confidence) = evidence.confidence {
+                    observation["confidence"] = json!(confidence.as_str());
+                }
+                if let Some(agent_display_name) = evidence.agent_display_name {
                     observation["agentDisplayName"] = json!(agent_display_name);
                 }
                 if let Some(payment_evidence) = payment_evidence {
@@ -237,7 +256,7 @@ pub async fn create_mcp_pending_purchase(
                         evidence_region: None,
                         observation,
                         actor_id: actor,
-                        source_reference: input.source_reference,
+                        source_reference: evidence.source_reference.unwrap_or_default(),
                         ignore_duplicate: false,
                     },
                 )

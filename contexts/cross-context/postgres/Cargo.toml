@@ -12,6 +12,7 @@ bookkeeping-postgres = { path = "../../bookkeeping/postgres" }
 catalog-application = { path = "../../catalog/application" }
 catalog-postgres = { path = "../../catalog/postgres" }
 chrono = { workspace = true, features = ["serde"] }
+hex = { workspace = true }
 diesel = { workspace = true, features = ["32-column-tables"] }
 diesel-async = { workspace = true }
 evidence-application = { path = "../../evidence/application" }

@@ -1,9 +1,11 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use async_graphql::{Request, Variables};
-use chrono::{FixedOffset, NaiveDate, TimeZone};
-use cross_context_postgres::mcp_purchase_correction_proposals::{
-    CorrectionProposalError, CorrectionProposalInput, record,
+use cross_context_postgres::{
+    mcp_purchase_correction_proposals::{CorrectionProposalError, CorrectionProposalInput, record},
+    purchase_command_result::{
+        PurchaseCommandResult, PurchaseCommandResultError, load_purchase_command_result,
+    },
 };
 use horse_graphql_api::{
     Actor, Schema, encode_household_id,
@@ -18,7 +20,13 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::HouseholdContext;
+use super::{
+    HouseholdContext,
+    purchase_values::{
+        PurchaseMeasureInput, PurchaseUnitPriceInput, graphql_measure, measure_schema,
+        purchase_time, tokyo, unit_price_schema,
+    },
+};
 
 pub(super) const NAME: &str = "update_purchase";
 
@@ -51,6 +59,8 @@ struct Item {
     name: String,
     amount_yen: i64,
     category_id: Option<String>,
+    quantity: Option<PurchaseMeasureInput>,
+    printed_unit_price: Option<PurchaseUnitPriceInput>,
     #[serde(default)]
     member_allocations: Vec<MemberWeight>,
 }
@@ -62,8 +72,9 @@ struct Input {
     purchase_id: String,
     expected_revision: i32,
     intent: Intent,
-    occurred_on: NaiveDate,
-    merchant: String,
+    occurred_on: Option<String>,
+    occurred_at: Option<String>,
+    merchant: Option<String>,
     payer: Payer,
     #[serde(default)]
     member_allocations: Vec<MemberWeight>,
@@ -79,14 +90,16 @@ pub(super) fn tool() -> Tool {
     }});
     let schema = json!({
         "type":"object","additionalProperties":false,
-        "required":["household_id","purchase_id","expected_revision","intent","occurred_on","merchant","payer","items","idempotency_key"],
+        "required":["household_id","purchase_id","expected_revision","intent","payer","items","idempotency_key"],
+        "not":{"required":["occurred_on","occurred_at"]},
         "properties":{
             "household_id":{"type":"string","format":"uuid"},
             "purchase_id":{"type":"string"},
             "expected_revision":{"type":"integer","minimum":1,"maximum":2147483646},
             "intent":{"enum":["edit_pending","propose_correction"]},
-            "occurred_on":{"type":"string","format":"date"},
-            "merchant":{"type":"string","maxLength":240},
+            "occurred_on":{"type":"string","format":"date","description":"Local date in Japan. If it matches the recorded date, preserves the recorded time."},
+            "occurred_at":{"type":"string","format":"date-time","description":"Exact new transaction time with its UTC offset."},
+            "merchant":{"type":"string","maxLength":240,"description":"Omit to preserve the recorded merchant. Use an empty string to clear it."},
             "payer":{"oneOf":[
                 {"type":"object","required":["kind","member_id"],"additionalProperties":false,
                  "properties":{"kind":{"const":"member"},"member_id":{"type":"string"}}},
@@ -98,6 +111,7 @@ pub(super) fn tool() -> Tool {
                 "type":"object","additionalProperties":false,"required":["name","amount_yen"],
                 "properties":{"item_id":{"type":"string"},"name":{"type":"string","maxLength":240},
                     "amount_yen":{"type":"integer"},"category_id":{"type":"string"},
+                    "quantity":measure_schema(),"printed_unit_price":unit_price_schema(),
                     "member_allocations":weights}
             }},
             "reason":{"type":"string","maxLength":2000,"description":"Required when proposing a correction to a confirmed purchase."},
@@ -148,8 +162,11 @@ fn weights(rows: &[MemberWeight], members: &mut BTreeSet<Uuid>) -> Result<Vec<Va
         .collect()
 }
 
-fn validate(input: &Input) -> Result<Validated, ErrorData> {
-    if !text(&input.merchant, 0, 240)
+fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated, ErrorData> {
+    if input
+        .merchant
+        .as_deref()
+        .is_some_and(|merchant| !text(merchant, 0, 240))
         || !text(&input.idempotency_key, 1, 200)
         || !(1..i32::MAX).contains(&input.expected_revision)
         || !(1..=100).contains(&input.items.len())
@@ -171,6 +188,11 @@ fn validate(input: &Input) -> Result<Validated, ErrorData> {
     let mut categories = BTreeSet::new();
     let mut items = BTreeSet::new();
     let mut total = 0_i64;
+    let old_lines = previous
+        .items
+        .iter()
+        .map(|line| (line.id, line))
+        .collect::<std::collections::BTreeMap<_, _>>();
     let lines = input
         .items
         .iter()
@@ -194,26 +216,61 @@ fn validate(input: &Input) -> Result<Validated, ErrorData> {
                 .transpose()?;
             categories.extend(category);
             let member_allocations = weights(&row.member_allocations, &mut members)?;
-            Ok(
-                json!({"id": item.map(|id| encode(NodeKind::PurchaseItem, id)),
+            let previous = item.map(|id| old_lines.get(&id).copied().ok_or_else(bad_input)).transpose()?;
+            let quantity = match row.quantity.as_ref() {
+                Some(quantity) => Some(quantity.graphql().ok_or_else(bad_input)?),
+                None => previous.and_then(|line| Some(graphql_measure(
+                    line.quantity_numerator?, line.quantity_denominator?, line.quantity_unit.as_deref()?,
+                ))),
+            };
+            let unit_price = match row.printed_unit_price.as_ref() {
+                Some(price) => Some(price.graphql().ok_or_else(bad_input)?),
+                None => previous.and_then(|line| Some(json!({
+                    "amountYen": line.printed_unit_price_yen?,
+                    "basis": graphql_measure(
+                        line.printed_unit_price_quantity_numerator?, line.printed_unit_price_quantity_denominator?,
+                        line.printed_unit_price_unit.as_deref()?,
+                    ),
+                }))),
+            };
+            Ok(json!({"id": item.map(|id| encode(NodeKind::PurchaseItem, id)),
                   "value": {"name": row.name, "amountYen": row.amount_yen,
                             "categoryId": category.map(|id| encode(NodeKind::Category, id)),
-                            "memberAllocations": member_allocations}}),
-            )
+                            "productVariantId": previous.and_then(|line| line.product_variant_id)
+                                .map(|id| encode(NodeKind::ProductVariant, id)),
+                            "quantity": quantity, "printedUnitPrice": unit_price,
+                            "memberAllocations": member_allocations}}))
         })
         .collect::<Result<Vec<_>, ErrorData>>()?;
-    let jst = FixedOffset::east_opt(9 * 3600).expect("JST offset is valid");
-    let date = input
-        .occurred_on
-        .and_hms_opt(0, 0, 0)
-        .ok_or_else(bad_input)?;
-    let occurred_at = jst
-        .from_local_datetime(&date)
-        .single()
-        .ok_or_else(bad_input)?;
+    let (occurred_at, date_precision) =
+        match (input.occurred_on.as_deref(), input.occurred_at.as_deref()) {
+            (None, None) => (previous.occurred_at, previous.date_precision.as_str()),
+            (date, timestamp) => {
+                let (time, precision) = purchase_time(date, timestamp).ok_or_else(bad_input)?;
+                match precision {
+                    bookkeeping_domain::purchase_commands::DatePrecision::DateTime => {
+                        (time, "DATE_TIME")
+                    }
+                    bookkeeping_domain::purchase_commands::DatePrecision::DateOnly
+                        if time.with_timezone(&tokyo()).date_naive()
+                            == previous.occurred_at.with_timezone(&tokyo()).date_naive() =>
+                    {
+                        (previous.occurred_at, previous.date_precision.as_str())
+                    }
+                    bookkeeping_domain::purchase_commands::DatePrecision::DateOnly => {
+                        (time, "DATE_ONLY")
+                    }
+                }
+            }
+        };
+    let occurred_at = if date_precision == "DATE_ONLY" {
+        occurred_at.with_timezone(&tokyo()).to_rfc3339()
+    } else {
+        occurred_at.to_rfc3339()
+    };
     Ok(Validated {
-        fields: json!({"merchant":input.merchant,"occurredAt":occurred_at.to_rfc3339(),
-            "datePrecision":"DATE_ONLY","recording":{"payer":payer,"memberAllocations":allocation},"items":lines}),
+        fields: json!({"merchant":input.merchant.as_deref().unwrap_or(&previous.merchant),"occurredAt":occurred_at,
+            "datePrecision":date_precision,"recording":{"payer":payer,"memberAllocations":allocation},"items":lines}),
         members,
         categories,
         items,
@@ -241,7 +298,15 @@ pub(super) async fn run(
         .find(|household| household.household_id == input.household_id)
         .ok_or_else(|| ErrorData::invalid_params("The household is unavailable.", None))?;
     let purchase_id = canonical(&input.purchase_id, NodeKind::Purchase)?;
-    let validated = validate(&input)?;
+    let previous = load_purchase_command_result(pool, input.household_id, purchase_id)
+        .await
+        .map_err(|error| match error {
+            PurchaseCommandResultError::PurchaseNotFound => {
+                ErrorData::invalid_params("The purchase is unavailable.", None)
+            }
+            _ => ErrorData::internal_error("The purchase could not be loaded.", None),
+        })?;
+    let validated = validate(&input, &previous)?;
     match input.intent {
         Intent::EditPending => {
             let mut fields = validated.fields;
@@ -325,4 +390,81 @@ fn bad_input() -> ErrorData {
         "Check the purchase fields, item IDs, and allocations.",
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bookkeeping_domain::review::ReviewStatus;
+    use chrono::{DateTime, Utc};
+    use cross_context_postgres::purchase_command_result::PurchaseItemCommandResult;
+
+    #[test]
+    fn update_preserves_existing_time_and_measure_only_for_the_same_item_id() {
+        let household_id = Uuid::from_u128(1);
+        let purchase_id = Uuid::from_u128(2);
+        let item_id = Uuid::from_u128(3);
+        let occurred_at = "2026-12-18T23:12:00Z".parse::<DateTime<Utc>>().unwrap();
+        let existing = PurchaseCommandResult {
+            id: purchase_id,
+            household_id,
+            occurred_at,
+            date_precision: "DATE_TIME".into(),
+            merchant: "Shop".into(),
+            origin: "MANUAL".into(),
+            status: "DRAFT".into(),
+            review_status: ReviewStatus::Pending,
+            revision: 2,
+            created_at: occurred_at,
+            updated_at: occurred_at,
+            has_evidence: false,
+            source_kinds: vec![],
+            total_yen: 400,
+            correction_amount_yen: 0,
+            correction_count: 0,
+            remaining_refundable_amount_yen: 400,
+            payments: vec![],
+            payer: None,
+            recorded_adjustments: vec![],
+            items: vec![PurchaseItemCommandResult {
+                id: item_id,
+                name: "Item".into(),
+                amount_yen: 400,
+                category_id: None,
+                product_variant_id: None,
+                revision: 1,
+                quantity_numerator: Some(2),
+                quantity_denominator: Some(1),
+                quantity_unit: Some("個".into()),
+                printed_unit_price_yen: Some(200),
+                printed_unit_price_quantity_numerator: Some(1),
+                printed_unit_price_quantity_denominator: Some(1),
+                printed_unit_price_unit: Some("個".into()),
+                allocations: vec![],
+                member_allocations: vec![],
+                tags: vec![],
+                remaining_refundable_amount_yen: 400,
+            }],
+        };
+        let mut payload = json!({
+            "household_id":household_id, "purchase_id":purchase_id, "expected_revision":2,
+            "intent":"edit_pending", "occurred_on":"2026-12-19", "payer":{"kind":"unknown"},
+            "items":[{"item_id":item_id, "name":"Renamed", "amount_yen":400}, {"name":"New", "amount_yen":25}],
+            "idempotency_key":"edit-purchase",
+        });
+        let command = validate(&serde_json::from_value(payload.clone()).unwrap(), &existing)
+            .unwrap()
+            .fields;
+        assert_eq!(command["occurredAt"], occurred_at.to_rfc3339());
+        assert_eq!(command["datePrecision"], "DATE_TIME");
+        assert_eq!(command["merchant"], "Shop");
+        assert_eq!(command["items"][0]["value"]["quantity"]["numerator"], "2");
+        assert_eq!(
+            command["items"][0]["value"]["printedUnitPrice"]["amountYen"],
+            200
+        );
+        assert!(command["items"][1]["value"]["quantity"].is_null());
+        payload["items"][0]["item_id"] = json!(Uuid::from_u128(4));
+        assert!(validate(&serde_json::from_value(payload).unwrap(), &existing).is_err());
+    }
 }

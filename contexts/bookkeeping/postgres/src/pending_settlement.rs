@@ -37,6 +37,10 @@ pub struct PendingRow {
     pub payer_member_id: Option<Uuid>,
     #[diesel(sql_type = BigInt)]
     pub amount_yen: i64,
+    #[diesel(sql_type = BigInt)]
+    pub item_count: i64,
+    #[diesel(sql_type = BigInt)]
+    pub uncategorized_item_count: i64,
     #[diesel(sql_type = Jsonb)]
     pub burdens: Value,
     #[diesel(sql_type = Jsonb)]
@@ -58,12 +62,13 @@ pub async fn pending_rows(
         WITH candidate AS (
             SELECT p.id, p.revision, p.merchant, p.occurred_at, p.status,
                    payer.kind, payer.member_id,
-                   COALESCE(t.amount, 0) AS amount_yen
+                   COALESCE(t.amount, 0) AS amount_yen, t.item_count, t.uncategorized_item_count
             FROM purchases p
             LEFT JOIN purchase_payers payer
               ON payer.household_id = p.household_id AND payer.purchase_id = p.id
             LEFT JOIN LATERAL (
-                SELECT sum(i.amount_yen)::bigint AS amount
+                SELECT sum(i.amount_yen)::bigint AS amount, count(*) AS item_count,
+                       count(*) FILTER (WHERE i.category_id IS NULL) AS uncategorized_item_count
                 FROM purchase_items i WHERE i.household_id = p.household_id AND i.purchase_id = p.id
             ) t ON true
             WHERE p.household_id = $1 AND p.review_status = 'pending'
@@ -74,7 +79,7 @@ pub async fn pending_rows(
         ), review AS (
             SELECT p.id AS purchase_id, p.revision, p.merchant, p.occurred_at,
                    COALESCE(p.kind, 'LEGACY') AS payer_kind, p.member_id AS payer_member_id,
-                   p.amount_yen, COALESCE(b.burdens, '[]'::jsonb) AS burdens,
+                   p.amount_yen, p.item_count, p.uncategorized_item_count, COALESCE(b.burdens, '[]'::jsonb) AS burdens,
                    COALESCE(l.payments, '[]'::jsonb) AS legacy_payments,
                    COALESCE(e.sources, '[]'::jsonb) AS sources,
                    CASE
@@ -84,9 +89,7 @@ pub async fn pending_rows(
                                OR coalesce(l.all_payers_known, false) IS FALSE
                            )
                        ) THEN 'unknown_payer'
-                       WHEN NOT EXISTS (
-                           SELECT 1 FROM purchase_items i WHERE i.household_id = $1 AND i.purchase_id = p.id
-                       ) OR EXISTS (
+                       WHEN p.item_count = 0 OR EXISTS (
                            SELECT 1 FROM purchase_items i
                            WHERE i.household_id = $1 AND i.purchase_id = p.id
                              AND i.amount_yen IS DISTINCT FROM (
@@ -148,8 +151,12 @@ pub async fn pending_rows(
             ) e ON true
         )
         SELECT purchase_id, revision, merchant, occurred_at, payer_kind, payer_member_id,
-               amount_yen, burdens, legacy_payments, sources, reason
-        FROM review WHERE ($6 IS NULL OR reason = $6) AND ($7 IS NULL OR sources ? $7)
+               amount_yen, item_count, uncategorized_item_count, burdens, legacy_payments, sources, reason
+        FROM review
+        WHERE ($6 IS NULL OR reason = $6
+               OR ($6 = 'no_items' AND item_count = 0)
+               OR ($6 = 'uncategorized_items' AND uncategorized_item_count > 0))
+          AND ($7 IS NULL OR sources ? $7)
         ORDER BY amount_yen DESC, occurred_at DESC, purchase_id
         ",
     )

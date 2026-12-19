@@ -234,6 +234,67 @@ async fn exercise(pool: &PgPool) {
             ("ignore".into(), member)
         ]
     );
+    drop(conn);
+
+    let no_original = json!({
+        "household_id": household,
+        "source_kind": "bank",
+        "external_source": "wallet-test",
+        "rows": [
+            {"external_line_id": "wallet-2", "transaction_kind": "PURCHASE_PAYMENT", "amount_yen": 500,
+             "occurred_on": "2026-12-07", "source_period": {"start": "2026-12-01", "end": "2026-12-31"}},
+            {"external_line_id": "wallet-1", "transaction_kind": "REFUND", "amount_yen": -90}
+        ]
+    });
+    let created = call("register_observations", no_original.clone())
+        .await
+        .unwrap();
+    let wallet = &created["observations"][0];
+    assert_eq!(wallet["external_line_id"], "wallet-2");
+    assert_eq!(wallet["evidence_reference_only"], true);
+    assert_eq!(wallet["occurred_at"], Value::Null);
+    assert_eq!(wallet["occurred_on"], "2026-12-07");
+    assert_eq!(wallet["source_period"]["end"], "2026-12-31");
+    assert_eq!(wallet["merchant"], "");
+    assert_eq!(
+        created["observations"][1]["document_id"],
+        wallet["document_id"]
+    );
+    let mut reversed = no_original.clone();
+    reversed["rows"].as_array_mut().unwrap().reverse();
+    let replay = call("register_observations", reversed).await.unwrap();
+    assert_eq!(replay["observations"][1]["created"], false);
+    assert_eq!(
+        replay["observations"][1]["observation_id"],
+        wallet["observation_id"]
+    );
+    assert_eq!(
+        replay["observations"][1]["document_id"],
+        wallet["document_id"]
+    );
+
+    let mut foreign = no_original.clone();
+    foreign["document_id"] = wallet["document_id"].clone();
+    foreign["household_id"] = json!(other_household);
+    let external_actor = VerifiedMcpActor("observations-outsider".into());
+    let external_access = [HouseholdContext {
+        household_id: other_household,
+        name: "Test".into(),
+        actor_id: outsider,
+    }];
+    assert!(
+        execute(
+            pool,
+            &external_actor,
+            &external_access,
+            "register_observations",
+            foreign.as_object().cloned()
+        )
+        .await
+        .is_err()
+    );
+
+    let mut conn = pool.get().await.unwrap();
     diesel::update(household_members::table)
         .filter(household_members::household_id.eq(household))
         .filter(household_members::member_id.eq(member))
@@ -243,6 +304,7 @@ async fn exercise(pool: &PgPool) {
         .unwrap();
     drop(conn);
     assert!(call("register_observations", rows).await.is_err());
+    assert!(call("register_observations", no_original).await.is_err());
     let revoked = crate::purchase_evidence_representation(pool, member, purchase).await;
     assert_eq!(revoked.status(), axum::http::StatusCode::NOT_FOUND);
 }

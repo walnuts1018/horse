@@ -1,6 +1,6 @@
 use std::{collections::HashSet, sync::Arc};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use evidence_postgres::observation_ingestion::{
     self as storage, Action, Error, ExternalObservation, ObservationBatch, ObservationChange,
     Principal, RegisterEvidence,
@@ -56,7 +56,7 @@ impl Operation {
                 "Record text, a URL reference, an external reference or a personal statement, or reuse an uploaded file. URLs are stored, not visited."
             }
             Self::RegisterObservations => {
-                "Register statement lines from one stable source namespace. The same external line ID and data returns its existing association. This does not create or confirm a purchase."
+                "Register statement lines from one stable source namespace. An original document is optional; without one, Horse records the declared source. The same external line ID and data returns its existing association. This does not create or confirm a purchase."
             }
             Self::List => {
                 "List statement lines not linked or ignored. Set limit to obtain observation IDs and versions for changing associations. first selects the existing purchase-search pagination format."
@@ -96,7 +96,10 @@ impl Operation {
             Self::RegisterObservations => {
                 properties.insert("source_kind".into(), source_kind_schema());
                 properties.insert("agent_name".into(), bounded_text(120));
-                properties.insert("document_id".into(), uuid_schema());
+                properties.insert(
+                    "document_id".into(),
+                    json!({"type": "string", "format": "uuid", "description": "Existing original in this household, if available."}),
+                );
                 properties.insert(
                     "external_source".into(),
                     json!({"type": "string", "minLength": 1, "maxLength": 120, "description": "Stable provider and account namespace. Do not include a full account or card number."}),
@@ -116,6 +119,15 @@ impl Operation {
                                 },
                                 "merchant": {"type": "string", "maxLength": 240},
                                 "occurred_at": {"type": "string", "format": "date-time"},
+                                "occurred_on": {"type": "string", "format": "date", "description": "Use this instead of occurred_at when the source shows a date without a time."},
+                                "source_period": {
+                                    "type": "object", "additionalProperties": false, "required": ["start", "end"],
+                                    "properties": {
+                                        "start": {"type": "string", "format": "date"},
+                                        "end": {"type": "string", "format": "date"}
+                                    },
+                                    "description": "Inclusive period stated by the source. This is not the transaction date."
+                                },
                                 "amount_yen": {
                                     "type": "integer", "minimum": -bookkeeping_domain::MAX_YEN,
                                     "maximum": bookkeeping_domain::MAX_YEN
@@ -128,7 +140,7 @@ impl Operation {
                         }
                     }),
                 );
-                required.extend(["document_id", "source_kind", "external_source", "rows"]);
+                required.extend(["source_kind", "external_source", "rows"]);
             }
             Self::List => {
                 properties.insert(
@@ -298,11 +310,18 @@ impl EvidenceArgs {
 #[serde(deny_unknown_fields)]
 struct BatchArgs {
     household_id: Uuid,
-    document_id: Uuid,
+    document_id: Option<Uuid>,
     source_kind: SourceKind,
     external_source: String,
     agent_name: Option<String>,
     rows: Vec<RowArgs>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourcePeriod {
+    start: NaiveDate,
+    end: NaiveDate,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -313,6 +332,10 @@ struct RowArgs {
     #[serde(default)]
     merchant: String,
     occurred_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    occurred_on: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_period: Option<SourcePeriod>,
     amount_yen: Option<i64>,
     external_order_id: Option<String>,
     external_transaction_id: Option<String>,
@@ -324,9 +347,9 @@ impl BatchArgs {
     fn storage(self) -> Result<ObservationBatch, ErrorData> {
         text_field(&self.external_source, 120)?;
         optional_text(self.agent_name.as_deref(), 120)?;
-        if self.document_id.is_nil() || !(1..=100).contains(&self.rows.len()) {
+        if self.document_id.is_some_and(|id| id.is_nil()) || !(1..=100).contains(&self.rows.len()) {
             return Err(invalid(
-                "Supply one to 100 lines and a document in this household.",
+                "Supply one to 100 lines and, if available, a valid document ID.",
             ));
         }
         let mut distinct = HashSet::with_capacity(self.rows.len());
@@ -339,6 +362,18 @@ impl BatchArgs {
                 ));
             }
             text_field(&row.transaction_kind, 128)?;
+            if row.occurred_at.is_some() && row.occurred_on.is_some() {
+                return Err(invalid("Use either occurred_at or occurred_on, not both."));
+            }
+            if row
+                .source_period
+                .as_ref()
+                .is_some_and(|period| period.start > period.end)
+            {
+                return Err(invalid(
+                    "source_period.start must not follow source_period.end.",
+                ));
+            }
             if row.amount_yen.is_some_and(|amount| {
                 !(-bookkeeping_domain::MAX_YEN..=bookkeeping_domain::MAX_YEN).contains(&amount)
             }) {
@@ -375,8 +410,17 @@ impl BatchArgs {
                 source_data: data,
             });
         }
+        let document = if let Some(id) = self.document_id {
+            storage::ObservationDocument::Existing(id)
+        } else {
+            let digest = fingerprint(
+                &json!([self.source_kind, self.external_source]),
+                b"horse:observation-source:v1\0",
+            )?;
+            storage::ObservationDocument::ExternalReference { digest }
+        };
         Ok(ObservationBatch {
-            document_id: self.document_id,
+            document,
             source_kind: self.source_kind.as_str().to_owned(),
             external_source: self.external_source,
             agent_name: self.agent_name,

@@ -35,6 +35,8 @@ mod observation_tools;
 mod pending_purchase_tool;
 #[path = "mcp_pending_review_reads.rs"]
 mod pending_review_reads;
+#[path = "mcp_purchase_values.rs"]
+mod purchase_values;
 #[path = "mcp_read_tools.rs"]
 mod read_tools;
 #[path = "mcp_purchase_review_tools.rs"]

@@ -22,6 +22,11 @@ use uuid::Uuid;
 
 use crate::schema::public::{purchase_items, purchases};
 
+pub const MAX_REVIEW_PURCHASES: usize = 500;
+pub const MAX_REVIEW_SUMMARY_BYTES: usize = 24_000;
+pub const INLINE_REVIEW_PURCHASES: usize = 25;
+pub const MAX_REVIEW_ITEMS: i64 = 5_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum McpPurchaseReviewAction {
@@ -84,6 +89,7 @@ pub struct ExecuteRequest {
     pub actor: ReviewActor,
     pub action: McpPurchaseReviewAction,
     pub preview_id: Uuid,
+    pub selection_fingerprint: Option<String>,
     pub purchases: Vec<ReviewTarget>,
     pub total_yen: i64,
     pub summary: String,
@@ -131,13 +137,50 @@ pub struct ReviewPreview {
 
 impl ReviewPreview {
     pub fn execution_arguments(&self, household_id: Uuid) -> serde_json::Value {
-        serde_json::json!({
+        let mut arguments = serde_json::json!({
             "household_id": household_id,
             "preview_id": self.preview_id,
-            "purchases": self.purchases.iter().map(|row| row.target).collect::<Vec<_>>(),
             "total_yen": self.total_yen,
             "summary": self.summary,
-        })
+        });
+        if self.uses_compact_selection() {
+            arguments["selection_fingerprint"] = self.selection_fingerprint().into();
+        } else {
+            arguments["purchases"] = serde_json::json!(
+                self.purchases
+                    .iter()
+                    .map(|row| row.target)
+                    .collect::<Vec<_>>()
+            );
+        }
+        arguments
+    }
+
+    pub fn tool_view(&self) -> serde_json::Value {
+        let mut view = serde_json::json!(self);
+        if self.uses_compact_selection()
+            && let Some(fields) = view.as_object_mut()
+        {
+            fields.remove("purchases");
+            fields.insert(
+                "selection_fingerprint".into(),
+                self.selection_fingerprint().into(),
+            );
+        }
+        view
+    }
+
+    fn uses_compact_selection(&self) -> bool {
+        self.purchases.len() > INLINE_REVIEW_PURCHASES
+    }
+
+    fn selection_fingerprint(&self) -> String {
+        let mut hasher = Sha256::new();
+        for row in &self.purchases {
+            hasher.update(row.target.purchase_id.as_bytes());
+            hasher.update(row.target.revision.to_be_bytes());
+        }
+        hex::encode(hasher.finalize())
     }
 }
 
@@ -147,6 +190,7 @@ pub enum McpReviewError {
     InvalidInput,
     ConflictingPreview,
     TooManyPreviews,
+    RequiresSmallerBatch,
     ReviewRejected(ReviewPurchaseRejection),
     Persistence,
 }
@@ -176,7 +220,7 @@ fn map_error(error: TxError) -> McpReviewError {
 }
 
 fn canonical_targets(mut targets: Vec<ReviewTarget>) -> Result<Vec<ReviewTarget>, McpReviewError> {
-    if !(1..=25).contains(&targets.len())
+    if !(1..=MAX_REVIEW_PURCHASES).contains(&targets.len())
         || targets
             .iter()
             .any(|row| row.purchase_id.is_nil() || row.revision < 1)
@@ -228,6 +272,10 @@ pub async fn preview(
     request: PreviewRequest,
 ) -> Result<ReviewPreview, McpReviewError> {
     let targets = canonical_targets(request.purchases)?;
+    if targets.len() > INLINE_REVIEW_PURCHASES && request.action != McpPurchaseReviewAction::Confirm
+    {
+        return Err(McpReviewError::RequiresSmallerBatch);
+    }
     let agent_display_name = agent_name(request.agent_display_name)?;
     with_serializable_transaction(pool, move |conn| {
         Box::pin(async move {
@@ -291,6 +339,9 @@ pub async fn preview(
                 summary: String::new(),
             };
             preview.summary = render_summary(&preview);
+            if preview.summary.len() > MAX_REVIEW_SUMMARY_BYTES {
+                return Err(rejected(McpReviewError::InvalidInput));
+            }
             sql_query(
                 "INSERT INTO mcp_purchase_review_previews
                (id, household_id, member_id, membership_joined_at, action, expires_at, payload)
@@ -316,8 +367,12 @@ pub async fn execute(
     pool: &PgPool,
     request: ExecuteRequest,
 ) -> Result<ReviewPreview, McpReviewError> {
-    let targets = canonical_targets(request.purchases)?;
-    if request.preview_id.is_nil() || request.summary.len() > 24_000 {
+    let explicit_targets = match (request.purchases.is_empty(), &request.selection_fingerprint) {
+        (true, Some(fingerprint)) if fingerprint.len() == 64 => None,
+        (false, None) => Some(canonical_targets(request.purchases)?),
+        _ => return Err(McpReviewError::InvalidInput),
+    };
+    if request.preview_id.is_nil() || request.summary.len() > MAX_REVIEW_SUMMARY_BYTES {
         return Err(McpReviewError::InvalidInput);
     }
     with_serializable_transaction(pool, move |conn| Box::pin(async move {
@@ -338,10 +393,21 @@ pub async fn execute(
         .ok_or_else(|| rejected(McpReviewError::ConflictingPreview))?;
         let preview: ReviewPreview = serde_json::from_value(stored.payload)
             .map_err(|_| rejected(McpReviewError::Persistence))?;
+        let targets = if let Some(targets) = explicit_targets {
+            targets
+        } else {
+            if !preview.uses_compact_selection()
+                || request.selection_fingerprint.as_deref() != Some(&preview.selection_fingerprint())
+            {
+                return Err(rejected(McpReviewError::ConflictingPreview));
+            }
+            canonical_targets(preview.purchases.iter().map(|row| row.target).collect())
+                .map_err(rejected)?
+        };
         let (household_name, rows) = load_review_rows(
             conn, request.actor.household_id, &targets,
         ).await?;
-        if preview.purchases != rows || preview.total_yen != request.total_yen
+        if preview.purchases != rows || preview.total_yen != request.total_yen || preview.total_yen != total(&rows)?
             || preview.summary != request.summary || preview.summary != render_summary(&preview)
             || preview.household_name != household_name || preview.expires_at <= Utc::now()
         {
@@ -433,8 +499,12 @@ async fn load_review_rows(
         .filter(purchase_items::household_id.eq(household_id))
         .filter(purchase_items::purchase_id.eq_any(&ids))
         .select((purchase_items::purchase_id, purchase_items::amount_yen))
+        .limit(MAX_REVIEW_ITEMS + 1)
         .load::<(Uuid, i64)>(conn)
         .await?;
+    if items.len() > MAX_REVIEW_ITEMS as usize {
+        return Err(rejected(McpReviewError::InvalidInput));
+    }
     let mut totals = BTreeMap::<Uuid, i64>::new();
     for (id, amount) in items {
         let sum = totals.entry(id).or_default();
@@ -483,46 +553,72 @@ async fn apply_and_measure(
     let before = live_outstanding(conn, actor.household_id, as_of)
         .await
         .map_err(|_| rejected(McpReviewError::Persistence))?;
-    for target in targets {
-        let command = ReviewPurchaseCommand {
-            actor_id: actor.member_id,
-            purchase_id: target.purchase_id,
-            expected_revision: target.revision,
-            decision: action.decision(),
-            payer: None,
-            idempotency_key: format!("mcp-review/{preview_id}/{}", target.purchase_id),
-            request_fingerprint: Sha256::digest(
-                serde_json::to_vec(&(
-                    actor.household_id,
-                    actor.member_id,
-                    action,
-                    preview_id,
-                    target,
-                ))
-                .map_err(|_| rejected(McpReviewError::Persistence))?,
+    let commands = targets
+        .iter()
+        .map(|target| {
+            Ok(ReviewPurchaseCommand {
+                actor_id: actor.member_id,
+                purchase_id: target.purchase_id,
+                expected_revision: target.revision,
+                decision: action.decision(),
+                payer: None,
+                idempotency_key: format!("mcp-review/{preview_id}/{}", target.purchase_id),
+                request_fingerprint: Sha256::digest(
+                    serde_json::to_vec(&(
+                        actor.household_id,
+                        actor.member_id,
+                        action,
+                        preview_id,
+                        target,
+                    ))
+                    .map_err(|_| rejected(McpReviewError::Persistence))?,
+                )
+                .into(),
+            })
+        })
+        .collect::<Result<Vec<_>, TxError>>()?;
+    if targets.len() > INLINE_REVIEW_PURCHASES {
+        if action != McpPurchaseReviewAction::Confirm
+            || !crate::purchase_review::confirm_member_drafts_in_batch(
+                conn,
+                actor.household_id,
+                actor.member_id,
+                &commands,
             )
-            .into(),
-        };
-        crate::purchase_review::review_in_transaction(conn, command)
             .await
-            .map_err(|error| match error {
-                TransactionError::Workflow(WorkflowFailure::Decision(cause)) => {
-                    rejected(McpReviewError::ReviewRejected(cause))
-                }
-                TransactionError::Workflow(
-                    WorkflowFailure::NotFound | WorkflowFailure::Conflict,
-                ) => rejected(McpReviewError::ConflictingPreview),
-                TransactionError::Workflow(WorkflowFailure::Infrastructure(_)) => {
-                    rejected(McpReviewError::Persistence)
-                }
-                TransactionError::Database(error) => TransactionError::Database(error),
-                TransactionError::Pool(error) => TransactionError::Pool(error),
-            })?;
+            .map_err(map_purchase_review_error)?
+        {
+            return Err(rejected(McpReviewError::RequiresSmallerBatch));
+        }
+    } else {
+        for command in commands {
+            crate::purchase_review::review_in_transaction(conn, command)
+                .await
+                .map_err(map_purchase_review_error)?;
+        }
     }
     let after = live_outstanding(conn, actor.household_id, as_of)
         .await
         .map_err(|_| rejected(McpReviewError::Persistence))?;
     impact(conn, actor.household_id, &before, &after).await
+}
+
+fn map_purchase_review_error(
+    error: TransactionError<WorkflowFailure<ReviewPurchaseRejection, String>>,
+) -> TxError {
+    match error {
+        TransactionError::Workflow(WorkflowFailure::Decision(cause)) => {
+            rejected(McpReviewError::ReviewRejected(cause))
+        }
+        TransactionError::Workflow(WorkflowFailure::NotFound | WorkflowFailure::Conflict) => {
+            rejected(McpReviewError::ConflictingPreview)
+        }
+        TransactionError::Workflow(WorkflowFailure::Infrastructure(_)) => {
+            rejected(McpReviewError::Persistence)
+        }
+        TransactionError::Database(error) => TransactionError::Database(error),
+        TransactionError::Pool(error) => TransactionError::Pool(error),
+    }
 }
 
 #[derive(QueryableByName)]
@@ -589,15 +685,23 @@ fn render_summary(preview: &ReviewPreview) -> String {
         preview.count,
         preview.total_yen,
     );
-    let jst = chrono::FixedOffset::east_opt(9 * 3600).expect("JST offset is valid");
-    for row in &preview.purchases {
-        let _ = write!(
-            summary,
-            "\n{} {:?} {}円",
-            row.occurred_at.with_timezone(&jst).date_naive(),
-            row.merchant,
-            row.amount_yen
-        );
+    let dates = preview
+        .purchases
+        .iter()
+        .map(|row| horse_postgres_common::tokyo_period_start(row.occurred_at));
+    if preview.uses_compact_selection() {
+        if let (Some(first), Some(last)) = (dates.clone().min(), dates.max()) {
+            let _ = write!(summary, "\n購入日: {first}〜{last}");
+        }
+        let _ = write!(summary, "\n選択ID: {}", preview.selection_fingerprint());
+    } else {
+        for (row, date) in preview.purchases.iter().zip(dates) {
+            let _ = write!(
+                summary,
+                "\n{} {:?} {}円",
+                date, row.merchant, row.amount_yen
+            );
+        }
     }
     for member in &preview.impact.members {
         let _ = write!(

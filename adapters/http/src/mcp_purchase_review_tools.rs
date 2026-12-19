@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use cross_context_postgres::mcp_purchase_reviews::{
-    self, ExecuteRequest, McpPurchaseReviewAction, McpReviewError, PreviewRequest, ReviewActor,
+    self, ExecuteRequest, INLINE_REVIEW_PURCHASES, MAX_REVIEW_ITEMS, MAX_REVIEW_PURCHASES,
+    MAX_REVIEW_SUMMARY_BYTES, McpPurchaseReviewAction, McpReviewError, PreviewRequest, ReviewActor,
     ReviewTarget,
 };
 use horse_graphql_api::node_id::{NodeKind, decode};
@@ -46,7 +47,7 @@ pub(super) fn tool(name: &str) -> Option<Tool> {
         "properties": {
             "household_id": {"type": "string", "format": "uuid"},
             "purchases": {
-                "type": "array", "minItems": 1, "maxItems": 25,
+                "type": "array", "minItems": 1, "maxItems": if matches!(action, Some(McpPurchaseReviewAction::Reject | McpPurchaseReviewAction::Delete)) { INLINE_REVIEW_PURCHASES } else { MAX_REVIEW_PURCHASES },
                 "items": {
                     "type": "object", "additionalProperties": false,
                     "required": ["purchase_id", "revision"],
@@ -65,17 +66,17 @@ pub(super) fn tool(name: &str) -> Option<Tool> {
             json!({"type":"string", "format":"uuid"}),
         );
         properties.insert("total_yen".into(), json!({"type":"integer"}));
+        properties.insert("selection_fingerprint".into(), json!({
+            "type": "string", "pattern": "^[0-9a-f]{64}$",
+            "description": "Use only when returned in execution_arguments instead of purchases.",
+        }));
         properties.insert("summary".into(), json!({
-            "type":"string", "maxLength":24_000,
+            "type":"string", "maxLength":MAX_REVIEW_SUMMARY_BYTES,
             "description":"Show this summary to the user in the client approval UI. Copy it exactly from preview_purchase_review.",
         }));
-        schema["required"] = json!([
-            "household_id",
-            "purchases",
-            "preview_id",
-            "total_yen",
-            "summary"
-        ]);
+        properties["purchases"]["description"] =
+            json!("Pass the preview's purchases or its selection_fingerprint, not both.");
+        schema["required"] = json!(["household_id", "preview_id", "total_yen", "summary"]);
     } else {
         properties.insert(
             "action".into(),
@@ -88,16 +89,16 @@ pub(super) fn tool(name: &str) -> Option<Tool> {
     }
     let description = match action {
         None => {
-            "Preview the count, price, and exact unsettled balance changes for purchase review. No purchases are changed. Show the returned summary and require approval in the MCP client before passing execution_arguments to the specified review tool."
+            "Preview the count, price, and exact unsettled balance changes for purchase review. Batches over 25 are only available when confirming purchases with a recorded payer. No purchases are changed. Show the returned summary and require approval in the MCP client before passing execution_arguments to the specified review tool."
         }
         Some(McpPurchaseReviewAction::Confirm) => {
-            "Confirm the pending purchases in a fresh review preview. This changes unsettled amounts. Require explicit user approval in the MCP client, then copy the preview ID, purchases, revisions, total, and summary exactly."
+            "Confirm the pending purchases in a fresh review preview. This changes unsettled amounts. Require explicit user approval in the MCP client, then copy execution_arguments exactly (purchase IDs and revisions, or selection_fingerprint for a large batch)."
         }
         Some(McpPurchaseReviewAction::Reject) => {
-            "Reject the pending purchases in a fresh review preview. Require explicit user approval in the MCP client, then copy the preview ID, purchases, revisions, total, and summary exactly."
+            "Reject the pending purchases in a fresh review preview. Require explicit user approval in the MCP client, then copy execution_arguments exactly (purchase IDs and revisions, or selection_fingerprint for a large batch)."
         }
         Some(McpPurchaseReviewAction::Delete) => {
-            "Remove pending, unposted purchases from the review queue without erasing their history. Require explicit user approval in the MCP client, then copy the preview ID, purchases, revisions, total, and summary exactly."
+            "Remove pending, unposted purchases from the review queue without erasing their history. Require explicit user approval in the MCP client, then copy execution_arguments exactly (purchase IDs and revisions, or selection_fingerprint for a large batch)."
         }
     };
     Some(
@@ -136,12 +137,17 @@ struct PreviewInput {
 struct ExecuteInput {
     household_id: Uuid,
     preview_id: Uuid,
+    #[serde(default)]
     purchases: Vec<TargetInput>,
+    selection_fingerprint: Option<String>,
     total_yen: i64,
     summary: String,
 }
 
 fn targets(rows: Vec<TargetInput>) -> Result<Vec<ReviewTarget>, ErrorData> {
+    if rows.len() > MAX_REVIEW_PURCHASES {
+        return Err(invalid_input());
+    }
     rows.into_iter()
         .map(|row| {
             Ok(ReviewTarget {
@@ -189,7 +195,7 @@ pub(super) async fn run(
                 McpPurchaseReviewAction::Reject => REJECT,
                 McpPurchaseReviewAction::Delete => DELETE,
             },
-            "preview": result,
+            "preview": result.tool_view(),
             "execution_arguments": result.execution_arguments(form.household_id),
         })));
     }
@@ -204,6 +210,7 @@ pub(super) async fn run(
         actor: actor(households, form.household_id)?,
         action,
         preview_id: form.preview_id,
+        selection_fingerprint: form.selection_fingerprint,
         purchases: targets(form.purchases)?,
         total_yen: form.total_yen,
         summary: form.summary,
@@ -213,12 +220,17 @@ pub(super) async fn run(
         .await
         .map_err(tool_error)?;
     Ok(CallToolResult::structured(
-        json!({"review": result, "applied": true}),
+        json!({"review": result.tool_view(), "applied": true}),
     ))
 }
 
 fn invalid_input() -> ErrorData {
-    ErrorData::invalid_params("Invalid review arguments.", None)
+    ErrorData::invalid_params(
+        format!(
+            "Invalid review arguments. A batch may include up to {MAX_REVIEW_PURCHASES} purchases and {MAX_REVIEW_ITEMS} items."
+        ),
+        None,
+    )
 }
 
 fn permission_required() -> ErrorData {
@@ -233,6 +245,12 @@ fn tool_error(error: McpReviewError) -> ErrorData {
         McpReviewError::InvalidInput => invalid_input(),
         McpReviewError::ConflictingPreview => ErrorData::invalid_params(
             "The preview expired, differs from the request, or the selected purchases or unsettled amounts changed. Request a new preview and ask for approval again.",
+            None,
+        ),
+        McpReviewError::RequiresSmallerBatch => ErrorData::invalid_params(
+            format!(
+                "Use at most {INLINE_REVIEW_PURCHASES} purchases for rejection, deletion, or older purchases without a recorded payer."
+            ),
             None,
         ),
         McpReviewError::TooManyPreviews => ErrorData::invalid_params(

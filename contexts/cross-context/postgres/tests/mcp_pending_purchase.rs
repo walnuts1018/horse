@@ -8,8 +8,8 @@ use bookkeeping_domain::{
 };
 use chrono::{TimeZone, Utc};
 use cross_context_postgres::create_purchase_workflow::{
-    McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, SimplePurchaseDetails,
-    create_mcp_pending_purchase,
+    McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, McpPurchaseEvidence,
+    SimplePurchaseDetails, create_mcp_pending_purchase,
 };
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
@@ -49,11 +49,13 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
     let make = |document_id, fingerprint| McpPendingPurchase {
         household_id: ids("101"),
         recording: None,
-        document_id,
-        source_reference: "receipt-1".into(),
-        rationale: "Same shop and total".into(),
-        agent_display_name: None,
-        confidence: McpPurchaseConfidence::High,
+        evidence: Some(McpPurchaseEvidence {
+            document_id,
+            source_reference: Some("receipt-1".into()),
+            rationale: Some("Same shop and total".into()),
+            agent_display_name: None,
+            confidence: Some(McpPurchaseConfidence::High),
+        }),
         idempotency_key: "mcp-fixture-draft-1".into(),
         request_fingerprint: [fingerprint; 32],
         purchase: CreatePurchaseCommand {
@@ -189,7 +191,7 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
     .unwrap();
     let mut new = make(ids("105"), 3);
     new.idempotency_key = "mcp-new-contract".into();
-    new.source_reference = "receipt-2".into();
+    new.evidence.as_mut().unwrap().source_reference = Some("receipt-2".into());
     new.purchase.purchase_id = PurchaseId::new(ids("112").to_string()).unwrap();
     new.purchase.items[0].item_id = ItemId::new(ids("113").to_string()).unwrap();
     new.recording = Some(SimplePurchaseDetails {
@@ -235,6 +237,56 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
         ids("108").to_string()
     );
     assert_eq!(snapshot["paymentIdentifier"]["payer"]["kind"], "SHARED");
+
+    let mut without_document = make(ids("105"), 4);
+    without_document.evidence = None;
+    without_document.idempotency_key = "mcp-without-document".into();
+    without_document.purchase.purchase_id = PurchaseId::new(ids("114").to_string()).unwrap();
+    without_document.purchase.merchant.clear();
+    without_document.purchase.date_precision = DatePrecision::DateTime;
+    let item = &mut without_document.purchase.items[0];
+    item.item_id = ItemId::new(ids("115").to_string()).unwrap();
+    let unit = bookkeeping_domain::purchase_commands::QuantityUnit::Piece;
+    let quantity = bookkeeping_domain::purchase_commands::Measure::new(2, 1, unit).unwrap();
+    item.quantity = Some(quantity);
+    item.printed_unit_price = Some(bookkeeping_domain::purchase_commands::PrintedUnitPrice {
+        amount_yen: Yen::new(100).unwrap(),
+        basis: bookkeeping_domain::purchase_commands::Measure::new(1, 1, unit).unwrap(),
+    });
+    without_document.recording = Some(SimplePurchaseDetails {
+        payer: None,
+        payment_identifier: None,
+        allocations: vec![(actor_id, 1)],
+        item_allocations: vec![
+            bookkeeping_application::simple_purchase::RecordedItemAllocation {
+                amount: bookkeeping_domain::RecordedYen::new(100).unwrap(),
+                weights: vec![],
+            },
+        ],
+    });
+    assert!(
+        create_mcp_pending_purchase(&pool, actor_id, "fixture-member", without_document)
+            .await
+            .unwrap()
+            .created
+    );
+    let stored = cross_context_postgres::purchase_command_result::load_purchase_command_result(
+        &pool,
+        ids("101"),
+        ids("114"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored.status, "DRAFT");
+    assert_eq!(
+        stored.review_status,
+        bookkeeping_domain::review::ReviewStatus::Pending
+    );
+    assert!(!stored.has_evidence && stored.merchant.is_empty());
+    assert_eq!(stored.payer, Some(PurchasePayer::Unknown));
+    assert_eq!(stored.date_precision, "DATE_TIME");
+    assert_eq!(stored.items[0].quantity_numerator, Some(2));
+    assert_eq!(stored.items[0].printed_unit_price_yen, Some(100));
 
     conn.batch_execute(
         "UPDATE household_members SET left_at=now()

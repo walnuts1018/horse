@@ -9,6 +9,7 @@ use diesel::{
     sql_types::{Text, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
+use horse_graphql_api::node_id::{NodeKind, encode};
 use horse_postgres_common::{AsyncPgConnection, PgPool};
 use rmcp::ErrorData;
 use serde::Deserialize;
@@ -55,6 +56,8 @@ pub(super) enum PendingReason {
     UnknownPayer,
     MissingBurden,
     NeedsReview,
+    NoItems,
+    UncategorizedItems,
 }
 
 impl PendingReason {
@@ -63,6 +66,8 @@ impl PendingReason {
             Self::UnknownPayer => "unknown_payer",
             Self::MissingBurden => "missing_burden",
             Self::NeedsReview => "needs_review",
+            Self::NoItems => "no_items",
+            Self::UncategorizedItems => "uncategorized_items",
         }
     }
 }
@@ -187,6 +192,7 @@ pub(super) async fn list_pending(
                 "purchase_id": row.purchase_id, "revision": row.revision, "merchant": row.merchant,
                 "occurred_at": row.occurred_at, "amount_yen": row.amount_yen,
                 "reason": row.reason, "source_kinds": row.sources,
+                "item_count": row.item_count, "uncategorized_item_count": row.uncategorized_item_count,
             })).collect::<Vec<_>>(),
         }))
     }).await.map_err(error)
@@ -249,8 +255,11 @@ fn actuals_json(
         .members
         .iter()
         .map(|(id, amounts)| {
+            let member_id = Uuid::parse_str(id)
+                .map(|uuid| encode(NodeKind::Member, uuid).to_string())
+                .unwrap_or_else(|_| id.clone());
             json!({
-                "member_id": id, "member_name": names.get(id),
+                "member_id": member_id, "member_name": names.get(id),
                 "personal_payments_yen": amounts.personal_payments_yen,
                 "cost_share_yen": amounts.cost_share_yen,
                 "shared_deposits_yen": amounts.shared_deposits_yen,

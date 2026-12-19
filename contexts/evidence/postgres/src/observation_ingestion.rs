@@ -145,8 +145,13 @@ pub struct ExternalObservation {
     pub source_data: Value,
 }
 
+pub enum ObservationDocument {
+    Existing(Uuid),
+    ExternalReference { digest: String },
+}
+
 pub struct ObservationBatch {
-    pub document_id: Uuid,
+    pub document: ObservationDocument,
     pub source_kind: String,
     pub external_source: String,
     pub agent_name: Option<String>,
@@ -169,7 +174,40 @@ pub async fn register_observations(
     let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
     conn.transaction::<_, Error, _>(async move |conn| {
         authorize(conn, &principal).await?;
-        require_document(conn, principal.household_id, batch.document_id).await?;
+        let document_id = match batch.document {
+            ObservationDocument::Existing(id) => {
+                require_document(conn, principal.household_id, id).await?;
+                id
+            }
+            ObservationDocument::ExternalReference { digest } => {
+                register_document_in_transaction(
+                    conn,
+                    RegisterDocumentCommand {
+                        household_id: principal.household_id,
+                        created_by: principal.member_id,
+                        object_key: format!(
+                            "{INLINE_OBJECT_PREFIX}{}:{digest}",
+                            principal.household_id
+                        ),
+                        sha256: digest,
+                        mime_type: "text/plain".to_owned(),
+                        source_kind: batch.source_kind.clone(),
+                        original_filename: format!("原本なし: {}", batch.external_source),
+                        metadata: json!({
+                            "inlineText": batch.external_source,
+                            "source": {
+                                "kind": "external_reference",
+                                "source": batch.external_source,
+                                "hasOriginal": false,
+                            },
+                        }),
+                    },
+                )
+                .await
+                .map_err(Error::Document)?
+                .document_id
+            }
+        };
         let mut rows = batch.rows.into_iter().enumerate().collect::<Vec<_>>();
         // 複数の一括登録に同じ明細が含まれると一意制約の待機順によってデッドロックするため、明細ID順で登録する。
         rows.sort_unstable_by(|a, b| a.1.external_line_id.cmp(&b.1.external_line_id));
@@ -193,7 +231,7 @@ pub async fn register_observations(
             )
             .bind::<SqlUuid, _>(candidate)
             .bind::<SqlUuid, _>(principal.household_id)
-            .bind::<SqlUuid, _>(batch.document_id)
+            .bind::<SqlUuid, _>(document_id)
             .bind::<Text, _>(source_reference)
             .bind::<Text, _>(&row.hash)
             .bind::<Text, _>(&batch.source_kind)
@@ -246,6 +284,8 @@ struct Observation {
     id: Uuid,
     #[diesel(sql_type = SqlUuid)]
     document_id: Uuid,
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    evidence_reference_only: bool,
     #[diesel(sql_type = Text)]
     source_reference: String,
     #[diesel(sql_type = Text)]
@@ -266,6 +306,10 @@ struct Observation {
     card_last4: String,
     #[diesel(sql_type = Nullable<Timestamptz>)]
     occurred_at: Option<DateTime<Utc>>,
+    #[diesel(sql_type = Nullable<Text>)]
+    occurred_on: Option<String>,
+    #[diesel(sql_type = Nullable<Jsonb>)]
+    source_period: Option<Value>,
     #[diesel(sql_type = Nullable<BigInt>)]
     amount_yen: Option<i64>,
     #[diesel(sql_type = Nullable<SqlUuid>)]
@@ -298,6 +342,7 @@ impl Observation {
         json!({
             "observation_id": self.id,
             "document_id": self.document_id,
+            "evidence_reference_only": self.evidence_reference_only,
             "source_reference": self.source_reference,
             "source_kind": self.source_kind,
             "external_source": self.external_source,
@@ -308,6 +353,8 @@ impl Observation {
             "external_order_id": self.external_order_id,
             "card_last4": self.card_last4,
             "occurred_at": self.occurred_at,
+            "occurred_on": self.occurred_on,
+            "source_period": self.source_period,
             "amount_yen": self.amount_yen,
             "state": state,
             "linked_entity_kind": self.linked_entity_kind,
@@ -319,12 +366,17 @@ impl Observation {
 }
 
 const OBSERVATION_QUERY: &str = "
- SELECT o.id, o.source_document_id AS document_id, o.source_reference, o.source_kind,
+ SELECT o.id, o.source_document_id AS document_id,
+        COALESCE(d.metadata->'source'->>'hasOriginal' = 'false', false) AS evidence_reference_only,
+        o.source_reference, o.source_kind,
         o.external_source, o.external_line_id, o.merchant, o.transaction_kind,
         o.external_transaction_id, o.external_order_id, o.card_last4, o.occurred_at, o.amount_yen,
+        o.raw_observation->'data'->>'occurred_on' AS occurred_on,
+        o.raw_observation->'data'->'source_period' AS source_period,
         c.id AS confirmation_id, c.entity_kind AS linked_entity_kind, c.entity_id AS linked_entity_id,
         a.id AS last_action_id, CASE WHEN a.action = 'ignore' THEN a.reason END AS ignore_reason
  FROM source_observations o
+ JOIN source_documents d ON d.household_id = o.household_id AND d.id = o.source_document_id
  LEFT JOIN source_confirmations c
    ON c.household_id = o.household_id AND c.source_document_id = o.source_document_id
    AND c.source_reference = o.source_reference AND c.status = 'confirmed'

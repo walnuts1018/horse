@@ -136,7 +136,7 @@ impl ReadParameters {
                     "filters": { "type": "object", "additionalProperties": false, "properties": {
                         "merchant": { "type": "string", "minLength": 1, "maxLength": 200 },
                         "source_kind": { "enum": ["receipt", "order", "email", "card", "bank"] },
-                        "reason": { "enum": ["unknown_payer", "missing_burden", "needs_review"] },
+                        "reason": { "enum": ["unknown_payer", "missing_burden", "needs_review", "no_items", "uncategorized_items"] },
                         "minimum_amount_yen": { "type": "integer" },
                         "maximum_amount_yen": { "type": "integer" }
                     } }
@@ -254,6 +254,7 @@ const PURCHASE_FIELDS: &str = "fragment McpPurchase on Purchase {
     totalYen currency status reviewStatus revision
     payer { kind memberId }
     items { id name amountYen categoryId quantity { numerator denominator unit }
+            printedUnitPrice { amountYen basis { numerator denominator unit } }
             allocations { poolId poolName weight amountYen }
             memberAllocations { memberId weight amountYen } }
     paymentAllocations { paymentAccountId amountYen }
@@ -292,6 +293,20 @@ fragment McpSettlementLine on SettlementLine {
     evidence { kind label sourceId purchaseId occurredAt amountYen }
 }";
 
+fn omit_empty_legacy_context(household: &mut Value) {
+    if let Some(fields) = household.as_object_mut() {
+        for key in ["accounts", "pools", "defaultAllocation"] {
+            if fields
+                .get(key)
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+            {
+                fields.remove(key);
+            }
+        }
+    }
+}
+
 pub(super) async fn execute(
     schema: &Schema,
     pool: &PgPool,
@@ -329,7 +344,9 @@ pub(super) async fn execute(
                 ));
             }
             let context = store::context_settings(pool, entry).await?;
-            json!({ "household_id": id, "household": data["household"],
+            let mut household = data["household"].clone();
+            omit_empty_legacy_context(&mut household);
+            json!({ "household_id": id, "household": household,
                     "viewer_role": context["viewer_role"],
                     "burden_defaults": context["burden_defaults"],
                     "payment_hints": context["payment_hints"] })
