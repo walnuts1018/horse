@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("統合先を選び、精算と既存の訂正案への影響を確認してから統合する", async ({ page }) => {
   const selection = {
+    household_id: "story-household",
     destination: { purchase_id: "two", revision: 2 },
     sources: [{ purchase_id: "one", revision: 1 }],
   };
