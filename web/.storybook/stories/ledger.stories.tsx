@@ -100,3 +100,64 @@ export const RecordedPurchases: Story = {
     await expect(canvas.queryByRole("button", { name: "一括変更" })).not.toBeInTheDocument();
   },
 };
+
+export const EvidenceDetail: Story = {
+  args: { initialFilters: { purchaseId: "story-purchase-b" } },
+  beforeEach: () => {
+    let memo = {
+      text: "購入メモの1行目\n購入メモの2行目",
+      revision: 1,
+      maxLength: 16000,
+      editable: true,
+    };
+    let rationale = { text: "店舗名と金額が一致", revision: 0 };
+    return mockStoryApi({
+      graphql: householdGraphql,
+      http: async (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/purchases/story-purchase-b/evidence") {
+          return Response.json({
+            evidence: [
+              {
+                documentId: "story-evidence-memo",
+                linkId: "story-evidence-link",
+                sourceKind: "card",
+                mimeType: "text/plain",
+                inline: { kind: "text", text: "保存元のメモ" },
+                memo,
+                rationale,
+                observation: { rationale: "店舗名と金額が一致" },
+              },
+              {
+                documentId: "story-evidence-legacy",
+                sourceKind: "card",
+                mimeType: "text/plain",
+              },
+            ],
+          });
+        }
+        if (pathname === "/documents/story-evidence-legacy/content") {
+          return new Response("保存した明細テキスト\nこちらは旧形式", {
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          });
+        }
+        if (request.method === "PUT" && pathname === "/documents/story-evidence-memo/memo") {
+          const { text, expectedRevision } = await request.json();
+          if (expectedRevision !== memo.revision) return new Response(null, { status: 409 });
+          memo = { ...memo, text, revision: memo.revision + 1 };
+          return Response.json(memo);
+        }
+        if (
+          request.method === "PUT" &&
+          pathname === "/purchases/story-purchase-b/evidence/story-evidence-link/rationale"
+        ) {
+          const { text, expectedRevision } = await request.json();
+          if (expectedRevision !== rationale.revision) return new Response(null, { status: 409 });
+          rationale = { text, revision: rationale.revision + 1 };
+          return Response.json(rationale);
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+  },
+};
