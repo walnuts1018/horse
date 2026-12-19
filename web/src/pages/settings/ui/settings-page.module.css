@@ -337,6 +337,14 @@
   color: var(--notice-error-bg);
 }
 
+.actionHint,
+.memberActionForm > .actionHint {
+  display: block;
+  min-block-size: 1.4em;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
 @media (width <= 760px) {
   .settingsLayout {
     grid-template-columns: minmax(0, 1fr);

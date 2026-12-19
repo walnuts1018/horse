@@ -257,3 +257,17 @@ test("確認画面を開いたまま別の端末で更新された根拠メモ�
     "他の端末で更新されたメモ",
   );
 });
+
+test("支払元が未確認の理由を読み、確認画面で支払元を編集できる", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" + encodeURIComponent("画面-確認--missing-payer") + "&viewMode=story",
+  );
+  const confirm = page.getByRole("button", { name: "確定", exact: true });
+  await expect(confirm).toBeDisabled();
+  await expect(confirm).toHaveAccessibleDescription("編集から支払元を選ぶと確定できます。");
+  await expect(page.getByText("編集から支払元を選ぶと確定できます。")).toBeVisible();
+  const edit = page.getByRole("button", { name: "編集", exact: true });
+  await edit.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("支払元", { exact: true })).toBeVisible();
+});

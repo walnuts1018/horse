@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import type { Household } from "../../../shared/api";
 
@@ -61,6 +61,13 @@ export function SettlementPage({
   ]);
   const hasPendingTransfer = transfer.hasPendingTransfer || loanState.hasPendingRepayment;
   const invalidTransferAmount = parseSettlementYen(transfer.transferAmount) === null;
+  const transferHintId = useId();
+  const transferBlocked =
+    household.members.length < 2
+      ? "送金を記録するには、設定からメンバーを招待してください。"
+      : loanState.hasPendingRepayment
+        ? "先に未送信の返済を再試行してください。"
+        : "";
   return (
     <>
       <div className="page-heading">
@@ -80,12 +87,18 @@ export function SettlementPage({
             className="button button-primary"
             type="button"
             aria-expanded={transfer.transferOpen}
-            disabled={pending || loanState.hasPendingRepayment || household.members.length < 2}
+            disabled={pending || Boolean(transferBlocked)}
+            aria-describedby={transferBlocked ? transferHintId : undefined}
             onClick={transfer.toggle}
           >
             {!transfer.transferOpen && <Plus size={16} aria-hidden="true" />}
-            {transfer.transferOpen ? "入力を閉じる" : "送金を記録"}
+            {pending ? "記録中…" : transfer.transferOpen ? "入力を閉じる" : "送金を記録"}
           </button>
+          {transferBlocked && (
+            <small id={transferHintId} className="settlement-action-hint">
+              {transferBlocked}
+            </small>
+          )}
         </div>
         {transfer.transferOpen && (
           <SettlementTransferForm

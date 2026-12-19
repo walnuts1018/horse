@@ -473,6 +473,23 @@ function PurchaseReviewCard({
     displayedEvidence.splice(memoEditor.index, 0, ...memoEditor.entries);
   }
   const stale = conflict === purchase.revision;
+  const decisionHintId = useId();
+  const missingPayer = !canConfirmPurchase(purchase);
+  const editAvailable = Boolean(payer) || (purchase.status === "DRAFT" && missingPayer);
+  const decisionHint =
+    !submitting && !stale && !error
+      ? memoEditor
+        ? "メモを保存するか、編集を取り消してください。"
+        : editing || dirty
+          ? "編集を保存するか、取り消してください。"
+          : blocked
+            ? "取引を更新しています…"
+            : missingPayer && editAvailable
+              ? "編集から支払元を選ぶと確定できます。"
+              : missingPayer
+                ? "支払元が未確認のため、確定できません。"
+                : ""
+      : "";
   const submit = async (decision: Decision) => {
     if (
       busy.current ||
@@ -576,7 +593,7 @@ function PurchaseReviewCard({
             <h3>
               <span>支払元</span> {payerLabel || "未確認"}
             </h3>
-            {payer && !editing && (
+            {editAvailable && !editing && (
               <button
                 className="button button-soft"
                 type="button"
@@ -589,7 +606,7 @@ function PurchaseReviewCard({
                 }
                 onClick={() => setEditing(true)}
               >
-                編集
+                {purchase.hasEvidence && attachments.isPending ? "添付を読み込み中…" : "編集"}
               </button>
             )}
           </div>
@@ -630,6 +647,11 @@ function PurchaseReviewCard({
           )}
           <footer className="review-decision">
             {error && <InlineError message={error} />}
+            {decisionHint && (
+              <p id={decisionHintId} className="review-section-placeholder">
+                {decisionHint}
+              </p>
+            )}
             <div className="review-actions">
               <button
                 className="button button-soft"
@@ -652,14 +674,8 @@ function PurchaseReviewCard({
               <button
                 className="button button-primary"
                 type="button"
-                disabled={
-                  blocked ||
-                  submitting ||
-                  editing ||
-                  dirty ||
-                  stale ||
-                  !canConfirmPurchase(purchase)
-                }
+                aria-describedby={decisionHint ? decisionHintId : undefined}
+                disabled={blocked || submitting || editing || dirty || stale || missingPayer}
                 onClick={() => void submit("CONFIRM")}
               >
                 {submitting ? "保存中…" : "確定"}

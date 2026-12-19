@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
@@ -116,6 +116,8 @@ export function ManagePaymentIdentifiers({
     });
   };
 
+  const labelHintId = useId();
+  const missingLabel = !!draft && !draft.label.trim();
   return (
     <section className={`panel ${settingsStyles.settingsSection}`} hidden={hidden}>
       <div className={`panel-heading ${settingsStyles.panelHeading}`}>
@@ -266,11 +268,15 @@ export function ManagePaymentIdentifiers({
             <button
               className="button button-primary"
               type="submit"
-              disabled={pending || !draft.label.trim()}
+              disabled={pending || missingLabel}
+              aria-describedby={!pending && missingLabel ? labelHintId : undefined}
             >
-              保存
+              {pending ? "保存中…" : "保存"}
             </button>
           </div>
+          <small id={labelHintId} className={`${styles.actionHint} ${settingsStyles.actionHint}`}>
+            {!pending && missingLabel ? "決済ラベルを入力してください。" : ""}
+          </small>
         </form>
       )}
       <ConfirmDialog

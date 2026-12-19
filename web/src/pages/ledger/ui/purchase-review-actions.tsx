@@ -1,4 +1,4 @@
-import { useRef, useState, useTransition } from "react";
+import { useId, useRef, useState, useTransition } from "react";
 
 import { MutationUserError, type Household, type Purchase } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
@@ -64,6 +64,9 @@ export function PurchaseReviewActions({
   const actionsDisabled = disabled || pending || reviewed !== null || stale;
   const reloading = refreshing || refreshTransitionPending;
   const showReload = stale || (reviewed !== null && (reloading || Boolean(refreshError)));
+  const payerHintId = useId();
+  const needsPayer = Boolean(payer && !confirmPayer);
+  const payerHint = needsPayer && !actionsDisabled ? "支払元を選ぶと確認済みにできます。" : "";
   const feedbackMessage = pending ? "保存中…" : message;
 
   const refresh = () => {
@@ -163,7 +166,8 @@ export function PurchaseReviewActions({
         <button
           className="button button-primary"
           type="button"
-          disabled={actionsDisabled || Boolean(payer && !confirmPayer)}
+          aria-describedby={payerHint ? payerHintId : undefined}
+          disabled={actionsDisabled || needsPayer}
           onClick={(event) => requestDecision("CONFIRM", event.currentTarget)}
         >
           確認済みにする
@@ -177,6 +181,7 @@ export function PurchaseReviewActions({
           却下
         </button>
       </div>
+      {payerHint && <p id={payerHintId}>{payerHint}</p>}
       <output ref={feedback} tabIndex={-1} className="purchase-review-feedback">
         {feedbackMessage}
         {showReload && refreshError && <span>一覧を更新できませんでした。</span>}
