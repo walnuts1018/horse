@@ -6,6 +6,22 @@ import type {
   UnmatchedObservationState,
 } from "../../../shared/api";
 
+export const pendingReasonLabels = {
+  UNKNOWN_PAYER: "支払い元が未確認",
+  MISSING_ALLOCATION: "負担が未設定",
+  NEEDS_REVIEW: "明細の確認待ち",
+} as const;
+
+export const sourceLabels: Record<SourceKind, string> = {
+  RECEIPT: "レシート",
+  ORDER: "注文",
+  EMAIL: "メール",
+  CARD: "カード",
+  BANK: "銀行",
+};
+
+export type PendingReason = keyof typeof pendingReasonLabels;
+
 export type LedgerSearch = {
   purchaseId: string;
   recordMode: "purchases" | "observations";
@@ -14,6 +30,10 @@ export type LedgerSearch = {
   fromMonth: string;
   toMonth: string;
   categoryFilter: string;
+  payerFilter: string;
+  allocationFilter: string;
+  sourceFilter: SourceKind | "";
+  pendingReasonFilter: PendingReason | "";
   poolFilter: string;
   accountFilter: string;
   tagFilter: string;
@@ -64,6 +84,10 @@ export const defaultLedgerSearch: LedgerSearch = {
   fromMonth: "",
   toMonth: "",
   categoryFilter: "",
+  payerFilter: "",
+  allocationFilter: "",
+  sourceFilter: "",
+  pendingReasonFilter: "",
   poolFilter: "",
   accountFilter: "",
   tagFilter: "",
@@ -101,6 +125,14 @@ function amountValue(value: unknown): string {
   return String(Number(value));
 }
 
+function isEnumKey<K extends string>(labels: Record<K, string>, value: string): value is K {
+  return Object.hasOwn(labels, value);
+}
+
+function enumKey<K extends string>(labels: Record<K, string>, value: unknown): K | "" {
+  return typeof value === "string" && isEnumKey(labels, value) ? value : "";
+}
+
 export function parseLedgerSearch(search: Record<string, unknown>): LedgerSearch {
   const fromMonth = monthValue(search.fromMonth);
   let toMonth = monthValue(search.toMonth);
@@ -119,6 +151,10 @@ export function parseLedgerSearch(search: Record<string, unknown>): LedgerSearch
     fromMonth,
     toMonth,
     categoryFilter: stringValue(search.categoryFilter, 128),
+    payerFilter: stringValue(search.payerFilter, 128),
+    allocationFilter: stringValue(search.allocationFilter, 128),
+    sourceFilter: enumKey(sourceLabels, search.sourceFilter),
+    pendingReasonFilter: enumKey(pendingReasonLabels, search.pendingReasonFilter),
     poolFilter: stringValue(search.poolFilter, 128),
     accountFilter: stringValue(search.accountFilter, 128),
     tagFilter: stringValue(search.tagFilter, 128),
@@ -174,6 +210,10 @@ export function serializeLedgerSearch(filters: LedgerSearch): Omit<
   if (filters.toMonth !== defaultLedgerSearch.toMonth) result.toMonth = filters.toMonth;
   if (filters.categoryFilter !== defaultLedgerSearch.categoryFilter)
     result.categoryFilter = filters.categoryFilter;
+  if (filters.payerFilter) result.payerFilter = filters.payerFilter;
+  if (filters.allocationFilter) result.allocationFilter = filters.allocationFilter;
+  if (filters.sourceFilter) result.sourceFilter = filters.sourceFilter;
+  if (filters.pendingReasonFilter) result.pendingReasonFilter = filters.pendingReasonFilter;
   if (filters.poolFilter !== defaultLedgerSearch.poolFilter) result.poolFilter = filters.poolFilter;
   if (filters.accountFilter !== defaultLedgerSearch.accountFilter)
     result.accountFilter = filters.accountFilter;

@@ -1,12 +1,4 @@
-export type AppPage =
-  | "home"
-  | "ledger"
-  | "new"
-  | "draft"
-  | "settlement"
-  | "analysis"
-  | "imports"
-  | "settings";
+export type AppPage = "home" | "ledger" | "new" | "draft" | "settlement" | "review" | "settings";
 
 const appPages = new Set<string>([
   "home",
@@ -14,8 +6,7 @@ const appPages = new Set<string>([
   "new",
   "draft",
   "settlement",
-  "analysis",
-  "imports",
+  "review",
   "settings",
 ]);
 

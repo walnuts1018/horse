@@ -1,21 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import { Camera, ChevronRight, ClipboardCheck, Plus, ShoppingBasket, Upload } from "lucide-react";
+import { ChevronRight, ClipboardCheck, Plus, ShoppingBasket } from "lucide-react";
 import { startTransition, useEffect, useMemo, useState } from "react";
 import { useLazyLoadQuery } from "react-relay";
 
-import { accountBalancesQuery } from "../../../entities/ledger";
+import type { Household, HomeDashboardQuery, Purchase } from "../../../shared/api";
+
 import { useHouseholdPurchases } from "../../../entities/purchase";
-import {
-  isSharedPool,
-  type AccountBalancesQuery,
-  type Household,
-  type HomeDashboardQuery,
-  type Purchase,
-} from "../../../shared/api";
 import { japanMonth, formatYen } from "../../../shared/lib";
 import { homeDashboardQuery } from "../model/home-summary";
-import { summarizeSettlementDues } from "../model/settlement-dues";
-import { SetupGuidance } from "./setup-guidance";
 
 import "./home-page.css";
 
@@ -69,7 +61,6 @@ export function HomePage({
       householdId: household.id,
       from: currentMonth,
       to: currentMonth,
-      period: currentMonth,
     }),
     [currentMonth, household.id],
   );
@@ -77,38 +68,13 @@ export function HomePage({
     fetchPolicy: "network-only",
     fetchKey: refreshKey,
   });
-  const accountBalances = useLazyLoadQuery<AccountBalancesQuery>(
-    accountBalancesQuery,
-    { householdId: household.id },
-    { fetchPolicy: "network-only", fetchKey: refreshKey },
-  );
   const monthTotal = sum(
     dashboard.monthlyCategorySpending
       .filter((entry) => entry.period === currentMonth)
       .map((entry) => entry.amountYen),
   );
-  const settlement = dashboard.settlement;
-  const settlementDues = summarizeSettlementDues(
-    settlement.lines.map((line) => ({ amountDueYen: line.amountDueYen })),
-  );
-  const accountBalanceById = new Map(
-    accountBalances.accountBalances.map((balance) => [balance.accountId, balance.balanceYen]),
-  );
-  const sharedPoolIds = new Set(household.pools.filter(isSharedPool).map((pool) => pool.id));
-  const sharedAccounts = household.accounts.filter(
-    (account) => account.poolId != null && sharedPoolIds.has(account.poolId),
-  );
-  const sharedBalance = sum(
-    sharedAccounts.map((account) => accountBalanceById.get(account.id) ?? 0),
-  );
   const hasRecords =
-    purchases.length > 0 ||
-    dashboard.pendingPurchases.totalCount > 0 ||
-    monthTotal !== 0 ||
-    settlement.__typename === "ClosedSettlement" ||
-    settlementDues.fundingDueYen !== 0 ||
-    settlementDues.creditYen !== 0 ||
-    accountBalances.accountBalances.some(({ balanceYen }) => balanceYen !== 0);
+    purchases.length > 0 || dashboard.pendingPurchases.totalCount > 0 || monthTotal !== 0;
   if (!hasRecords) {
     return (
       <div className="home-page">
@@ -134,9 +100,9 @@ export function HomePage({
       {dashboard.pendingPurchases.totalCount > 0 && (
         <Link
           className="home-review-link"
-          to="/households/$householdId/ledger"
+          to="/households/$householdId/review"
           params={{ householdId: household.id }}
-          search={{ recordMode: "purchases", viewMode: "purchases", reviewStatusFilter: "PENDING" }}
+          search={{ tab: "purchases" }}
         >
           <ClipboardCheck size={19} aria-hidden="true" />
           <span>未確認の買い物</span>
@@ -147,58 +113,15 @@ export function HomePage({
       <section className="home-metrics" aria-label="今月の家計">
         <Link
           className="home-metric"
-          to="/households/$householdId/analysis"
+          to="/households/$householdId/ledger"
           params={{ householdId: household.id }}
-          search={{ period: 1, month: currentMonth, dimension: "category" }}
+          search={{ fromMonth: currentMonth, toMonth: currentMonth }}
         >
           <span>{Number(currentMonth.slice(5))}月の支出</span>
           <strong>{formatYen(monthTotal)}</strong>
           <ChevronRight size={16} aria-hidden="true" />
         </Link>
-        <Link
-          className="home-metric"
-          to="/households/$householdId/settlement"
-          params={{ householdId: household.id }}
-        >
-          <span>次回入金</span>
-          <strong>{formatYen(settlementDues.fundingDueYen)}</strong>
-          <ChevronRight size={16} aria-hidden="true" />
-          {settlement.__typename === "ClosedSettlement" ? (
-            <small>締め済み</small>
-          ) : settlementDues.creditYen > 0 ? (
-            <small>過払い {formatYen(settlementDues.creditYen)}</small>
-          ) : null}
-        </Link>
-        {sharedAccounts.length > 0 && (
-          <Link
-            className="home-metric home-metric-balance"
-            to="/households/$householdId/settings"
-            params={{ householdId: household.id }}
-            search={{ tab: "accounts" }}
-          >
-            <span>共有口座残高</span>
-            <strong>{formatYen(sharedBalance)}</strong>
-            <ChevronRight size={16} aria-hidden="true" />
-          </Link>
-        )}
       </section>
-      <nav className="home-document-actions" aria-label="証憑">
-        <Link
-          className="button button-soft"
-          to="/households/$householdId/imports"
-          params={{ householdId: household.id }}
-          search={{ capture: "1" }}
-        >
-          <Camera size={18} aria-hidden="true" /> レシート撮影
-        </Link>
-        <Link
-          className="button button-soft"
-          to="/households/$householdId/imports"
-          params={{ householdId: household.id }}
-        >
-          <Upload size={18} aria-hidden="true" /> 証憑を登録
-        </Link>
-      </nav>
       {purchases.length > 0 ? (
         <section aria-labelledby="recent-purchases">
           <div className="section-heading">
@@ -230,7 +153,6 @@ export function HomePage({
           </Link>
         </section>
       )}
-      <SetupGuidance household={household} />
     </div>
   );
 }

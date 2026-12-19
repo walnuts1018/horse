@@ -145,13 +145,22 @@ pub(crate) async fn record_simple_purchase_in_transaction(
             TransactionError::Database(error)
         })?;
     let mut items = Vec::with_capacity(purchase.items.len());
-    for (item, weights) in purchase.items.iter().zip(details.item_allocations) {
+    for (item, allocation) in purchase.items.iter().zip(details.item_allocations) {
         let item_id = Uuid::parse_str(item.item_id.as_str()).map_err(|_| invalid_input())?;
-        insert_purchase_item(conn, household_id, purchase_id, item_id, item, origin).await?;
+        insert_purchase_item(
+            conn,
+            household_id,
+            purchase_id,
+            item_id,
+            item,
+            allocation.amount,
+            origin,
+        )
+        .await?;
         items.push(PurchaseItemAllocationRequest {
             item_id,
-            amount_yen: item.amount_yen.value(),
-            allocations: member_weights(weights).collect(),
+            amount_yen: allocation.amount.value(),
+            allocations: member_weights(allocation.weights).collect(),
         });
     }
     let allocations: Vec<_> = member_weights(details.allocations).collect();
@@ -207,8 +216,14 @@ fn validate_input(
         || purchase
             .items
             .iter()
-            .map(|item| item.amount_yen.value())
+            .zip(&details.item_allocations)
+            .any(|(item, allocation)| item.amount_yen != allocation.amount.magnitude())
+        || details
+            .item_allocations
+            .iter()
+            .map(|item| item.amount.value())
             .sum::<i64>()
+            .abs()
             > MAX_YEN
     {
         return Err(invalid_input());
@@ -383,10 +398,11 @@ async fn edit_pending_purchase_in_transaction(
     .execute(conn)
     .await?;
     let mut items = Vec::with_capacity(purchase.items.len());
-    for (item, weights) in purchase.items.iter().zip(details.item_allocations) {
+    for (item, allocation) in purchase.items.iter().zip(details.item_allocations) {
         let id = Uuid::parse_str(item.item_id.as_str()).map_err(|_| invalid_input())?;
         if item_ids.contains(&id) {
-            update_purchase_item(conn, household_id, purchase_id, id, item).await?;
+            update_purchase_item(conn, household_id, purchase_id, id, item, allocation.amount)
+                .await?;
         } else {
             insert_purchase_item(
                 conn,
@@ -394,14 +410,15 @@ async fn edit_pending_purchase_in_transaction(
                 purchase_id,
                 id,
                 item,
+                allocation.amount,
                 ReviewOrigin::Human,
             )
             .await?;
         }
         items.push(PurchaseItemAllocationRequest {
             item_id: id,
-            amount_yen: item.amount_yen.value(),
-            allocations: member_weights(weights).collect(),
+            amount_yen: allocation.amount.value(),
+            allocations: member_weights(allocation.weights).collect(),
         });
     }
     let allocations = member_weights(details.allocations).collect::<Vec<_>>();

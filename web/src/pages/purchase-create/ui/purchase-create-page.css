@@ -407,7 +407,7 @@
   width: 100%;
   min-width: 0;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: 999px;
   background: var(--paper);
   color: var(--ink);
   font-size: 14px;
@@ -760,4 +760,19 @@
   border: 1px solid currentcolor;
   border-radius: 0.5rem;
   overflow-wrap: anywhere;
+}
+
+.purchase-amount-sign {
+  display: grid;
+  flex: 0 0 2rem;
+  min-height: 38px;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.purchase-amount-sign:focus-visible {
+  outline: 2px solid var(--accent);
 }

@@ -29,6 +29,7 @@ pub struct PostPurchaseEntryOutput {
 pub enum ReviewPurchaseDecision {
     Confirm { confirm_unknown_payment: bool },
     Reject,
+    Reopen,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +41,30 @@ pub struct ReviewPurchaseCommand {
     pub payer: Option<PurchasePayer>,
     pub idempotency_key: String,
     pub request_fingerprint: [u8; 32],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchReviewCommand {
+    pub household_id: Uuid,
+    pub actor_id: Uuid,
+    pub purchases: Vec<ReviewPurchaseCommand>,
+    pub expected: Option<BatchReviewImpact>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchReviewImpact {
+    pub count: usize,
+    pub total_yen: i64,
+    pub shared_before_yen: i64,
+    pub shared_after_yen: i64,
+    pub lines: Vec<BatchReviewLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchReviewLine {
+    pub member_id: String,
+    pub before_yen: i64,
+    pub after_yen: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +159,11 @@ pub trait PurchaseMutationHandler: Send + Sync {
         &self,
         command: ReviewPurchaseCommand,
     ) -> Result<ReviewPurchaseOutcome, WorkflowFailure<ReviewPurchaseRejection, String>>;
+
+    async fn confirm_purchase_batch(
+        &self,
+        command: BatchReviewCommand,
+    ) -> Result<BatchReviewImpact, WorkflowFailure<ReviewPurchaseRejection, String>>;
 
     async fn correct_purchase(
         &self,

@@ -114,11 +114,13 @@ export const LegacyPendingDeposit: Story = {
   },
 };
 
-export const ClosedMonth: Story = {
+export const PastMonth: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },
   play: async ({ canvas }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "前の月" }));
-    await expect(await canvas.findByText("締め済み", { exact: true })).toBeVisible();
+    await expect(await canvas.findByRole("heading", { name: "現在の未精算額" })).toBeVisible();
+    await expect(await canvas.findByRole("heading", { name: "月別の内訳" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "月を締める" })).not.toBeInTheDocument();
   },
 };
 
@@ -148,7 +150,7 @@ export const Paid: Story = {
   args: { household: { ...storyHousehold, id: "story-settlement-paid" } },
   parameters: { settlementBalances: [0, 0] },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByRole("list", { name: "メンバー別の精算額" })).toBeVisible();
+    await expect(await canvas.findByRole("list", { name: "メンバー別の未精算額" })).toBeVisible();
     await expect(canvas.queryByText("未確認を含む")).not.toBeInTheDocument();
     await expect(canvas.queryByLabelText("入金先")).not.toBeInTheDocument();
   },

@@ -5,6 +5,7 @@ import type { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import { LedgerProductVariantSelect } from "./ledger-product-variant-select";
+import { LedgerSelectionSummary } from "./ledger-range-toggle";
 
 import styles from "./ledger-item-bulk-actions.module.css";
 
@@ -30,7 +31,10 @@ export function LedgerItemBulkActions({
 
   return (
     <>
-      {selectedCount > 0 && (
+      {selectedCount > 0 && !edit.canApply && (
+        <LedgerSelectionSummary count={selectedCount} unit="品目" onClear={edit.clearSelection} />
+      )}
+      {selectedCount > 0 && edit.canApply && (
         <section
           className={`panel ledger-bulk-actions ${styles.bulkActions} ${styles.selectionPanel}`}
           aria-label="選択品目の一括操作"

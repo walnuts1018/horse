@@ -11,6 +11,8 @@ import {
   enqueuePurchase,
   errorMessage,
   parseTokyoDateTimeLocal,
+  formatTokyoDate,
+  MAX_YEN,
   type PurchaseDraftItem,
 } from "../../../shared/lib";
 import { convertPurchaseItems } from "./purchase-items";
@@ -80,10 +82,17 @@ export function usePurchaseSubmission({
       setMessage("品目を1つ以上追加してください");
       return;
     }
-    const occurredAtIso = parseTokyoDateTimeLocal(occurredAt);
-    if (!occurredAtIso) {
+    const dateOnly = !occurredAt.includes("T");
+    const occurredAtIso = parseTokyoDateTimeLocal(dateOnly ? `${occurredAt}T00:00` : occurredAt);
+    if (!occurredAtIso || (dateOnly && formatTokyoDate(occurredAtIso) !== occurredAt)) {
       setFieldError({ field: "occurredAt" });
       setMessage("");
+      return;
+    }
+    if (
+      Math.abs(submittedItems.reduce((total, item) => total + Number(item.amount), 0)) > MAX_YEN
+    ) {
+      setMessage("会計の合計金額が上限を超えています");
       return;
     }
     if (recording) {
@@ -97,6 +106,10 @@ export function usePurchaseSubmission({
         return;
       }
     } else {
+      if (submittedItems.some((item) => Number(item.amount) < 0)) {
+        setMessage("マイナスの品目は新しい買い物で記録してください");
+        return;
+      }
       if (!household.accounts.length) {
         setMessage("支払い方法を登録してください");
         return;
@@ -158,6 +171,7 @@ export function usePurchaseSubmission({
           idempotencyKey,
           householdId: household.id,
           occurredAt: occurredAtIso,
+          datePrecision: dateOnly ? "DATE_ONLY" : "DATE_TIME",
           merchant: merchant.trim(),
           origin: "MANUAL",
           ...(recording

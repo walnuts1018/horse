@@ -151,15 +151,17 @@ it("serves the offline shell script from Cache Storage without intercepting API 
   expect(match).toHaveBeenCalledWith("/offline-shell.js");
   expect(fetch).not.toHaveBeenCalled();
 
-  const restricted = vi.fn();
-  handlers.fetch({
-    request: {
-      url: "https://horse.sample.walnuts.dev/graphql",
-      destination: "",
-      method: "GET",
-      mode: "navigate",
-    },
-    respondWith: restricted,
-  });
-  expect(restricted).not.toHaveBeenCalled();
+  for (const path of ["/graphql", "/exports/households/household?format=json"]) {
+    const restricted = vi.fn();
+    handlers.fetch({
+      request: {
+        url: `https://horse.sample.walnuts.dev${path}`,
+        destination: "",
+        method: "GET",
+        mode: "navigate",
+      },
+      respondWith: restricted,
+    });
+    expect(restricted).not.toHaveBeenCalled();
+  }
 });

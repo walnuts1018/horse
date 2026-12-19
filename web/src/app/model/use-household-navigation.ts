@@ -48,8 +48,7 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
         new: "/households/$householdId/new",
         draft: "/households/$householdId/new",
         settlement: "/households/$householdId/settlement",
-        analysis: "/households/$householdId/analysis",
-        imports: "/households/$householdId/imports",
+        review: "/households/$householdId/review",
         settings: "/households/$householdId/settings",
       } as const;
       void navigate({

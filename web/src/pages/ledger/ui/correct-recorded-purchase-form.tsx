@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 
 import { makeIdempotencyKey, type Household, type Purchase } from "../../../shared/api";
-import { errorMessage, formatYen } from "../../../shared/lib";
+import { errorMessage, formatYen, MAX_YEN } from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
   correctRecordedPurchase,
@@ -96,13 +96,24 @@ export function CorrectRecordedPurchaseForm({
             required
             value={amount}
             type="number"
-            min={0}
-            max={1_000_000_000_000}
+            min={-MAX_YEN}
+            max={MAX_YEN}
             step={1}
             inputMode="numeric"
             onChange={(event) => setAmount(event.currentTarget.value)}
           />
         </label>
+        <button
+          type="button"
+          className="button button-soft"
+          aria-label="合計の正負を切り替える"
+          onClick={() => {
+            onDirty();
+            setAmount((value) => (value.startsWith("-") ? value.slice(1) : `-${value || "0"}`));
+          }}
+        >
+          ±
+        </button>
         <label>
           支払元
           <select value={payer} onChange={(event) => setPayer(event.currentTarget.value)}>
@@ -157,6 +168,7 @@ export function CorrectRecordedPurchaseForm({
             pending ||
             purchase.revision !== expectedRevision ||
             (Number(amount) === original &&
+              original !== 0 &&
               !payer &&
               !Object.values(weights).some((value) => Number(value) > 0))
           }

@@ -59,9 +59,6 @@ pub fn calculate_actual_settlement(
 ) -> Result<ActualSettlement, ActualSettlementError> {
     let mut result = ActualSettlement::default();
     for purchase in purchases {
-        if purchase.amount_yen == 0 {
-            return Err(ActualSettlementError::InvalidExpense);
-        }
         let mut paid_yen = 0_i64;
         for (_, amount_yen) in &purchase.payments_yen {
             if amount_yen.signum() != purchase.amount_yen.signum() {
@@ -102,9 +99,6 @@ pub fn calculate_actual_settlement(
         }
         let mut burdens_yen = 0_i64;
         for (member_id, amount_yen) in purchase.burdens_yen {
-            if amount_yen != 0 && amount_yen.signum() != purchase.amount_yen.signum() {
-                return Err(ActualSettlementError::InvalidExpense);
-            }
             accumulate(&mut burdens_yen, amount_yen)?;
             accumulate(
                 &mut result.members.entry(member_id).or_default().cost_share_yen,
@@ -237,6 +231,27 @@ mod tests {
         assert_eq!(result.members["b"].net_yen, 0);
         assert_eq!(result.shared_expenses_yen, 75);
         assert_eq!(result.shared_carry_yen, 0);
+    }
+
+    #[test]
+    fn mixed_item_shares_keep_their_own_signs_when_the_purchase_total_is_positive() {
+        let result =
+            calculate_actual_settlement([expense(Payer::Member("a".into()), 100, -20)], [], [])
+                .unwrap();
+        assert_eq!(result.members["a"].personal_payments_yen, 80);
+        assert_eq!(result.members["a"].cost_share_yen, 100);
+        assert_eq!(result.members["a"].net_yen, -20);
+        assert_eq!(result.members["b"].cost_share_yen, -20);
+        assert_eq!(result.members["b"].net_yen, 20);
+    }
+
+    #[test]
+    fn zero_net_purchase_retains_offsetting_member_shares() {
+        let result =
+            calculate_actual_settlement([expense(Payer::Shared, 100, -100)], [], []).unwrap();
+        assert_eq!(result.shared_expenses_yen, 0);
+        assert_eq!(result.members["a"].net_yen, -100);
+        assert_eq!(result.members["b"].net_yen, 100);
     }
 
     #[test]

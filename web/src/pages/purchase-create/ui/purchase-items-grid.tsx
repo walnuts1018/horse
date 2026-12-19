@@ -4,7 +4,11 @@ import { useRef, type KeyboardEvent, type RefObject } from "react";
 import type { Household } from "../../../shared/api";
 import type { PurchaseDraftItem } from "../../../shared/lib";
 
-import { invalidPurchaseItemField, normalizeYenDigits } from "../model/purchase-item-input";
+import {
+  invalidPurchaseItemField,
+  normalizeYenDigits,
+  togglePurchaseAmountSign,
+} from "../model/purchase-item-input";
 import { EditPurchaseItemAllocations } from "./edit-purchase-item-allocations";
 import {
   MemberAllocationEditor,
@@ -114,7 +118,16 @@ export function PurchaseItemsGrid({
                   onKeyDown={(event) => onKeyDown(event, index, "name")}
                 />
                 <div className="yen-input">
-                  <span>¥</span>
+                  <button
+                    type="button"
+                    className="purchase-amount-sign"
+                    aria-label={`${item.name || "品目"}の金額の正負を切り替える`}
+                    onClick={() =>
+                      onPatch(item.key, { amount: togglePurchaseAmountSign(item.amount) })
+                    }
+                  >
+                    ±
+                  </button>
                   <input
                     aria-label="金額"
                     aria-invalid={invalid === "amount"}
@@ -147,6 +160,7 @@ export function PurchaseItemsGrid({
                     title={`${item.name || "品目"}の負担割合`}
                     members={household.members}
                     allocations={item.memberAllocations}
+                    amounts={[Number(item.amount)]}
                     {...memberAllocation}
                     onChange={(memberAllocations) => onPatch(item.key, { memberAllocations })}
                   />
@@ -171,7 +185,7 @@ export function PurchaseItemsGrid({
               </div>
               {invalid && (
                 <p className={styles.gridError} id={errorId} role="alert">
-                  {invalid === "name" ? "品名は1〜240文字" : "金額は0円以上の整数"}
+                  {invalid === "name" ? "品名は1〜240文字" : "金額は整数円"}
                 </p>
               )}
               <details className="item-measure-details">

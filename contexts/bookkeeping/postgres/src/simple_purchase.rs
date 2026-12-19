@@ -1,4 +1,5 @@
 use bookkeeping_domain::{
+    RecordedYen,
     purchase_commands::{CreatePurchaseCommand, CreatePurchaseItem},
     review::{ReviewOrigin, ReviewStatus},
 };
@@ -59,6 +60,7 @@ pub async fn insert_purchase_item(
     purchase_id: Uuid,
     item_id: Uuid,
     item: &CreatePurchaseItem,
+    amount: RecordedYen,
     origin: ReviewOrigin,
 ) -> Result<(), Error> {
     use purchase_items::dsl as i;
@@ -71,7 +73,7 @@ pub async fn insert_purchase_item(
             i::household_id.eq(household_id),
             i::purchase_id.eq(purchase_id),
             i::name.eq(item.name.trim()),
-            i::amount_yen.eq(item.amount_yen.value()),
+            i::amount_yen.eq(amount.value()),
             i::created_by_kind.eq(origin.as_str()),
             i::category_id.eq(item.category_id.map(|category| category.value())),
             i::product_variant_id.eq(item.product_variant_id.map(|product| product.value())),
@@ -97,6 +99,7 @@ pub async fn update_purchase_item(
     purchase_id: Uuid,
     item_id: Uuid,
     item: &CreatePurchaseItem,
+    amount: RecordedYen,
 ) -> Result<(), Error> {
     use diesel::QueryDsl;
     use purchase_items::dsl as i;
@@ -113,7 +116,7 @@ pub async fn update_purchase_item(
         i::revision.eq(i::revision + 1_i64),
         i::updated_at.eq(chrono::Utc::now()),
         i::name.eq(item.name.trim()),
-        i::amount_yen.eq(item.amount_yen.value()),
+        i::amount_yen.eq(amount.value()),
         i::category_id.eq(item.category_id.map(|category| category.value())),
         i::product_variant_id.eq(item.product_variant_id.map(|product| product.value())),
         i::quantity_numerator.eq(measure.map(|value| value.numerator())),

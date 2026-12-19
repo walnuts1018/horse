@@ -47,7 +47,7 @@ type AccountMovementNode = AccountMovementsQuery$data["accountMovements"]["edges
 type AccountIncomeNode = AccountIncomesQuery$data["accountIncomes"]["edges"][number]["node"];
 
 const LINK_MODE_OPTIONS: ReadonlyArray<{ value: LinkMode; label: string }> = [
-  { value: "purchase_evidence", label: "既存購入へ証憑紐付け" },
+  { value: "purchase_evidence", label: "既存購入へ添付" },
   { value: "purchase_correction", label: "購入を明細差額で訂正" },
   { value: "refund_correction", label: "返金訂正へ紐付け" },
   { value: "transfer", label: "送金・返済へ紐付け" },
@@ -278,7 +278,7 @@ export function ObservationLinker({
           },
         );
         if (!response.ok)
-          throw new Error(`原本を購入に紐付けできませんでした (${response.status})`);
+          throw new Error(`ファイルを購入に紐付けできませんでした (${response.status})`);
       } else if (mode === "purchase_correction") {
         if (!selectedPurchaseId || !correctionReason.trim()) return;
         await correctPurchaseFromStatement({
@@ -439,7 +439,7 @@ export function ObservationLinker({
             <>
               {mode === "purchase_evidence" && matches.length > 0 && (
                 <fieldset>
-                  <legend>照合候補</legend>
+                  <legend>一致候補</legend>
                   {matches.map((candidate) => {
                     const key = `${candidate.documentId}\u0000${candidate.sourceReference}`;
                     return (

@@ -1,12 +1,18 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bookkeeping_application::purchase_search_query::{
-    PurchaseAmountTarget, PurchaseSearchFilter, PurchaseSearchQuery,
+    PurchaseAmountTarget, PurchasePendingReason, PurchaseSearchFilter, PurchaseSearchQuery,
+    PurchaseSourceKind,
 };
+use bookkeeping_domain::purchase_payer::PurchasePayer;
 use cross_context_application::subscriptions::SubscriptionQuery;
 use cross_context_postgres::{
     purchase_search_query::PostgresPurchaseSearchQuery,
-    schema::public::{household_events, household_members, households, members, purchases},
+    schema::public::{
+        evidence_links, household_events, household_members, households, members,
+        purchase_item_member_allocations, purchase_items, purchase_payers, purchases,
+        source_documents,
+    },
     subscriptions::PostgresSubscriptionQuery,
 };
 use diesel::connection::{Instrumentation, InstrumentationEvent, set_default_instrumentation};
@@ -214,6 +220,7 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
     let search = PostgresPurchaseSearchQuery::new(pool.clone());
     let filter = PurchaseSearchFilter {
         household_id,
+        own_confirmed_manual: false,
         from: None,
         to: None,
         origin: None,
@@ -226,6 +233,10 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
         tag_id: None,
         payment_account_id: None,
         pool_id: None,
+        payer: None,
+        allocation_member_id: None,
+        source_kind: None,
+        pending_reason: None,
         minimum_amount: None,
         maximum_amount: None,
         amount_target: PurchaseAmountTarget::Purchase,
@@ -238,7 +249,7 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
     let first_query_count = AtomicUsize::load(&QUERY_COUNT, Ordering::Relaxed);
     QUERY_COUNT.store(0, Ordering::Relaxed);
     let all = search
-        .query(member_id, filter, None, None, Some(8), None)
+        .query(member_id, filter.clone(), None, None, Some(8), None)
         .await
         .unwrap();
     assert_eq!(
@@ -386,4 +397,93 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
             .iter()
             .any(|event| event.entity_id == earlier_household_event)
     );
+    let oldest_purchase = all.rows.last().unwrap().id;
+    let item_id = Uuid::now_v7();
+    let source_id = Uuid::now_v7();
+    {
+        let conn = &mut *pool.get().await.unwrap();
+        diesel::update(purchases::table)
+            .filter(purchases::id.eq(oldest_purchase))
+            .set(purchases::review_status.eq("pending"))
+            .execute(conn)
+            .await
+            .unwrap();
+        insert_into(purchase_payers::table)
+            .values((
+                purchase_payers::household_id.eq(household_id),
+                purchase_payers::purchase_id.eq(oldest_purchase),
+                purchase_payers::kind.eq("MEMBER"),
+                purchase_payers::member_id.eq(Some(member_id)),
+            ))
+            .execute(conn)
+            .await
+            .unwrap();
+        insert_into(purchase_items::table)
+            .values((
+                purchase_items::id.eq(item_id),
+                purchase_items::household_id.eq(household_id),
+                purchase_items::purchase_id.eq(oldest_purchase),
+                purchase_items::name.eq("Coffee"),
+                purchase_items::amount_yen.eq(300_i64),
+            ))
+            .execute(conn)
+            .await
+            .unwrap();
+        insert_into(purchase_item_member_allocations::table)
+            .values((
+                purchase_item_member_allocations::household_id.eq(household_id),
+                purchase_item_member_allocations::purchase_id.eq(oldest_purchase),
+                purchase_item_member_allocations::item_id.eq(item_id),
+                purchase_item_member_allocations::member_id.eq(member_id),
+                purchase_item_member_allocations::weight.eq(1),
+                purchase_item_member_allocations::amount_yen.eq(300_i64),
+            ))
+            .execute(conn)
+            .await
+            .unwrap();
+        insert_into(source_documents::table)
+            .values((
+                source_documents::id.eq(source_id),
+                source_documents::household_id.eq(household_id),
+                source_documents::sha256.eq("a".repeat(64)),
+                source_documents::object_key.eq(format!("receipt/{source_id}")),
+                source_documents::mime_type.eq("image/jpeg"),
+                source_documents::source_kind.eq("receipt"),
+                source_documents::created_by.eq(member_id),
+            ))
+            .execute(conn)
+            .await
+            .unwrap();
+        insert_into(evidence_links::table)
+            .values((
+                evidence_links::id.eq(Uuid::now_v7()),
+                evidence_links::household_id.eq(household_id),
+                evidence_links::source_document_id.eq(source_id),
+                evidence_links::entity_kind.eq("purchase"),
+                evidence_links::entity_id.eq(oldest_purchase),
+                evidence_links::created_by.eq(member_id),
+            ))
+            .execute(conn)
+            .await
+            .unwrap();
+    }
+    let filtered = search
+        .query(
+            member_id,
+            PurchaseSearchFilter {
+                payer: Some(PurchasePayer::Member(member_id)),
+                allocation_member_id: Some(member_id),
+                source_kind: Some(PurchaseSourceKind::Receipt),
+                pending_reason: Some(PurchasePendingReason::NeedsReview),
+                ..filter
+            },
+            None,
+            None,
+            Some(1),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.total_count, 1);
+    assert_eq!(filtered.rows[0].id, oldest_purchase);
 }

@@ -1,11 +1,18 @@
-use bookkeeping_domain::{purchase_commands::CreatePurchaseCommand, purchase_payer::PurchasePayer};
+use bookkeeping_domain::{
+    RecordedYen, purchase_commands::CreatePurchaseCommand, purchase_payer::PurchasePayer,
+};
 use uuid::Uuid;
 
 pub struct SimplePurchaseDetails {
     pub payer: Option<PurchasePayer>,
     pub payment_identifier: Option<String>,
     pub allocations: Vec<(Uuid, i32)>,
-    pub item_allocations: Vec<Vec<(Uuid, i32)>>,
+    pub item_allocations: Vec<RecordedItemAllocation>,
+}
+
+pub struct RecordedItemAllocation {
+    pub amount: RecordedYen,
+    pub weights: Vec<(Uuid, i32)>,
 }
 
 pub struct RecordSimplePurchase {

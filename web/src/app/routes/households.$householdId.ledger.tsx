@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { LedgerPage, parseLedgerSearch, serializeLedgerSearch } from "../../pages/ledger";
 import { useHouseholdRouteContext } from "../household-route-context";
@@ -6,6 +6,15 @@ import { useHouseholdRouteContext } from "../household-route-context";
 export const Route = createFileRoute("/households/$householdId/ledger")({
   validateSearch: (search: Record<string, unknown>) =>
     serializeLedgerSearch(parseLedgerSearch(search)),
+  beforeLoad: ({ params, search }) => {
+    if (search.recordMode !== "observations") return;
+    throw redirect({
+      to: "/households/$householdId/review",
+      params,
+      search: { tab: "matches" },
+      replace: true,
+    });
+  },
   component: HouseholdLedger,
 });
 
@@ -20,7 +29,7 @@ function HouseholdLedger() {
       filters={filters}
       onFiltersChange={(updates) =>
         void navigate({
-          replace: true,
+          replace: !updates.purchaseId,
           search: (previous) =>
             serializeLedgerSearch({ ...parseLedgerSearch(previous), ...updates }),
         })

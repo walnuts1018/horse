@@ -6,7 +6,9 @@ import type { LedgerSearch } from "../model/ledger-search";
 import { formatYen } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
+import { purchaseReviewLabel } from "../model/purchase-row-summary";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
+import { LedgerRangeToggle } from "./ledger-range-toggle";
 import { PurchaseItemEditor } from "./purchase-item-editor";
 
 import styles from "./ledger-search.module.css";
@@ -44,6 +46,7 @@ export function LedgerItemsList({
   updateFilters: (updates: Partial<LedgerSearch>) => void;
   setHighlightedEvidenceItem: (itemId: string | null) => void;
 }) {
+  const [selectRange, setSelectRange] = useState(false);
   const [inlineEditingItem, setInlineEditingItem] = useState<string | null>(null);
   const filteredItems = purchases.flatMap((purchase) =>
     purchase.items.map((item) => ({ purchase, item })),
@@ -63,12 +66,18 @@ export function LedgerItemsList({
     updateItemDraft,
   } = editor;
   const { pending: bulkPending, selectedItems, toggleSelection } = bulkEdit;
+  const visibleIds = filteredItems
+    .filter(({ purchase }) => purchase.status !== "CLOSED" && purchase.reviewStatus !== "REJECTED")
+    .map(({ item }) => item.id);
   return (
     <section
       className={
         filteredItems.length === 0 && itemCoverageComplete ? "ledger-list" : "panel ledger-list"
       }
     >
+      {visibleIds.length > 1 && !bulkPending && (
+        <LedgerRangeToggle enabled={selectRange} onToggle={() => setSelectRange(!selectRange)} />
+      )}
       {filteredItems.length === 0 && itemCoverageComplete ? (
         <p className="ledger-empty">品目が見つかりません</p>
       ) : filteredItems.length === 0 ? (
@@ -88,16 +97,17 @@ export function LedgerItemsList({
                 type="checkbox"
                 aria-label={
                   purchase.status === "CLOSED"
-                    ? `${item.name}は締め済みのため選択できません`
+                    ? `${item.name}は選択できません`
                     : `${item.name}を選択`
                 }
                 checked={selectedItems.has(item.id)}
                 onChange={(event) =>
                   toggleSelection(
                     "items",
-                    filteredItems.map(({ item: visibleItem }) => visibleItem.id),
+                    visibleIds,
                     item.id,
-                    event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey,
+                    selectRange ||
+                      (event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey),
                   )
                 }
                 disabled={
@@ -171,9 +181,8 @@ export function LedgerItemsList({
                       {item.allocations.length > 0 &&
                         ` · ${item.allocations.map((allocation) => allocation.poolName).join("・")}`}
                       {item.tags.length > 0 && ` · ${item.tags.map((tag) => tag.name).join("・")}`}
-                      {purchase.status === "CLOSED" && " · 締め済み"}
-                      {purchase.reviewStatus === "PENDING" && " · 未確認"}
-                      {purchase.reviewStatus === "REJECTED" && " · 却下済み"}
+                      {" · "}
+                      {purchaseReviewLabel(purchase.reviewStatus)}
                     </span>
                   </div>
                   <div className="purchase-meta">

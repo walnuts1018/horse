@@ -3,7 +3,7 @@ use bookkeeping_application::create_and_post_purchase::{
     PurchaseItemAllocationRequest,
 };
 use bookkeeping_application::create_purchase_workflow as application;
-pub use bookkeeping_application::simple_purchase::SimplePurchaseDetails;
+pub use bookkeeping_application::simple_purchase::{RecordedItemAllocation, SimplePurchaseDetails};
 use bookkeeping_application::{
     purchase_mutations::CreatePurchaseRejection, workflow_failure::WorkflowFailure,
 };

@@ -11,7 +11,14 @@ pub enum MemberAllocationDefaultsFailure {
     Infrastructure(String),
 }
 
-type DefaultsFuture<'a, T> =
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberAllocationDefaultRevision {
+    pub effective_from: NaiveDate,
+    pub version: i64,
+    pub allocations: Vec<(MemberAllocationWeight, String)>,
+}
+
+pub type DefaultsFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, MemberAllocationDefaultsFailure>> + Send + 'a>>;
 
 pub trait MemberAllocationDefaults: Send + Sync {
@@ -21,6 +28,12 @@ pub trait MemberAllocationDefaults: Send + Sync {
         household_id: Uuid,
         date: NaiveDate,
     ) -> DefaultsFuture<'_, Vec<MemberAllocationWeight>>;
+
+    fn history(
+        &self,
+        actor_id: Uuid,
+        household_id: Uuid,
+    ) -> DefaultsFuture<'_, Vec<MemberAllocationDefaultRevision>>;
 
     fn set(
         &self,

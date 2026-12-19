@@ -61,7 +61,7 @@ pub use funding_record::{
 };
 pub use journal::{BalancedJournal, JournalEntry, JournalError};
 pub use journal_source_kind::{JournalSourceKind, UnknownJournalSourceKind};
-pub use money::{MAX_YEN, MoneyError, PositiveYen, Yen};
+pub use money::{MAX_YEN, MoneyError, PositiveYen, RecordedYen, Yen};
 pub use period::{
     AccountingPeriod, AccountingPeriodError, AccountingPeriodStatus,
     AccountingPeriodTransitionError, ClosedAccountingPeriod, OpenAccountingPeriod, YearMonth,

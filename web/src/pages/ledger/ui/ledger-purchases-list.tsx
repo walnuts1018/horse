@@ -13,6 +13,7 @@ import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
 import { usePurchaseEvidence } from "../model/use-purchase-evidence";
 import { CorrectRecordedPurchaseForm } from "./correct-recorded-purchase-form";
 import { EditPendingPurchaseForm } from "./edit-pending-purchase-form";
+import { LedgerRangeToggle } from "./ledger-range-toggle";
 import { PurchaseCorrection } from "./purchase-correction";
 import { PurchaseEditForm } from "./purchase-edit-form";
 import { PurchaseEvidence } from "./purchase-evidence";
@@ -93,6 +94,7 @@ export function LedgerPurchasesList({
   onUnsavedChanges?: (dirty: boolean) => void;
 }) {
   const expandedToggle = useRef<HTMLButtonElement>(null);
+  const [selectRange, setSelectRange] = useState(false);
   const [editingPending, setEditingPending] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState<string | null>(null);
   const [editingRecordedDirty, setEditingRecordedDirty] = useState(false);
@@ -186,6 +188,9 @@ export function LedgerPurchasesList({
   };
 
   const { pending: bulkPending, selectedItems, toggleSelection } = ledgerItemBulkEdit;
+  const visibleSelectablePurchaseIds = purchases
+    .filter(({ status, reviewStatus }) => status !== "CLOSED" && reviewStatus !== "REJECTED")
+    .map(({ id }) => id);
   return (
     <>
       {reviewComplete && (
@@ -212,6 +217,9 @@ export function LedgerPurchasesList({
             </button>
           )}
         </section>
+      )}
+      {visibleSelectablePurchaseIds.length > 1 && !purchaseBulkEdit.pending && (
+        <LedgerRangeToggle enabled={selectRange} onToggle={() => setSelectRange(!selectRange)} />
       )}
       <section
         className={purchases.length === 0 && !loadingMore ? "ledger-list" : "panel ledger-list"}
@@ -241,6 +249,10 @@ export function LedgerPurchasesList({
                     fromMonth: "",
                     toMonth: "",
                     categoryFilter: "",
+                    payerFilter: "",
+                    allocationFilter: "",
+                    sourceFilter: "",
+                    pendingReasonFilter: "",
                     poolFilter: "",
                     accountFilter: "",
                     tagFilter: "",
@@ -268,6 +280,7 @@ export function LedgerPurchasesList({
             >
               <PurchaseOverview
                 purchase={purchase}
+                members={household.members}
                 amount={formatYen(purchase.totalYen)}
                 expanded={expanded === purchase.id}
                 toggleRef={visibleExpanded === purchase.id ? expandedToggle : undefined}
@@ -275,15 +288,14 @@ export function LedgerPurchasesList({
                 selected={purchaseBulkEdit.selectedPurchases.has(purchase.id)}
                 selectionDisabled={
                   purchaseBulkEdit.pending ||
-                  Boolean(purchase.payer) ||
                   purchase.status === "CLOSED" ||
                   purchase.reviewStatus === "REJECTED"
                 }
                 onSelect={(withRange) =>
                   purchaseBulkEdit.selectPurchase(
-                    purchases.map((visiblePurchase) => visiblePurchase.id),
+                    visibleSelectablePurchaseIds,
                     purchase.id,
-                    withRange,
+                    withRange || selectRange,
                   )
                 }
                 onToggle={() => void openPurchase(expanded === purchase.id ? "" : purchase.id)}
@@ -521,6 +533,16 @@ export function LedgerPurchasesList({
                     );
                   })()}
                   {editing !== purchase.id &&
+                    purchase.status !== "CLOSED" &&
+                    purchase.reviewStatus !== "REJECTED" &&
+                    purchase.items.length > 1 &&
+                    !bulkPending && (
+                      <LedgerRangeToggle
+                        enabled={selectRange}
+                        onToggle={() => setSelectRange(!selectRange)}
+                      />
+                    )}
+                  {editing !== purchase.id &&
                     purchase.items.map((item) => (
                       <div
                         className={`expanded-item ${highlightedEvidenceItem === item.id ? "evidence-item-highlighted" : ""}`}
@@ -531,7 +553,7 @@ export function LedgerPurchasesList({
                           type="checkbox"
                           aria-label={
                             purchase.status === "CLOSED"
-                              ? `${item.name}は締め済みのため選択できません`
+                              ? `${item.name}は選択できません`
                               : `${item.name}を選択`
                           }
                           checked={selectedItems.has(item.id)}
@@ -540,13 +562,14 @@ export function LedgerPurchasesList({
                               `purchase:${purchase.id}`,
                               purchase.items.map((visibleItem) => visibleItem.id),
                               item.id,
-                              event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey,
+                              selectRange ||
+                                (event.nativeEvent instanceof MouseEvent &&
+                                  event.nativeEvent.shiftKey),
                             )
                           }
                           disabled={
                             editing === purchase.id ||
                             bulkPending ||
-                            Boolean(purchase.payer) ||
                             purchase.status === "CLOSED" ||
                             purchase.reviewStatus === "REJECTED"
                           }

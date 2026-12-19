@@ -1,7 +1,11 @@
 import { Check } from "lucide-react";
 import { useEffect, useState, type SubmitEvent } from "react";
 
-import { readMemberAllocationDefaults, type Household } from "../../../shared/api";
+import {
+  readMemberAllocationDefaults,
+  readMemberAllocationHistory,
+  type Household,
+} from "../../../shared/api";
 import { errorMessage, formatTokyoDateTimeLocal } from "../../../shared/lib";
 import { setMemberAllocationDefaults } from "../api/member-allocation-defaults";
 
@@ -41,6 +45,7 @@ export function ManageDefaultAllocationSection({
   } | null>(null);
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [historyRevision, setHistoryRevision] = useState(0);
 
   useEffect(() => {
     if (!date || !enabled) return;
@@ -91,6 +96,7 @@ export function ManageDefaultAllocationSection({
       });
       setLoaded({ date, weights });
       setDraft(null);
+      setHistoryRevision((revision) => revision + 1);
       onFormClean(FORM_ID);
       onNotice("標準の負担割合を保存しました", "success");
     } catch (cause) {
@@ -193,6 +199,75 @@ export function ManageDefaultAllocationSection({
           </div>
         )}
       </form>
+      {enabled && <AllocationHistory householdId={household.id} revision={historyRevision} />}
     </section>
+  );
+}
+
+type History = Awaited<ReturnType<typeof readMemberAllocationHistory>>;
+
+function AllocationHistory({ householdId, revision }: { householdId: string; revision: number }) {
+  const [opened, setOpened] = useState(false);
+  const [load, setLoad] = useState<{
+    revision: number;
+    attempt: number;
+    result: { rows: History } | { error: string };
+  } | null>(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!opened) return;
+    let active = true;
+    void readMemberAllocationHistory(householdId).then(
+      (rows) => {
+        if (active) setLoad({ revision, attempt: retry, result: { rows } });
+      },
+      (error: unknown) => {
+        if (active) setLoad({ revision, attempt: retry, result: { error: errorMessage(error) } });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [householdId, opened, retry, revision]);
+  const result = load?.revision === revision && load.attempt === retry ? load.result : null;
+
+  return (
+    <details
+      className={styles.settingsHistory}
+      onToggle={(event) => setOpened(event.currentTarget.open)}
+    >
+      <summary>負担割合の履歴</summary>
+      {!result ? (
+        <output>読み込み中…</output>
+      ) : "error" in result ? (
+        <div className={styles.dataActions}>
+          <p role="alert">{result.error}</p>
+          <button
+            type="button"
+            className="button button-soft"
+            onClick={() => setRetry((count) => count + 1)}
+          >
+            再試行
+          </button>
+        </div>
+      ) : result.rows.length ? (
+        <ul className={styles.historyRows}>
+          {result.rows.map(({ effectiveFrom, version, allocations }) => (
+            <li key={version}>
+              <time dateTime={effectiveFrom}>{effectiveFrom}</time>
+              <ul>
+                {allocations.map(({ memberId, memberName, weight }) => (
+                  <li key={memberId}>
+                    {memberName} {weight}
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>履歴なし</p>
+      )}
+    </details>
   );
 }

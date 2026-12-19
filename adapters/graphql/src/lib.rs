@@ -8,6 +8,7 @@ pub mod account_history;
 pub mod account_mutations;
 pub mod account_name;
 pub mod allocation_rule_query;
+mod batch_review;
 pub mod card_last4;
 pub mod catalog_mutations;
 pub mod catalog_queries;
@@ -530,6 +531,14 @@ impl QueryRoot {
             last,
         )
         .await
+    }
+
+    async fn member_allocation_history(
+        &self,
+        ctx: &Context<'_>,
+        household_id: ID,
+    ) -> Result<Vec<member_allocation::MemberAllocationRevision>> {
+        member_allocation::history(ctx, household_id).await
     }
 
     async fn member_allocation_defaults(
@@ -1055,6 +1064,14 @@ impl MutationRoot {
         purchase_mutations::post_purchase(ctx, input).await
     }
 
+    async fn confirm_purchase_batch(
+        &self,
+        ctx: &Context<'_>,
+        input: batch_review::BatchReviewInput,
+    ) -> Result<batch_review::BatchReviewResult> {
+        batch_review::confirm_batch(ctx, input).await
+    }
+
     async fn review_purchase(
         &self,
         ctx: &Context<'_>,
@@ -1148,7 +1165,7 @@ impl MutationRoot {
         ctx: &Context<'_>,
         input: settlement_mutations::ClosePeriodInput,
     ) -> Result<settlement_mutations::ClosePeriodResult> {
-        settlement_mutations::close_period(ctx, input).await
+        settlement_mutations::close_period(ctx, input)
     }
 
     async fn create_shared_purchase_draft(

@@ -74,6 +74,10 @@ export function LedgerPage({
     fromMonth,
     toMonth,
     categoryFilter: rawCategoryFilter,
+    payerFilter,
+    allocationFilter,
+    sourceFilter,
+    pendingReasonFilter,
     poolFilter: rawPoolFilter,
     accountFilter: rawAccountFilter,
     tagFilter: rawTagFilter,
@@ -110,15 +114,28 @@ export function LedgerPage({
       : rawAccountFilter;
   const tagFilter =
     tagsLoaded && rawTagFilter && !tags.some((tag) => tag.id === rawTagFilter) ? "" : rawTagFilter;
+  const validMember = (id: string) => household.members.some((member) => member.id === id);
+  const payerMemberId = validMember(payerFilter) ? payerFilter : undefined;
+  const allocationMemberId = validMember(allocationFilter) ? allocationFilter : undefined;
+  const payerKind =
+    payerFilter === "SHARED" || payerFilter === "UNKNOWN"
+      ? payerFilter
+      : payerMemberId
+        ? "MEMBER"
+        : undefined;
+  const activePayer = payerKind ? payerFilter : "";
+  const activeAllocation = allocationMemberId ?? "";
   const effectiveFilters = useMemo<LedgerSearch>(
     () => ({
       ...filters,
       categoryFilter,
+      payerFilter: activePayer,
+      allocationFilter: activeAllocation,
       poolFilter,
       accountFilter,
       tagFilter,
     }),
-    [filters, categoryFilter, poolFilter, accountFilter, tagFilter],
+    [filters, categoryFilter, poolFilter, accountFilter, tagFilter, activePayer, activeAllocation],
   );
   const updateFilters = (updates: Partial<LedgerSearch>) => onFiltersChange(updates);
   const filtersActive = Boolean(
@@ -126,6 +143,10 @@ export function LedgerPage({
     fromMonth ||
     toMonth ||
     categoryFilter ||
+    activePayer ||
+    activeAllocation ||
+    sourceFilter ||
+    pendingReasonFilter ||
     poolFilter ||
     accountFilter ||
     tagFilter ||
@@ -157,6 +178,13 @@ export function LedgerPage({
     hasEvidence:
       recordMode === "purchases" && evidenceFilter !== "" ? evidenceFilter === "true" : undefined,
     search: recordMode === "purchases" ? search || undefined : undefined,
+    ...(recordMode === "purchases" && {
+      payerKind,
+      payerMemberId,
+      allocationMemberId,
+      sourceKind: sourceFilter || undefined,
+      pendingReason: pendingReasonFilter || undefined,
+    }),
     categoryId:
       recordMode === "purchases" && categoryFilter && categoryFilter !== "__uncategorized"
         ? categoryFilter
@@ -170,29 +198,34 @@ export function LedgerPage({
       ? toPurchaseAmountVariables({ minimumAmount, maximumAmount }, viewMode)
       : {}),
   });
+  const selectionKey = JSON.stringify([
+    household.id,
+    recordMode,
+    viewMode,
+    search,
+    fromMonth,
+    toMonth,
+    categoryFilter,
+    activePayer,
+    activeAllocation,
+    sourceFilter,
+    pendingReasonFilter,
+    poolFilter,
+    accountFilter,
+    tagFilter,
+    originFilter,
+    reviewStatusFilter,
+    evidenceFilter,
+    observationSourceFilter,
+    observationStateFilter,
+    minimumAmount,
+    maximumAmount,
+  ]);
   const purchaseBulkEdit = usePurchaseBulkEdit({
     householdId: household.id,
     purchases,
     refresh,
-    selectionKey: JSON.stringify([
-      household.id,
-      recordMode,
-      viewMode,
-      search,
-      fromMonth,
-      toMonth,
-      categoryFilter,
-      poolFilter,
-      accountFilter,
-      tagFilter,
-      originFilter,
-      reviewStatusFilter,
-      evidenceFilter,
-      observationSourceFilter,
-      observationStateFilter,
-      minimumAmount,
-      maximumAmount,
-    ]),
+    selectionKey,
   });
   const { mutate: deletePurchaseItems } = useBulkDeletePurchaseItemsMutation();
   const ledgerItemBulkEdit = useLedgerItemBulkEdit({
@@ -200,25 +233,7 @@ export function LedgerPage({
     purchases,
     refresh,
     deletePurchaseItems,
-    selectionKey: JSON.stringify([
-      household.id,
-      recordMode,
-      viewMode,
-      search,
-      fromMonth,
-      toMonth,
-      categoryFilter,
-      poolFilter,
-      accountFilter,
-      tagFilter,
-      originFilter,
-      reviewStatusFilter,
-      evidenceFilter,
-      observationSourceFilter,
-      observationStateFilter,
-      minimumAmount,
-      maximumAmount,
-    ]),
+    selectionKey,
   });
   const setBulkError = ledgerItemBulkEdit.setError;
   const purchaseEditor = useLedgerPurchaseEditor({

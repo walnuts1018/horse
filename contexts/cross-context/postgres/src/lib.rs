@@ -4,6 +4,7 @@ pub use bookkeeping_postgres::{account_history_query, correct_purchase, purchase
 pub use household_postgres::{create_household, household_access};
 
 pub mod account_financial_mutations;
+mod batch_purchase_review;
 pub mod create_purchase_workflow;
 pub mod evidence_operations;
 pub mod evidence_workflows;

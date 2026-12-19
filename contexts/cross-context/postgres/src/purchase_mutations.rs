@@ -4,10 +4,11 @@ use bookkeeping_application::{
     create_purchase_workflow::CreatePurchaseWorkflowCommand,
     post_purchase_entry::PostPurchaseEntryCommand,
     purchase_mutations::{
-        CorrectPurchaseCommand, CreatePurchaseRejection, PostPurchaseEntryOutput,
-        PurchaseMutationHandler, ReviewPurchaseCommand, ReviewPurchaseOutcome,
-        ReviewPurchaseRejection, SharedPurchaseDraft as ApplicationSharedPurchaseDraft,
-        SharedPurchaseDraftError, SharedPurchaseDraftUpdate,
+        BatchReviewCommand, BatchReviewImpact, CorrectPurchaseCommand, CreatePurchaseRejection,
+        PostPurchaseEntryOutput, PurchaseMutationHandler, ReviewPurchaseCommand,
+        ReviewPurchaseOutcome, ReviewPurchaseRejection,
+        SharedPurchaseDraft as ApplicationSharedPurchaseDraft, SharedPurchaseDraftError,
+        SharedPurchaseDraftUpdate,
     },
     simple_purchase::{CorrectRecordedPurchase, EditPendingPurchase, RecordSimplePurchase},
     workflow_failure::{WorkflowFailure, WorkflowRejection},
@@ -96,6 +97,13 @@ impl PurchaseMutationHandler for PostgresPurchaseMutationHandler {
         command: ReviewPurchaseCommand,
     ) -> Result<ReviewPurchaseOutcome, WorkflowFailure<ReviewPurchaseRejection, String>> {
         crate::purchase_review::review(&self.pool, command).await
+    }
+
+    async fn confirm_purchase_batch(
+        &self,
+        command: BatchReviewCommand,
+    ) -> Result<BatchReviewImpact, WorkflowFailure<ReviewPurchaseRejection, String>> {
+        crate::batch_purchase_review::confirm_batch(&self.pool, command).await
     }
 
     async fn correct_purchase(

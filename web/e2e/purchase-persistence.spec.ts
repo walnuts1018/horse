@@ -484,11 +484,18 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   await page.getByRole("combobox", { name: "店名" }).fill("パン屋");
   await page.getByLabel("品名", { exact: true }).fill("食パン");
   await page.getByLabel("金額", { exact: true }).fill("230");
+  await page.getByRole("button", { name: "品目を追加" }).click();
+  await page.getByLabel("品名", { exact: true }).first().fill("値引き");
+  await page.getByLabel("金額", { exact: true }).first().fill("30");
+  await page.getByRole("button", { name: "金額の正負を切り替える", exact: true }).click();
+  await page.getByRole("button", { name: "品目を追加" }).click();
+  await page.getByLabel("品名", { exact: true }).first().fill("試供品");
+  await page.getByLabel("金額", { exact: true }).first().fill("0");
   const payer = page.getByLabel("支払い元", { exact: true });
   await expect(payer).toHaveValue("UNKNOWN");
   await payer.selectOption("SHARED");
-  await expect(page.getByLabel("品名", { exact: true })).toHaveValue("食パン");
-  await expect(page.getByLabel("金額", { exact: true })).toHaveValue("230");
+  await expect(page.getByLabel("品名", { exact: true }).first()).toHaveValue("試供品");
+  await expect(page.getByLabel("金額", { exact: true }).first()).toHaveValue("0");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     width,
   );
@@ -503,6 +510,8 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   const response = await sent;
   const input = response.request().postDataJSON().variables.input;
   expect(input.recording).toEqual({ payer: { kind: "SHARED" } });
+  expect(input.datePrecision).toBe("DATE_ONLY");
+  expect(input.items.map((item: { amountYen: number }) => item.amountYen)).toEqual([230, -30, 0]);
   expect(input).not.toHaveProperty("paymentAllocations");
   expect(input.items[0]).not.toHaveProperty("allocations");
   const result = await response.json();

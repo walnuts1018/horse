@@ -862,3 +862,43 @@
     min-block-size: 48px;
   }
 }
+
+.purchase-overview-facts {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 12px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.purchase-overview-facts b {
+  color: var(--ink);
+}
+
+.purchase-overview-shares {
+  min-inline-size: 0;
+}
+
+.purchase-overview-evidence svg {
+  display: inline;
+  margin-inline-end: 3px;
+  vertical-align: text-bottom;
+}
+
+.purchase-overview-reasons {
+  color: var(--color-warning);
+}
+
+.ledger-range-controls {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-end: 8px;
+}
+
+.ledger-range-controls button {
+  min-block-size: 44px;
+}

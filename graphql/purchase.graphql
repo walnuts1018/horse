@@ -55,8 +55,15 @@ enum PurchaseAmountTarget {
   ITEM
 }
 
+enum PurchasePendingReason {
+  UNKNOWN_PAYER
+  MISSING_ALLOCATION
+  NEEDS_REVIEW
+}
+
 input PurchaseFilter {
   householdId: ID! @nodeID(of: "Household")
+  ownConfirmedManual: Boolean
   from: DateTime
   to: DateTime
   origin: PurchaseOrigin
@@ -65,6 +72,11 @@ input PurchaseFilter {
   hasEvidence: Boolean
   search: String
   categoryId: ID @nodeID(of: "Category")
+  payerKind: PurchasePayerKind
+  payerMemberId: ID @nodeID(of: "Member")
+  allocationMemberId: ID @nodeID(of: "Member")
+  sourceKind: SourceKind
+  pendingReason: PurchasePendingReason
   uncategorized: Boolean
   tagId: ID @nodeID(of: "Tag")
   paymentAccountId: ID @nodeID(of: "Account")

@@ -9,17 +9,14 @@ import "./settlement-page.css";
 import { useSettlementFunding } from "../model/settlement-funding";
 import { useSettlementLoanState } from "../model/settlement-loan-state";
 import { useSettlementPeriod } from "../model/settlement-period";
-import { useSettlementPeriodClose } from "../model/settlement-period-close";
 import { useSettlementTransfer } from "../model/settlement-transfer";
-import { parseSettlementYen, settlementTotalDue } from "../model/settlement-view";
+import { parseSettlementYen } from "../model/settlement-view";
 import { SettlementActuals } from "./settlement-actuals";
-import { SettlementCloseConfirmation } from "./settlement-close-confirmation";
 import { SettlementDeposits } from "./settlement-deposits";
 import { SettlementFeedback } from "./settlement-feedback";
 import { SettlementLedger } from "./settlement-ledger";
 import { SettlementLoans } from "./settlement-loans";
 import { SettlementPeriodPicker } from "./settlement-period-picker";
-import { SettlementPreview } from "./settlement-preview";
 import { SettlementTransferForm } from "./settlement-transfer-form";
 
 export function SettlementPage({
@@ -41,7 +38,7 @@ export function SettlementPage({
     refresh: refreshLedger,
   } = useHouseholdLedger(household.id);
   const periodState = useSettlementPeriod(household.id, refreshLedger);
-  const { load, loadError, period, setPeriod, settlement, snapshot } = periodState;
+  const { load, loadError, period, setPeriod, settlement, currentSettlement } = periodState;
   const loanState = useSettlementLoanState({ setSuccess, reload: load });
   const funding = useSettlementFunding({
     household,
@@ -73,16 +70,6 @@ export function SettlementPage({
     transfer.hasUnsavedTransfer,
     onUnsavedChanges,
   ]);
-  const periodClose = useSettlementPeriodClose({
-    settlement,
-    snapshot,
-    period,
-    setPending,
-    setError,
-    setSuccess,
-    reload: load,
-  });
-  const totalDue = settlementTotalDue(settlement);
   const hasPendingTransfer = transfer.hasPendingTransfer || loanState.hasPendingRepayment;
   const invalidTransferAmount = parseSettlementYen(transfer.transferAmount) === null;
   return (
@@ -93,7 +80,6 @@ export function SettlementPage({
           period={period}
           onChange={(nextPeriod) => {
             setPeriod(nextPeriod);
-            periodClose.setConfirmationOpen(false);
             funding.setEntryOpen(false);
             funding.patchDraft({ date: null });
           }}
@@ -105,13 +91,11 @@ export function SettlementPage({
         loadError={loadError}
         onRetryLoad={() => void load()}
       />
-      <SettlementActuals settlement={settlement} householdId={household.id} />
-      {settlement?.__typename === "ClosedSettlement" && (
-        <details className="panel settlement-reference">
-          <summary className="settlement-disclosure-row">確定時の明細</summary>
-          <SettlementPreview household={household} settlement={settlement} totalDue={totalDue} />
-        </details>
-      )}
+      <SettlementActuals
+        settlement={settlement}
+        currentSettlement={currentSettlement}
+        householdId={household.id}
+      />
       <SettlementDeposits
         household={household}
         funding={funding}
@@ -120,16 +104,6 @@ export function SettlementPage({
       />
       <div className="settlement-panel">
         <div className="settlement-actions">
-          {settlement?.__typename === "OpenSettlement" && !periodClose.confirmationOpen && (
-            <button
-              className="button button-soft"
-              type="button"
-              disabled={pending}
-              onClick={() => periodClose.setConfirmationOpen(true)}
-            >
-              月を締める
-            </button>
-          )}
           <button
             className="button button-primary"
             type="button"
@@ -143,16 +117,6 @@ export function SettlementPage({
             {transfer.transferOpen ? "入力を閉じる" : "送金を記録"}
           </button>
         </div>
-        {periodClose.confirmationOpen && settlement?.__typename === "OpenSettlement" && (
-          <SettlementCloseConfirmation
-            settlement={settlement}
-            period={period}
-            totalDue={totalDue}
-            pending={pending}
-            onClose={() => periodClose.setConfirmationOpen(false)}
-            onConfirm={() => void periodClose.close()}
-          />
-        )}
         {transfer.transferOpen && (
           <SettlementTransferForm
             household={household}

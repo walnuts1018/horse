@@ -69,6 +69,9 @@ export function useLedgerItemBulkEdit({
   const selectedItems = new Set(
     [...currentSelection.ids].filter((id) => selectableItemIds.has(id)),
   );
+  const canApply = !purchases.some(
+    ({ payer, items }) => Boolean(payer) && items.some(({ id }) => selectedItems.has(id)),
+  );
   const [session, setSession] = useState<LedgerItemBulkSessionState>(() =>
     createBulkSession(householdId),
   );
@@ -135,12 +138,13 @@ export function useLedgerItemBulkEdit({
     setSelection({
       scope: selectionScope,
       ids: next,
-      anchor: shiftKey ? currentSelection.anchor : { context, id },
+      anchor: range ? currentSelection.anchor : { context, id },
     });
     patchSession({ error: "" });
   };
 
   const apply = async () => {
+    if (!canApply) return;
     if (!category && !allocationsActive && !variantId && !name.trim() && !tagsActive) return;
     const targets = purchases.flatMap((purchase) =>
       purchase.items
@@ -203,6 +207,7 @@ export function useLedgerItemBulkEdit({
   };
 
   const deleteSelected = async () => {
+    if (!canApply) return;
     const targets = purchases.flatMap((purchase) =>
       purchase.items
         .filter((item) => selectedItems.has(item.id))
@@ -274,6 +279,7 @@ export function useLedgerItemBulkEdit({
 
   return {
     selectedItems,
+    canApply,
     selectedCount: selectedItems.size,
     toggleSelection,
     clearSelection,

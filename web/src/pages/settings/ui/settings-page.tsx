@@ -2,9 +2,6 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useEffect } from "react";
 
 import { householdMemberId, type Household } from "../../../shared/api";
-import { useSettingsAccountBalances } from "../model/account-balances";
-import { useAccountSettings } from "../model/account-settings";
-import { useAllocationCatalog } from "../model/allocation-catalog";
 import { useSettingsChangeTracking } from "../model/settings-change-tracking";
 import { useSettingsMutations } from "../model/settings-mutations";
 import {
@@ -12,20 +9,13 @@ import {
   useSettingsNavigation,
   type SettingsTab,
 } from "../model/settings-navigation";
-import { ManageAccountActivity } from "./manage-account-activity";
-import { ManageAccountSettings } from "./manage-account-settings";
-import { ManageAllocationRules, ManageProductCatalog } from "./manage-allocation-catalog";
-import { ManageBudgets } from "./manage-budgets";
 import { ManageCategoriesSection } from "./manage-categories-section";
 import { ManageDefaultAllocationSection } from "./manage-default-allocation-section";
-import { ManageFundingSchedules } from "./manage-funding-schedules";
 import { ManageHouseholdInvitations } from "./manage-household-invitations";
 import { ManagePaymentIdentifiers } from "./manage-payment-identifiers";
-import { ManageRecurringExpenses } from "./manage-recurring-expenses";
-import { ManageTags } from "./manage-tags";
+import { SettingsDataSection } from "./settings-data-section";
 import { SettingsMembersSection } from "./settings-members-section";
 import { SettingsTabs } from "./settings-tabs";
-import { ViewAccountBalanceHistory } from "./view-account-balance-history";
 
 import styles from "./settings-page.module.css";
 
@@ -37,7 +27,7 @@ export function SettingsPage({
   onRenameCommitted,
   onNotice,
   onUnsavedChanges,
-  activeTab,
+  activeTab: requestedTab,
   onSelectTab,
 }: {
   household: Household;
@@ -50,30 +40,14 @@ export function SettingsPage({
   activeTab: SettingsTab;
   onSelectTab: (tab: SettingsTab) => void;
 }) {
-  const navigation = useSettingsNavigation(activeTab, onSelectTab);
   const viewerMemberId = viewerId ? householdMemberId(viewerId) : null;
   const isOwner = household.members.some(
     (member) => member.id === viewerMemberId && member.role === "OWNER",
   );
+  const activeTab =
+    !isOwner && (requestedTab === "accounts" || requestedTab === "data") ? "members" : requestedTab;
+  const navigation = useSettingsNavigation(activeTab, onSelectTab);
   const changes = useSettingsChangeTracking();
-  const balances = useSettingsAccountBalances({
-    household,
-    onNotice,
-    enabled: activeTab === "accounts" && household.accounts.length > 0,
-  });
-  const accountSettings = useAccountSettings({
-    household,
-    onRefresh,
-    onRefreshBalances: balances.refresh,
-    onNotice,
-    onFormClean: changes.markFormClean,
-  });
-  const allocationCatalog = useAllocationCatalog({
-    household,
-    onNotice,
-    onFormClean: changes.markFormClean,
-    enabled: activeTab === "allocation" || activeTab === "catalog",
-  });
   const mutations = useSettingsMutations({
     household,
     onRefresh,
@@ -83,9 +57,7 @@ export function SettingsPage({
   });
   const isPending = changes.isPending;
 
-  const overallPending =
-    isPending("settings") || accountSettings.pending || allocationCatalog.pending;
-  const hasUnsavedChanges = changes.hasUnsavedChanges || overallPending;
+  const hasUnsavedChanges = changes.hasUnsavedChanges || isPending("settings");
 
   useEffect(() => {
     onUnsavedChanges(hasUnsavedChanges);
@@ -106,7 +78,7 @@ export function SettingsPage({
       <div className={`page-heading ${styles.settingsHeading}`}>
         <h1>設定</h1>
       </div>
-      <SettingsTabs activeTab={activeTab} />
+      <SettingsTabs activeTab={activeTab} isOwner={isOwner} />
       <Tabs.Panel value="accounts" keepMounted className={styles.settingsLayout}>
         {isOwner && (
           <ManagePaymentIdentifiers
@@ -115,30 +87,6 @@ export function SettingsPage({
             hidden={activeTab !== "accounts"}
             onFormClean={changes.markFormClean}
             onPendingChange={(pending) => changes.setPending("payment-identifiers", pending)}
-          />
-        )}
-        <ManageAccountSettings
-          household={household}
-          balances={balances.balances}
-          hidden={activeTab !== "accounts"}
-          model={accountSettings}
-        />
-        {household.accounts.length > 0 && (
-          <ViewAccountBalanceHistory
-            householdId={household.id}
-            accounts={household.accounts}
-            hidden={activeTab !== "accounts"}
-            refreshRevision={balances.historyRevision}
-          />
-        )}
-        {household.accounts.some(({ kind }) => kind !== "CARD") && (
-          <ManageAccountActivity
-            household={household}
-            hidden={activeTab !== "accounts"}
-            onNotice={onNotice}
-            onFormClean={changes.markFormClean}
-            onPendingChange={(pending) => changes.setPending("account-activity", pending)}
-            onRecorded={balances.refreshAfterActivity}
           />
         )}
       </Tabs.Panel>
@@ -152,7 +100,6 @@ export function SettingsPage({
           onFormClean={changes.markFormClean}
           onPendingChange={(pending) => changes.setPending("default-allocation", pending)}
         />
-        <ManageAllocationRules household={household} model={allocationCatalog} />
       </Tabs.Panel>
       <Tabs.Panel value="catalog" keepMounted className={styles.settingsLayout}>
         <ManageCategoriesSection
@@ -167,43 +114,13 @@ export function SettingsPage({
           onFormDirty={changes.markFormDirty}
           onFormClean={changes.markFormClean}
         />
-        <ManageProductCatalog household={household} model={allocationCatalog} />
-        <ManageTags
-          householdId={household.id}
-          hidden={activeTab !== "catalog"}
-          onNotice={onNotice}
-          onFormDirty={changes.markFormDirty}
-          onFormClean={changes.markFormClean}
-          onPendingChange={(pending) => changes.setPending("tags", pending)}
-        />
       </Tabs.Panel>
-      <Tabs.Panel value="planning" keepMounted className={styles.settingsLayout}>
-        <ManageBudgets
+      <Tabs.Panel value="data" className={styles.settingsLayout}>
+        <SettingsDataSection
           householdId={household.id}
-          categories={household.categories}
-          hidden={activeTab !== "planning"}
+          isOwner={isOwner}
+          onDeleted={onLeave}
           onNotice={onNotice}
-          onFormDirty={changes.markFormDirty}
-          onFormClean={changes.markFormClean}
-          onPendingChange={(pending) => changes.setPending("budgets", pending)}
-        />
-        <ManageRecurringExpenses
-          householdId={household.id}
-          categories={household.categories}
-          accounts={household.accounts}
-          hidden={activeTab !== "planning"}
-          onNotice={onNotice}
-          onFormDirty={changes.markFormDirty}
-          onFormClean={changes.markFormClean}
-          onPendingChange={(pending) => changes.setPending("recurring-expenses", pending)}
-        />
-        <ManageFundingSchedules
-          household={household}
-          hidden={activeTab !== "planning"}
-          onNotice={onNotice}
-          onFormDirty={changes.markFormDirty}
-          onFormClean={changes.markFormClean}
-          onPendingChange={(pending) => changes.setPending("funding-schedule", pending)}
         />
       </Tabs.Panel>
       <Tabs.Panel

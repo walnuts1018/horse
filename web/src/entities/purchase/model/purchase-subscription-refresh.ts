@@ -8,6 +8,7 @@ export type PurchaseChangeFilters = {
   origin?: string;
   reviewStatus?: string;
   hasEvidence?: boolean;
+  hasLedgerFilter?: boolean;
   search?: string;
   categoryId?: string;
   uncategorized?: boolean;
@@ -33,6 +34,8 @@ export function purchaseChangeAffectsMembership(
   const hasCategoryFilter = Boolean(filters.categoryId) || Boolean(filters.uncategorized);
   const hasPurchaseLevelFilter =
     Boolean(filters.origin) || Boolean(filters.reviewStatus) || filters.hasEvidence !== undefined;
+
+  if (filters.hasLedgerFilter) return true;
 
   switch (change.kind) {
     case "CREATED":

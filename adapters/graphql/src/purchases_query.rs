@@ -1,5 +1,7 @@
 use async_graphql::{Context, Enum, Error, ID, InputObject, Result, SimpleObject};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use bookkeeping_application::purchase_search_query as search;
+use bookkeeping_domain::purchase_payer::PurchasePayer;
 use chrono::{DateTime as ChronoDateTime, SecondsFormat, Utc};
 use uuid::Uuid;
 
@@ -11,9 +13,17 @@ pub enum PurchaseAmountTarget {
     Item,
 }
 
+#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
+pub enum PurchasePendingReason {
+    UnknownPayer,
+    MissingAllocation,
+    NeedsReview,
+}
+
 #[derive(Clone, Debug, InputObject)]
 pub struct PurchaseFilter {
     household_id: ID,
+    own_confirmed_manual: Option<bool>,
     from: Option<crate::DateTime>,
     to: Option<crate::DateTime>,
     origin: Option<purchase_mutations::PurchaseOrigin>,
@@ -26,6 +36,11 @@ pub struct PurchaseFilter {
     tag_id: Option<ID>,
     payment_account_id: Option<ID>,
     pool_id: Option<ID>,
+    payer_kind: Option<purchase_mutations::PurchasePayerKind>,
+    payer_member_id: Option<ID>,
+    allocation_member_id: Option<ID>,
+    source_kind: Option<purchase_mutations::SourceKind>,
+    pending_reason: Option<PurchasePendingReason>,
     minimum_amount: Option<Long>,
     maximum_amount: Option<Long>,
     amount_target: Option<PurchaseAmountTarget>,
@@ -74,6 +89,21 @@ pub async fn graphql_purchases(
         .pool_id
         .as_ref()
         .map(|id| decode_node_id(id, "Pool"))
+        .transpose()?;
+    use purchase_mutations::PurchasePayerKind;
+    let payer = match (filter.payer_kind, filter.payer_member_id.as_ref()) {
+        (Some(PurchasePayerKind::Member) | None, Some(member_id)) => {
+            Some(PurchasePayer::Member(decode_node_id(member_id, "Member")?))
+        }
+        (Some(PurchasePayerKind::Shared), None) => Some(PurchasePayer::Shared),
+        (Some(PurchasePayerKind::Unknown), None) => Some(PurchasePayer::Unknown),
+        (None, None) => None,
+        _ => return Err(Error::new("invalid payerKind and payerMemberId")),
+    };
+    let allocation_member_id = filter
+        .allocation_member_id
+        .as_ref()
+        .map(|id| decode_node_id(id, "Member"))
         .transpose()?;
     let uncategorized = filter.uncategorized.unwrap_or(false);
     if category_id.is_some() && uncategorized {
@@ -127,6 +157,7 @@ pub async fn graphql_purchases(
         actor.0,
         bookkeeping_application::purchase_search_query::PurchaseSearchFilter {
             household_id,
+            own_confirmed_manual: filter.own_confirmed_manual.unwrap_or(false),
             from,
             to,
             origin: filter.origin.map(origin_name),
@@ -143,6 +174,20 @@ pub async fn graphql_purchases(
             tag_id,
             payment_account_id,
             pool_id,
+            payer,
+            allocation_member_id,
+            source_kind: filter.source_kind.map(|kind| match kind {
+                purchase_mutations::SourceKind::Receipt => search::PurchaseSourceKind::Receipt,
+                purchase_mutations::SourceKind::Order => search::PurchaseSourceKind::Order,
+                purchase_mutations::SourceKind::Email => search::PurchaseSourceKind::Email,
+                purchase_mutations::SourceKind::Card => search::PurchaseSourceKind::Card,
+                purchase_mutations::SourceKind::Bank => search::PurchaseSourceKind::Bank,
+            }),
+            pending_reason: filter.pending_reason.map(|reason| match reason {
+                PurchasePendingReason::UnknownPayer => search::PurchasePendingReason::UnknownPayer,
+                PurchasePendingReason::MissingAllocation => search::PurchasePendingReason::MissingAllocation,
+                PurchasePendingReason::NeedsReview => search::PurchasePendingReason::NeedsReview,
+            }),
             minimum_amount: filter.minimum_amount.map(|value| value.0),
             maximum_amount: filter.maximum_amount.map(|value| value.0),
             amount_target,
@@ -160,7 +205,8 @@ pub async fn graphql_purchases(
             .map_err(crate::internal_error)?;
         if amount_target
             == bookkeeping_application::purchase_search_query::PurchaseAmountTarget::Item
-            && has_item_filters(&filter, category_id, uncategorized)
+            && (allocation_member_id.is_some()
+                || has_item_filters(&filter, category_id, uncategorized))
         {
             filter_purchase_items(
                 &mut node,
@@ -169,6 +215,7 @@ pub async fn graphql_purchases(
                 tag_id,
                 pool_id,
                 uncategorized,
+                allocation_member_id,
             );
         }
         edges.push(PurchaseEdge {
@@ -272,6 +319,7 @@ fn filter_purchase_items(
     tag_id: Option<Uuid>,
     pool_id: Option<Uuid>,
     uncategorized: bool,
+    allocation_member_id: Option<Uuid>,
 ) {
     let merchant_matches = filter.search.as_deref().is_some_and(|search| {
         let search = search.trim().to_lowercase();
@@ -283,7 +331,16 @@ fn filter_purchase_items(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_lowercase);
+    let allocation_member_id = allocation_member_id.map(|id| encode_node_id("Member", id));
     purchase.items.retain(|item| {
+        if let Some(id) = &allocation_member_id
+            && !item
+                .member_allocations
+                .iter()
+                .any(|allocation| allocation.member_id == *id && allocation.amount_yen.0 != 0)
+        {
+            return false;
+        }
         if filter
             .minimum_amount
             .is_some_and(|minimum| item.amount_yen.0 < minimum.0)

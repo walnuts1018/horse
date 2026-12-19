@@ -44,6 +44,51 @@ pub enum SetMemberAllocationDefaultsResult {
     Error(SetMemberAllocationDefaultsUserError),
 }
 
+#[derive(Clone, Debug, SimpleObject)]
+pub struct MemberAllocationRevision {
+    effective_from: Date,
+    version: crate::Long,
+    allocations: Vec<MemberAllocationHistoryEntry>,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct MemberAllocationHistoryEntry {
+    member_id: ID,
+    member_name: String,
+    weight: i32,
+}
+
+pub async fn history(ctx: &Context<'_>, household_id: ID) -> Result<Vec<MemberAllocationRevision>> {
+    let actor = ctx.data::<Actor>()?;
+    let household_id = crate::decode_household_id(&household_id)?;
+    let defaults = ctx.data::<Arc<dyn MemberAllocationDefaults>>()?;
+    Ok(defaults
+        .history(actor.0, household_id)
+        .await
+        .map_err(|failure| match failure {
+            MemberAllocationDefaultsFailure::Infrastructure(error) => crate::internal_error(error),
+            _ => async_graphql::Error::new("家計簿が見つかりません"),
+        })?
+        .into_iter()
+        .map(|revision| MemberAllocationRevision {
+            effective_from: Date(revision.effective_from),
+            version: crate::Long(revision.version),
+            allocations: revision
+                .allocations
+                .into_iter()
+                .map(|(allocation, member_name)| MemberAllocationHistoryEntry {
+                    member_id: crate::node_id::encode(
+                        crate::node_id::NodeKind::Member,
+                        allocation.member_id,
+                    ),
+                    member_name,
+                    weight: allocation.weight,
+                })
+                .collect(),
+        })
+        .collect())
+}
+
 pub async fn effective_at(
     ctx: &Context<'_>,
     household_id: ID,

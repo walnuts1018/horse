@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 
 import {
   makeIdempotencyKey,
@@ -9,10 +9,12 @@ import {
 import {
   errorMessage,
   formatTokyoDateTimeLocal,
+  formatYen,
   parseTokyoDateTimeLocal,
 } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { editPendingPurchase, type EditPendingPurchaseInput } from "../api/edit-pending-purchase";
+import { previewMemberBurdens } from "../model/preview-member-burdens";
 
 type Row = {
   key: string;
@@ -107,7 +109,7 @@ export function EditPendingPurchaseForm({
   const updateRow = (key: string, patch: Partial<Row>) => {
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   };
-  const save = async (event: FormEvent<HTMLFormElement>) => {
+  const save = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saving.current) return;
     setError("");
@@ -183,82 +185,88 @@ export function EditPendingPurchaseForm({
         </label>
       </div>
       <div className="purchase-edit-items">
-        {rows.map((row, index) => (
-          <fieldset className="expanded-item-editor" key={row.key}>
-            <legend>品目 {index + 1}</legend>
-            <label>
-              品名
-              <input
-                required
-                value={row.name}
-                maxLength={240}
-                onChange={(event) => updateRow(row.key, { name: event.currentTarget.value })}
-              />
-            </label>
-            <label>
-              金額
-              <input
-                required
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={1_000_000_000_000}
-                step={1}
-                value={row.amount}
-                onChange={(event) => updateRow(row.key, { amount: event.currentTarget.value })}
-              />
-            </label>
-            <label>
-              カテゴリ
-              <select
-                value={row.categoryId}
-                onChange={(event) => updateRow(row.key, { categoryId: event.currentTarget.value })}
-              >
-                <option value="">未分類</option>
-                {household.categories
-                  .filter((category) => !category.archived || category.id === row.categoryId)
-                  .map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <details>
-              <summary>負担割合</summary>
-              {household.members.map((member) => (
-                <label key={member.id}>
-                  {member.displayName}
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={2_147_483_647}
-                    step={1}
-                    value={row.weights[member.id] ?? ""}
-                    onChange={(event) =>
-                      updateRow(row.key, {
-                        weights: { ...row.weights, [member.id]: event.currentTarget.value },
-                      })
-                    }
-                  />
-                </label>
-              ))}
-            </details>
-            {rows.length > 1 && !linkedItems.has(row.key) && (
-              <button
-                className="text-button"
-                type="button"
-                onClick={() => {
-                  onDirty();
-                  setRows((current) => current.filter(({ key }) => key !== row.key));
-                }}
-              >
-                品目を削除
-              </button>
-            )}
-          </fieldset>
-        ))}
+        {rows.map((row, index) => {
+          const burdens = previewMemberBurdens(row.amount, row.weights);
+          return (
+            <fieldset className="expanded-item-editor" key={row.key}>
+              <legend>品目 {index + 1}</legend>
+              <label>
+                品名
+                <input
+                  required
+                  value={row.name}
+                  maxLength={240}
+                  onChange={(event) => updateRow(row.key, { name: event.currentTarget.value })}
+                />
+              </label>
+              <label>
+                金額
+                <input
+                  required
+                  type="number"
+                  inputMode="numeric"
+                  min={-1_000_000_000_000}
+                  max={1_000_000_000_000}
+                  step={1}
+                  value={row.amount}
+                  onChange={(event) => updateRow(row.key, { amount: event.currentTarget.value })}
+                />
+              </label>
+              <label>
+                カテゴリ
+                <select
+                  value={row.categoryId}
+                  onChange={(event) =>
+                    updateRow(row.key, { categoryId: event.currentTarget.value })
+                  }
+                >
+                  <option value="">未分類</option>
+                  {household.categories
+                    .filter((category) => !category.archived || category.id === row.categoryId)
+                    .map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <details>
+                <summary>負担割合</summary>
+                {household.members.map((member) => (
+                  <label key={member.id}>
+                    {member.displayName}
+                    {burdens.has(member.id) && <output>{formatYen(burdens.get(member.id))}</output>}
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={2_147_483_647}
+                      step={1}
+                      value={row.weights[member.id] ?? ""}
+                      onChange={(event) =>
+                        updateRow(row.key, {
+                          weights: { ...row.weights, [member.id]: event.currentTarget.value },
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+              </details>
+              {rows.length > 1 && !linkedItems.has(row.key) && (
+                <button
+                  className="text-button"
+                  type="button"
+                  onClick={() => {
+                    onDirty();
+                    setRows((current) => current.filter(({ key }) => key !== row.key));
+                  }}
+                >
+                  品目を削除
+                </button>
+              )}
+            </fieldset>
+          );
+        })}
       </div>
       {error && <InlineError message={error} />}
       <div className="purchase-review-buttons">

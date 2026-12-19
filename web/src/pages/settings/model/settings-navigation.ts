@@ -1,25 +1,21 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-export type SettingsTab = "accounts" | "allocation" | "catalog" | "planning" | "members";
-export const defaultSettingsTab: SettingsTab = "accounts";
-
-export function isSettingsTab(value: unknown): value is SettingsTab {
-  return (
-    value === "accounts" ||
-    value === "allocation" ||
-    value === "catalog" ||
-    value === "planning" ||
-    value === "members"
-  );
-}
-
-export const settingsTabs: { id: SettingsTab; label: string }[] = [
-  { id: "accounts", label: "口座" },
-  { id: "allocation", label: "負担" },
-  { id: "catalog", label: "分類" },
-  { id: "planning", label: "予算・予定" },
+export const settingsTabs = [
   { id: "members", label: "メンバー" },
-];
+  { id: "allocation", label: "負担" },
+  { id: "accounts", label: "決済手段" },
+  { id: "catalog", label: "カテゴリ" },
+  { id: "data", label: "データ" },
+] as const;
+
+export type SettingsTab = (typeof settingsTabs)[number]["id"];
+export const defaultSettingsTab: SettingsTab = "members";
+
+export function parseSettingsTab(value: unknown): SettingsTab {
+  if (value === "payment") return "accounts";
+  if (value === "planning") return "data";
+  return settingsTabs.find(({ id }) => id === value)?.id ?? defaultSettingsTab;
+}
 
 const settingsTabByHash: Record<string, SettingsTab> = {
   "pool-settings": "accounts",

@@ -10,8 +10,8 @@ export const purchaseItemSchema = z.object({
     .refine((name) => Array.from(name).length <= 240),
   amount: z
     .string()
-    .regex(/^\d+$/)
-    .refine((amount) => Number(amount) <= MAX_YEN),
+    .regex(/^-?\d+$/)
+    .refine((amount) => Math.abs(Number(amount)) <= MAX_YEN),
 });
 
 export type PurchaseItemInputField = "name" | "amount";
@@ -25,7 +25,11 @@ export function invalidPurchaseItemField(
 }
 
 export function normalizeYenDigits(value: string): string {
-  const normalized = value.normalize("NFKC").trim();
-  const yen = /^¥?([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)円?$/.exec(normalized);
-  return yen?.[1]?.replaceAll(",", "") ?? normalized;
+  const normalized = value.normalize("NFKC").trim().replace(/^−/, "-");
+  const yen = /^(-?)¥?([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)円?$/.exec(normalized);
+  return yen?.[2] ? `${yen[1]}${yen[2].replaceAll(",", "")}` : normalized;
+}
+
+export function togglePurchaseAmountSign(value: string): string {
+  return value.startsWith("-") ? value.slice(1) : `-${value}`;
 }

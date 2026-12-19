@@ -20,6 +20,14 @@ export function exclusiveMonthEnd(month: string) {
   return `${endYear}-${String(endMonth).padStart(2, "0")}-01T00:00:00+09:00`;
 }
 
+export function analysisMonths(filters: AnalysisSearch, currentMonth: string) {
+  const period = filters.period ?? 6;
+  const annualYear = filters.year ?? Number(currentMonth.slice(0, 4));
+  return period === "annual"
+    ? monthRange(`${annualYear}-12`, 12)
+    : monthRange(period === 1 ? (filters.month ?? currentMonth) : currentMonth, period);
+}
+
 export function useAnalysisPeriod(
   search?: AnalysisSearch,
   onSearchChange?: (update: AnalysisSearch) => void,
@@ -32,9 +40,7 @@ export function useAnalysisPeriod(
   const period = filters.period ?? 6;
   const annual = period === "annual";
   const annualYear = filters.year ?? Number(currentMonth.slice(0, 4));
-  const months = annual
-    ? monthRange(`${annualYear}-12`, 12)
-    : monthRange(period === 1 ? (filters.month ?? currentMonth) : currentMonth, period);
+  const months = analysisMonths(filters, currentMonth);
 
   return {
     annual,

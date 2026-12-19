@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use diesel::{
-    ExpressionMethods, OptionalExtension, QueryDsl, QueryableByName,
+    ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl, QueryableByName,
     dsl::now,
     result::Error as DieselError,
     sql_query,
@@ -10,9 +10,9 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use horse_authorization::{Operation, authorize};
-use household_domain::member_allocation::{MemberAllocation, allocation_date};
+use household_domain::member_allocation::allocation_date;
 pub use household_domain::member_allocation::{
-    MemberAllocationIssue, MemberAllocationWeight, PurchaseItemAllocationRequest,
+    MemberAllocation, MemberAllocationIssue, MemberAllocationWeight, PurchaseItemAllocationRequest,
 };
 use uuid::Uuid;
 
@@ -340,7 +340,8 @@ impl PostgresMemberAllocationDefaults {
 }
 
 use household_application::member_allocation::{
-    MemberAllocationDefaults, MemberAllocationDefaultsFailure,
+    DefaultsFuture, MemberAllocationDefaultRevision, MemberAllocationDefaults,
+    MemberAllocationDefaultsFailure,
 };
 use std::{future::Future, pin::Pin};
 
@@ -362,6 +363,63 @@ impl MemberAllocationDefaults for PostgresMemberAllocationDefaults {
             get_member_allocation_defaults(&self.0, actor_id, household_id, date)
                 .await
                 .map_err(map_failure)
+        })
+    }
+
+    fn history(
+        &self,
+        actor_id: Uuid,
+        household_id: Uuid,
+    ) -> DefaultsFuture<'_, Vec<MemberAllocationDefaultRevision>> {
+        Box::pin(async move {
+            use public::{household_member_allocation_defaults as defaults, members};
+            let mut conn = self.0.get().await.map_err(|error| {
+                MemberAllocationDefaultsFailure::Infrastructure(error.to_string())
+            })?;
+            conn.transaction::<_, MemberAllocationError, _>(async |conn| {
+                if !crate::household_access::lock_household_for_share(conn, household_id).await?
+                    || !active_members(conn, household_id)
+                        .await?
+                        .contains(&actor_id)
+                {
+                    return Err(MemberAllocationError::NotFound);
+                }
+                let rows = defaults::table
+                    .inner_join(members::table.on(defaults::member_id.eq(members::id)))
+                    .filter(defaults::household_id.eq(household_id))
+                    .order((
+                        defaults::effective_from.desc(),
+                        defaults::version.desc(),
+                        defaults::member_id,
+                    ))
+                    .select((
+                        defaults::effective_from,
+                        defaults::version,
+                        defaults::member_id,
+                        defaults::weight,
+                        members::display_name,
+                    ))
+                    .load::<(NaiveDate, i64, Uuid, i32, String)>(conn)
+                    .await?;
+                let mut result: Vec<MemberAllocationDefaultRevision> = Vec::new();
+                for (effective_from, version, member_id, weight, member_name) in rows {
+                    if result.last().is_none_or(|recent| recent.version != version) {
+                        result.push(MemberAllocationDefaultRevision {
+                            effective_from,
+                            version,
+                            allocations: Vec::new(),
+                        });
+                    }
+                    if let Some(recent) = result.last_mut() {
+                        recent
+                            .allocations
+                            .push((MemberAllocationWeight { member_id, weight }, member_name));
+                    }
+                }
+                Ok(result)
+            })
+            .await
+            .map_err(map_failure)
         })
     }
 

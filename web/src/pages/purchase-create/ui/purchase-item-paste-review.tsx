@@ -3,7 +3,7 @@ import type { ParsedPurchaseItemPaste } from "../model/parse-pasted-purchase-ite
 import styles from "./purchase-item-paste-review.module.css";
 
 const normalizeAmount = (amount: string) => amount.replace(/[¥,]/g, "");
-const isValidAmount = (amount: string) => /^[1-9]\d*$/.test(normalizeAmount(amount));
+const isValidAmount = (amount: string) => /^-?\d+$/.test(normalizeAmount(amount));
 
 export function PurchaseItemPasteReview({
   review,

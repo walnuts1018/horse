@@ -7,7 +7,6 @@ import { isValidHouseholdName } from "../../../entities/household";
 import { ConfirmDialog } from "../../../shared/ui";
 import {
   addHouseholdMember,
-  deleteHousehold,
   leaveHousehold,
   removeHouseholdMember,
   renameHousehold,
@@ -53,7 +52,6 @@ export function SettingsMembersSection({
   const [pendingConfirm, setPendingConfirm] = useState<
     | { kind: "remove"; memberId: string }
     | { kind: "leave" }
-    | { kind: "delete" }
     | { kind: "transfer"; memberId: string; displayName: string }
     | null
   >(null);
@@ -142,19 +140,6 @@ export function SettingsMembersSection({
       onLeave();
     } catch (error) {
       onNotice(error instanceof Error ? error.message : "家計簿から脱退できませんでした", "error");
-    } finally {
-      finish();
-    }
-  };
-
-  const handleDelete = async () => {
-    if (disabled || pendingRef.current || !begin()) return;
-    setPendingConfirm(null);
-    try {
-      await deleteHousehold({ householdId });
-      onLeave();
-    } catch (error) {
-      onNotice(error instanceof Error ? error.message : "家計簿を削除できませんでした", "error");
     } finally {
       finish();
     }
@@ -313,22 +298,6 @@ export function SettingsMembersSection({
           </div>
         </div>
       ))}
-      {isOwner && (
-        <div className={styles.dangerZone}>
-          <div>
-            <b>家計簿を削除</b>
-            <small>購入履歴やメンバーを含むすべてのデータが削除されます。</small>
-          </div>
-          <button
-            className="button button-danger-outline"
-            type="button"
-            disabled={disabled || pending}
-            onClick={() => setPendingConfirm({ kind: "delete" })}
-          >
-            家計簿を削除
-          </button>
-        </div>
-      )}
       <ConfirmDialog
         open={pendingConfirm !== null}
         onOpenChange={(open) => {
@@ -337,29 +306,23 @@ export function SettingsMembersSection({
         title={
           pendingConfirm?.kind === "leave"
             ? "家計簿から脱退しますか？"
-            : pendingConfirm?.kind === "delete"
-              ? "家計簿を削除しますか？"
-              : pendingConfirm?.kind === "transfer"
-                ? "オーナーを移譲しますか？"
-                : "メンバーを除名しますか？"
+            : pendingConfirm?.kind === "transfer"
+              ? "オーナーを移譲しますか？"
+              : "メンバーを除名しますか？"
         }
         description={
           pendingConfirm?.kind === "leave"
             ? "この家計簿から脱退すると、再度招待されるまでアクセスできなくなります。"
-            : pendingConfirm?.kind === "delete"
-              ? "購入履歴やメンバーを含むすべてのデータが削除されます。この操作は取り消せません。"
-              : pendingConfirm?.kind === "transfer"
-                ? `${pendingConfirm.displayName}にオーナー権限を移譲します。`
-                : "このメンバーを家計簿から除名します。この操作は取り消せません。"
+            : pendingConfirm?.kind === "transfer"
+              ? `${pendingConfirm.displayName}にオーナー権限を移譲します。`
+              : "このメンバーを家計簿から除名します。この操作は取り消せません。"
         }
         confirmLabel={
           pendingConfirm?.kind === "leave"
             ? "脱退する"
-            : pendingConfirm?.kind === "delete"
-              ? "削除する"
-              : pendingConfirm?.kind === "transfer"
-                ? "移譲する"
-                : "除名する"
+            : pendingConfirm?.kind === "transfer"
+              ? "移譲する"
+              : "除名する"
         }
         tone={pendingConfirm?.kind === "transfer" ? "primary" : "danger"}
         confirmDisabled={disabled || pending}
@@ -368,8 +331,6 @@ export function SettingsMembersSection({
           if (!pendingConfirm) return;
           if (pendingConfirm.kind === "leave") {
             void handleLeave();
-          } else if (pendingConfirm.kind === "delete") {
-            void handleDelete();
           } else if (pendingConfirm.kind === "transfer") {
             void handleTransfer(pendingConfirm.memberId, pendingConfirm.displayName);
           } else {

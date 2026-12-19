@@ -47,6 +47,7 @@
 }
 
 .settlement-disclosure-row,
+.settlement-outstanding-row,
 .settlement-retries > li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -55,6 +56,10 @@
   min-block-size: 44px;
   padding-block: 0.25rem;
   border-block-start: 1px solid var(--line);
+}
+
+.settlement-outstanding-row {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .settlement-disclosure-row {
@@ -76,6 +81,7 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 .settlement-disclosure-row > :first-child,
+.settlement-outstanding-row > :first-child,
 .settlement-retries b {
   text-align: start;
   overflow-wrap: anywhere;

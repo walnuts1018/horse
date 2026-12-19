@@ -14,6 +14,17 @@ describe("pasted purchase items", () => {
     });
   });
 
+  it("値引きと0円の明細を保持する", () => {
+    expect(parsePastedPurchaseItems("牛乳\t248\n値引き\t−￥４０円\n試供品\t0")).toMatchObject({
+      items: [
+        { name: "牛乳", amount: "248" },
+        { name: "値引き", amount: "-40" },
+        { name: "試供品", amount: "0" },
+      ],
+      invalidRowCount: 0,
+    });
+  });
+
   it("CSVの引用フィールドとエスケープされた引用符を解析する", () => {
     expect(
       parsePastedPurchaseItems('"ヨーグルト, 無糖","1,280"\n"""特売""牛乳",248'),

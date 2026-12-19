@@ -3,9 +3,7 @@ import { useState, type ReactNode } from "react";
 
 import type { Purchase } from "../../../shared/api";
 
-import { formatYen } from "../../../shared/lib";
-
-const padDatePart = (value: number) => String(value).padStart(2, "0");
+import { formatTokyoDate, formatYen } from "../../../shared/lib";
 
 export function EditPurchaseMerchant({
   merchant,
@@ -67,12 +65,8 @@ export function EditPurchaseDetails({
 }) {
   const [pendingCopy, setPendingCopy] = useState<Purchase | null>(null);
   const setDate = (daysAgo: number) => {
-    const date = new Date();
-    date.setDate(date.getDate() - daysAgo);
-    const time = /T\d{2}:\d{2}$/.test(occurredAt) ? occurredAt.slice(11) : "12:00";
-    onOccurredAtChange(
-      `${date.getFullYear()}-${padDatePart(date.getMonth() + 1)}-${padDatePart(date.getDate())}T${time}`,
-    );
+    const date = formatTokyoDate(new Date(Date.now() - daysAgo * 86_400_000).toISOString());
+    onOccurredAtChange(occurredAt.includes("T") ? `${date}${occurredAt.slice(10)}` : date);
   };
   const requestCopy = (purchase: Purchase) => {
     if (currentItemCount > 0) setPendingCopy(purchase);
@@ -105,10 +99,10 @@ export function EditPurchaseDetails({
         id="purchase-details-fields"
       >
         <div className="field-group">
-          <label htmlFor="occurred">日時</label>
+          <label htmlFor="occurred">日付</label>
           <input
             id="occurred"
-            type="datetime-local"
+            type={occurredAt.includes("T") ? "datetime-local" : "date"}
             value={occurredAt}
             aria-invalid={occurredAtError}
             aria-describedby={occurredAtError ? "purchase-occurred-at-error" : undefined}
@@ -116,10 +110,10 @@ export function EditPurchaseDetails({
           />
           {occurredAtError && (
             <small className="entry-error" id="purchase-occurred-at-error" role="alert">
-              購入日時を確認してください
+              購入日を確認してください
             </small>
           )}
-          <div className="purchase-history-actions" aria-label="日時のクイック選択">
+          <div className="purchase-history-actions" aria-label="日付のクイック選択">
             <button className="text-button" type="button" onClick={() => setDate(0)}>
               今日
             </button>

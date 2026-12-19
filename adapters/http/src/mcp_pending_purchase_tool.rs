@@ -11,7 +11,7 @@ use bookkeeping_domain::{
 use chrono::{FixedOffset, NaiveDate, TimeZone, Utc};
 use cross_context_postgres::create_purchase_workflow::{
     McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, McpPurchaseRequestError,
-    SimplePurchaseDetails, create_mcp_pending_purchase,
+    RecordedItemAllocation, SimplePurchaseDetails, create_mcp_pending_purchase,
 };
 use horse_graphql_api::node_id::{decode_category_id, decode_member_id};
 use horse_postgres_common::PgPool;
@@ -131,7 +131,7 @@ pub(super) fn tool() -> Tool {
                     "required": ["name", "amount_yen"],
                     "properties": {
                         "name": {"type": "string", "minLength": 1},
-                        "amount_yen": {"type": "integer", "minimum": 0},
+                        "amount_yen": {"type": "integer", "minimum": -bookkeeping_domain::MAX_YEN, "maximum": bookkeeping_domain::MAX_YEN, "description": "Signed yen. A negative amount is a discount or refund and requires recording."},
                         "category_id": {"type": "string", "description": "Category ID as returned by get_household_context."},
                         "member_allocations": allocations_schema
                     }
@@ -254,7 +254,13 @@ fn command(
                 item_allocations: input
                     .items
                     .iter()
-                    .map(|item| member_weights(&item.member_allocations))
+                    .map(|item| {
+                        Ok(RecordedItemAllocation {
+                            amount: bookkeeping_domain::RecordedYen::new(item.amount_yen)
+                                .map_err(|_| bad_input())?,
+                            weights: member_weights(&item.member_allocations)?,
+                        })
+                    })
                     .collect::<Result<_, ErrorData>>()?,
             })
         })
@@ -266,7 +272,13 @@ fn command(
             Ok(CreatePurchaseItem {
                 item_id: ItemId::new(Uuid::now_v7().to_string()).map_err(|_| bad_input())?,
                 name: item.name,
-                amount_yen: Yen::new(item.amount_yen).map_err(|_| bad_input())?,
+                amount_yen: if recording.is_some() {
+                    bookkeeping_domain::RecordedYen::new(item.amount_yen)
+                        .map_err(|_| bad_input())?
+                        .magnitude()
+                } else {
+                    Yen::new(item.amount_yen).map_err(|_| bad_input())?
+                },
                 category_id: item
                     .category_id
                     .as_deref()

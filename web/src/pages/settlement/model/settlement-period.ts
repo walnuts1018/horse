@@ -14,8 +14,8 @@ export function useSettlementPeriod(householdId: string, refreshLedger: () => vo
   const [snapshot, setSnapshot] = useState<SettlementSnapshot | null>(null);
   const [loadError, setLoadError] = useState("");
   const loadRequest = useRef(0);
-  const settlement =
-    snapshot?.householdId === householdId && snapshot.period === period ? snapshot.value : null;
+  const currentSettlement = snapshot?.householdId === householdId ? snapshot.value : null;
+  const settlement = snapshot?.period === period ? currentSettlement : null;
 
   const load = useCallback(async () => {
     const request = ++loadRequest.current;
@@ -41,5 +41,5 @@ export function useSettlementPeriod(householdId: string, refreshLedger: () => vo
     queueMicrotask(() => void load());
   }, [load]);
 
-  return { load, loadError, period, setPeriod, settlement, snapshot };
+  return { load, loadError, period, setPeriod, settlement, currentSettlement };
 }

@@ -9,6 +9,7 @@ import {
   ProductCandidateList,
   ProductCandidateOption,
 } from "../../../features/product-variant-select";
+import { togglePurchaseAmountSign } from "../model/purchase-item-input";
 
 export function PurchaseItemEntry({
   itemName,
@@ -183,7 +184,17 @@ export function PurchaseItemEntry({
         </div>
         <div className="amount-entry">
           <div className={`entry-input-wrap amount-wrap ${classNames.entryInputTarget}`}>
-            <span>¥</span>
+            <button
+              type="button"
+              className="purchase-amount-sign"
+              aria-label="金額の正負を切り替える"
+              onClick={() => {
+                onAmountChange(togglePurchaseAmountSign(itemAmount));
+                amountRef.current?.focus();
+              }}
+            >
+              ±
+            </button>
             <input
               ref={amountRef}
               value={itemAmount}

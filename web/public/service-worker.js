@@ -1,7 +1,7 @@
 const CACHE_NAME = "horse-static-v6";
 const OFFLINE_URL = "/offline.html";
 const OFFLINE_SCRIPT = "/offline-shell.js";
-const API_PATHS = ["/graphql", "/auth/", "/events", "/documents", "/purchases/"];
+const API_PATHS = ["/graphql", "/auth/", "/events", "/documents", "/purchases/", "/exports/"];
 const STATIC_DESTINATIONS = new Set(["script", "style", "font", "image"]);
 
 self.addEventListener("install", (event) => {

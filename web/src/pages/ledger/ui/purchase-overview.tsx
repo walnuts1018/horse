@@ -1,13 +1,15 @@
 import type { Ref } from "react";
 
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
 
-import type { Purchase } from "../../../shared/api";
+import type { Household, Purchase } from "../../../shared/api";
 
 import { purchaseOccurredAtLabel } from "../../../entities/purchase";
+import { purchaseReviewLabel, purchaseRowSummary } from "../model/purchase-row-summary";
 
 export function PurchaseOverview({
   purchase,
+  members,
   amount,
   expanded,
   detailsId,
@@ -18,6 +20,7 @@ export function PurchaseOverview({
   toggleRef,
 }: {
   purchase: Purchase;
+  members: Household["members"];
   amount: string;
   expanded: boolean;
   detailsId: string;
@@ -28,16 +31,8 @@ export function PurchaseOverview({
   toggleRef?: Ref<HTMLButtonElement>;
 }) {
   const merchant = purchase.merchant || "店舗未入力";
-  const state =
-    purchase.reviewStatus === "REJECTED"
-      ? "却下済み"
-      : purchase.reviewStatus === "PENDING"
-        ? "未確認"
-        : purchase.status === "CLOSED"
-          ? "締め済み"
-          : purchase.status === "DRAFT"
-            ? "下書き"
-            : "";
+  const state = purchaseReviewLabel(purchase.reviewStatus);
+  const { payer, shares, reasons, evidence } = purchaseRowSummary(purchase, members);
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
   return (
@@ -63,16 +58,28 @@ export function PurchaseOverview({
       >
         <span className="purchase-overview-summary">
           <strong title={merchant}>{merchant}</strong>
-          <span>
-            {purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)} ·{" "}
-            {purchase.items.length}品目
-          </span>
+          <span>{purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)}</span>
         </span>
         <span className="purchase-overview-value">
           <strong>{amount}</strong>
-          {state && <span data-review-status={purchase.reviewStatus}>{state}</span>}
+          <span data-review-status={purchase.reviewStatus}>{state}</span>
         </span>
         <Chevron aria-hidden size={16} />
+        <span className="purchase-overview-facts">
+          <span>
+            支払い <b>{payer}</b>
+          </span>
+          <span className="purchase-overview-shares">
+            負担 {shares.length ? shares.join(" · ") : "なし"}
+          </span>
+          <span className="purchase-overview-evidence">
+            {purchase.hasEvidence && <Paperclip aria-hidden="true" size={13} />}
+            {evidence}
+          </span>
+          {reasons.length > 0 && (
+            <span className="purchase-overview-reasons">{reasons.join(" · ")}</span>
+          )}
+        </span>
       </button>
     </div>
   );

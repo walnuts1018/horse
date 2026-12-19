@@ -21,6 +21,7 @@ export default defineConfig({
               "/events": proxy(`${apiOrigin}/events`),
               "/events/**": proxy(`${apiOrigin}/events/**`),
               "/auth/**": proxy(`${apiOrigin}/auth/**`),
+              "/exports/**": proxy(`${apiOrigin}/exports/**`),
               "/documents": proxy(`${apiOrigin}/documents`),
               "/documents/**": proxy(`${apiOrigin}/documents/**`),
               "/purchases/**": proxy(`${apiOrigin}/purchases/**`),

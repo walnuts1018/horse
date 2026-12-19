@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { errorMessage } from "../../../shared/lib";
+import { LatestRequest } from "./latest-request";
 import {
   candidateListReducer,
   emptyCandidateList,
   type CandidatePageInfo,
 } from "./observation-candidate-list";
-import { LatestRequest } from "./latest-request";
 
 /**
  * 1つの紐付けモード分の候補一覧を管理する。

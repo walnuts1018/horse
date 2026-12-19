@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<3160054f1e345b06834e3837a9bd7ece>>
+ * @generated SignedSource<<0846508d8707000f4f519a7eb1d55389>>
  * @lightSyntaxTransform
  */
 
@@ -11,9 +11,13 @@ import type { ConcreteRequest } from 'relay-runtime';
 import type { FragmentRefs } from "relay-runtime";
 export type PurchaseAmountTarget = "ITEM" | "PURCHASE" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
+export type PurchasePayerKind = "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
+export type PurchasePendingReason = "MISSING_ALLOCATION" | "NEEDS_REVIEW" | "UNKNOWN_PAYER" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
 export type ReviewPurchaseStatus = "CONFIRMED" | "PENDING" | "REJECTED" | "%future added value";
+export type SourceKind = "BANK" | "CARD" | "EMAIL" | "ORDER" | "RECEIPT" | "%future added value";
 export type PurchaseFilter = {
+  allocationMemberId?: string | null | undefined;
   amountTarget?: PurchaseAmountTarget | null | undefined;
   categoryId?: string | null | undefined;
   from?: string | null | undefined;
@@ -22,10 +26,15 @@ export type PurchaseFilter = {
   maximumAmount?: number | null | undefined;
   minimumAmount?: number | null | undefined;
   origin?: PurchaseOrigin | null | undefined;
+  ownConfirmedManual?: boolean | null | undefined;
+  payerKind?: PurchasePayerKind | null | undefined;
+  payerMemberId?: string | null | undefined;
   paymentAccountId?: string | null | undefined;
+  pendingReason?: PurchasePendingReason | null | undefined;
   poolId?: string | null | undefined;
   reviewStatus?: ReviewPurchaseStatus | null | undefined;
   search?: string | null | undefined;
+  sourceKind?: SourceKind | null | undefined;
   status?: PurchaseStatus | null | undefined;
   tagId?: string | null | undefined;
   to?: string | null | undefined;

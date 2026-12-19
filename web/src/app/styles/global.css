@@ -1443,10 +1443,16 @@ a {
   }
 
   .topbar .menu-toggle {
+    grid-area: 1 / 1;
     justify-self: start;
   }
 
+  .topbar .crumb {
+    grid-area: 1 / 2;
+  }
+
   .topbar-actions {
+    grid-area: 1 / 3;
     min-width: 0;
     margin-left: 0;
     justify-content: flex-end;
@@ -1619,19 +1625,8 @@ a {
     color: var(--accent-dark);
   }
 
-  .mobile-dock .dock-active:not(.dock-add) svg {
+  .mobile-dock .dock-active svg {
     background: var(--accent-wash);
-  }
-
-  .mobile-dock .dock-add {
-    color: var(--accent-dark);
-  }
-
-  .mobile-dock .dock-add svg {
-    width: 40px;
-    padding: 4px 10px;
-    background: var(--accent);
-    color: #fdfcf9;
   }
 
   .toast {

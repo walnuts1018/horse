@@ -120,11 +120,12 @@ pub async fn monthly_category_spending(
         .map_err(infrastructure)?;
 
     let recorded_adjustments = adjustments::table
+        .inner_join(purchases::table.on(purchases::id.eq(adjustments::purchase_id)))
         .filter(adjustments::household_id.eq(household_id))
-        .filter(adjustments::occurred_at.ge(start))
-        .filter(adjustments::occurred_at.lt(end))
+        .filter(purchases::occurred_at.ge(start))
+        .filter(purchases::occurred_at.lt(end))
         .select((
-            adjustments::occurred_at,
+            purchases::occurred_at,
             adjustments::purchase_id,
             adjustments::amount_delta_yen,
         ))
@@ -308,12 +309,13 @@ pub async fn monthly_member_spending(
 
     let recorded_deltas = member_deltas::table
         .inner_join(adjustments::table.on(adjustments::id.eq(member_deltas::adjustment_id)))
+        .inner_join(purchases::table.on(purchases::id.eq(adjustments::purchase_id)))
         .filter(member_deltas::household_id.eq(household_id))
         .filter(adjustments::household_id.eq(household_id))
-        .filter(adjustments::occurred_at.ge(start))
-        .filter(adjustments::occurred_at.lt(end))
+        .filter(purchases::occurred_at.ge(start))
+        .filter(purchases::occurred_at.lt(end))
         .select((
-            adjustments::occurred_at,
+            purchases::occurred_at,
             member_deltas::member_id,
             member_deltas::amount_delta_yen,
         ))

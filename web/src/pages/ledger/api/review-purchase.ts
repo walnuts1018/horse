@@ -33,12 +33,14 @@ export function reviewPurchase(input: ReviewPurchaseCommand) {
       if (result.__typename === "ReviewPurchaseUserError") {
         throw new MutationUserError(result.message, result.code);
       }
-      const expectedStatus = input.decision === "CONFIRM" ? "CONFIRMED" : "REJECTED";
+      const expectedStatus = { CONFIRM: "CONFIRMED", REJECT: "REJECTED", REOPEN: "PENDING" };
+      const status =
+        input.decision === "%future added value" ? null : expectedStatus[input.decision];
       if (
         result.__typename !== "ReviewPurchaseSuccess" ||
         result.purchaseId !== input.purchaseId ||
-        result.revision <= input.expectedRevision ||
-        result.reviewStatus !== expectedStatus
+        result.revision !== input.expectedRevision + 1 ||
+        result.reviewStatus !== status
       ) {
         throw new Error("会計の確認結果を取得できませんでした。");
       }

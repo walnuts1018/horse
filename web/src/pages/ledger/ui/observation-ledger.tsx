@@ -48,7 +48,7 @@ export function ObservationLedger({
           )}
           {unmatched.observations.length === 0 ? (
             unmatched.error ? null : (
-              <EmptyState compact icon={<BookOpen />} title="照合候補がありません" />
+              <EmptyState compact icon={<BookOpen />} title="一致候補がありません" />
             )
           ) : (
             unmatched.observations.map((observation) => (
@@ -82,7 +82,7 @@ export function ObservationLedger({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  原本を開く
+                  ファイルを開く
                 </a>
                 {observation.__typename === "UnmatchedObservation" && (
                   <ObservationLinker

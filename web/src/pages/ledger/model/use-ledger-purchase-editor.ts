@@ -27,7 +27,6 @@ import {
 import { useConfirm } from "../../../shared/ui";
 import { readLedgerPurchase } from "../api/read-ledger-purchase";
 import { loadConflictBaseline } from "./conflict-baseline";
-import { samePaymentAllocations } from "./payment-allocation-equivalence";
 import {
   createLedgerItemDraft,
   ledgerItemFieldPatch,
@@ -35,6 +34,7 @@ import {
   reverseLedgerItemFieldPatch,
   type LedgerItemFieldPatch,
 } from "./ledger-item-autosave";
+import { samePaymentAllocations } from "./payment-allocation-equivalence";
 import { createPurchaseDraft, type PurchaseDraft } from "./purchase-draft";
 import { purchaseDraftTotalYen } from "./purchase-draft-total";
 import { isLedgerPurchaseEditorDirty, ledgerPurchaseEditorSnapshot } from "./purchase-editor-dirty";

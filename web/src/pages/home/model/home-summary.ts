@@ -1,12 +1,7 @@
 import { graphql } from "react-relay";
 
 export const homeDashboardQuery = graphql`
-  query HomeDashboardQuery(
-    $householdId: ID!
-    $from: YearMonth!
-    $to: YearMonth!
-    $period: YearMonth!
-  ) {
+  query HomeDashboardQuery($householdId: ID!, $from: YearMonth!, $to: YearMonth!) {
     pendingPurchases: purchases(
       filter: { householdId: $householdId, reviewStatus: PENDING }
       first: 1
@@ -16,12 +11,6 @@ export const homeDashboardQuery = graphql`
     monthlyCategorySpending(householdId: $householdId, from: $from, to: $to) {
       period
       amountYen
-    }
-    settlement(householdId: $householdId, period: $period) {
-      __typename
-      lines {
-        amountDueYen
-      }
     }
   }
 `;

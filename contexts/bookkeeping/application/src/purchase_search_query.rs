@@ -7,6 +7,7 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PurchaseSearchFilter {
     pub household_id: Uuid,
+    pub own_confirmed_manual: bool,
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
     pub origin: Option<String>,
@@ -19,9 +20,41 @@ pub struct PurchaseSearchFilter {
     pub tag_id: Option<Uuid>,
     pub payment_account_id: Option<Uuid>,
     pub pool_id: Option<Uuid>,
+    pub payer: Option<PurchasePayer>,
+    pub allocation_member_id: Option<Uuid>,
+    pub source_kind: Option<PurchaseSourceKind>,
+    pub pending_reason: Option<PurchasePendingReason>,
     pub minimum_amount: Option<i64>,
     pub maximum_amount: Option<i64>,
     pub amount_target: PurchaseAmountTarget,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PurchasePendingReason {
+    UnknownPayer,
+    MissingAllocation,
+    NeedsReview,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PurchaseSourceKind {
+    Receipt,
+    Order,
+    Email,
+    Card,
+    Bank,
+}
+
+impl PurchaseSourceKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Receipt => "receipt",
+            Self::Order => "order",
+            Self::Email => "email",
+            Self::Card => "card",
+            Self::Bank => "bank",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

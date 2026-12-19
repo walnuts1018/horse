@@ -476,3 +476,60 @@
 .dangerZone small {
   color: var(--muted);
 }
+
+.dataActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.settingsHistory {
+  margin-block-start: 1rem;
+  padding-block: 0.625rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.settingsHistory summary {
+  cursor: pointer;
+  padding-block: 0.5rem;
+}
+
+.historyRows,
+.historyRows ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.historyRows > li {
+  display: grid;
+  grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr);
+  gap: 0.625rem;
+  padding-block: 0.5rem;
+}
+
+.historyRows ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.75rem;
+}
+
+.settingsLayout:has(> :only-child) {
+  grid-template-columns: minmax(0, 42rem);
+}
+
+@media (width <= 540px) {
+  .settingsTabs {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .settingsTabs > button {
+    min-block-size: 44px;
+    padding-inline: 2px;
+    white-space: nowrap;
+  }
+}

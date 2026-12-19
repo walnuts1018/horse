@@ -10,7 +10,7 @@ import {
 import { suggestedPurchaseItemCategory, type PurchaseItemsValue } from "./purchase-items";
 
 const normalizePastedAmount = (amount: string) => amount.replace(/[¥,]/g, "");
-const isValidPastedAmount = (amount: string) => /^[1-9]\d*$/.test(normalizePastedAmount(amount));
+const isValidPastedAmount = (amount: string) => /^-?\d+$/.test(normalizePastedAmount(amount));
 
 type PasteReview = { rawText: string; parsed: ParsedPurchaseItemPaste };
 

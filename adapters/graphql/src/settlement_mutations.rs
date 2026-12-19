@@ -1,17 +1,11 @@
 use async_graphql::{Context, ID, InputObject, Interface, Result, SimpleObject, Union};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use bookkeeping_application::{
-    settlement_query::{
-        GetSettlementQuery, PendingSettlementQueryPreview, SettlementActuals as QueryActuals,
-        SettlementEvidence as QueryEvidence, SettlementQueryLine,
-    },
-    workflow_failure::WorkflowFailure,
+use bookkeeping_application::settlement_query::{
+    GetSettlementQuery, PendingSettlementQueryPreview, SettlementActuals as QueryActuals,
+    SettlementEvidence as QueryEvidence, SettlementQueryLine,
 };
-use bookkeeping_domain::close_period::ClosePeriodError;
 use chrono::{DateTime as ChronoDateTime, Utc};
-use cross_context_application::settlement_workflow::{
-    CloseSettlementCommand, SettlementQueryFailure, SettlementWorkflow,
-};
+use cross_context_application::settlement_workflow::{SettlementQueryFailure, SettlementWorkflow};
 use uuid::Uuid;
 
 use crate::{DateTime, Long, MutationErrorCode, ledger_entry::LoanBalance, pagination::PageInfo};
@@ -147,48 +141,12 @@ pub struct LoanBalanceConnection {
     total_count: i32,
 }
 
-pub async fn close_period(ctx: &Context<'_>, input: ClosePeriodInput) -> Result<ClosePeriodResult> {
-    let actor = crate::actor(ctx)?;
-    let household_id = crate::decode_household_id(&input.household_id)?;
-    let expected_revision = match u64::try_from(input.expected_revision) {
-        Ok(value) => value,
-        Err(_) => return Ok(ClosePeriodResult::UserError(bad_input())),
-    };
-    let workflow = ctx.data::<std::sync::Arc<dyn SettlementWorkflow>>()?;
-    match workflow
-        .close(CloseSettlementCommand {
-            household_id,
-            actor_id: actor.0,
-            period: input.period.as_str().to_owned(),
-            expected_revision,
-        })
-        .await
-    {
-        Ok(result) => {
-            let result = map_settlement_result(result)?;
-            Ok(ClosePeriodResult::Success(ClosePeriodSuccess { result }))
-        }
-        Err(WorkflowFailure::Decision(error)) => match error {
-            ClosePeriodError::RevisionMismatch { .. } => Ok(ClosePeriodResult::UserError(
-                user_error(MutationErrorCode::Conflict),
-            )),
-            ClosePeriodError::DraftPurchasesExist => {
-                Ok(ClosePeriodResult::UserError(ClosePeriodUserError {
-                    code: MutationErrorCode::Conflict,
-                    message: "未確定の購入があるため締められません。".to_owned(),
-                }))
-            }
-            ClosePeriodError::InvalidPeriod => Ok(ClosePeriodResult::UserError(bad_input())),
-            error => Err(crate::internal_error(error)),
-        },
-        Err(WorkflowFailure::Conflict) => Ok(ClosePeriodResult::UserError(user_error(
-            MutationErrorCode::Conflict,
-        ))),
-        Err(WorkflowFailure::NotFound) => Ok(ClosePeriodResult::UserError(user_error(
-            MutationErrorCode::NotFound,
-        ))),
-        Err(WorkflowFailure::Infrastructure(error)) => Err(crate::internal_error(error)),
-    }
+pub fn close_period(ctx: &Context<'_>, _input: ClosePeriodInput) -> Result<ClosePeriodResult> {
+    crate::actor(ctx)?;
+    Ok(ClosePeriodResult::UserError(ClosePeriodUserError {
+        code: MutationErrorCode::BadInput,
+        message: "月締めは廃止されました。".to_owned(),
+    }))
 }
 
 /// 指定期間の精算を返す。存在しない場合は`Ok(None)`とし、呼び出し元がGraphQLのエラー形を決める。
@@ -253,7 +211,7 @@ fn map_actuals(actuals: QueryActuals) -> Result<SettlementActuals> {
     let current = actuals.current;
     let cumulative = actuals.cumulative;
     let mut members = actuals.member_names;
-    for id in cumulative.members.keys() {
+    for id in cumulative.members.keys().chain(current.members.keys()) {
         members.entry(id.clone()).or_default();
     }
     Ok(SettlementActuals {
@@ -529,22 +487,6 @@ fn datetime_from_micros(value: i64) -> Result<DateTime> {
     let instant = ChronoDateTime::<Utc>::from_timestamp_micros(value)
         .ok_or_else(|| crate::internal_error("timestamp out of range"))?;
     Ok(instant.into())
-}
-
-fn bad_input() -> ClosePeriodUserError {
-    user_error(MutationErrorCode::BadInput)
-}
-
-fn user_error(code: MutationErrorCode) -> ClosePeriodUserError {
-    let message = match code {
-        MutationErrorCode::BadInput => "入力を確認してください。",
-        MutationErrorCode::Conflict => "最新の状態を読み込んでから再試行してください。",
-        MutationErrorCode::NotFound => "対象が見つかりません。",
-    };
-    ClosePeriodUserError {
-        code,
-        message: message.to_owned(),
-    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,45 @@
+extend type Mutation {
+  confirmPurchaseBatch(input: BatchReviewInput!): BatchReviewResult!
+}
+
+input BatchReviewInput {
+  householdId: ID! @nodeID(of: "Household")
+  requestId: String!
+  purchases: [BatchReviewPurchaseInput!]!
+  expected: BatchReviewExpectedInput
+}
+
+input BatchReviewPurchaseInput {
+  purchaseId: ID! @nodeID(of: "Purchase")
+  expectedRevision: Int!
+}
+
+input BatchReviewExpectedInput {
+  count: Int!
+  totalYen: Long!
+  sharedBeforeYen: Long!
+  sharedAfterYen: Long!
+  lines: [BatchReviewExpectedLineInput!]!
+}
+
+input BatchReviewExpectedLineInput {
+  memberId: ID! @nodeID(of: "Member")
+  beforeYen: Long!
+  afterYen: Long!
+}
+
+union BatchReviewResult = BatchReviewSuccess | ReviewPurchaseUserError
+
+type BatchReviewSuccess {
+  count: Int!
+  totalYen: Long!
+  sharedBeforeYen: Long!
+  sharedAfterYen: Long!
+  lines: [BatchReviewSettlementLine!]!
+}
+
+type BatchReviewSettlementLine {
+  memberId: ID!
+  beforeYen: Long!
+  afterYen: Long!
+}

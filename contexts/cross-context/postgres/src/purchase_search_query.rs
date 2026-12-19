@@ -1,4 +1,4 @@
-use bookkeeping_domain::review::ReviewStatus;
+use bookkeeping_domain::{purchase_payer::PurchasePayer, review::ReviewStatus};
 use chrono::{DateTime, Utc};
 use diesel::pg::Pg;
 use diesel::{
@@ -15,10 +15,11 @@ use crate::{PgPool, schema::public};
 
 use bookkeeping_application::purchase_search_query::{
     PurchaseAmountTarget as ApplicationAmountTarget, PurchaseItemAllocationProjection,
-    PurchaseItemProjection, PurchasePaymentProjection, PurchaseProjection,
+    PurchaseItemProjection, PurchasePaymentProjection, PurchasePendingReason, PurchaseProjection,
     PurchaseSearchCursor as ApplicationCursor, PurchaseSearchFilter as ApplicationFilter,
     PurchaseSearchPage as ApplicationPage, PurchaseSearchQuery as ApplicationQuery,
     PurchaseSearchQueryError as ApplicationError, PurchaseSearchRow as ApplicationRow,
+    PurchaseSourceKind,
 };
 
 use crate::purchase_command_result::{PurchaseCommandResult, PurchaseCommandResultError};
@@ -26,6 +27,7 @@ use crate::purchase_command_result::{PurchaseCommandResult, PurchaseCommandResul
 #[derive(Clone, Debug)]
 pub struct PurchaseSearchFilter {
     pub household_id: Uuid,
+    pub own_confirmed_manual: bool,
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
     pub origin: Option<String>,
@@ -38,6 +40,10 @@ pub struct PurchaseSearchFilter {
     pub tag_id: Option<Uuid>,
     pub payment_account_id: Option<Uuid>,
     pub pool_id: Option<Uuid>,
+    pub payer: Option<PurchasePayer>,
+    pub allocation_member_id: Option<Uuid>,
+    pub source_kind: Option<PurchaseSourceKind>,
+    pub pending_reason: Option<PurchasePendingReason>,
     pub minimum_amount: Option<i64>,
     pub maximum_amount: Option<i64>,
     pub amount_target: PurchaseAmountTarget,
@@ -109,6 +115,7 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
         Box::pin(async move {
             let filter = PurchaseSearchFilter {
                 household_id: filter.household_id,
+                own_confirmed_manual: filter.own_confirmed_manual,
                 from: filter.from,
                 to: filter.to,
                 origin: filter.origin,
@@ -121,6 +128,10 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
                 tag_id: filter.tag_id,
                 payment_account_id: filter.payment_account_id,
                 pool_id: filter.pool_id,
+                payer: filter.payer,
+                allocation_member_id: filter.allocation_member_id,
+                source_kind: filter.source_kind,
+                pending_reason: filter.pending_reason,
                 minimum_amount: filter.minimum_amount,
                 maximum_amount: filter.maximum_amount,
                 amount_target: match filter.amount_target {
@@ -389,13 +400,21 @@ async fn purchases(
     require_member(conn, actor_id, filter.household_id).await?;
 
     use public::{
-        evidence_links, household_events, purchase_item_tags, purchase_items, purchase_payments,
-        purchases, source_confirmations,
+        evidence_links, household_events, purchase_item_member_allocations, purchase_item_tags,
+        purchase_items, purchase_payers, purchase_payments, purchases, source_confirmations,
+        source_documents,
     };
 
     let mut query = purchases::table
         .filter(purchases::household_id.eq(filter.household_id))
         .into_boxed::<Pg>();
+    if filter.own_confirmed_manual {
+        query = query
+            .filter(purchases::created_by.eq(actor_id))
+            .filter(purchases::origin.eq("MANUAL"))
+            .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
+            .filter(purchases::status.eq_any(["POSTED", "CLOSED"]));
+    }
     if let Some(origin) = &filter.origin {
         query = query.filter(purchases::origin.eq(origin));
     }
@@ -433,6 +452,86 @@ async fn purchases(
         ));
     }
 
+    let known_payer = || {
+        exists(
+            purchase_payers::table
+                .filter(purchase_payers::household_id.eq(purchases::household_id))
+                .filter(purchase_payers::purchase_id.eq(purchases::id))
+                .filter(purchase_payers::kind.ne("UNKNOWN")),
+        )
+    };
+    match filter.payer {
+        Some(PurchasePayer::Unknown) => {
+            query = query.filter(diesel::dsl::not(known_payer()));
+        }
+        Some(payer) => {
+            let (kind, member_id) = match payer {
+                PurchasePayer::Member(id) => ("MEMBER", Some(id)),
+                PurchasePayer::Shared => ("SHARED", None),
+                PurchasePayer::Unknown => unreachable!(),
+            };
+            let payer = purchase_payers::table
+                .filter(purchase_payers::household_id.eq(purchases::household_id))
+                .filter(purchase_payers::purchase_id.eq(purchases::id))
+                .filter(purchase_payers::kind.eq(kind));
+            query = if let Some(member_id) = member_id {
+                query.filter(exists(
+                    payer.filter(purchase_payers::member_id.eq(Some(member_id))),
+                ))
+            } else {
+                query.filter(exists(payer))
+            };
+        }
+        None => {}
+    }
+    if let Some(kind) = filter.source_kind {
+        let kind = kind.as_str();
+        query = query.filter(
+            exists(
+                evidence_links::table
+                    .inner_join(
+                        source_documents::table
+                            .on(source_documents::id.eq(evidence_links::source_document_id)),
+                    )
+                    .filter(evidence_links::household_id.eq(purchases::household_id))
+                    .filter(evidence_links::purchase_id.eq(purchases::id.nullable()))
+                    .filter(source_documents::source_kind.eq(kind)),
+            )
+            .or(exists(
+                source_confirmations::table
+                    .inner_join(
+                        source_documents::table
+                            .on(source_documents::id.eq(source_confirmations::source_document_id)),
+                    )
+                    .filter(source_confirmations::household_id.eq(purchases::household_id))
+                    .filter(source_confirmations::purchase_id.eq(purchases::id.nullable()))
+                    .filter(source_documents::source_kind.eq(kind)),
+            )),
+        );
+    }
+    if let Some(reason) = filter.pending_reason {
+        query = query.filter(purchases::review_status.eq(ReviewStatus::Pending.as_str()));
+        let incomplete_allocation = exists(
+            purchase_items::table
+                .filter(purchase_items::purchase_id.eq(purchases::id))
+                .filter(purchase_items::amount_yen.ne(0))
+                .filter(diesel::dsl::not(exists(
+                    purchase_item_member_allocations::table
+                        .filter(purchase_item_member_allocations::item_id.eq(purchase_items::id))
+                        .filter(
+                            purchase_item_member_allocations::purchase_id
+                                .eq(purchase_items::purchase_id),
+                        ),
+                ))),
+        );
+        query = match reason {
+            PurchasePendingReason::UnknownPayer => query.filter(diesel::dsl::not(known_payer())),
+            PurchasePendingReason::MissingAllocation => query.filter(incomplete_allocation),
+            PurchasePendingReason::NeedsReview => query
+                .filter(known_payer())
+                .filter(diesel::dsl::not(incomplete_allocation)),
+        };
+    }
     let search = filter
         .search
         .as_deref()
@@ -445,6 +544,7 @@ async fn purchases(
         || filter.uncategorized
         || filter.tag_id.is_some()
         || filter.pool_id.is_some()
+        || filter.allocation_member_id.is_some()
         || (item_target && (filter.minimum_amount.is_some() || filter.maximum_amount.is_some()))
         || (item_target && search.is_some());
     if has_item_constraints {
@@ -478,6 +578,18 @@ async fn purchases(
                     .filter(public::purchase_allocations::item_id.eq(purchase_items::id))
                     .filter(public::purchase_allocations::purchase_id.eq(purchases::id))
                     .filter(public::purchase_allocations::pool_id.eq(pool_id)),
+            ));
+        }
+        if let Some(member_id) = filter.allocation_member_id {
+            items = items.filter(exists(
+                purchase_item_member_allocations::table
+                    .filter(
+                        purchase_item_member_allocations::household_id.eq(purchases::household_id),
+                    )
+                    .filter(purchase_item_member_allocations::purchase_id.eq(purchases::id))
+                    .filter(purchase_item_member_allocations::item_id.eq(purchase_items::id))
+                    .filter(purchase_item_member_allocations::member_id.eq(member_id))
+                    .filter(purchase_item_member_allocations::amount_yen.ne(0)),
             ));
         }
         if item_target && let Some(pattern) = search.clone() {

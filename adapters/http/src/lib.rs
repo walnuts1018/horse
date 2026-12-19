@@ -1,3 +1,4 @@
+mod household_export;
 mod mcp;
 pub use mcp::gateway::{McpGatewayConfig, router as mcp_gateway_router};
 
@@ -85,6 +86,10 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             post(confirm_document_evidence).layer(same_origin.clone()),
         )
         .route("/events", get(events))
+        .route(
+            "/exports/households/{household}",
+            get(household_export::download),
+        )
         .route(
             "/purchases/{id}/evidence",
             get(read_purchase_evidence).post(link_purchase_evidence.layer(same_origin.clone())),

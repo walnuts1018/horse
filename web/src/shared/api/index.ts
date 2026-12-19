@@ -255,10 +255,18 @@ export type { LinkStatementTransferMutation$data } from "./__generated__/LinkSta
 export type { LinkStatementAccountMovementMutation$data } from "./__generated__/LinkStatementAccountMovementMutation.graphql";
 export type { LinkStatementAccountIncomeMutation$data } from "./__generated__/LinkStatementAccountIncomeMutation.graphql";
 export type { StatementTransferCandidatesQuery$data } from "./__generated__/StatementTransferCandidatesQuery.graphql";
-export { readMemberAllocationDefaults } from "./member-allocation-defaults";
+export {
+  readMemberAllocationDefaults,
+  readMemberAllocationHistory,
+} from "./member-allocation-defaults";
 export type { SetMemberAllocationDefaultsMutation } from "./__generated__/SetMemberAllocationDefaultsMutation.graphql";
 export type { EditPendingPurchaseMutation } from "./__generated__/EditPendingPurchaseMutation.graphql";
 export type { CorrectRecordedPurchaseMutation } from "./__generated__/CorrectRecordedPurchaseMutation.graphql";
 export type { PaymentIdentifiersDeleteMutation } from "./__generated__/PaymentIdentifiersDeleteMutation.graphql";
 export type { PaymentIdentifiersQuery } from "./__generated__/PaymentIdentifiersQuery.graphql";
 export type { PaymentIdentifiersSaveMutation } from "./__generated__/PaymentIdentifiersSaveMutation.graphql";
+
+export type {
+  ReviewBatchMutation,
+  ReviewBatchMutation$variables,
+} from "./__generated__/ReviewBatchMutation.graphql";

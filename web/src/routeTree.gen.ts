@@ -16,6 +16,7 @@ import { Route as HouseholdsHouseholdIdAnalysisRouteImport } from './app/routes/
 import { Route as HouseholdsHouseholdIdImportsRouteImport } from './app/routes/households.$householdId.imports'
 import { Route as HouseholdsHouseholdIdLedgerRouteImport } from './app/routes/households.$householdId.ledger'
 import { Route as HouseholdsHouseholdIdNewRouteImport } from './app/routes/households.$householdId.new'
+import { Route as HouseholdsHouseholdIdReviewRouteImport } from './app/routes/households.$householdId.review'
 import { Route as HouseholdsHouseholdIdSettingsRouteImport } from './app/routes/households.$householdId.settings'
 import { Route as HouseholdsHouseholdIdSettlementRouteImport } from './app/routes/households.$householdId.settlement'
 import { Route as HouseholdsHouseholdIdDraftsDraftIdRouteImport } from './app/routes/households.$householdId.drafts.$draftId'
@@ -60,6 +61,12 @@ const HouseholdsHouseholdIdNewRoute =
     path: '/new',
     getParentRoute: () => HouseholdsHouseholdIdRoute,
   } as any)
+const HouseholdsHouseholdIdReviewRoute =
+  HouseholdsHouseholdIdReviewRouteImport.update({
+    id: '/review',
+    path: '/review',
+    getParentRoute: () => HouseholdsHouseholdIdRoute,
+  } as any)
 const HouseholdsHouseholdIdSettingsRoute =
   HouseholdsHouseholdIdSettingsRouteImport.update({
     id: '/settings',
@@ -86,6 +93,7 @@ export interface FileRoutesByFullPath {
   '/households/$householdId/imports': typeof HouseholdsHouseholdIdImportsRoute
   '/households/$householdId/ledger': typeof HouseholdsHouseholdIdLedgerRoute
   '/households/$householdId/new': typeof HouseholdsHouseholdIdNewRoute
+  '/households/$householdId/review': typeof HouseholdsHouseholdIdReviewRoute
   '/households/$householdId/settings': typeof HouseholdsHouseholdIdSettingsRoute
   '/households/$householdId/settlement': typeof HouseholdsHouseholdIdSettlementRoute
   '/households/$householdId/': typeof HouseholdsHouseholdIdIndexRoute
@@ -97,6 +105,7 @@ export interface FileRoutesByTo {
   '/households/$householdId/imports': typeof HouseholdsHouseholdIdImportsRoute
   '/households/$householdId/ledger': typeof HouseholdsHouseholdIdLedgerRoute
   '/households/$householdId/new': typeof HouseholdsHouseholdIdNewRoute
+  '/households/$householdId/review': typeof HouseholdsHouseholdIdReviewRoute
   '/households/$householdId/settings': typeof HouseholdsHouseholdIdSettingsRoute
   '/households/$householdId/settlement': typeof HouseholdsHouseholdIdSettlementRoute
   '/households/$householdId': typeof HouseholdsHouseholdIdIndexRoute
@@ -110,6 +119,7 @@ export interface FileRoutesById {
   '/households/$householdId/imports': typeof HouseholdsHouseholdIdImportsRoute
   '/households/$householdId/ledger': typeof HouseholdsHouseholdIdLedgerRoute
   '/households/$householdId/new': typeof HouseholdsHouseholdIdNewRoute
+  '/households/$householdId/review': typeof HouseholdsHouseholdIdReviewRoute
   '/households/$householdId/settings': typeof HouseholdsHouseholdIdSettingsRoute
   '/households/$householdId/settlement': typeof HouseholdsHouseholdIdSettlementRoute
   '/households/$householdId/': typeof HouseholdsHouseholdIdIndexRoute
@@ -124,6 +134,7 @@ export interface FileRouteTypes {
     | '/households/$householdId/imports'
     | '/households/$householdId/ledger'
     | '/households/$householdId/new'
+    | '/households/$householdId/review'
     | '/households/$householdId/settings'
     | '/households/$householdId/settlement'
     | '/households/$householdId/'
@@ -135,6 +146,7 @@ export interface FileRouteTypes {
     | '/households/$householdId/imports'
     | '/households/$householdId/ledger'
     | '/households/$householdId/new'
+    | '/households/$householdId/review'
     | '/households/$householdId/settings'
     | '/households/$householdId/settlement'
     | '/households/$householdId'
@@ -147,6 +159,7 @@ export interface FileRouteTypes {
     | '/households/$householdId/imports'
     | '/households/$householdId/ledger'
     | '/households/$householdId/new'
+    | '/households/$householdId/review'
     | '/households/$householdId/settings'
     | '/households/$householdId/settlement'
     | '/households/$householdId/'
@@ -209,6 +222,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HouseholdsHouseholdIdNewRouteImport
       parentRoute: typeof HouseholdsHouseholdIdRoute
     }
+    '/households/$householdId/review': {
+      id: '/households/$householdId/review'
+      path: '/review'
+      fullPath: '/households/$householdId/review'
+      preLoaderRoute: typeof HouseholdsHouseholdIdReviewRouteImport
+      parentRoute: typeof HouseholdsHouseholdIdRoute
+    }
     '/households/$householdId/settings': {
       id: '/households/$householdId/settings'
       path: '/settings'
@@ -238,6 +258,7 @@ interface HouseholdsHouseholdIdRouteChildren {
   HouseholdsHouseholdIdImportsRoute: typeof HouseholdsHouseholdIdImportsRoute
   HouseholdsHouseholdIdLedgerRoute: typeof HouseholdsHouseholdIdLedgerRoute
   HouseholdsHouseholdIdNewRoute: typeof HouseholdsHouseholdIdNewRoute
+  HouseholdsHouseholdIdReviewRoute: typeof HouseholdsHouseholdIdReviewRoute
   HouseholdsHouseholdIdSettingsRoute: typeof HouseholdsHouseholdIdSettingsRoute
   HouseholdsHouseholdIdSettlementRoute: typeof HouseholdsHouseholdIdSettlementRoute
   HouseholdsHouseholdIdIndexRoute: typeof HouseholdsHouseholdIdIndexRoute
@@ -249,6 +270,7 @@ const HouseholdsHouseholdIdRouteChildren: HouseholdsHouseholdIdRouteChildren = {
   HouseholdsHouseholdIdImportsRoute: HouseholdsHouseholdIdImportsRoute,
   HouseholdsHouseholdIdLedgerRoute: HouseholdsHouseholdIdLedgerRoute,
   HouseholdsHouseholdIdNewRoute: HouseholdsHouseholdIdNewRoute,
+  HouseholdsHouseholdIdReviewRoute: HouseholdsHouseholdIdReviewRoute,
   HouseholdsHouseholdIdSettingsRoute: HouseholdsHouseholdIdSettingsRoute,
   HouseholdsHouseholdIdSettlementRoute: HouseholdsHouseholdIdSettlementRoute,
   HouseholdsHouseholdIdIndexRoute: HouseholdsHouseholdIdIndexRoute,

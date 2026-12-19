@@ -4,13 +4,12 @@ import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-route
 import {
   ArrowLeftRight,
   AlertCircle,
-  BarChart3,
   BookOpen,
   Check,
   CloudUpload,
   ChevronDown,
   ChevronRight,
-  FileImage,
+  ClipboardCheck,
   Home,
   LogOut,
   Menu,
@@ -51,45 +50,21 @@ import { useUnsavedChanges } from "./model/use-unsaved-changes";
 export { shouldAutoNavigateAfterPurchase };
 
 const navigationItems = {
-  home: { label: "ホーム", icon: Home, to: "/households/$householdId", surface: "dock" },
-  ledger: { label: "帳簿", icon: BookOpen, to: "/households/$householdId/ledger", surface: "dock" },
-  new: { label: "追加", icon: Plus, to: "/households/$householdId/new", surface: "dock" },
-  analysis: {
-    label: "支出内訳",
-    icon: BarChart3,
-    to: "/households/$householdId/analysis",
-    surface: "drawer",
-  },
-  settlement: {
-    label: "精算",
-    icon: ArrowLeftRight,
-    to: "/households/$householdId/settlement",
-    surface: "dock",
-  },
-  imports: {
-    label: "証憑",
-    icon: FileImage,
-    to: "/households/$householdId/imports",
-    surface: "drawer",
-  },
-  settings: {
-    label: "設定",
-    icon: Settings2,
-    to: "/households/$householdId/settings",
-    surface: "dock",
-  },
+  home: { label: "ホーム", icon: Home, to: "/households/$householdId" },
+  review: { label: "確認", icon: ClipboardCheck, to: "/households/$householdId/review" },
+  ledger: { label: "帳簿", icon: BookOpen, to: "/households/$householdId/ledger" },
+  settlement: { label: "精算", icon: ArrowLeftRight, to: "/households/$householdId/settlement" },
+  settings: { label: "設定", icon: Settings2, to: "/households/$householdId/settings" },
 } as const;
 
 type NavigationPage = keyof typeof navigationItems;
-
-function isNavigationPage(page: string): page is NavigationPage {
-  return Object.hasOwn(navigationItems, page);
-}
-
-const navigationPages = Object.keys(navigationItems).filter(isNavigationPage);
-const sidebarPages = navigationPages.filter((page) => page !== "new" && page !== "settings");
-const drawerPages = navigationPages.filter((page) => navigationItems[page].surface === "drawer");
-const dockPages = navigationPages.filter((page) => navigationItems[page].surface === "dock");
+const navigationPages = [
+  "home",
+  "review",
+  "ledger",
+  "settlement",
+  "settings",
+] satisfies NavigationPage[];
 
 const mobileViewportQuery =
   "(width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse)";
@@ -511,26 +486,13 @@ export function App() {
           </span>
         )}
       </div>
-      {renderHouseholdMenu("household-switch")}
-      {activeHousehold && (
-        <Link
-          className="button button-primary sidebar-cta"
-          to="/households/$householdId/new"
-          params={{ householdId: activeHousehold.id }}
-          onClick={onNavigateToPurchase}
-        >
-          <Plus size={17} aria-hidden="true" /> 買い物を追加
-        </Link>
-      )}
+      {page === "settings" && renderHouseholdMenu("household-switch")}
       <nav className="main-nav" aria-label="メニュー">
-        {sidebarPages.map((item) => (
+        {navigationPages.map((item) => (
           <NavItem key={item} item={item} active={page === item} householdId={householdId} />
         ))}
       </nav>
-      <div className="sidebar-bottom">
-        <NavItem item="settings" active={page === "settings"} householdId={householdId} />
-        {profile}
-      </div>
+      <div className="sidebar-bottom">{profile}</div>
     </>
   );
 
@@ -552,7 +514,7 @@ export function App() {
               finalFocus={mobileMenuPathname && mobileMenuPathname !== pathname ? false : undefined}
             >
               <div className="sidebar-top">
-                <Dialog.Title className="drawer-title">その他</Dialog.Title>
+                <Dialog.Title className="drawer-title">アカウント</Dialog.Title>
                 <Dialog.Close
                   className="icon-button close-menu"
                   render={<button type="button" aria-label="メニューを閉じる" />}
@@ -560,17 +522,6 @@ export function App() {
                   <X size={19} aria-hidden="true" />
                 </Dialog.Close>
               </div>
-              <nav className="main-nav" aria-label="その他のページ">
-                {drawerPages.map((item) => (
-                  <NavItem
-                    key={item}
-                    item={item}
-                    active={page === item}
-                    householdId={householdId}
-                    onCurrentClick={() => setMobileMenuPathname(null)}
-                  />
-                ))}
-              </nav>
               <div className="sidebar-bottom">{profile}</div>
             </Dialog.Popup>
           </Dialog.Portal>
@@ -579,17 +530,21 @@ export function App() {
         )}
         <main className="main-area" id="main-content" ref={mainContentRef} tabIndex={-1}>
           <header className="topbar">
-            <Dialog.Trigger
-              className="icon-button menu-toggle"
-              render={<button type="button" aria-label="メニューを開く" />}
-            >
-              <Menu size={20} aria-hidden="true" />
-            </Dialog.Trigger>
-            <div className="crumb" aria-hidden={isMobileViewport === true && page === "settings"}>
+            {page === "settings" && (
+              <Dialog.Trigger
+                className="icon-button menu-toggle"
+                render={<button type="button" aria-label="アカウントメニューを開く" />}
+              >
+                <Menu size={20} aria-hidden="true" />
+              </Dialog.Trigger>
+            )}
+            <div className="crumb">
               <b>{pageTitle(page)}</b>
             </div>
             <div className="topbar-actions">
-              {isMobileViewport === true && renderHouseholdMenu("mobile-household-chip")}
+              {isMobileViewport === true &&
+                page === "settings" &&
+                renderHouseholdMenu("mobile-household-chip")}
               {syncLabel &&
                 (householdId && household ? (
                   <Link
@@ -684,19 +639,16 @@ export function App() {
             aria-label="モバイルメニュー"
             hidden={isMobileViewport === true && mobileMenu}
           >
-            {dockPages.map((item) => {
+            {navigationPages.map((item) => {
               const { icon: Icon, label, to } = navigationItems[item];
               const active = page === item;
               return (
                 <Link
                   key={item}
-                  className={[item === "new" && "dock-add", active && "dock-active"]
-                    .filter(Boolean)
-                    .join(" ")}
+                  className={active ? "dock-active" : undefined}
                   aria-current={active ? "page" : undefined}
                   to={to}
                   params={{ householdId }}
-                  onClick={item === "new" ? onNavigateToPurchase : undefined}
                 >
                   <Icon aria-hidden="true" />
                   <span>{label}</span>
@@ -820,12 +772,10 @@ function NavItem({
   item,
   active,
   householdId,
-  onCurrentClick,
 }: {
   item: NavigationPage;
   active: boolean;
   householdId: string | undefined;
-  onCurrentClick?: () => void;
 }) {
   const { label, icon: Icon, to } = navigationItems[item];
   const content = (
@@ -847,7 +797,6 @@ function NavItem({
       to={to}
       params={{ householdId }}
       aria-current={active ? "page" : undefined}
-      onClick={active ? onCurrentClick : undefined}
     >
       {content}
     </Link>

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Range};
 
 use bookkeeping_application::actual_settlement::{
     ActualSettlement, Contribution, Payer, PersonalSettlement, PurchaseExpense,
@@ -88,8 +88,47 @@ pub(crate) async fn load_actuals(
     start: NaiveDate,
     end: NaiveDate,
 ) -> Result<ActualsPeriod, Error> {
-    let start = utc_start(start)?;
     let end = utc_start(end)?;
+    load_actuals_through(conn, household_id, utc_start(start)?, end, end, false).await
+}
+
+pub(crate) async fn load_live_actuals(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    start: NaiveDate,
+    end: NaiveDate,
+    as_of: DateTime<Utc>,
+) -> Result<ActualsPeriod, Error> {
+    load_actuals_through(
+        conn,
+        household_id,
+        utc_start(start)?,
+        utc_start(end)?,
+        as_of,
+        true,
+    )
+    .await
+}
+
+pub(crate) async fn load_live_outstanding(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    as_of: DateTime<Utc>,
+) -> Result<ActualSettlement, Error> {
+    load_actuals_through(conn, household_id, as_of, as_of, as_of, true)
+        .await
+        .map(|actuals| actuals.cumulative)
+}
+
+async fn load_actuals_through(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    start: DateTime<Utc>,
+    month_end: DateTime<Utc>,
+    cumulative_end: DateTime<Utc>,
+    by_purchase_date: bool,
+) -> Result<ActualsPeriod, Error> {
+    let end = month_end.max(cumulative_end);
     let confirmed = ReviewStatus::Confirmed.as_str();
     let mut purchases = sql_query(
         "SELECT p.id, p.occurred_at, sum(i.amount_yen)::bigint AS amount_yen,
@@ -109,16 +148,21 @@ pub(crate) async fn load_actuals(
     .load::<PurchaseRow>(conn)
     .await?;
     let corrections = sql_query(
-        "SELECT c.id, c.effective_period_start::timestamp AT TIME ZONE 'Asia/Tokyo' AS occurred_at,
+        "SELECT c.id,
+                CASE WHEN $4 THEN p.occurred_at
+                     ELSE c.effective_period_start::timestamp AT TIME ZONE 'Asia/Tokyo' END AS occurred_at,
                 c.amount_delta_yen AS amount_yen, payer.kind AS payer_kind, payer.member_id AS payer_member_id
          FROM purchase_corrections c
          JOIN purchases p ON p.household_id = c.household_id AND p.id = c.purchase_id
          LEFT JOIN purchase_payers payer
              ON payer.household_id = p.household_id AND payer.purchase_id = p.id
-         WHERE c.household_id = $1 AND (c.effective_period_start::timestamp AT TIME ZONE 'Asia/Tokyo') < $2
+         WHERE c.household_id = $1
+           AND (CASE WHEN $4 THEN p.occurred_at
+                     ELSE c.effective_period_start::timestamp AT TIME ZONE 'Asia/Tokyo' END) < $2
            AND p.status = 'POSTED' AND p.review_status = $3",
     ).bind::<SqlUuid, _>(household_id)
-        .bind::<Timestamptz, _>(end).bind::<Text, _>(confirmed).load::<PurchaseRow>(conn).await?;
+        .bind::<Timestamptz, _>(end).bind::<Text, _>(confirmed)
+        .bind::<diesel::sql_types::Bool, _>(by_purchase_date).load::<PurchaseRow>(conn).await?;
     let correction_ids = corrections.iter().map(|row| row.id).collect::<Vec<_>>();
     let purchase_ids = purchases.iter().map(|row| row.id).collect::<Vec<_>>();
     let legacy_ids = purchases
@@ -196,13 +240,16 @@ pub(crate) async fn load_actuals(
         .load::<BurdenRow>(conn).await?);
     purchases.extend(corrections);
     let adjustments = sql_query(
-        "SELECT id, occurred_at, amount_delta_yen AS amount_yen,
-                payer_kind, payer_member_id
-         FROM recorded_purchase_adjustments
-         WHERE household_id = $1 AND occurred_at < $2",
+        "SELECT a.id, CASE WHEN $3 THEN p.occurred_at ELSE a.occurred_at END AS occurred_at,
+                a.amount_delta_yen AS amount_yen, a.payer_kind, a.payer_member_id
+         FROM recorded_purchase_adjustments a
+         JOIN purchases p ON p.household_id = a.household_id AND p.id = a.purchase_id
+         WHERE a.household_id = $1
+           AND (CASE WHEN $3 THEN p.occurred_at ELSE a.occurred_at END) < $2",
     )
     .bind::<SqlUuid, _>(household_id)
     .bind::<Timestamptz, _>(end)
+    .bind::<diesel::sql_types::Bool, _>(by_purchase_date)
     .load::<PurchaseRow>(conn)
     .await?;
     let adjustment_ids = adjustments.iter().map(|row| row.id).collect::<Vec<_>>();
@@ -245,7 +292,8 @@ pub(crate) async fn load_actuals(
     .load::<TransferRow>(conn)
     .await?;
     assemble(
-        start,
+        start..month_end,
+        cumulative_end,
         purchases,
         payment_rows,
         burden_rows,
@@ -255,7 +303,8 @@ pub(crate) async fn load_actuals(
 }
 
 fn assemble(
-    start: DateTime<Utc>,
+    month: Range<DateTime<Utc>>,
+    cumulative_end: DateTime<Utc>,
     purchases: Vec<PurchaseRow>,
     payment_rows: Vec<PaymentRow>,
     burden_rows: Vec<BurdenRow>,
@@ -287,7 +336,6 @@ fn assemble(
 
     let purchases = purchases
         .into_iter()
-        .filter(|row| row.amount_yen != 0)
         .map(|row| {
             let burdens_yen = burdens.remove(&row.id).unwrap_or_default();
             let payments_yen = match (row.payer_kind.as_deref(), row.payer_member_id) {
@@ -352,15 +400,24 @@ fn assemble(
         .collect::<Vec<_>>();
 
     let current = calculate_actual_settlement(
-        this_period(&purchases, start),
-        this_period(&deposits, start),
-        this_period(&repayments, start),
+        this_period(&purchases, &month),
+        this_period(&deposits, &month),
+        this_period(&repayments, &month),
     )
     .map_err(|error| Error::Preview(format!("{error:?}")))?;
     let cumulative = calculate_actual_settlement(
-        purchases.into_iter().map(|(_, value)| value),
-        deposits.into_iter().map(|(_, value)| value),
-        repayments.into_iter().map(|(_, value)| value),
+        purchases
+            .into_iter()
+            .filter(|(at, _)| *at < cumulative_end)
+            .map(|(_, value)| value),
+        deposits
+            .into_iter()
+            .filter(|(at, _)| *at < cumulative_end)
+            .map(|(_, value)| value),
+        repayments
+            .into_iter()
+            .filter(|(at, _)| *at < cumulative_end)
+            .map(|(_, value)| value),
     )
     .map_err(|error| Error::Preview(format!("{error:?}")))?;
     Ok(ActualsPeriod {
@@ -417,13 +474,13 @@ pub(crate) fn preview_amounts(
         .collect()
 }
 
-fn this_period<T: Clone>(
-    values: &[(DateTime<Utc>, T)],
-    start: DateTime<Utc>,
-) -> impl Iterator<Item = T> {
+fn this_period<'a, T: Clone>(
+    values: &'a [(DateTime<Utc>, T)],
+    month: &'a Range<DateTime<Utc>>,
+) -> impl Iterator<Item = T> + 'a {
     values
         .iter()
-        .filter(move |(at, _)| *at >= start)
+        .filter(move |(at, _)| month.contains(at))
         .map(|(_, value)| value.clone())
 }
 
@@ -447,8 +504,10 @@ mod tests {
         let b = Uuid::from_u128(2);
         let old = Uuid::from_u128(3);
         let new = Uuid::from_u128(4);
+        let next_month = DateTime::<Utc>::from_timestamp(3_000, 0).unwrap();
         let result = assemble(
-            this_month,
+            this_month..next_month,
+            next_month,
             vec![
                 PurchaseRow {
                     id: old,
@@ -533,8 +592,46 @@ mod database_tests {
 
     use super::*;
 
+    #[test]
+    fn zero_net_purchase_is_not_dropped_when_assembling_member_balances() {
+        let start = DateTime::<Utc>::from_timestamp(1_000, 0).unwrap();
+        let end = DateTime::<Utc>::from_timestamp(2_000, 0).unwrap();
+        let purchase_id = Uuid::from_u128(3);
+        let payer = Uuid::from_u128(1);
+        let other = Uuid::from_u128(2);
+        let actuals = assemble(
+            start..end,
+            end,
+            vec![PurchaseRow {
+                id: purchase_id,
+                occurred_at: start,
+                amount_yen: 0,
+                payer_kind: Some("MEMBER".into()),
+                payer_member_id: Some(payer),
+            }],
+            vec![],
+            vec![
+                BurdenRow {
+                    purchase_id,
+                    member_id: payer,
+                    amount_yen: 100,
+                },
+                BurdenRow {
+                    purchase_id,
+                    member_id: other,
+                    amount_yen: -100,
+                },
+            ],
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(actuals.cumulative.members[&payer.to_string()].net_yen, -100);
+        assert_eq!(actuals.cumulative.members[&other.to_string()].net_yen, 100);
+    }
+
     #[tokio::test]
-    async fn recorded_adjustment_uses_its_effective_japan_month_without_changing_the_original() {
+    async fn past_corrections_update_live_months_without_changing_snapshots_or_payments() {
         let db = TestPostgres::start().await.unwrap();
         apply_migrations(db.connection_url()).unwrap();
         let pool = horse_postgres_common::connect(db.connection_url())
@@ -563,7 +660,60 @@ mod database_tests {
                   '00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000010', 2, 400),
                  ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000020',
                   '00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000011', 3, 600);
-             INSERT INTO recorded_purchase_adjustments(id, operation_id, household_id, purchase_id, occurred_at,
+             INSERT INTO accounting_periods(household_id, period_start, status, closed_by, closed_at)
+                 SELECT household_id, '2026-11-01', 'CLOSED', created_by, '2026-11-30T15:00:00Z' FROM purchases;
+             INSERT INTO settlement_runs(id, household_id, period_start, revision, status, funding_snapshot, actor_id)
+                 SELECT '00000000-0000-0000-0000-000000000040', household_id, period_start, 1, 'CLOSED', '{}', closed_by
+                 FROM accounting_periods;
+             INSERT INTO settlement_run_lines(household_id, settlement_run_id, member_id, member_name,
+                   scheduled_yen, paid_yen, carry_yen, monthly_adjustment_yen, advance_credit_yen, amount_due_yen)
+                 SELECT household_id, id, actor_id, 'A', 0, 0, 9999, 0, 0, 9999 FROM settlement_runs;
+             INSERT INTO shared_deposits(id, household_id, member_id, created_by_member_id, amount_yen, occurred_at, idempotency_key)
+                 SELECT '00000000-0000-0000-0000-000000000050', household_id, created_by, created_by,
+                        150, '2026-12-01T00:00:00Z', 'deposit' FROM purchases;
+             INSERT INTO journals(id, household_id, source_kind, source_id, occurred_at, created_by, idempotency_key)
+                 SELECT '00000000-0000-0000-0000-000000000060', household_id, 'TRANSFER',
+                        '00000000-0000-0000-0000-000000000061', '2026-12-01T00:00:00Z',
+                        '00000000-0000-0000-0000-000000000011', 'transfer' FROM purchases;
+             INSERT INTO transfers(id, household_id, journal_id, from_member_id, to_member_id, kind, amount_yen, description, created_by)
+                 SELECT source_id, household_id, id, created_by,
+                        '00000000-0000-0000-0000-000000000010', 'ADVANCE', 300, '精算', created_by
+                 FROM journals;",
+        ).await.unwrap();
+
+        let household = Uuid::from_u128(1);
+        let a = Uuid::from_u128(0x10).to_string();
+        let b = Uuid::from_u128(0x11).to_string();
+        let november = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
+        let december = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let january = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+        let as_of = "2026-12-02T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+
+        assert!(
+            crate::period_lock::is_period_frozen(&mut conn, household, november)
+                .await
+                .unwrap()
+        );
+        conn.batch_execute(include_str!(
+            "../../../../rust-migrations/20261219150000_keep_accounting_months_editable.sql"
+        ))
+        .await
+        .unwrap();
+        assert!(
+            !crate::period_lock::is_period_frozen(&mut conn, household, november)
+                .await
+                .unwrap()
+        );
+
+        let before = load_live_actuals(&mut conn, household, november, december, as_of)
+            .await
+            .unwrap();
+        assert_eq!(before.current.members[&a].personal_payments_yen, 1000);
+        assert_eq!(before.cumulative.members[&a].net_yen, 450);
+        assert_eq!(before.cumulative.members[&b].net_yen, -300);
+
+        conn.batch_execute(
+            "INSERT INTO recorded_purchase_adjustments(id, operation_id, household_id, purchase_id, occurred_at,
                    payer_kind, payer_member_id, amount_delta_yen, reason, created_by) VALUES
                  ('00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000032',
                   '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000020',
@@ -584,28 +734,31 @@ mod database_tests {
                   '00000000-0000-0000-0000-000000000011', 800);",
         ).await.unwrap();
 
-        let household = Uuid::from_u128(1);
-        let a = Uuid::from_u128(0x10).to_string();
-        let b = Uuid::from_u128(0x11).to_string();
-        let november = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
-        let december = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-        let january = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
-        let original = load_actuals(&mut conn, household, november, december)
+        let corrected = load_live_actuals(&mut conn, household, november, december, as_of)
             .await
             .unwrap();
-        let adjustment = load_actuals(&mut conn, household, december, january)
+        let current_month = load_live_actuals(&mut conn, household, december, january, as_of)
             .await
             .unwrap();
-        assert_eq!(original.current.members[&a].personal_payments_yen, 1000);
-        assert_eq!(original.current.members[&a].cost_share_yen, 400);
-        assert_eq!(original.current.members[&b].cost_share_yen, 600);
-        assert_eq!(original.current.shared_expenses_yen, 0);
-        assert_eq!(adjustment.current.members[&a].personal_payments_yen, -1000);
-        assert_eq!(adjustment.current.members[&a].cost_share_yen, -200);
-        assert_eq!(adjustment.current.members[&b].cost_share_yen, 200);
-        assert_eq!(adjustment.current.shared_expenses_yen, 1000);
-        assert_eq!(adjustment.cumulative.members[&a].personal_payments_yen, 0);
-        assert_eq!(adjustment.cumulative.members[&a].cost_share_yen, 200);
-        assert_eq!(adjustment.cumulative.members[&b].cost_share_yen, 800);
+        assert_eq!(corrected.current.members[&a].personal_payments_yen, 0);
+        assert_eq!(corrected.current.members[&a].cost_share_yen, 200);
+        assert_eq!(corrected.current.members[&b].cost_share_yen, 800);
+        assert_eq!(corrected.current.shared_expenses_yen, 1000);
+        assert_eq!(current_month.current.shared_deposits_yen, 150);
+        assert_eq!(current_month.current.shared_expenses_yen, 0);
+        assert_eq!(current_month.current.members[&a].settled_yen, -300);
+        assert_eq!(corrected.cumulative, current_month.cumulative);
+        assert_eq!(corrected.cumulative.members[&a].net_yen, -350);
+        assert_eq!(corrected.cumulative.members[&b].net_yen, -500);
+        assert_eq!(corrected.cumulative.shared_carry_yen, -850);
+
+        use crate::schema::public::settlement_run_lines;
+        use diesel::QueryDsl;
+        let saved = settlement_run_lines::table
+            .select(settlement_run_lines::amount_due_yen)
+            .first::<i64>(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(saved, 9999);
     }
 }

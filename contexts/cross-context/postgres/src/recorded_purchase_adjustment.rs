@@ -5,9 +5,7 @@ use bookkeeping_application::{
     ui_changes::purchase_updated,
     workflow_failure::{WorkflowFailure, WorkflowRejection},
 };
-use bookkeeping_domain::{
-    AllocationShares, AllocationWeight, MAX_YEN, Yen, allocate, purchase_payer::PurchasePayer,
-};
+use bookkeeping_domain::{MAX_YEN, purchase_payer::PurchasePayer};
 use bookkeeping_postgres::{period_lock::is_period_frozen, purchase_payer::load_purchase_payer};
 use chrono::{DateTime, Datelike, FixedOffset, Utc};
 use diesel::{ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl, insert_into, update};
@@ -16,10 +14,11 @@ use horse_authorization::{Operation, authorize};
 use horse_postgres_common::{
     AsyncPgConnection, PgPool, TransactionError, insert_ui_change, with_transaction,
 };
+use household_postgres::member_allocation::{MemberAllocation, MemberAllocationWeight};
 use uuid::Uuid;
 
 use crate::schema::public::{
-    idempotency_records as idem, purchase_item_member_allocations as shares,
+    idempotency_records as idem, purchase_item_member_allocations as shares, purchase_items,
     purchase_member_allocation_weights as default_weights, purchases,
     recorded_purchase_adjustment_member_deltas as member_deltas,
     recorded_purchase_adjustments as adjustments,
@@ -52,7 +51,7 @@ async fn correct(
     let actor = input.actor_id;
     let reason = input.reason.trim();
     if input.expected_revision < 1
-        || !(0..=MAX_YEN).contains(&input.replacement_total_yen)
+        || !(-MAX_YEN..=MAX_YEN).contains(&input.replacement_total_yen)
         || !(1..=500).contains(&reason.chars().count())
         || !(1..=200).contains(&input.idempotency_key.len())
         || input.idempotency_key.trim() != input.idempotency_key
@@ -135,10 +134,11 @@ async fn correct(
     {
         return Err(invalid());
     }
-    let corrected_members = replacement_shares(conn, &input, &current_members).await?;
+    let corrected_members =
+        replacement_shares(conn, &input, current_total, &current_members).await?;
     if current_total == input.replacement_total_yen
-        && (current_total == 0
-            || current_payer == selected_payer && current_members == corrected_members)
+        && current_members == corrected_members
+        && (current_total == 0 || current_payer == selected_payer)
     {
         return Err(invalid());
     }
@@ -150,19 +150,25 @@ async fn correct(
         occurred_at: now,
         reason,
     };
-    if current_total > 0 {
+    if current_total != 0 || !current_members.is_empty() {
         add_delta(
             conn,
             &adjustment,
             payer_key(current_payer)?,
-            -current_total,
+            current_total.checked_neg().ok_or_else(conflict)?,
             current_members
                 .into_iter()
-                .map(|(member, amount)| (member, -amount)),
+                .map(|(member, amount)| {
+                    amount
+                        .checked_neg()
+                        .map(|value| (member, value))
+                        .ok_or_else(conflict)
+                })
+                .collect::<Result<Vec<_>, _>>()?,
         )
         .await?;
     }
-    if input.replacement_total_yen > 0 {
+    if input.replacement_total_yen != 0 {
         add_delta(
             conn,
             &adjustment,
@@ -206,10 +212,25 @@ async fn effective_balances(
         .select((shares::member_id, shares::amount_yen))
         .load::<(Uuid, i64)>(conn)
         .await?;
-    let original_total = initial_members
+    let original_total = purchase_items::table
+        .filter(purchase_items::household_id.eq(household))
+        .filter(purchase_items::purchase_id.eq(purchase))
+        .select(purchase_items::amount_yen)
+        .load::<i64>(conn)
+        .await?
+        .into_iter()
+        .try_fold(0_i64, |total, amount| {
+            total.checked_add(amount).ok_or_else(conflict)
+        })?;
+    if initial_members
         .iter()
-        .map(|(_, amount)| *amount)
-        .sum::<i64>();
+        .try_fold(0_i64, |total, (_, amount)| {
+            total.checked_add(*amount).ok_or_else(conflict)
+        })?
+        != original_total
+    {
+        return Err(conflict());
+    }
     let delta_members = member_deltas::table
         .inner_join(adjustments::table.on(adjustments::id.eq(member_deltas::adjustment_id)))
         .filter(member_deltas::household_id.eq(household))
@@ -235,15 +256,12 @@ async fn effective_balances(
     members.retain(|_, amount| *amount != 0);
     payers.retain(|_, amount| *amount != 0);
     let total = members.values().try_fold(0_i64, |total, amount| {
-        if *amount < 0 {
-            return Err(conflict());
-        }
         total.checked_add(*amount).ok_or_else(conflict)
     })?;
     let payer = match payers.into_iter().collect::<Vec<_>>().as_slice() {
         [] if total == 0 => initial_payer,
-        [(Some(id), amount)] if *amount == total && total > 0 => PurchasePayer::Member(*id),
-        [(None, amount)] if *amount == total && total > 0 => PurchasePayer::Shared,
+        [(Some(id), amount)] if *amount == total && total != 0 => PurchasePayer::Member(*id),
+        [(None, amount)] if *amount == total && total != 0 => PurchasePayer::Shared,
         _ => return Err(conflict()),
     };
     Ok((payer, members, total))
@@ -252,14 +270,26 @@ async fn effective_balances(
 async fn replacement_shares(
     conn: &mut AsyncPgConnection,
     input: &CorrectRecordedPurchase,
+    current_total: i64,
     current: &MoneyByMember,
 ) -> Result<MoneyByMember, TxError> {
-    if input.replacement_total_yen == 0 {
+    let replacement = input.replacement_total_yen;
+    if replacement == 0 {
         return Ok(MoneyByMember::new());
     }
-    let weights = if !input.member_weights.is_empty() {
-        let mut weights = Vec::with_capacity(input.member_weights.len());
-        for (id, weight) in &input.member_weights {
+    if input.member_weights.is_empty() && current_total != 0 {
+        return scale_signed_shares(current_total, replacement, current).ok_or_else(invalid);
+    }
+
+    let weights = if input.member_weights.is_empty() {
+        default_weights::table
+            .filter(default_weights::household_id.eq(input.household_id))
+            .filter(default_weights::purchase_id.eq(input.purchase_id))
+            .select((default_weights::member_id, default_weights::weight))
+            .load::<(Uuid, i32)>(conn)
+            .await?
+    } else {
+        for (id, _) in &input.member_weights {
             if household_postgres::household_access::active_member_role(
                 conn,
                 input.household_id,
@@ -270,43 +300,63 @@ async fn replacement_shares(
             {
                 return Err(invalid());
             }
-            weights.push((*id, i64::from(*weight)));
         }
-        weights
-    } else if !current.is_empty() {
-        current
-            .iter()
-            .map(|(&member, &amount)| (member, amount))
-            .collect()
-    } else {
-        default_weights::table
-            .filter(default_weights::household_id.eq(input.household_id))
-            .filter(default_weights::purchase_id.eq(input.purchase_id))
-            .select((default_weights::member_id, default_weights::weight))
-            .load::<(Uuid, i32)>(conn)
-            .await?
-            .into_iter()
-            .map(|(member, weight)| (member, i64::from(weight)))
-            .collect()
+        input.member_weights.clone()
     };
+    let members = weights.iter().map(|(member, _)| *member).collect();
     let weights = weights
         .into_iter()
-        .map(|(id, weight)| {
-            AllocationWeight::new(id, u64::try_from(weight).map_err(|_| invalid())?)
-                .map_err(|_| invalid())
+        .map(|(member_id, weight)| MemberAllocationWeight { member_id, weight })
+        .collect::<Vec<_>>();
+    let allocation = MemberAllocation::new(&weights, &members).map_err(|_| invalid())?;
+    let mut corrected = if input.member_weights.is_empty() {
+        current.clone()
+    } else {
+        MoneyByMember::new()
+    };
+    for (member, amount) in allocation.split_yen(replacement) {
+        add_amount(&mut corrected, member.member_id, amount)?;
+    }
+    corrected.retain(|_, amount| *amount != 0);
+    Ok(corrected)
+}
+
+fn scale_signed_shares(
+    previous_total: i64,
+    replacement: i64,
+    shares: &MoneyByMember,
+) -> Option<MoneyByMember> {
+    let denominator = i128::from(previous_total).abs();
+    if denominator == 0 {
+        return None;
+    }
+    let scale = i128::from(replacement) * i128::from(previous_total.signum());
+    let mut portions = shares
+        .iter()
+        .map(|(&member, &amount)| {
+            let numerator = i128::from(amount) * scale;
+            (
+                member,
+                numerator.div_euclid(denominator),
+                numerator.rem_euclid(denominator),
+            )
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let shares = AllocationShares::new(weights).map_err(|_| invalid())?;
-    Ok(allocate(
-        Yen::new(input.replacement_total_yen).map_err(|_| invalid())?,
-        &shares,
-    )
-    .into_iter()
-    .filter_map(|share| {
-        let amount = share.amount().value();
-        (amount > 0).then(|| (*share.id(), amount))
-    })
-    .collect())
+        .collect::<Vec<_>>();
+    let remaining = i128::from(replacement) - portions.iter().map(|(_, yen, _)| yen).sum::<i128>();
+    let remaining = usize::try_from(remaining).ok()?;
+    if remaining > portions.len() {
+        return None;
+    }
+    portions
+        .sort_unstable_by_key(|(member, _, remainder)| (std::cmp::Reverse(*remainder), *member));
+    let mut corrected = MoneyByMember::new();
+    for (index, (member, yen, _)) in portions.into_iter().enumerate() {
+        let yen = i64::try_from(yen + i128::from(index < remaining)).ok()?;
+        if yen != 0 {
+            corrected.insert(member, yen);
+        }
+    }
+    Some(corrected)
 }
 
 struct AdjustmentContext<'a> {
@@ -382,4 +432,28 @@ fn conflict() -> TxError {
 }
 fn not_found() -> TxError {
     TransactionError::Workflow(WorkflowFailure::NotFound)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changes_a_refund_without_reassigning_the_signed_item_shares() {
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        let original = MoneyByMember::from([(a, -101), (b, 21)]);
+        assert_eq!(
+            scale_signed_shares(-80, -80, &original),
+            Some(original.clone()),
+        );
+        assert_eq!(
+            scale_signed_shares(-80, -120, &original),
+            Some(MoneyByMember::from([(a, -151), (b, 31)])),
+        );
+        assert_eq!(
+            scale_signed_shares(-80, 80, &original),
+            Some(MoneyByMember::from([(a, 101), (b, -21)])),
+        );
+    }
 }

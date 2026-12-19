@@ -73,6 +73,13 @@ export function usePurchaseBulkEdit({
       ? selection
       : { scope: selectionScope, ids: EMPTY_SELECTION_IDS, anchor: null };
   const selectedPurchases = currentSelection.ids;
+  const canApply = !purchases.some(
+    (purchase) =>
+      selectedPurchases.has(purchase.id) &&
+      (Boolean(purchase.payer) ||
+        purchase.status === "CLOSED" ||
+        purchase.reviewStatus === "REJECTED"),
+  );
   const [form, setForm] = useState<PurchaseBulkFormState>(() => createBulkForm(householdId));
   const currentForm: PurchaseBulkFormState =
     form.householdId === householdId ? form : createBulkForm(householdId);
@@ -108,7 +115,7 @@ export function usePurchaseBulkEdit({
     setSelection({
       scope: selectionScope,
       ids: next,
-      anchor: shiftKey ? currentSelection.anchor : id,
+      anchor: range ? currentSelection.anchor : id,
     });
     patchForm({ error: "" });
   };
@@ -118,6 +125,7 @@ export function usePurchaseBulkEdit({
   };
 
   const apply = async () => {
+    if (!canApply) return;
     const { merchantActive, merchant, occurredAtActive, occurredAt, paymentAccountId } =
       currentForm;
     const targets = purchases.filter((purchase) => selectedPurchases.has(purchase.id));
@@ -216,6 +224,7 @@ export function usePurchaseBulkEdit({
 
   return {
     selectedPurchases,
+    canApply,
     selectedCount: selectedPurchases.size,
     selectPurchase,
     clearSelection,

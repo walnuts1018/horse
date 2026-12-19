@@ -32,6 +32,11 @@ import {
 } from "./operations";
 
 type Options = {
+  payerKind?: PurchasesQuery["variables"]["filter"]["payerKind"];
+  payerMemberId?: string;
+  allocationMemberId?: string;
+  sourceKind?: PurchasesQuery["variables"]["filter"]["sourceKind"];
+  pendingReason?: PurchasesQuery["variables"]["filter"]["pendingReason"];
   from?: string;
   to?: string;
   origin?: PurchaseOrigin;
@@ -89,6 +94,11 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       filter: {
         householdId,
         from: options.from,
+        payerKind: options.payerKind,
+        payerMemberId: options.payerMemberId,
+        allocationMemberId: options.allocationMemberId,
+        sourceKind: options.sourceKind,
+        pendingReason: options.pendingReason,
         to: options.to,
         origin: options.origin,
         reviewStatus: options.reviewStatus,
@@ -111,6 +121,11 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       options.from,
       options.to,
       options.origin,
+      options.payerKind,
+      options.payerMemberId,
+      options.allocationMemberId,
+      options.sourceKind,
+      options.pendingReason,
       options.reviewStatus,
       options.hasEvidence,
       options.search,
@@ -132,6 +147,12 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       maximumAmount: options.maximumAmount,
       minimumAmount: options.minimumAmount,
       origin: options.origin,
+      hasLedgerFilter:
+        options.payerKind != null ||
+        Boolean(options.payerMemberId) ||
+        Boolean(options.allocationMemberId) ||
+        options.sourceKind != null ||
+        options.pendingReason != null,
       paymentAccountId: options.paymentAccountId,
       poolId: options.poolId,
       reviewStatus: options.reviewStatus,
@@ -147,6 +168,11 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       options.maximumAmount,
       options.minimumAmount,
       options.origin,
+      options.payerKind,
+      options.payerMemberId,
+      options.allocationMemberId,
+      options.sourceKind,
+      options.pendingReason,
       options.paymentAccountId,
       options.poolId,
       options.reviewStatus,
@@ -182,13 +208,17 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
   const refreshing = currentRefresh?.pending ?? false;
   const displayedMoreError = moreError || refreshError;
   // 購読の停止はrefreshの成功では回復しないため、再取得のエラーとは別に保持して再接続できるようにする。
+  const [subscriptionAttempt, setSubscriptionAttempt] = useState(0);
   const [subscriptionState, setSubscriptionState] = useState<{
     householdId: string;
+    attempt: number;
     error: string;
   } | null>(null);
   const subscriptionError =
-    subscriptionState?.householdId === householdId ? subscriptionState.error : "";
-  const [subscriptionAttempt, setSubscriptionAttempt] = useState(0);
+    subscriptionState?.householdId === householdId &&
+    subscriptionState.attempt === subscriptionAttempt
+      ? subscriptionState.error
+      : "";
   const retrySubscription = useCallback(() => {
     setSubscriptionState(null);
     setSubscriptionAttempt((attempt) => attempt + 1);
@@ -355,6 +385,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         // 購読が恒久停止したことを画面に伝えないと、一覧が古いまま気付けない。
         setSubscriptionState({
           householdId,
+          attempt: subscriptionAttempt,
           error: reason instanceof Error ? reason.message : "購入履歴の更新を購読できませんでした",
         });
       },

@@ -2,7 +2,8 @@ use async_graphql::{
     ComplexObject, Context, Enum, ID, InputObject, Interface, Result, SimpleObject, Union,
 };
 use bookkeeping_application::simple_purchase::{
-    CorrectRecordedPurchase, EditPendingPurchase, RecordSimplePurchase, SimplePurchaseDetails,
+    CorrectRecordedPurchase, EditPendingPurchase, RecordSimplePurchase, RecordedItemAllocation,
+    SimplePurchaseDetails,
 };
 use bookkeeping_domain::purchase_commands::{
     CategoryId, CreatePurchaseCommand, CreatePurchaseItem, CreatePurchasePayment, DatePrecision,
@@ -369,6 +370,7 @@ pub struct PostPurchaseUserError {
 pub enum ReviewPurchaseDecision {
     Confirm,
     Reject,
+    Reopen,
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -437,7 +439,6 @@ pub async fn review_purchase(
         ReviewPurchaseRejection as Rejection,
     };
     use bookkeeping_application::workflow_failure::WorkflowFailure;
-    use bookkeeping_domain::review::ReviewStatus;
 
     let actor = crate::actor(ctx)?;
     let purchase_id = match decode_node_id(&input.purchase_id, "Purchase") {
@@ -467,10 +468,15 @@ pub async fn review_purchase(
         {
             (Decision::Reject, 1)
         }
-        ReviewPurchaseDecision::Reject => {
+        ReviewPurchaseDecision::Reopen
+            if !input.confirm_unknown_payment && input.payer.is_none() =>
+        {
+            (Decision::Reopen, 2)
+        }
+        ReviewPurchaseDecision::Reject | ReviewPurchaseDecision::Reopen => {
             return Ok(review_error(
                 MutationErrorCode::BadInput,
-                "却下時に決済の確認は指定できません。",
+                "この操作では支払元を変更できません。",
             ));
         }
     };
@@ -507,13 +513,7 @@ pub async fn review_purchase(
         Ok(outcome) => Ok(ReviewPurchaseResult::Success(ReviewPurchaseSuccess {
             purchase_id: encode_node_id("Purchase", outcome.purchase_id),
             revision: i32::try_from(outcome.revision).map_err(crate::internal_error)?,
-            review_status: match outcome.status {
-                ReviewStatus::Confirmed => ReviewPurchaseStatus::Confirmed,
-                ReviewStatus::Rejected => ReviewPurchaseStatus::Rejected,
-                ReviewStatus::Pending => {
-                    return Err(crate::internal_error("review remained pending"));
-                }
-            },
+            review_status: outcome.status.into(),
         })),
         Err(WorkflowFailure::NotFound) => Ok(review_error(
             MutationErrorCode::NotFound,
@@ -1139,7 +1139,13 @@ fn parse_create_input(
         items.push(CreatePurchaseItem {
             item_id: ItemId::new(Uuid::now_v7().to_string()).expect("UUID is nonempty"),
             name: item.name.clone(),
-            amount_yen: bookkeeping_domain::Yen::new(item.amount_yen.0).map_err(|_| bad_input())?,
+            amount_yen: if input.recording.is_some() {
+                bookkeeping_domain::RecordedYen::new(item.amount_yen.0)
+                    .map_err(|_| bad_input())?
+                    .magnitude()
+            } else {
+                bookkeeping_domain::Yen::new(item.amount_yen.0).map_err(|_| bad_input())?
+            },
             category_id,
             product_variant_id,
             quantity,
@@ -1177,7 +1183,13 @@ fn parse_create_input(
                 item_allocations: input
                     .items
                     .iter()
-                    .map(|item| parse_member_weights(item.member_allocations.as_deref()))
+                    .map(|item| {
+                        Ok(RecordedItemAllocation {
+                            amount: bookkeeping_domain::RecordedYen::new(item.amount_yen.0)
+                                .map_err(|_| bad_input())?,
+                            weights: parse_member_weights(item.member_allocations.as_deref())?,
+                        })
+                    })
                     .collect::<std::result::Result<_, _>>()?,
             })
         })

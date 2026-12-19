@@ -25,8 +25,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::schema::public::{
-    accounting_periods, idempotency_records, journal_entries, journals, purchase_allocations,
-    purchase_items, purchase_payments, purchases,
+    accounting_periods, household_events, idempotency_records, journal_entries, journals,
+    purchase_allocations, purchase_items, purchase_payments, purchases,
 };
 
 const OPERATION: &str = "review_purchase";
@@ -58,7 +58,7 @@ pub async fn review(
     })
 }
 
-async fn review_in_transaction(
+pub(crate) async fn review_in_transaction(
     conn: &mut AsyncPgConnection,
     command: ReviewPurchaseCommand,
 ) -> Result<ReviewPurchaseOutcome, TxError> {
@@ -87,6 +87,7 @@ async fn review_in_transaction(
         status: match command.decision {
             ReviewPurchaseDecision::Confirm { .. } => ReviewStatus::Confirmed,
             ReviewPurchaseDecision::Reject => ReviewStatus::Rejected,
+            ReviewPurchaseDecision::Reopen => ReviewStatus::Pending,
         },
     };
     if is_replay(conn, household_id, &command).await? {
@@ -141,10 +142,13 @@ async fn review_in_transaction(
         .await
         .optional()?
         .ok_or(TransactionError::Workflow(WorkflowFailure::NotFound))?;
-    if locked_at != occurred_at
-        || revision != command.expected_revision
-        || review_status != ReviewStatus::Pending.as_str()
-    {
+    if locked_at != occurred_at || revision != command.expected_revision {
+        return Err(TransactionError::Workflow(WorkflowFailure::Conflict));
+    }
+    if command.decision == ReviewPurchaseDecision::Reopen {
+        return reopen_in_transaction(conn, household_id, command, outcome, &review_status).await;
+    }
+    if review_status != ReviewStatus::Pending.as_str() {
         return Err(TransactionError::Workflow(WorkflowFailure::Conflict));
     }
     let now = Utc::now();
@@ -188,6 +192,9 @@ async fn review_in_transaction(
             })
         }
         ReviewPurchaseDecision::Reject => HumanReviewDecision::Reject,
+        ReviewPurchaseDecision::Reopen => {
+            return Err(decision(ReviewPurchaseRejection::InvalidInput));
+        }
     };
     let checked_state = decide_review(ReviewStatus::Pending, human_decision)
         .map_err(|_| TransactionError::Workflow(WorkflowFailure::Conflict))?;
@@ -242,8 +249,76 @@ async fn review_in_transaction(
         now,
         purchase_updated(["reviewStatus", "status", "payer"]).with_payload(json!({
             "before": { "reviewStatus": "pending" },
+            "canReopen": status == "DRAFT" && command.payer.is_none(),
             "after": { "reviewStatus": outcome.status.as_str() },
             "reversalJournalId": reversed_journal_id.map(|id| id.to_string()),
+        })),
+    )
+    .await?;
+    Ok(outcome)
+}
+
+async fn reopen_in_transaction(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    command: ReviewPurchaseCommand,
+    outcome: ReviewPurchaseOutcome,
+    review_status: &str,
+) -> Result<ReviewPurchaseOutcome, TxError> {
+    let conflict = || TransactionError::Workflow(WorkflowFailure::Conflict);
+    if command.payer.is_some()
+        || ![
+            ReviewStatus::Confirmed.as_str(),
+            ReviewStatus::Rejected.as_str(),
+        ]
+        .contains(&review_status)
+    {
+        return Err(conflict());
+    }
+
+    // 転記済みの却下は仕訳を反転し、支払元を同時に変えた確定は元の支払元を上書きする。
+    // 購入の状態だけで元に戻せる操作を記録し、その操作以降に更新されていない場合に限って取り消す。
+    let event = household_events::table
+        .filter(household_events::household_id.eq(household_id))
+        .filter(household_events::entity_kind.eq("purchase"))
+        .filter(household_events::entity_id.eq(command.purchase_id))
+        .filter(household_events::revision.eq(command.expected_revision))
+        .filter(household_events::actor_id.eq(command.actor_id))
+        .order(household_events::cursor.desc())
+        .select(household_events::payload)
+        .first::<serde_json::Value>(conn)
+        .await
+        .optional()?
+        .ok_or_else(conflict)?;
+    if event["canReopen"].as_bool() != Some(true)
+        || event["after"]["reviewStatus"].as_str() != Some(review_status)
+    {
+        return Err(conflict());
+    }
+
+    let now = Utc::now();
+    update(purchases::table.find(command.purchase_id))
+        .filter(purchases::household_id.eq(household_id))
+        .set((
+            purchases::status.eq("DRAFT"),
+            purchases::review_status.eq(ReviewStatus::Pending.as_str()),
+            purchases::confirmed_by_member_id.eq(None::<Uuid>),
+            purchases::confirmed_at.eq(None::<DateTime<Utc>>),
+            purchases::revision.eq(outcome.revision),
+            purchases::updated_at.eq(now),
+        ))
+        .execute(conn)
+        .await?;
+    insert_ui_change(
+        conn,
+        household_id,
+        command.purchase_id,
+        outcome.revision,
+        command.actor_id,
+        now,
+        purchase_updated(["reviewStatus", "status"]).with_payload(json!({
+            "before": { "reviewStatus": review_status },
+            "after": { "reviewStatus": ReviewStatus::Pending.as_str() },
         })),
     )
     .await?;
@@ -274,14 +349,26 @@ async fn is_replay(
     if inserted == 1 {
         return Ok(false);
     }
-    let (fingerprint, purchase_id) = idempotency_records::table
+    recorded_review(conn, household_id, command).await
+}
+
+pub(crate) async fn recorded_review(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    command: &ReviewPurchaseCommand,
+) -> Result<bool, TxError> {
+    let Some((fingerprint, purchase_id)) = idempotency_records::table
         .find((household_id, OPERATION, &command.idempotency_key))
         .select((
             idempotency_records::request_fingerprint,
             idempotency_records::resource_id,
         ))
         .first::<(Vec<u8>, Uuid)>(conn)
-        .await?;
+        .await
+        .optional()?
+    else {
+        return Ok(false);
+    };
     if fingerprint.as_slice() != command.request_fingerprint || purchase_id != command.purchase_id {
         return Err(TransactionError::Workflow(WorkflowFailure::Conflict));
     }

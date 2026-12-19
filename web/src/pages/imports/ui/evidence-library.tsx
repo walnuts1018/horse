@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, FileText, Upload } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage } from "../../../shared/lib/errors";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
@@ -27,12 +27,14 @@ export function EvidenceLibrary({
   captureRequested,
   onCaptureHandled,
   onApplyDocumentFilters,
+  embedded = false,
 }: {
   householdId: string;
   documentFilters: DocumentFilters;
   captureRequested: boolean;
   onCaptureHandled: () => void;
   onApplyDocumentFilters: (filters: DocumentFilters) => void;
+  embedded?: boolean;
 }) {
   const files = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
@@ -55,7 +57,7 @@ export function EvidenceLibrary({
   const selected = useQuery({
     queryKey: ["stored-document", householdId, selectedId],
     queryFn: ({ signal }) => {
-      if (!selectedId) throw new Error("証憑が選択されていません");
+      if (!selectedId) throw new Error("添付が選択されていません");
       return readStoredDocument(selectedId, signal);
     },
     enabled: selectedId !== null,
@@ -113,7 +115,7 @@ export function EvidenceLibrary({
       await deleteStoredDocument(id);
       setSelectedId(null);
       await client.invalidateQueries({ queryKey: listKey });
-      setNotice("証憑を削除しました");
+      setNotice("添付を削除しました");
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -121,7 +123,7 @@ export function EvidenceLibrary({
     }
   }
 
-  function applyFilters(event: FormEvent<HTMLFormElement>) {
+  function applyFilters(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const value = (key: keyof DocumentFilters) => {
@@ -149,7 +151,7 @@ export function EvidenceLibrary({
   return (
     <section className="evidence-library">
       <header className="page-heading">
-        <h1>証憑</h1>
+        {!embedded && <h1>添付</h1>}
         <div className="evidence-library-actions">
           <label>
             <span>登録時の種別</span>
@@ -180,7 +182,7 @@ export function EvidenceLibrary({
             disabled={pending}
             onClick={() => files.current?.click()}
           >
-            <Upload size={16} aria-hidden="true" /> 証憑を登録
+            <Upload size={16} aria-hidden="true" /> 添付を登録
           </button>
         </div>
         <input
@@ -287,7 +289,7 @@ export function EvidenceLibrary({
         </form>
       </details>
       <div className="evidence-library-grid">
-        <section aria-label="証憑一覧">
+        <section aria-label="添付一覧">
           {records.error ? (
             <div className="settlement-load-error">
               <InlineError message={errorMessage(records.error)} />
@@ -326,7 +328,7 @@ export function EvidenceLibrary({
           ) : (
             <div className="panel empty-state">
               <p style={{ margin: 0 }}>
-                {hasActiveFilters ? "条件に一致する証憑はありません" : "登録された証憑はありません"}
+                {hasActiveFilters ? "条件に一致する添付はありません" : "登録された添付はありません"}
               </p>
               {hasActiveFilters ? (
                 <button className="button button-soft" type="button" onClick={resetFilters}>
@@ -355,14 +357,14 @@ export function EvidenceLibrary({
             </button>
           )}
         </section>
-        <section aria-label="証憑の詳細" className="evidence-library-detail">
+        <section aria-label="添付の詳細" className="evidence-library-detail">
           {!selectedId && (
             <div className="panel empty-state">
-              <p style={{ margin: 0 }}>証憑を選択すると詳細が表示されます</p>
+              <p style={{ margin: 0 }}>添付を選択すると詳細が表示されます</p>
             </div>
           )}
           {selected.error && <InlineError message={errorMessage(selected.error)} />}
-          {selectedId && selected.isPending && <output>証憑を開いています…</output>}
+          {selectedId && selected.isPending && <output>添付を開いています…</output>}
           {active && (
             <>
               <h2>{active.name}</h2>
@@ -375,7 +377,7 @@ export function EvidenceLibrary({
                   href={storedDocumentContentUrl(active.id)}
                   download={active.name}
                 >
-                  原本を保存
+                  ダウンロード
                 </a>
                 {!active.isConfirmed &&
                   !active.hasEvidence &&
@@ -398,7 +400,7 @@ export function EvidenceLibrary({
                     type="button"
                     onClick={() => setSelectedId(active.attachmentParent?.id ?? null)}
                   >
-                    親の証憑を表示
+                    添付元を表示
                   </button>
                 </p>
               )}
@@ -432,8 +434,8 @@ export function EvidenceLibrary({
         onOpenChange={(open) => {
           if (!open) setConfirmDeleteId(null);
         }}
-        title="証憑を削除しますか？"
-        description="この証憑の原本を削除します。この操作は取り消せません。"
+        title="添付を削除しますか？"
+        description="ファイルを削除します。この操作は取り消せません。"
         confirmLabel="削除する"
         tone="danger"
         confirmDisabled={pending}

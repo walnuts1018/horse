@@ -32,3 +32,17 @@
 .actions > button {
   min-height: 44px;
 }
+
+.fields > label > select {
+  border-radius: 999px;
+}
+
+.amounts {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.suggestedPayer {
+  grid-column: 1 / -1;
+  justify-self: start;
+}

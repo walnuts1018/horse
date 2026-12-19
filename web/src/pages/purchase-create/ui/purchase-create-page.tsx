@@ -13,7 +13,7 @@ import {
 } from "../../../shared/api";
 import {
   errorMessage,
-  formatTokyoDateTimeLocal,
+  formatTokyoDate,
   parseTokyoDateTimeLocal,
   usePurchaseOutbox,
   type PurchaseDraft,
@@ -27,7 +27,7 @@ import {
   type PurchaseItemsValue,
 } from "../model/purchase-items";
 import { resolveInitialPaymentAccountId, usePurchasePayments } from "../model/purchase-payments";
-import { restorePurchaseRecording } from "../model/purchase-recording";
+import { latestPurchaseDefaults, restorePurchaseRecording } from "../model/purchase-recording";
 import { useMobileKeyboardInset } from "../model/use-mobile-keyboard-inset";
 import { usePurchaseDraft } from "../model/use-purchase-draft";
 import { usePurchaseSubmission } from "../model/use-purchase-submission";
@@ -39,8 +39,7 @@ import { PurchaseRecordingFields } from "./purchase-recording-fields";
 import "./purchase-create-page.css";
 import styles from "./purchase-create-page.module.css";
 
-// 送信時に parseTokyoDateTimeLocal で解釈する値なので、初期値もAsia/Tokyoの壁時計で揃える。
-const localDateTime = () => formatTokyoDateTimeLocal(new Date().toISOString());
+const localDateTime = () => formatTokyoDate(new Date().toISOString());
 const sum = (numbers: number[]) => numbers.reduce((total, value) => total + value, 0);
 
 type PurchaseCreatePageProps = {
@@ -161,8 +160,10 @@ function PurchaseCreatePageContent({
   };
   const resetPayments = payments.reset;
   const { rows: paymentRows, autoTotal: paymentAutoTotal } = payments;
-  const occurredAtIso = parseTokyoDateTimeLocal(occurredAt);
-  const allocationDate = occurredAtIso ? occurredAt.slice(0, 10) : "";
+  const occurredAtIso = parseTokyoDateTimeLocal(
+    occurredAt.includes("T") ? occurredAt : `${occurredAt}T00:00`,
+  );
+  const allocationDate = occurredAtIso ? formatTokyoDate(occurredAtIso) : "";
   const draft = useMemo(
     () => ({
       merchant,
@@ -267,7 +268,7 @@ function PurchaseCreatePageContent({
   }, [hasUnsavedChanges, onUnsavedChanges]);
   useEffect(() => {
     let active = true;
-    void readHouseholdPurchases(household.id, 80)
+    void readHouseholdPurchases(household.id, 80, true)
       .then((purchases) => {
         if (active) setHistory(purchases);
       })
@@ -286,6 +287,8 @@ function PurchaseCreatePageContent({
       ),
     [history],
   );
+  const storeDefaults = latestPurchaseDefaults(recentPurchases, merchant, household.members);
+  const storeHistory = storeDefaults ? [storeDefaults.purchase] : [];
   const recentMerchants = useMemo(() => {
     const seen = new Set<string>();
     return recentPurchases
@@ -349,8 +352,7 @@ function PurchaseCreatePageContent({
         timeZone: "Asia/Tokyo",
         month: "numeric",
         day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
+        ...(occurredAt.includes("T") ? { hour: "2-digit", minute: "2-digit" } : {}),
       })
     : "日時未設定";
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>) => {
@@ -489,7 +491,7 @@ function PurchaseCreatePageContent({
         merchant={merchant}
         copiedPurchase={copiedPurchase}
         household={household}
-        history={history}
+        history={storeHistory}
         value={itemsValue}
         commandsRef={itemsCommands}
         itemTotal={itemTotal}
@@ -557,6 +559,10 @@ function PurchaseCreatePageContent({
               <PurchaseRecordingFields
                 members={household.members}
                 recording={recording}
+                suggestedPayer={storeDefaults?.payer}
+                suggestedWeights={storeDefaults?.weights}
+                items={items}
+                pendingAmount={pendingPurchaseEntryAmount(itemName, itemAmount)}
                 defaults={memberDefaults}
                 onChange={updateRecording}
               />

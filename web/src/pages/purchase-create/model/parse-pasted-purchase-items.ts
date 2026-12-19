@@ -1,3 +1,5 @@
+import { normalizeYenDigits, purchaseItemSchema } from "./purchase-item-input";
+
 export type ParsedPurchaseItemPaste = {
   items: { rowNumber: number; name: string; amount: string }[];
   invalidRows: { rowNumber: number; name: string; amount: string }[];
@@ -5,8 +7,6 @@ export type ParsedPurchaseItemPaste = {
   invalidSyntax: boolean;
   structured: boolean;
 };
-
-const amountPattern = /^¥?\d+(?:,\d{3})*$/;
 
 export function parsePastedPurchaseItems(text: string): ParsedPurchaseItemPaste {
   const delimiter = text.includes("\t") ? "\t" : ",";
@@ -78,13 +78,14 @@ export function parsePastedPurchaseItems(text: string): ParsedPurchaseItemPaste 
     if (cells.length === 1 && cells[0] === "") continue;
     const name = cells[0]?.trim() ?? "";
     const amount = cells[1]?.trim() ?? "";
-    if (cells.length === 2 && name && amountPattern.test(amount)) hasValidCSVRow = true;
-    if (cells.length !== 2 || !name || !amountPattern.test(amount)) {
+    const valid = purchaseItemSchema.safeParse({ name, amount: normalizeYenDigits(amount) });
+    if (cells.length === 2 && valid.success) hasValidCSVRow = true;
+    if (cells.length !== 2 || !valid.success) {
       invalidRowCount += 1;
       invalidRows.push({ rowNumber: index + 1, name, amount });
       continue;
     }
-    items.push({ rowNumber: index + 1, name, amount: amount.replace(/[¥,]/g, "") });
+    items.push({ rowNumber: index + 1, ...valid.data });
   }
 
   return {

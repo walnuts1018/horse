@@ -2,6 +2,7 @@ import type { Household } from "../../../shared/api";
 import type { PurchaseBulkEditController } from "../model/purchase-bulk-edit";
 
 import { InlineError } from "../../../shared/ui";
+import { LedgerSelectionSummary } from "./ledger-range-toggle";
 
 import styles from "./ledger-search.module.css";
 
@@ -16,7 +17,14 @@ export function PurchaseBulkActions({
 }) {
   return (
     <>
-      {showSelectionControls && bulkEdit.selectedCount > 0 && (
+      {showSelectionControls && bulkEdit.selectedCount > 0 && !bulkEdit.canApply && (
+        <LedgerSelectionSummary
+          count={bulkEdit.selectedCount}
+          unit="件"
+          onClear={bulkEdit.clearSelection}
+        />
+      )}
+      {showSelectionControls && bulkEdit.selectedCount > 0 && bulkEdit.canApply && (
         <section
           className={"panel ledger-bulk-actions " + styles.bulkActions}
           aria-label="選択した購入の一括編集"

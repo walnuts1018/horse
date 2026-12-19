@@ -36,6 +36,16 @@ const arbitrarySearch = fc.record({
   fromMonth: arbitraryMonth,
   toMonth: arbitraryMonth,
   categoryFilter: arbitraryUnknown,
+  payerFilter: arbitraryUnknown,
+  allocationFilter: arbitraryUnknown,
+  sourceFilter: fc.oneof(
+    fc.constantFrom("RECEIPT", "ORDER", "EMAIL", "CARD", "BANK"),
+    arbitraryUnknown,
+  ),
+  pendingReasonFilter: fc.oneof(
+    fc.constantFrom("UNKNOWN_PAYER", "MISSING_ALLOCATION", "NEEDS_REVIEW"),
+    arbitraryUnknown,
+  ),
   poolFilter: arbitraryUnknown,
   accountFilter: arbitraryUnknown,
   tagFilter: arbitraryUnknown,

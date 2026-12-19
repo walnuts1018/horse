@@ -1,0 +1,59 @@
+import type { Household, Purchase, SourceKind } from "../../../shared/api";
+
+import { formatYen } from "../../../shared/lib";
+import { pendingReasonLabels, sourceLabels } from "./ledger-search";
+
+export const purchaseReviewLabel = (status: Purchase["reviewStatus"]) => {
+  switch (status) {
+    case "CONFIRMED":
+      return "確定";
+    case "REJECTED":
+      return "却下";
+    case "PENDING":
+    case "%future added value":
+    case undefined:
+      return "未確認";
+  }
+};
+
+export function purchaseRowSummary(purchase: Purchase, members: Household["members"]) {
+  const memberName = (id: string) =>
+    members.find((member) => member.id === id)?.displayName ?? "メンバー";
+  const payer =
+    purchase.payer?.kind === "SHARED"
+      ? "共用"
+      : purchase.payer?.kind === "MEMBER" && purchase.payer.memberId
+        ? memberName(purchase.payer.memberId)
+        : "未確認";
+  const totals = new Map<string, number>();
+  let incompleteAllocation = false;
+  for (const item of purchase.items) {
+    const allocations = item.memberAllocations ?? [];
+    if (!allocations.length && item.amountYen !== 0) incompleteAllocation = true;
+    for (const { memberId, amountYen } of allocations) {
+      totals.set(memberId, (totals.get(memberId) ?? 0) + amountYen);
+    }
+  }
+  const shares = [...totals.values()].some((amount) => amount !== 0)
+    ? [...totals]
+        .filter(([, amount]) => amount !== 0)
+        .map(([id, amount]) => `${memberName(id)} ${formatYen(amount)}`)
+    : [];
+  if (incompleteAllocation) shares.push("未設定");
+  const reasons: string[] = [];
+  if (purchase.reviewStatus === "PENDING") {
+    if (purchase.payer?.kind !== "MEMBER" && purchase.payer?.kind !== "SHARED") {
+      reasons.push(pendingReasonLabels.UNKNOWN_PAYER);
+    }
+    if (incompleteAllocation) reasons.push(pendingReasonLabels.MISSING_ALLOCATION);
+    if (!reasons.length) reasons.push(pendingReasonLabels.NEEDS_REVIEW);
+  }
+
+  const evidence = purchase.hasEvidence
+    ? purchase.sourceKinds
+        .filter((kind): kind is SourceKind => Object.hasOwn(sourceLabels, kind))
+        .map((kind) => sourceLabels[kind])
+        .join("・") || "原本あり"
+    : "原本なし";
+  return { payer, shares, reasons, evidence };
+}

@@ -14,6 +14,7 @@ input ReviewPurchaseInput {
 enum ReviewPurchaseDecision {
   CONFIRM
   REJECT
+  REOPEN
 }
 
 enum ReviewPurchaseStatus {

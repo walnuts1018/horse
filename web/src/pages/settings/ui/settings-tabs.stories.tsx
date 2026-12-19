@@ -23,4 +23,4 @@ export const Accounts: Story = {};
 
 export const Allocation: Story = { args: { activeTab: "allocation" } };
 
-export const Planning: Story = { args: { activeTab: "planning" } };
+export const Data: Story = { args: { activeTab: "data" } };

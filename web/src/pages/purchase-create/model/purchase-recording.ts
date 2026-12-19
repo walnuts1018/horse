@@ -1,5 +1,12 @@
-import type { PurchaseMemberWeight, PurchaseRecordingInput } from "../../../shared/api";
+import type {
+  Household,
+  Purchase,
+  PurchaseMemberWeight,
+  PurchaseRecordingInput,
+} from "../../../shared/api";
 import type { PurchaseDraft } from "../../../shared/lib";
+
+import { purchaseMerchantKey } from "./recent-purchase-by-merchant";
 
 export const maxMemberWeight = 2_147_483_647;
 
@@ -20,4 +27,82 @@ export function restorePurchaseRecording(draft: PurchaseDraft): PurchaseRecordin
   return legacyPayments || draft.items.some(({ allocations }) => allocations.length)
     ? undefined
     : {};
+}
+
+export function latestPurchaseDefaults(
+  history: readonly Purchase[],
+  merchant: string,
+  members: Household["members"],
+) {
+  const key = purchaseMerchantKey(merchant);
+  if (!key) return undefined;
+  const purchase = history.find((entry) => purchaseMerchantKey(entry.merchant) === key);
+  if (!purchase) return undefined;
+  const memberIds = new Set(members.map(({ id }) => id));
+  const candidate = purchase.payer;
+  const payer =
+    candidate?.kind === "SHARED"
+      ? { kind: candidate.kind }
+      : candidate?.kind === "MEMBER" && candidate.memberId && memberIds.has(candidate.memberId)
+        ? { kind: candidate.kind, memberId: candidate.memberId }
+        : undefined;
+  const readWeights = (item: Purchase["items"][number]) =>
+    item.memberAllocations
+      ?.filter(({ memberId, weight }) => memberIds.has(memberId) && weight > 0)
+      .map(({ memberId, weight }) => ({ memberId, weight }))
+      // ES2022向けのため、新しく作った配列を並べ替える。
+      // oxlint-disable-next-line unicorn/no-array-sort
+      .sort((a, b) => (a.memberId < b.memberId ? -1 : Number(a.memberId !== b.memberId)));
+  const first = purchase.items[0];
+  const firstWeights = first && readWeights(first);
+  const weights =
+    firstWeights?.length &&
+    purchase.items.every(
+      (item) => JSON.stringify(readWeights(item)) === JSON.stringify(firstWeights),
+    )
+      ? firstWeights
+      : undefined;
+  return { purchase, payer, weights };
+}
+
+function memberTieKey(id: string) {
+  if (/^[0-9a-f-]{36}$/i.test(id)) return id.replaceAll("-", "").toLowerCase();
+  try {
+    const raw = atob(id.replaceAll("-", "+").replaceAll("_", "/"));
+    if (raw.startsWith("Member:") && raw.length === 23)
+      return Array.from(raw.slice(7), (byte) =>
+        byte.charCodeAt(0).toString(16).padStart(2, "0"),
+      ).join("");
+  } catch {
+    return id;
+  }
+  return id;
+}
+
+export function splitPurchaseMemberYen(
+  amount: number,
+  allocations: readonly PurchaseMemberWeight[] | undefined,
+): Map<string, number> {
+  if (!Number.isSafeInteger(amount)) return new Map();
+  const weights = allocations?.filter(({ weight }) => weight > 0) ?? [];
+  if (!weights.length) return new Map();
+  const magnitude = BigInt(Math.abs(amount));
+  const totalWeight = weights.reduce((sum, { weight }) => sum + BigInt(weight), 0n);
+  const shares = weights.map(({ memberId, weight }) => {
+    const numerator = magnitude * BigInt(weight);
+    return { memberId, yen: numerator / totalWeight, remainder: numerator % totalWeight };
+  });
+  shares.sort((a, b) => {
+    if (a.remainder !== b.remainder) return a.remainder > b.remainder ? -1 : 1;
+    const keyA = memberTieKey(a.memberId);
+    const keyB = memberTieKey(b.memberId);
+    return keyA < keyB ? -1 : Number(keyA !== keyB);
+  });
+  const leftover = Number(magnitude - shares.reduce((sum, entry) => sum + entry.yen, 0n));
+  return new Map(
+    shares.map(({ memberId, yen }, index) => [
+      memberId,
+      (Number(yen) + Number(index < leftover)) * (amount < 0 ? -1 : 1),
+    ]),
+  );
 }

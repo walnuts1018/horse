@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import {
   defaultSettingsTab,
-  isSettingsTab,
+  parseSettingsTab,
   SettingsPage,
   type SettingsTab,
 } from "../../pages/settings";
@@ -12,7 +12,7 @@ export const Route = createFileRoute("/households/$householdId/settings")({
   validateSearch: (
     search: Record<string, unknown>,
   ): Record<string, unknown> & { tab?: SettingsTab } => ({
-    tab: isSettingsTab(search.tab) ? search.tab : defaultSettingsTab,
+    tab: parseSettingsTab(search.tab),
   }),
   component: HouseholdSettings,
 });

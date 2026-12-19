@@ -66,16 +66,17 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   const createdName = `別の家計簿 ${suffix}`;
   const id = await seedHousehold(page, request, baseURL!, originalName);
   await page.goto(`/households/${id}/settings?tab=catalog`);
-  const catalogTab = page.getByRole("tab", { name: "分類", exact: true });
+  const catalogTab = page.getByRole("tab", { name: "カテゴリ", exact: true });
   await expect(catalogTab).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
   const category = page.getByPlaceholder("カテゴリ名", { exact: true });
   await expect(category).toBeVisible();
 
   const dock = page.getByRole("navigation", { name: "モバイルメニュー" });
-  await expect(dock.getByRole("link")).toHaveText(["ホーム", "帳簿", "追加", "精算", "設定"]);
-  await page.getByRole("button", { name: "メニューを開く" }).click();
-  const drawer = page.getByRole("dialog", { name: "その他", exact: true });
-  await expect(drawer.getByRole("link")).toHaveText(["支出内訳", "証憑"]);
+  await expect(dock.getByRole("link")).toHaveText(["ホーム", "確認", "帳簿", "精算", "設定"]);
+  await page.getByRole("button", { name: "アカウントメニューを開く" }).click();
+  const drawer = page.getByRole("dialog", { name: "アカウント", exact: true });
+  await expect(drawer.getByRole("link")).toHaveCount(0);
+  await expect(drawer.getByRole("button", { name: "ログアウト" })).toBeVisible();
   await expect(dock).toBeHidden();
   await drawer.getByRole("button", { name: "メニューを閉じる" }).click();
   await expect(dock).toBeVisible();
@@ -142,8 +143,12 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(page.getByRole("heading", { name: createdName })).toBeVisible();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator("#main-content")).toBeFocused();
+  await expect(page.getByRole("button", { name: createdName, exact: true })).toHaveCount(0);
+  await dock.getByRole("link", { name: "設定", exact: true }).click();
   await openHouseholdMenu(page, createdName);
   await menu.getByRole("menuitem", { name: originalName, exact: true }).click();
+  await expect(page.getByRole("button", { name: originalName, exact: true })).toBeVisible();
+  await dock.getByRole("link", { name: "ホーム", exact: true }).click();
   await expect(page.getByRole("heading", { name: originalName })).toBeVisible();
   const width = page.viewportSize()?.width ?? 1280;
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -211,4 +216,46 @@ test("セッション取得が一時的に失敗したときは再ログイン�
   await expect(page.getByRole("link", { name: "ログイン" })).toHaveCount(0);
   await page.getByRole("button", { name: "再試行" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
+});
+
+test("旧分析と証憑のリンクから期間や証憑条件を失わず移動する", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const id = await seedHousehold(page, request, baseURL!, "旧リンクの移行");
+  await page.goto(
+    `/households/${id}/analysis?dimension=item&period=1&month=2026-11&search=%E6%B2%B3%E5%86%85`,
+  );
+  await expect.poll(() => new URL(page.url()).pathname).toBe(`/households/${id}/ledger`);
+  const ledger = new URL(page.url()).searchParams;
+  expect(ledger.get("viewMode")).toBe("items");
+  expect(ledger.get("fromMonth")).toBe("2026-11");
+  expect(ledger.get("toMonth")).toBe("2026-11");
+  expect(ledger.get("search")).toBe("河内");
+
+  await page.goto(`/households/${id}/imports?store=invoice&sourceKind=RECEIPT`);
+  await expect.poll(() => new URL(page.url()).pathname).toBe(`/households/${id}/review`);
+  const review = new URL(page.url()).searchParams;
+  expect(review.get("tab")).toBe("documents");
+  expect(review.get("sourceKind")).toBe("RECEIPT");
+  expect(review.get("store")).toBe("invoice");
+});
+
+test("設定から所有している家計簿のCSVとJSONを書き出せる", async ({ page, request, baseURL }) => {
+  const name = `書き出し ${crypto.randomUUID().slice(0, 6)}`;
+  const id = await seedHousehold(page, request, baseURL!, name);
+  await page.goto(`/households/${id}/settings?tab=data`);
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "JSONを書き出す" }).click();
+  expect((await download).suggestedFilename()).toBe("horse.json");
+  const exported = await request.get(`/exports/households/${id}?format=json`, {
+    headers: { cookie: `horse_session=${sessionToken}` },
+  });
+  expect(exported.ok()).toBeTruthy();
+  expect(exported.headers()["cache-control"]).toContain("no-store");
+  expect((await exported.json()).datasets.households[0].name).toBe(name);
+  const csv = page.waitForEvent("download");
+  await page.getByRole("link", { name: "CSVを書き出す" }).click();
+  expect((await csv).suggestedFilename()).toBe("horse.csv");
 });

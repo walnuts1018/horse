@@ -195,7 +195,12 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
         payer: None,
         payment_identifier: Some("family card".into()),
         allocations: vec![(actor_id, 1)],
-        item_allocations: vec![vec![]],
+        item_allocations: vec![
+            bookkeeping_application::simple_purchase::RecordedItemAllocation {
+                amount: bookkeeping_domain::RecordedYen::new(100).unwrap(),
+                weights: vec![],
+            },
+        ],
     });
     create_mcp_pending_purchase(&pool, actor_id, "fixture-member", new)
         .await

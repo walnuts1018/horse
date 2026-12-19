@@ -1,4 +1,11 @@
-import { Environment, Network, Observable, RecordSource, Store, type GraphQLResponse } from "relay-runtime";
+import {
+  Environment,
+  Network,
+  Observable,
+  RecordSource,
+  Store,
+  type GraphQLResponse,
+} from "relay-runtime";
 
 import { isRecord } from "../lib/guard";
 import { ApiError } from "./errors";

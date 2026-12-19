@@ -169,7 +169,6 @@ export const householdGraphql = {
   LoanBalancesQuery: () => ({ loanBalances: pageConnection([storyLoan]) }),
   SettlementQuery: (variables: Record<string, unknown>) => {
     const period = String(variables.period);
-    const current = period === japanMonth(new Date());
     const lines = storyLines.map(({ memberId, memberName, due, prior }) => ({
       memberId,
       memberName,
@@ -184,7 +183,7 @@ export const householdGraphql = {
     }));
     return {
       settlement: {
-        __typename: current ? "OpenSettlement" : "ClosedSettlement",
+        __typename: "OpenSettlement",
         period,
         id: `${String(variables.householdId)}-${period}`,
         revision: 1,
@@ -205,18 +204,14 @@ export const householdGraphql = {
           sharedCarryYen: 0,
           unknownPayerYen: 0,
         },
-        ...(current
-          ? {
-              pendingPreview: {
-                differences: [{ memberId: storyViewerId, amountDueDifferenceYen: 228 }],
-                lines: lines.map(({ memberId, memberName, amountDueYen }) => ({
-                  memberId,
-                  memberName,
-                  amountDueYen: amountDueYen + (memberId === storyViewerId ? 228 : 0),
-                })),
-              },
-            }
-          : { createdAt: `${period}-28T12:00:00+09:00` }),
+        pendingPreview: {
+          differences: [{ memberId: storyViewerId, amountDueDifferenceYen: 228 }],
+          lines: lines.map(({ memberId, memberName, amountDueYen }) => ({
+            memberId,
+            memberName,
+            amountDueYen: amountDueYen + (memberId === storyViewerId ? 228 : 0),
+          })),
+        },
       },
     };
   },

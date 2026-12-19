@@ -9,11 +9,12 @@ import { purchaseHistoryQuery } from "./operations";
 export async function readHouseholdPurchases(
   householdId: string,
   first = 100,
+  ownConfirmedManual = false,
 ): Promise<Purchase[]> {
   const data = await fetchQuery<PurchaseHistoryQuery>(
     getRelayEnvironment(),
     purchaseHistoryQuery,
-    { filter: { householdId }, first },
+    { filter: { householdId, ownConfirmedManual }, first },
     { fetchPolicy: "network-only" },
   ).toPromise();
   return data?.purchases.edges.map(({ node }) => mapPurchase(node)) ?? [];

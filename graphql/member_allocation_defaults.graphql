@@ -1,4 +1,5 @@
 extend type Query {
+  memberAllocationHistory(householdId: ID! @nodeID(of: "Household")): [MemberAllocationRevision!]!
   memberAllocationDefaults(
     householdId: ID! @nodeID(of: "Household")
     asOf: Date!
@@ -38,4 +39,16 @@ type SetMemberAllocationDefaultsSuccess {
 type SetMemberAllocationDefaultsUserError implements MutationError {
   code: MutationErrorCode!
   message: String!
+}
+
+type MemberAllocationRevision {
+  effectiveFrom: Date!
+  version: Long!
+  allocations: [MemberAllocationHistoryEntry!]!
+}
+
+type MemberAllocationHistoryEntry {
+  memberId: ID!
+  memberName: String!
+  weight: Int!
 }

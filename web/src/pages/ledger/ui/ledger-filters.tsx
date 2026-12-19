@@ -7,6 +7,9 @@ import type { Household, Tag } from "../../../shared/api";
 import { isOneOf } from "../../../shared/lib";
 import {
   getLedgerMonthPresetRange,
+  parseLedgerSearch,
+  pendingReasonLabels,
+  sourceLabels,
   type LedgerMonthPreset,
   type LedgerSearch,
 } from "../model/ledger-search";
@@ -20,6 +23,10 @@ const selectionFilterKeys = [
   "fromMonth",
   "toMonth",
   "categoryFilter",
+  "payerFilter",
+  "allocationFilter",
+  "sourceFilter",
+  "pendingReasonFilter",
   "poolFilter",
   "accountFilter",
   "tagFilter",
@@ -64,6 +71,10 @@ export function LedgerFilters({
     fromMonth,
     toMonth,
     categoryFilter,
+    payerFilter,
+    allocationFilter,
+    sourceFilter,
+    pendingReasonFilter,
     poolFilter,
     accountFilter,
     tagFilter,
@@ -171,6 +182,22 @@ export function LedgerFilters({
             "カテゴリ");
       addActiveFilter(`カテゴリ: ${categoryName}`, { categoryFilter: "" });
     }
+    const memberName = (id: string) =>
+      household.members.find((member) => member.id === id)?.displayName;
+    if (payerFilter) {
+      const names: Record<string, string> = { SHARED: "共用", UNKNOWN: "未確認" };
+      addActiveFilter(`支払い元: ${names[payerFilter] ?? memberName(payerFilter) ?? "メンバー"}`, {
+        payerFilter: "",
+      });
+    }
+    if (allocationFilter) {
+      addActiveFilter(`負担した人: ${memberName(allocationFilter) ?? "メンバー"}`, {
+        allocationFilter: "",
+      });
+    }
+    if (sourceFilter) addActiveFilter(sourceLabels[sourceFilter], { sourceFilter: "" });
+    if (pendingReasonFilter)
+      addActiveFilter(pendingReasonLabels[pendingReasonFilter], { pendingReasonFilter: "" });
     if (poolFilter) {
       const poolName = household.pools.find((pool) => pool.id === poolFilter)?.name ?? "負担先";
       addActiveFilter(`負担先: ${poolName}`, { poolFilter: "" });
@@ -189,7 +216,7 @@ export function LedgerFilters({
       addActiveFilter(`入力元: ${originName}`, { originFilter: "" });
     }
     if (reviewStatusFilter) {
-      const statusName = { PENDING: "未確認", CONFIRMED: "確認済み", REJECTED: "却下済み" }[
+      const statusName = { PENDING: "未確認", CONFIRMED: "確定", REJECTED: "却下" }[
         reviewStatusFilter
       ];
       addActiveFilter(`確認: ${statusName}`, { reviewStatusFilter: "" });
@@ -303,7 +330,13 @@ export function LedgerFilters({
                   onSubmit={(event) => {
                     event.preventDefault();
                     if (rangeError) return;
-                    if (Object.keys(filterEdits).length > 0) updateFilters(filterEdits);
+                    if (Object.keys(filterEdits).length > 0) {
+                      updateFilters(
+                        draft.reviewStatusFilter && draft.reviewStatusFilter !== "PENDING"
+                          ? { ...filterEdits, pendingReasonFilter: "" }
+                          : filterEdits,
+                      );
+                    }
                     setFiltersOpen(false);
                   }}
                 >
@@ -363,8 +396,8 @@ export function LedgerFilters({
                             >
                               <option value="">通常の一覧</option>
                               <option value="PENDING">未確認</option>
-                              <option value="CONFIRMED">確認済み</option>
-                              <option value="REJECTED">却下済み</option>
+                              <option value="CONFIRMED">確定</option>
+                              <option value="REJECTED">却下</option>
                             </select>
                           </label>
                           <label className={styles.field}>
@@ -385,35 +418,82 @@ export function LedgerFilters({
                             </select>
                           </label>
                           <label className={styles.field}>
-                            <span>負担先</span>
+                            <span>支払い元</span>
                             <select
-                              value={draft.poolFilter}
-                              onChange={(event) => stageFilters({ poolFilter: event.target.value })}
+                              value={draft.payerFilter}
+                              onChange={(event) =>
+                                stageFilters({ payerFilter: event.target.value })
+                              }
                             >
                               <option value="">すべて</option>
-                              {household.pools.map((pool) => (
-                                <option key={pool.id} value={pool.id}>
-                                  {pool.name}
+                              {household.members.map(({ id, displayName }) => (
+                                <option key={id} value={id}>
+                                  {displayName}
+                                </option>
+                              ))}
+                              <option value="SHARED">共用</option>
+                              <option value="UNKNOWN">未確認</option>
+                            </select>
+                          </label>
+                          <label className={styles.field}>
+                            <span>負担した人</span>
+                            <select
+                              value={draft.allocationFilter}
+                              onChange={(event) =>
+                                stageFilters({ allocationFilter: event.target.value })
+                              }
+                            >
+                              <option value="">すべて</option>
+                              {household.members.map(({ id, displayName }) => (
+                                <option key={id} value={id}>
+                                  {displayName}
                                 </option>
                               ))}
                             </select>
                           </label>
                           <label className={styles.field}>
-                            <span>決済元</span>
+                            <span>情報源</span>
                             <select
-                              value={draft.accountFilter}
+                              value={draft.sourceFilter}
                               onChange={(event) =>
-                                stageFilters({ accountFilter: event.target.value })
+                                stageFilters({
+                                  sourceFilter: parseLedgerSearch({
+                                    sourceFilter: event.target.value,
+                                  }).sourceFilter,
+                                })
                               }
                             >
                               <option value="">すべて</option>
-                              {household.accounts.map((account) => (
-                                <option key={account.id} value={account.id}>
-                                  {account.name}
+                              {Object.entries(sourceLabels).map(([key, label]) => (
+                                <option key={key} value={key}>
+                                  {label}
                                 </option>
                               ))}
                             </select>
                           </label>
+                          {(!draft.reviewStatusFilter ||
+                            draft.reviewStatusFilter === "PENDING") && (
+                            <label className={styles.field}>
+                              <span>未確認理由</span>
+                              <select
+                                value={draft.pendingReasonFilter}
+                                onChange={(event) =>
+                                  stageFilters({
+                                    pendingReasonFilter: parseLedgerSearch({
+                                      pendingReasonFilter: event.target.value,
+                                    }).pendingReasonFilter,
+                                  })
+                                }
+                              >
+                                <option value="">指定なし</option>
+                                {Object.entries(pendingReasonLabels).map(([key, label]) => (
+                                  <option key={key} value={key}>
+                                    {label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
                           <label className={styles.field}>
                             <span>タグ</span>
                             <select
@@ -600,6 +680,10 @@ export function LedgerFilters({
                 fromMonth: "",
                 toMonth: "",
                 categoryFilter: "",
+                payerFilter: "",
+                allocationFilter: "",
+                sourceFilter: "",
+                pendingReasonFilter: "",
                 poolFilter: "",
                 accountFilter: "",
                 tagFilter: "",

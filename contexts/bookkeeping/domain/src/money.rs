@@ -31,6 +31,26 @@ impl Yen {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RecordedYen(i64);
+
+impl RecordedYen {
+    pub fn new(value: i64) -> Result<Self, MoneyError> {
+        if !(-MAX_YEN..=MAX_YEN).contains(&value) {
+            return Err(MoneyError::OutOfRange);
+        }
+        Ok(Self(value))
+    }
+
+    pub const fn value(self) -> i64 {
+        self.0
+    }
+
+    pub fn magnitude(self) -> Yen {
+        Yen(self.0.abs())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PositiveYen(Yen);
 
 impl PositiveYen {
