@@ -17,6 +17,7 @@ pub struct OidcSettings {
     pub client_id: String,
     pub client_secret: String,
     pub redirect_url: String,
+    pub allowed_audiences: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -74,6 +75,13 @@ impl AppConfig {
             client_id: read("OIDC_CLIENT_ID")?.unwrap_or_default(),
             client_secret: read("OIDC_CLIENT_SECRET")?.unwrap_or_default(),
             redirect_url: read("OIDC_REDIRECT_URL")?.unwrap_or_default(),
+            allowed_audiences: read("OIDC_ADDITIONAL_AUDIENCES")?
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect(),
         };
         let mcp_gateway = mcp_gateway(&read, &required, port, &public_origin)?;
 
@@ -249,6 +257,7 @@ mod tests {
     fn complete_mcp_configuration_is_accepted() {
         let config = load(&with(&[
             ("MCP_GATEWAY_PORT", "9090"),
+            ("MCP_GATEWAY_PUBLIC_ORIGIN", "https://mcp.example.com"),
             ("MCP_JWT_HEADER", "x-custom-assertion"),
             ("MCP_JWT_ISSUER", "https://auth.example/realms/horse"),
             ("MCP_JWT_AUDIENCE", "horse-mcp-client"),

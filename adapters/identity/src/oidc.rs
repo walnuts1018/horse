@@ -46,6 +46,8 @@ pub struct AuthConfig {
     pub redirect_url: String,
     pub public_origin: String,
     pub frontend_origin: String,
+    /// IDトークンの `aud` にクライアントID以外で許可する値。空ならクライアントID以外は拒否する。
+    pub allowed_audiences: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -303,10 +305,20 @@ impl AuthService {
         let state_hash = hash(state.secret());
         let mut conn = self.connection().await?;
         use oidc_states::dsl as states;
-        diesel::delete(oidc_states::table.filter(states::expires_at.lt(now)))
-            .execute(&mut conn)
+        // 期限切れの掃除で保持ロック時間が伸びないよう、1回の削除件数を区切る。
+        let expired_states = oidc_states::table
+            .filter(states::expires_at.lt(now))
+            .select(states::state_hash)
+            .limit(100)
+            .load::<Vec<u8>>(&mut conn)
             .await
             .map_err(OidcError::Database)?;
+        if !expired_states.is_empty() {
+            diesel::delete(oidc_states::table.filter(states::state_hash.eq_any(expired_states)))
+                .execute(&mut conn)
+                .await
+                .map_err(OidcError::Database)?;
+        }
         diesel::insert_into(oidc_states::table)
             .values((
                 states::state_hash.eq(state_hash),
@@ -395,9 +407,15 @@ impl AuthService {
         let nonce = Nonce::new(nonce);
         let client = self.verification_client(None).await?;
         let verify = |client: &OidcClient| {
+            let allowed_audiences = self.config.allowed_audiences.clone();
             let verifier = client
                 .id_token_verifier()
-                .set_other_audience_verifier_fn(|_| true);
+                // 追加audを無条件に許可すると別クライアント向けのトークンを受け入れるため、設定された値だけを許可する。
+                .set_other_audience_verifier_fn(move |audience| {
+                    allowed_audiences
+                        .iter()
+                        .any(|allowed| allowed.as_str() == **audience)
+                });
             id_token.claims(&verifier, &nonce)
         };
         let claims = match verify(&client) {
@@ -472,10 +490,22 @@ impl AuthService {
             .map_err(OidcError::Database)?;
 
         let session_token = CsrfToken::new_random().secret().to_owned();
-        diesel::delete(oidc_sessions::table.filter(oidc_sessions::expiry.lt(now)))
+        // 期限切れの掃除で保持ロック時間が伸びないよう、1回の削除件数を区切る。
+        let expired_sessions = oidc_sessions::table
+            .filter(oidc_sessions::expiry.lt(now))
+            .select(oidc_sessions::token_hash)
+            .limit(100)
+            .load::<Vec<u8>>(&mut conn)
+            .await
+            .map_err(OidcError::Database)?;
+        if !expired_sessions.is_empty() {
+            diesel::delete(
+                oidc_sessions::table.filter(oidc_sessions::token_hash.eq_any(expired_sessions)),
+            )
             .execute(&mut conn)
             .await
             .map_err(OidcError::Database)?;
+        }
         diesel::insert_into(oidc_sessions::table)
             .values((
                 oidc_sessions::token_hash.eq(hash(&session_token)),
@@ -691,6 +721,7 @@ mod tests {
             redirect_url: format!("{origin}/auth/callback"),
             public_origin: origin.clone(),
             frontend_origin: origin,
+            allowed_audiences: Vec::new(),
         };
         let http_client = reqwest::Client::builder()
             .no_proxy()

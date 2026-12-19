@@ -33,6 +33,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             redirect_url: config.oidc.redirect_url,
             public_origin: config.public_origin.clone(),
             frontend_origin: config.frontend_origin.clone(),
+            allowed_audiences: config.oidc.allowed_audiences,
         },
     )
     .await?;
