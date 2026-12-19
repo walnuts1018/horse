@@ -11,7 +11,7 @@ use bookkeeping_application::{
 use bookkeeping_domain::purchase_commands::{CreatePurchaseCommand, PurchaseOrigin};
 use bookkeeping_domain::{MemberId, purchase_payer::PurchasePayer};
 use chrono::Utc;
-use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
+use diesel::{BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use evidence_application::EvidenceLink;
 use horse_authorization::{Operation, authorize};
@@ -104,6 +104,39 @@ impl From<diesel::result::Error> for McpPurchaseError {
     fn from(error: diesel::result::Error) -> Self {
         Self::Database(error)
     }
+}
+
+pub async fn find_mcp_purchase_registration(
+    pool: &PgPool,
+    household_id: Uuid,
+    actor: Uuid,
+    key: &str,
+) -> Result<Option<Uuid>, McpPurchaseError> {
+    use crate::schema::public::{household_members, idempotency_records, purchases};
+
+    let mut conn = pool.get().await.map_err(|_| McpPurchaseError::Pool)?;
+    idempotency_records::table
+        .inner_join(
+            purchases::table.on(purchases::household_id
+                .eq(idempotency_records::household_id)
+                .and(purchases::id.eq(idempotency_records::resource_id))),
+        )
+        .inner_join(
+            household_members::table
+                .on(household_members::household_id.eq(idempotency_records::household_id)),
+        )
+        .filter(idempotency_records::household_id.eq(household_id))
+        .filter(idempotency_records::operation.eq(PurchaseCreationMode::McpPending.operation()))
+        .filter(idempotency_records::key.eq(key))
+        .filter(idempotency_records::resource_kind.eq("purchase"))
+        .filter(purchases::created_by.eq(actor))
+        .filter(household_members::member_id.eq(actor))
+        .filter(household_members::left_at.is_null())
+        .select(purchases::id)
+        .first(&mut *conn)
+        .await
+        .optional()
+        .map_err(McpPurchaseError::from)
 }
 
 pub async fn create_mcp_pending_purchase(

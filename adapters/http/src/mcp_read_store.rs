@@ -94,6 +94,11 @@ pub(super) async fn items(
     if payload["has_next_page"] != true {
         payload["next_cursor"] = Value::Null;
     }
+    if let Some(items) = payload.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            add_purchase_id(item, "purchase_uuid");
+        }
+    }
     Ok(payload)
 }
 
@@ -233,8 +238,33 @@ async fn duplicate_candidates(
     .bind::<BigInt, _>(limit)
     .get_result::<ResultJson>(conn)
     .await
-    .map(|row| serde_json::json!({ "candidates": row.payload }))
+    .map(|row| {
+        let mut candidates = row.payload;
+        if let Some(rows) = candidates.as_array_mut() {
+            for row in rows {
+                if row.get("kind").and_then(Value::as_str) == Some("purchase") {
+                    add_purchase_id(row, "uuid");
+                }
+                if let Some(evidence) = row.get_mut("evidence").and_then(Value::as_array_mut) {
+                    for link in evidence {
+                        add_purchase_id(link, "purchase_uuid");
+                    }
+                }
+            }
+        }
+        serde_json::json!({ "candidates": candidates })
+    })
     .map_err(query_error)
+}
+
+fn add_purchase_id(row: &mut Value, uuid_field: &str) {
+    if let Some(id) = row
+        .get(uuid_field)
+        .and_then(Value::as_str)
+        .and_then(|value| Uuid::parse_str(value).ok())
+    {
+        row["purchase_id"] = Value::String(encode(NodeKind::Purchase, id).to_string());
+    }
 }
 
 fn query_error(error: impl std::fmt::Display) -> ErrorData {
@@ -522,7 +552,7 @@ mod tests {
         assert_eq!(pending_reviews["total_yen"], 300);
         assert_eq!(
             pending_reviews["purchases"][0]["purchase_id"],
-            Uuid::from_u128(0x51).to_string()
+            encode(NodeKind::Purchase, Uuid::from_u128(0x51)).to_string()
         );
         assert_eq!(pending_reviews["purchases"][0]["merchant"], "Fixture shop");
         assert_eq!(pending_reviews["purchases"][0]["item_count"], 2);

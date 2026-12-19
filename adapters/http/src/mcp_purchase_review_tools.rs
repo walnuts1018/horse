@@ -5,7 +5,7 @@ use cross_context_postgres::mcp_purchase_reviews::{
     MAX_REVIEW_SUMMARY_BYTES, McpPurchaseReviewAction, McpReviewError, PreviewRequest, ReviewActor,
     ReviewTarget,
 };
-use horse_graphql_api::node_id::{NodeKind, decode};
+use horse_graphql_api::node_id::{NodeKind, decode, encode};
 use horse_postgres_common::PgPool;
 use rmcp::{
     ErrorData,
@@ -169,6 +169,32 @@ fn actor(households: &[HouseholdContext], household_id: Uuid) -> Result<ReviewAc
         household_id,
         member_id: household.actor_id,
     })
+}
+
+fn publish_purchase_rows(mut response: Value) -> Value {
+    if let Some(rows) = response.get_mut("purchases").and_then(Value::as_array_mut) {
+        for row in rows {
+            if let Some(id) = row
+                .get("purchase_id")
+                .and_then(Value::as_str)
+                .and_then(|value| Uuid::parse_str(value).ok())
+            {
+                row["purchase_id"] = Value::String(encode(NodeKind::Purchase, id).to_string());
+            }
+        }
+    }
+    response
+}
+
+#[test]
+fn exposed_review_rows_are_valid_inputs_to_the_same_review_tool() {
+    let id = Uuid::from_u128(37);
+    let exposed = publish_purchase_rows(json!({
+        "purchases": [{"purchase_id": id, "revision": 1}]
+    }));
+    let rows = serde_json::from_value(exposed["purchases"].clone()).unwrap();
+    assert_ne!(exposed["purchases"][0]["purchase_id"], id.to_string());
+    assert_eq!(targets(rows).unwrap()[0].purchase_id, id);
 }
 
 pub(super) async fn run(

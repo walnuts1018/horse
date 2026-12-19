@@ -34,6 +34,10 @@ use super::{
 const NAME: &str = "create_purchase";
 const LEGACY_NAME: &str = "create_purchase_draft";
 
+pub(super) fn valid_purchase_registration_key(key: &str) -> bool {
+    (1..=200).contains(&key.len()) && key.trim() == key && !key.chars().any(char::is_control)
+}
+
 pub(super) fn contains(name: &str) -> bool {
     matches!(name, NAME | LEGACY_NAME)
 }
@@ -174,7 +178,8 @@ fn tool(name: &'static str) -> Tool {
             "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
             "agent_display_name": {"type": "string", "minLength": 1, "maxLength": 120,
                 "description": "Optional, unverified label for the registering agent, recorded with document_id. Never determines the authorized user."},
-            "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 200}
+            "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 200,
+                "description": "Stable key for this purchase. After an ambiguous failure, use get_purchase with this key or resend the same arguments with this key. Never split or use a new key for this purchase."}
         }
     })
     .as_object()
@@ -229,9 +234,29 @@ pub(super) async fn execute(
             }
         })?;
     Ok(CallToolResult::structured(json!({
-        "purchase_id": result.purchase_id,
+        "purchase_id": published_purchase_id(&result.purchase_id)?,
         "created": result.created,
     })))
+}
+
+fn published_purchase_id(value: &str) -> Result<String, ErrorData> {
+    use horse_graphql_api::node_id::{NodeKind, encode};
+
+    let id = Uuid::parse_str(value)
+        .map_err(|_| ErrorData::internal_error("Stored purchase ID is invalid.", None))?;
+    Ok(encode(NodeKind::Purchase, id).to_string())
+}
+
+#[test]
+fn purchase_receipt_uses_the_relay_purchase_node_id() {
+    use horse_graphql_api::node_id::{NodeKind, decode};
+
+    let id = Uuid::from_u128(37);
+    let receipt_id = published_purchase_id(&id.to_string()).unwrap();
+    assert_ne!(receipt_id, id.to_string());
+    assert_eq!(decode(&receipt_id, NodeKind::Purchase), Ok(id));
+    assert!(decode(&receipt_id, NodeKind::Member).is_err());
+    assert!(published_purchase_id("not-a-purchase").is_err());
 }
 
 fn command(
@@ -242,9 +267,7 @@ fn command(
     if input.household_id.is_nil()
         || input.document_id.is_some_and(|id| id.is_nil())
         || !(1..=100).contains(&input.items.len())
-        || !(1..=200).contains(&input.idempotency_key.len())
-        || input.idempotency_key.trim() != input.idempotency_key
-        || input.idempotency_key.chars().any(char::is_control)
+        || !valid_purchase_registration_key(&input.idempotency_key)
         || input.agent_display_name.as_ref().is_some_and(|name| {
             name.is_empty()
                 || name.len() > 120

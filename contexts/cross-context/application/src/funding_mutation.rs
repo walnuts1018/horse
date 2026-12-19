@@ -18,6 +18,7 @@ pub struct RecordSharedDeposit {
     pub actor_id: Uuid,
     pub amount_yen: i64,
     pub occurred_at: chrono::DateTime<chrono::Utc>,
+    pub description: Option<String>,
     pub idempotency_key: String,
 }
 

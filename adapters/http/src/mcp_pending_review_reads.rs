@@ -81,6 +81,12 @@ struct MemberName {
 }
 
 #[derive(QueryableByName)]
+struct RecentSharedDeposits {
+    #[diesel(sql_type = Jsonb)]
+    deposits: Value,
+}
+
+#[derive(QueryableByName)]
 struct Permission {
     #[diesel(sql_type = SqlUuid)]
     actor_id: Uuid,
@@ -189,7 +195,8 @@ pub(super) async fn list_pending(
             "has_more": has_more,
             "next_cursor": next_cursor,
             "purchases": rows.iter().skip(start).take(first).map(|row| json!({
-                "purchase_id": row.purchase_id, "revision": row.revision, "merchant": row.merchant,
+                "purchase_id": encode(NodeKind::Purchase, row.purchase_id).as_str(),
+                "revision": row.revision, "merchant": row.merchant,
                 "occurred_at": row.occurred_at, "amount_yen": row.amount_yen,
                 "reason": row.reason, "source_kinds": row.sources,
                 "item_count": row.item_count, "uncategorized_item_count": row.uncategorized_item_count,
@@ -217,8 +224,10 @@ pub(super) async fn get_settlement(
         let rows = pending_rows(conn, household.household_id, &PendingQuery::default(), Some(as_of)).await?;
         let totals = pending_totals(&rows).map_err(|_| ReadError::Amount)?;
         let names = names(conn, household.household_id).await?;
+        let deposits = recent_shared_deposits(conn, household.household_id, as_of).await?;
         Ok(json!({
             "as_of": as_of,
+            "recent_shared_deposits": deposits,
             "confirmed": actuals_json(&confirmed, &names),
             "pending": {
                 "count": rows.len(),
@@ -273,4 +282,25 @@ fn actuals_json(
         "shared_expenses_yen": actuals.shared_expenses_yen,
         "shared_carry_yen": actuals.shared_carry_yen,
     })
+}
+
+async fn recent_shared_deposits(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    as_of: DateTime<Utc>,
+) -> Result<Value, diesel::result::Error> {
+    sql_query(
+        "SELECT COALESCE(jsonb_agg(to_jsonb(recent) ORDER BY occurred_at DESC, deposit_id DESC), '[]') AS deposits
+        FROM (
+            SELECT id AS deposit_id, member_id, amount_yen, occurred_at, description
+            FROM shared_deposits
+            WHERE household_id = $1 AND occurred_at < $2
+            ORDER BY occurred_at DESC, id DESC LIMIT 25
+        ) recent",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<Timestamptz, _>(as_of)
+    .get_result::<RecentSharedDeposits>(conn)
+    .await
+    .map(|result| result.deposits)
 }

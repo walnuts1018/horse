@@ -12,7 +12,7 @@ use cross_context_postgres::{
 };
 use diesel::{
     QueryableByName, sql_query,
-    sql_types::{BigInt, Uuid as SqlUuid},
+    sql_types::{BigInt, Nullable, Text, Uuid as SqlUuid},
 };
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_postgres_common::connect;
@@ -23,6 +23,12 @@ use uuid::Uuid;
 struct DepositCount {
     #[diesel(sql_type = BigInt)]
     records: i64,
+}
+
+#[derive(QueryableByName)]
+struct DepositNote {
+    #[diesel(sql_type = Nullable<Text>)]
+    description: Option<String>,
 }
 
 #[tokio::test]
@@ -53,6 +59,7 @@ async fn deposit_retries_are_exact_and_household_scoped_without_pool_setup() {
         amount_yen: 2500,
         occurred_at: "2026-11-30T15:00:00Z".parse().unwrap(),
         idempotency_key: "test-deposit".into(),
+        description: Some("  共用口座への入金  ".into()),
     };
     let (first, second) = tokio::join!(
         handler.record_shared_deposit(command.clone()),
@@ -60,6 +67,28 @@ async fn deposit_retries_are_exact_and_household_scoped_without_pool_setup() {
     );
     let id = first.unwrap();
     assert_eq!(second.unwrap(), id);
+    let deposit = sql_query("SELECT description FROM shared_deposits WHERE id = $1")
+        .bind::<SqlUuid, _>(id)
+        .get_result::<DepositNote>(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(deposit.description.as_deref(), Some("共用口座への入金"));
+    let retry = RecordSharedDeposit {
+        description: deposit.description,
+        ..command.clone()
+    };
+    assert_eq!(handler.record_shared_deposit(retry).await.unwrap(), id);
+    for changed in [None, Some("別の備考".to_owned())] {
+        assert!(matches!(
+            handler
+                .record_shared_deposit(RecordSharedDeposit {
+                    description: changed,
+                    ..command.clone()
+                })
+                .await,
+            Err(WorkflowFailure::Conflict)
+        ));
+    }
     assert!(matches!(
         handler
             .record_shared_deposit(RecordSharedDeposit {

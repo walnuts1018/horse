@@ -49,6 +49,7 @@ pub struct RecordSharedDepositInput {
     amount_yen: Long,
     occurred_at: DateTime,
     idempotency_key: String,
+    description: Option<String>,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -79,6 +80,7 @@ pub(crate) async fn record_shared_deposit(
                 .parse_utc()
                 .map_err(|_| bad_input_error())?,
             idempotency_key: input.idempotency_key,
+            description: input.description,
         })
     })();
     let command = match parsed {

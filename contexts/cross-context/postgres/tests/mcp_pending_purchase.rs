@@ -9,7 +9,7 @@ use bookkeeping_domain::{
 use chrono::{TimeZone, Utc};
 use cross_context_postgres::create_purchase_workflow::{
     McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, McpPurchaseEvidence,
-    SimplePurchaseDetails, create_mcp_pending_purchase,
+    SimplePurchaseDetails, create_mcp_pending_purchase, find_mcp_purchase_registration,
 };
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
@@ -133,6 +133,32 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
             .unwrap();
     assert!(written.created);
     assert_eq!(written.purchase_id, ids("106").to_string());
+    let registration_key = "mcp-fixture-draft-1";
+    assert_eq!(
+        find_mcp_purchase_registration(&pool, ids("101"), actor_id, registration_key)
+            .await
+            .unwrap(),
+        Some(ids("106"))
+    );
+    assert_eq!(
+        find_mcp_purchase_registration(&pool, ids("101"), ids("102"), registration_key)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        find_mcp_purchase_registration(&pool, ids("109"), actor_id, registration_key)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        find_mcp_purchase_registration(&pool, ids("101"), actor_id, "not-registered")
+            .await
+            .unwrap(),
+        None
+    );
+
     let replay =
         create_mcp_pending_purchase(&pool, actor_id, "fixture-member", make(ids("105"), 1))
             .await
@@ -305,6 +331,12 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
         create_mcp_pending_purchase(&pool, actor_id, "fixture-member", make(ids("105"), 1)).await,
         Err(McpPurchaseError::Forbidden)
     ));
+    assert_eq!(
+        find_mcp_purchase_registration(&pool, ids("101"), actor_id, registration_key)
+            .await
+            .unwrap(),
+        None
+    );
     drop(conn);
     drop(pool);
     postgres.terminate().await.unwrap();

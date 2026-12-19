@@ -102,7 +102,7 @@ impl ManagementTool {
                     "to_member_id":node,
                     "amount_yen":{"type":"integer","minimum":1,"maximum":bookkeeping_domain::MAX_YEN},
                     "occurred_at":{"type":"string","format":"date-time","description":"Actual timestamp with an explicit timezone, not a planned date."},
-                    "description":{"type":"string","maxLength":200},
+                    "description":{"type":"string","maxLength":200,"description":"Optional note for a deposit or transfer."},
                     "idempotency_key":{"type":"string","minLength":1,"maxLength":200,"description":"Stable reference for this real transfer, reused across retries."}
                 }),
                 json!([
@@ -620,15 +620,14 @@ fn transfer_input(
     }
     match args.kind {
         TransferKind::SharedDeposit => {
-            if args.to_member_id.is_some() || description.is_some_and(|text| !text.is_empty()) {
-                return Err(invalid(
-                    "A shared deposit has no receiving member or description.",
-                ));
+            if args.to_member_id.is_some() {
+                return Err(invalid("A shared deposit has no receiving member."));
             }
             Ok((
                 RECORD_DEPOSIT,
                 json!({
                     "householdId":household_id,"memberId":from,"amountYen":amount,"occurredAt":at,"idempotencyKey":key,
+                    "description":description.filter(|value| !value.is_empty()),
                 }),
             ))
         }
@@ -679,13 +678,17 @@ mod tests {
     #[test]
     fn transfer_kinds_have_distinct_ledger_effects_with_one_retry_key() {
         let other_member = Uuid::from_u128(3).to_string();
-        let deposit = transfer(TransferKind::SharedDeposit, None);
+        let deposit = TransferArgs {
+            description: Some("  共用口座への入金  ".to_owned()),
+            ..transfer(TransferKind::SharedDeposit, None)
+        };
         let personal = transfer(TransferKind::PersonalTransfer, Some(&other_member));
         let settlement = transfer(TransferKind::SettlementTransfer, Some(&other_member));
         let now = "2026-12-19T00:00:00Z".parse().unwrap();
         let (operation, input) = transfer_input(&deposit, now).unwrap();
         assert_eq!(operation, RECORD_DEPOSIT);
         assert_eq!(input["idempotencyKey"], deposit.idempotency_key);
+        assert_eq!(input["description"], "共用口座への入金");
         assert_eq!(transfer_input(&deposit, now).unwrap().1, input);
         assert!(input.get("poolId").is_none());
         assert_eq!(transfer_input(&personal, now).unwrap().1["kind"], "GIFT");

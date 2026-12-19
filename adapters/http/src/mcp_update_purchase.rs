@@ -379,7 +379,7 @@ pub(super) async fn run(
                 }
             })?;
             Ok(CallToolResult::structured(
-                json!({"purchase_id":purchase_id,"proposal_id":id,"applied":false}),
+                json!({"purchase_id":encode(NodeKind::Purchase, purchase_id).as_str(),"proposal_id":id,"applied":false}),
             ))
         }
     }

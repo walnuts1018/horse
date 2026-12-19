@@ -1,4 +1,5 @@
 use async_graphql::{Request, Variables};
+use cross_context_postgres::create_purchase_workflow::find_mcp_purchase_registration;
 use horse_graphql_api::{
     Actor, Schema, encode_household_id,
     node_id::{NodeKind, decode, encode},
@@ -11,6 +12,7 @@ use uuid::Uuid;
 
 use super::{
     HouseholdContext,
+    pending_purchase_tool::valid_purchase_registration_key,
     pending_review_reads::{self, PendingFilters},
 };
 
@@ -48,7 +50,7 @@ pub(super) const READ_TOOLS: [ReadTool; 8] = [
     },
     ReadTool {
         name: "get_purchase",
-        description: "Read the purchase, line items, evidence and confidence, recorded actor, confirmation, and latest MCP review in this household.",
+        description: "Read a purchase by purchase_id, or recover the ID of your own MCP purchase by the original idempotency_key after an ambiguous failure. A not_found registration does not prove the original request is no longer in progress.",
         parameters: ReadParameters::Purchase,
     },
     ReadTool {
@@ -58,7 +60,7 @@ pub(super) const READ_TOOLS: [ReadTool; 8] = [
     },
     ReadTool {
         name: "get_settlement",
-        description: "Read current unsettled balances, confirmed and pending effects, and amounts without an identified payer. Optionally also return a monthly view.",
+        description: "Read current unsettled balances, confirmed and pending effects, and amounts without an identified payer. Includes up to 25 recent shared deposits with notes. Optionally return a monthly view.",
         parameters: ReadParameters::Settlement,
     },
     ReadTool {
@@ -102,9 +104,10 @@ impl ReadParameters {
             Self::Purchase => (
                 json!({
                     "household_id": household,
-                    "purchase_id": { "type": "string", "maxLength": 100, "description": "Opaque purchase ID returned by search_purchases" },
+                    "purchase_id": { "type": "string", "maxLength": 100, "description": "Purchase ID returned by create_purchase or search_purchases. Do not supply idempotency_key as well." },
+                    "idempotency_key": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Exact idempotency_key originally supplied to create_purchase, when its resulting purchase_id is unknown." },
                 }),
-                json!(["household_id", "purchase_id"]),
+                json!(["household_id"]),
             ),
             Self::Observations => (
                 json!({ "household_id": household, "after": cursor, "first": page_size }),
@@ -151,12 +154,21 @@ impl ReadParameters {
                 json!(["household_id"]),
             ),
         };
-        Map::from_iter([
+        let mut schema = Map::from_iter([
             ("type".to_owned(), json!("object")),
             ("properties".to_owned(), properties),
             ("required".to_owned(), required),
             ("additionalProperties".to_owned(), json!(false)),
-        ])
+        ]);
+        if matches!(self, Self::Purchase) {
+            schema.insert(
+                "oneOf".to_owned(),
+                json!([
+                    {"required":["purchase_id"]}, {"required":["idempotency_key"]}
+                ]),
+            );
+        }
+        schema
     }
 }
 
@@ -170,7 +182,8 @@ struct ContextArguments {
 #[serde(deny_unknown_fields)]
 struct PurchaseArguments {
     household_id: Uuid,
-    purchase_id: String,
+    purchase_id: Option<String>,
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -411,14 +424,39 @@ pub(super) async fn execute(
         ReadParameters::Purchase => {
             let args: PurchaseArguments = arguments(input)?;
             let entry = household(args.household_id)?;
-            if args.purchase_id.is_empty() || args.purchase_id.len() > 100 {
-                return Err(ErrorData::invalid_params(
-                    "Use the purchase ID returned by search_purchases.",
-                    None,
-                ));
-            }
-            let canonical_id = decode(&args.purchase_id, NodeKind::Purchase)
-                .or_else(|_| Uuid::parse_str(&args.purchase_id))
+            let purchase_id = match (args.purchase_id.as_deref(), args.idempotency_key.as_deref()) {
+                (Some(id), None) if !id.is_empty() && id.len() <= 100 => id,
+                (None, Some(key)) if valid_purchase_registration_key(key) => {
+                    let found = find_mcp_purchase_registration(
+                        pool,
+                        entry.household_id,
+                        entry.actor_id,
+                        key,
+                    )
+                    .await
+                    .map_err(|_| {
+                        ErrorData::internal_error(
+                            "Purchase registration could not be checked.",
+                            None,
+                        )
+                    })?;
+                    return Ok(CallToolResult::structured(match found {
+                        Some(id) => json!({
+                            "registration_status": "committed",
+                            "purchase_id": encode(NodeKind::Purchase, id).as_str(),
+                        }),
+                        None => json!({"registration_status": "not_found"}),
+                    }));
+                }
+                _ => {
+                    return Err(ErrorData::invalid_params(
+                        "Supply exactly one valid purchase_id or idempotency_key.",
+                        None,
+                    ));
+                }
+            };
+            let canonical_id = decode(purchase_id, NodeKind::Purchase)
+                .or_else(|_| Uuid::parse_str(purchase_id))
                 .map_err(|_| ErrorData::invalid_params("Use a valid purchase ID.", None))?;
             let data = query(
                 schema,

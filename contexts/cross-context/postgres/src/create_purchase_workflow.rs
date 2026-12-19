@@ -30,7 +30,7 @@ pub enum CreatePurchaseWorkflowAdapterError {
 mod mcp;
 pub use mcp::{
     McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, McpPurchaseEvidence,
-    McpPurchaseRequestError, create_mcp_pending_purchase,
+    McpPurchaseRequestError, create_mcp_pending_purchase, find_mcp_purchase_registration,
 };
 
 pub async fn create_purchase_workflow(
