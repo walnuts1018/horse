@@ -141,6 +141,8 @@ export function LedgerPage({
     moreError,
     refreshError,
     refreshing,
+    subscriptionError,
+    retrySubscription,
     hasNextPage,
     totalCount,
     correctionPages,
@@ -365,6 +367,8 @@ export function LedgerPage({
           refresh={refresh}
           refreshError={refreshError}
           refreshing={refreshing}
+          subscriptionError={subscriptionError}
+          retrySubscription={retrySubscription}
           highlightedEvidenceItem={highlightedEvidenceItem}
           setHighlightedEvidenceItem={setHighlightedEvidenceItem}
           filtersActive={filtersActive}

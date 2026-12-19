@@ -181,6 +181,18 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
   const refreshError = currentRefresh?.error ?? "";
   const refreshing = currentRefresh?.pending ?? false;
   const displayedMoreError = moreError || refreshError;
+  // 購読の停止はrefreshの成功では回復しないため、再取得のエラーとは別に保持して再接続できるようにする。
+  const [subscriptionState, setSubscriptionState] = useState<{
+    householdId: string;
+    error: string;
+  } | null>(null);
+  const subscriptionError =
+    subscriptionState?.householdId === householdId ? subscriptionState.error : "";
+  const [subscriptionAttempt, setSubscriptionAttempt] = useState(0);
+  const retrySubscription = useCallback(() => {
+    setSubscriptionState(null);
+    setSubscriptionAttempt((attempt) => attempt + 1);
+  }, []);
   useEffect(() => {
     activeRequestKey.current = requestKey;
   }, [requestKey]);
@@ -341,9 +353,8 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       },
       onError: (reason) => {
         // 購読が恒久停止したことを画面に伝えないと、一覧が古いまま気付けない。
-        setRefreshState({
-          requestKey: activeRequestKey.current,
-          pending: false,
+        setSubscriptionState({
+          householdId,
           error: reason instanceof Error ? reason.message : "購入履歴の更新を購読できませんでした",
         });
       },
@@ -355,7 +366,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         subscriptionRefreshTimer.current = null;
       }
     };
-  }, [householdId, relayEnvironment]);
+  }, [householdId, relayEnvironment, subscriptionAttempt]);
 
   useEffect(() => {
     if (options.loadAll && hasNext && !isLoadingNext && !displayedMoreError) {
@@ -370,6 +381,8 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     moreError: displayedMoreError,
     refreshError,
     refreshing,
+    subscriptionError,
+    retrySubscription,
     hasNextPage: hasNext,
     totalCount: data.purchases.totalCount,
     correctionPages,

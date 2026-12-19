@@ -27,6 +27,7 @@ import {
 import { useConfirm } from "../../../shared/ui";
 import { readLedgerPurchase } from "../api/read-ledger-purchase";
 import { loadConflictBaseline } from "./conflict-baseline";
+import { samePaymentAllocations } from "./payment-allocation-equivalence";
 import {
   createLedgerItemDraft,
   ledgerItemFieldPatch,
@@ -189,6 +190,45 @@ export function useLedgerPurchaseEditor({
       );
   };
 
+  // 保存中に入力された変更を失わないよう、サーバーの最新値へ手元の下書きを再適用する。
+  const rebaseItemDrafts = (
+    latest: Purchase,
+    submittedDrafts: Record<string, LedgerItemDraft | undefined>,
+    baselineDrafts: Record<string, LedgerItemDraft | undefined>,
+  ) => {
+    const rebasedDrafts = createLedgerItemDraftMap(latest);
+    for (const latestItem of latest.items) {
+      const baseline = baselineDrafts[latestItem.id];
+      const submitted = submittedDrafts[latestItem.id];
+      const current = latestItemDrafts.current[latestItem.id];
+      const serverDraft = rebasedDrafts[latestItem.id];
+      if (baseline && submitted && current && serverDraft)
+        rebasedDrafts[latestItem.id] = rebaseLedgerItemDraft(
+          current,
+          submitted,
+          baseline,
+          serverDraft,
+        );
+    }
+    return rebasedDrafts;
+  };
+
+  // 保存後の再取得と未保存変更の判定は、通常保存と競合解決の再送で同じ手順になる。
+  const applySavedPurchase = async (purchaseId: string, draft: PurchaseDraft) => {
+    await refresh();
+    const latest = await latestPurchase(purchaseId);
+    if (latest) installServerBaseline(latest, draft);
+    const savedSnapshot = ledgerPurchaseEditorSnapshot(draft, itemDrafts);
+    initialDraftSnapshot.current = savedSnapshot;
+    const hasLaterChanges = isLedgerPurchaseEditorDirty(
+      savedSnapshot,
+      latestPurchaseDraft.current,
+      latestItemDrafts.current,
+    );
+    setDirty(hasLaterChanges);
+    onDirtyChange(hasLaterChanges);
+  };
+
   const saveItemFields = async () => {
     const purchase = baselinePurchaseRef.current;
     const itemId = inlineItemIdRef.current;
@@ -225,21 +265,11 @@ export function useLedgerPurchaseEditor({
       const latest = await latestPurchase(purchase.id);
       if (!latest) throw new Error("保存後の購入記録を取得できませんでした");
       await refresh();
-      const currentDrafts = latestItemDrafts.current;
-      const rebasedDrafts = createLedgerItemDraftMap(latest);
-      for (const latestItem of latest.items) {
-        const previousBaseline = baselineItemDraftsRef.current[latestItem.id];
-        const submitted = latestItemDraftsAtStart[latestItem.id];
-        const current = currentDrafts[latestItem.id];
-        const serverDraft = rebasedDrafts[latestItem.id];
-        if (previousBaseline && submitted && current && serverDraft)
-          rebasedDrafts[latestItem.id] = rebaseLedgerItemDraft(
-            current,
-            submitted,
-            previousBaseline,
-            serverDraft,
-          );
-      }
+      const rebasedDrafts = rebaseItemDrafts(
+        latest,
+        latestItemDraftsAtStart,
+        baselineItemDraftsRef.current,
+      );
       installServerBaseline(latest, baselinePurchaseDraftRef.current);
       latestItemDrafts.current = rebasedDrafts;
       setItemDrafts(rebasedDrafts);
@@ -346,15 +376,7 @@ export function useLedgerPurchaseEditor({
       const latest = await latestPurchase(purchase.id);
       if (!latest) throw new Error("保存後の購入記録を取得できませんでした");
       await refresh();
-      const rebasedDrafts = createLedgerItemDraftMap(latest);
-      for (const latestItem of latest.items) {
-        const before = baselineBefore[latestItem.id];
-        const submitted = submittedDrafts[latestItem.id];
-        const current = latestItemDrafts.current[latestItem.id];
-        const server = rebasedDrafts[latestItem.id];
-        if (before && submitted && current && server)
-          rebasedDrafts[latestItem.id] = rebaseLedgerItemDraft(current, submitted, before, server);
-      }
+      const rebasedDrafts = rebaseItemDrafts(latest, submittedDrafts, baselineBefore);
       installServerBaseline(latest, baselinePurchaseDraftRef.current);
       latestItemDrafts.current = rebasedDrafts;
       setItemDrafts(rebasedDrafts);
@@ -573,8 +595,10 @@ export function useLedgerPurchaseEditor({
       paymentAccountId: payment.paymentAccountId,
       amountYen: payment.amountYen,
     }));
-    const paymentAllocationsChanged =
-      JSON.stringify(paymentAllocations) !== JSON.stringify(currentAllocations);
+    const paymentAllocationsChanged = !samePaymentAllocations(
+      paymentAllocations,
+      currentAllocations,
+    );
     if (
       paymentAllocationsChanged &&
       (paymentAllocations.some(
@@ -634,18 +658,7 @@ export function useLedgerPurchaseEditor({
           items,
         },
       });
-      await refresh();
-      const latest = await latestPurchase(purchase.id);
-      if (latest) installServerBaseline(latest, purchaseDraft);
-      const savedSnapshot = ledgerPurchaseEditorSnapshot(purchaseDraft, itemDrafts);
-      initialDraftSnapshot.current = savedSnapshot;
-      const hasLaterChanges = isLedgerPurchaseEditorDirty(
-        savedSnapshot,
-        latestPurchaseDraft.current,
-        latestItemDrafts.current,
-      );
-      setDirty(hasLaterChanges);
-      onDirtyChange(hasLaterChanges);
+      await applySavedPurchase(purchase.id, purchaseDraft);
       changeConflict(null);
       setItemUndo(null);
       setEditError("");
@@ -684,19 +697,8 @@ export function useLedgerPurchaseEditor({
                       ),
                     },
                   });
-                  await refresh();
-                  const refreshed = await latestPurchase(latest.id);
-                  if (refreshed) installServerBaseline(refreshed, purchaseDraft);
-                  const savedSnapshot = ledgerPurchaseEditorSnapshot(purchaseDraft, itemDrafts);
-                  initialDraftSnapshot.current = savedSnapshot;
-                  const hasLaterChanges = isLedgerPurchaseEditorDirty(
-                    savedSnapshot,
-                    latestPurchaseDraft.current,
-                    latestItemDrafts.current,
-                  );
-                  setDirty(hasLaterChanges);
+                  await applySavedPurchase(latest.id, purchaseDraft);
                   changeConflict(null);
-                  onDirtyChange(hasLaterChanges);
                 } catch (retryError) {
                   // 競合解決の再送はイベントハンドラから呼ばれるため、失敗を放置すると未処理のrejectになる。
                   setEditError(errorMessage(retryError));

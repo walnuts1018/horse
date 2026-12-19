@@ -2,7 +2,8 @@ import type { GraphQLTaggedNode, IEnvironment, MutationParameters } from "relay-
 
 import { commitMutation as commitRelayMutation } from "react-relay";
 
-import { getRelayEnvironment, MutationUserError } from "./household";
+import { ApiError, MutationUserError } from "./errors";
+import { getRelayEnvironment } from "./relay-environment";
 
 type MutationResponse = {
   __typename: string;
@@ -22,7 +23,7 @@ export function commitGraphQLMutation<TOperation extends MutationParameters, TRe
       variables,
       onCompleted: (response, errors) => {
         if (errors?.length) {
-          reject(new Error(errors[0]?.message ?? "GraphQLエラーが発生しました"));
+          reject(new ApiError(errors[0]?.message ?? "GraphQLエラーが発生しました"));
           return;
         }
         try {

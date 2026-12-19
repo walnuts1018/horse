@@ -185,7 +185,6 @@
 }
 
 .item-edit-row > input:focus,
-.yen-input:focus-within,
 .item-edit-row select:focus {
   background: var(--surface-tint);
   border-color: var(--border-subtle);
@@ -225,9 +224,16 @@
 .item-edit-row select {
   color: var(--muted-subtle);
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2395a199' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+
+  /* data URIのSVGはcurrentColorを継承しないため、chevronは現在の文字色から作る。 */
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentcolor 50%),
+    linear-gradient(135deg, currentcolor 50%, transparent 50%);
   background-repeat: no-repeat;
-  background-position: right 6px center;
+  background-position:
+    calc(100% - 12px) center,
+    calc(100% - 8px) center;
+  background-size: 5px 5px;
   padding-right: 20px;
 }
 

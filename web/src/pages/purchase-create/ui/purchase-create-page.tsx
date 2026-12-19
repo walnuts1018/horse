@@ -28,6 +28,7 @@ import {
 } from "../model/purchase-items";
 import { resolveInitialPaymentAccountId, usePurchasePayments } from "../model/purchase-payments";
 import { restorePurchaseRecording } from "../model/purchase-recording";
+import { useMobileKeyboardInset } from "../model/use-mobile-keyboard-inset";
 import { usePurchaseDraft } from "../model/use-purchase-draft";
 import { usePurchaseSubmission } from "../model/use-purchase-submission";
 import { EditPurchaseDetails, EditPurchaseMerchant } from "./edit-purchase-details";
@@ -132,51 +133,7 @@ function PurchaseCreatePageContent({
   const markUnsaved = useCallback(() => markUnsavedRef.current(), []);
   const [copiedPurchase, setCopiedPurchase] = useState<Purchase | null>(null);
   const [discardOutboxKey, setDiscardOutboxKey] = useState<string | null>(null);
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    let frame = 0;
-    let clearViewportHeight = viewport.height;
-    const updateKeyboardInset = () => {
-      window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(() => {
-        const composer = composerRef.current;
-        const active = document.activeElement;
-        if (!composer) return;
-        const editing =
-          active instanceof HTMLElement &&
-          composer.contains(active) &&
-          active.matches(
-            'textarea, [contenteditable="true"], input:not([type]), input:is([type="text"], [type="search"], [type="tel"], [type="email"], [type="url"], [type="number"])',
-          );
-        if (!editing) clearViewportHeight = viewport.height;
-        const overlap = Math.max(
-          clearViewportHeight - viewport.height,
-          window.innerHeight - viewport.height - viewport.offsetTop,
-        );
-        const keyboardOpen =
-          editing &&
-          window.matchMedia("(max-width: 760px)").matches &&
-          Math.abs(viewport.scale - 1) < 0.01 &&
-          overlap >= 80;
-        composer.toggleAttribute("data-keyboard-open", keyboardOpen);
-      });
-    };
-    updateKeyboardInset();
-    viewport.addEventListener("resize", updateKeyboardInset);
-    viewport.addEventListener("scroll", updateKeyboardInset);
-    window.addEventListener("resize", updateKeyboardInset);
-    document.addEventListener("focusin", updateKeyboardInset);
-    document.addEventListener("focusout", updateKeyboardInset);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      viewport.removeEventListener("resize", updateKeyboardInset);
-      viewport.removeEventListener("scroll", updateKeyboardInset);
-      window.removeEventListener("resize", updateKeyboardInset);
-      document.removeEventListener("focusin", updateKeyboardInset);
-      document.removeEventListener("focusout", updateKeyboardInset);
-    };
-  }, []);
+  useMobileKeyboardInset(composerRef);
   const outbox = usePurchaseOutbox(memberId, household.id);
   const householdOutbox = outbox.entries.filter(
     (entry) => entry.input.householdId === household.id,
@@ -309,9 +266,15 @@ function PurchaseCreatePageContent({
     return () => onUnsavedChanges(false);
   }, [hasUnsavedChanges, onUnsavedChanges]);
   useEffect(() => {
+    let active = true;
     void readHouseholdPurchases(household.id, 80)
-      .then(setHistory)
+      .then((purchases) => {
+        if (active) setHistory(purchases);
+      })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [household.id]);
   const recentPurchases = useMemo(
     () =>

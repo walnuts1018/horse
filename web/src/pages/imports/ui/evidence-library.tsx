@@ -36,6 +36,7 @@ export function EvidenceLibrary({
 }) {
   const files = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
+  const captureButton = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -63,14 +64,10 @@ export function EvidenceLibrary({
   const resetFilters = () =>
     onApplyDocumentFilters({ store: "", from: "", to: "", sourceKind: "", confirmed: "" });
 
+  // iOS Safariはユーザー操作の同期呼び出し以外でファイル選択を開けないため、自動クリックせず操作可能なボタンを表示する。
   useEffect(() => {
-    if (!captureRequested) return;
-    const frame = window.requestAnimationFrame(() => {
-      camera.current?.click();
-      onCaptureHandled();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [captureRequested, onCaptureHandled]);
+    if (captureRequested) captureButton.current?.focus();
+  }, [captureRequested]);
 
   async function upload(list: File[]) {
     if (pending || !list.length) return;
@@ -211,6 +208,28 @@ export function EvidenceLibrary({
           }}
         />
       </header>
+      {captureRequested && (
+        <output className="capture-request-banner">
+          <p>カメラで証憑を撮影できます。</p>
+          <div className="evidence-library-actions">
+            <button
+              ref={captureButton}
+              className="button button-primary"
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                camera.current?.click();
+                onCaptureHandled();
+              }}
+            >
+              <Camera size={16} aria-hidden="true" /> 撮影する
+            </button>
+            <button className="text-button" type="button" onClick={onCaptureHandled}>
+              閉じる
+            </button>
+          </div>
+        </output>
+      )}
       {error && <InlineError message={error} />}
       {(notice || pending) && <output>{pending ? "処理中…" : notice}</output>}
       <details

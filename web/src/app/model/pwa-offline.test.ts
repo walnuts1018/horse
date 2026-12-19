@@ -102,6 +102,16 @@ it("builds a scoped outbox purchase using both saved and currently entered items
   );
 });
 
+it("labels pending and failed outbox entries separately", () => {
+  const label = runInNewContext(
+    asset("offline-shell.js").replace("void start();", "outboxStatusLabel;"),
+  );
+  expect(label({ pending: 0, failed: 0 })).toBe("");
+  expect(label({ pending: 2, failed: 0 })).toBe("送信待ち 2件");
+  expect(label({ pending: 0, failed: 1 })).toBe("送信失敗 1件");
+  expect(label({ pending: 2, failed: 1 })).toBe("送信待ち 2件（送信失敗 1件）");
+});
+
 it("renders and parses offline datetimes in Asia/Tokyo independent of the process timezone", () => {
   const tokyo = runInNewContext(
     asset("offline-shell.js").replace("void start();", "tokyoDateTimeLocal;"),

@@ -96,6 +96,24 @@ function parseTokyoDateTimeLocal(value) {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
+function countOutboxStatuses(entries) {
+  return entries.reduce(
+    (counts, { status }) => {
+      if (status === "PENDING") counts.pending += 1;
+      else if (status === "FAILED") counts.failed += 1;
+      return counts;
+    },
+    { pending: 0, failed: 0 },
+  );
+}
+
+function outboxStatusLabel({ pending, failed }) {
+  if (!pending && !failed) return "";
+  if (!failed) return `送信待ち ${pending}件`;
+  if (!pending) return `送信失敗 ${failed}件`;
+  return `送信待ち ${pending}件（送信失敗 ${failed}件）`;
+}
+
 function emptyDraft(storageKey) {
   return {
     storageKey,
@@ -300,7 +318,7 @@ async function start() {
     }
     const storageKey = JSON.stringify([scope.memberId, scope.householdId]);
     let draft;
-    let outboxCount;
+    let outboxCounts;
     try {
       const transaction = database.transaction([draftsStore, outboxStore], "readonly");
       const pending = transaction
@@ -308,8 +326,7 @@ async function start() {
         .index("memberHousehold")
         .getAll([scope.memberId, scope.householdId]);
       const queued = new Promise((resolve, reject) => {
-        pending.onsuccess = () =>
-          resolve(pending.result.filter(({ status }) => status === "PENDING").length);
+        pending.onsuccess = () => resolve(countOutboxStatuses(pending.result));
         pending.onerror = () => reject(pending.error);
       });
       const stored = new Promise((resolve, reject) => {
@@ -322,13 +339,13 @@ async function start() {
         transaction.onerror = () => reject(transaction.error);
         transaction.onabort = () => reject(transaction.error);
       });
-      [draft, outboxCount] = await Promise.all([stored, queued, done]);
+      [draft, outboxCounts] = await Promise.all([stored, queued, done]);
     } finally {
       database.close();
     }
     if (!active || !scopesMatch(scope, readScope())) return;
     const updateOutboxStatus = () => {
-      outboxStatus.textContent = outboxCount ? `送信待ち ${outboxCount}件` : "";
+      outboxStatus.textContent = outboxStatusLabel(outboxCounts);
     };
     updateOutboxStatus();
 
@@ -562,7 +579,7 @@ async function start() {
           if (!active) return;
           hasUnsavedChanges = false;
           form.hidden = true;
-          outboxCount += 1;
+          outboxCounts.pending += 1;
           updateOutboxStatus();
           nextPurchase.hidden = false;
           if (typeof BroadcastChannel !== "undefined") {

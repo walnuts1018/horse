@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, createRelayEnvironment, getRelayEnvironment } from "./household";
+import { ApiError } from "./errors";
+import { createRelayEnvironment, getRelayEnvironment } from "./relay-environment";
 
 function sseResponse(chunks: Uint8Array[]): Response {
   const stream = new ReadableStream<Uint8Array>({

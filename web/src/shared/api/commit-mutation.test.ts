@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { assertGraphQLMutationSuccess } from "./commit-mutation";
-import { MutationUserError } from "./household";
+import { MutationUserError } from "./errors";
 
 describe("assertGraphQLMutationSuccess", () => {
   it("業務エラーはサーバーの文言とコードを保ったMutationUserErrorとして投げる", () => {

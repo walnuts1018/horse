@@ -56,6 +56,8 @@ export function LedgerPurchasesList({
   refresh,
   refreshError,
   refreshing,
+  subscriptionError,
+  retrySubscription,
   highlightedEvidenceItem,
   setHighlightedEvidenceItem,
   filtersActive,
@@ -78,6 +80,8 @@ export function LedgerPurchasesList({
   refresh: () => void | Promise<void>;
   refreshError: string;
   refreshing: boolean;
+  subscriptionError: string;
+  retrySubscription: () => void;
   highlightedEvidenceItem: string | null;
   setHighlightedEvidenceItem: (itemId: string | null) => void;
   filtersActive: boolean;
@@ -613,6 +617,14 @@ export function LedgerPurchasesList({
         )}
       </section>
       {moreError && <InlineError message={moreError} />}
+      {subscriptionError && (
+        <div className={styles.more}>
+          <InlineError message={subscriptionError} />
+          <button className="button button-soft" type="button" onClick={retrySubscription}>
+            リアルタイム更新を再接続
+          </button>
+        </div>
+      )}
       {moreError && !hasNextPage && (
         <div className={styles.more}>
           <button

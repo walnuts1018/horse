@@ -89,14 +89,9 @@ function AnalysisResults({
   );
   const ledgerHistoryComplete = hasOlderLedgerEntry || !hasMoreLedgerEntries;
   const ledgerScopeKey = `${household.id}:${startMonth}`;
-  const [autoLedgerState, setAutoLedgerState] = useState({
-    key: ledgerScopeKey,
-    pages: 0,
-  });
-  if (autoLedgerState.key !== ledgerScopeKey) {
-    setAutoLedgerState({ key: ledgerScopeKey, pages: 0 });
-  }
-  const autoLoadedLedgerPages = autoLedgerState.key === ledgerScopeKey ? autoLedgerState.pages : 0;
+  // 期間を切り替えたら自動読み込みの回数も0から数え直せるよう、スコープごとの回数を保持する。
+  const [autoLedgerPages, setAutoLedgerPages] = useState<Record<string, number>>({});
+  const autoLoadedLedgerPages = autoLedgerPages[ledgerScopeKey] ?? 0;
 
   useEffect(() => {
     if (
@@ -107,11 +102,10 @@ function AnalysisResults({
       autoLoadedLedgerPages < MAX_AUTO_LEDGER_PAGES
     ) {
       queueMicrotask(() => {
-        setAutoLedgerState((current) =>
-          current.key === ledgerScopeKey
-            ? { key: ledgerScopeKey, pages: current.pages + 1 }
-            : { key: ledgerScopeKey, pages: 1 },
-        );
+        setAutoLedgerPages((current) => ({
+          ...current,
+          [ledgerScopeKey]: (current[ledgerScopeKey] ?? 0) + 1,
+        }));
       });
       loadMoreLedgerEntries();
     }
