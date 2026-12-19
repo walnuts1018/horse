@@ -448,6 +448,26 @@ test("ホームの月支出から当月の買い物に絞り込む", async ({ pa
   ).toBeVisible();
   await expect(page.getByText("当月のE2E店舗", { exact: true })).toBeVisible();
   await expect(page.getByText("先月だけのE2E店舗", { exact: true })).toHaveCount(0);
+
+  const listUrl = page.url();
+  const row = page.getByRole("button", { name: /当月のE2E店舗/ });
+  await row.click();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  const detailUrl = page.url();
+  await page.goBack();
+  await expect(page).toHaveURL(listUrl);
+
+  await row.click();
+  await expect(page).toHaveURL(detailUrl);
+  await row.click();
+  await expect(page).toHaveURL(listUrl);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/households/${householdId}/?$`));
+
+  await page.goto(detailUrl);
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await row.click();
+  await expect(page).toHaveURL(listUrl);
 });
 
 test("精算で贈与を記録し、贈与の取引として保存する", async ({ page, request, baseURL }) => {
