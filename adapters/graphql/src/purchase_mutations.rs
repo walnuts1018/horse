@@ -744,19 +744,11 @@ pub struct EditPendingPurchaseItemInput {
     value: PurchaseItemInput,
 }
 
-pub async fn edit_pending_purchase(
-    ctx: &Context<'_>,
+pub fn parse_purchase_replacement(
+    actor_id: Uuid,
     input: EditPendingPurchaseInput,
-) -> Result<CreatePurchaseResult> {
-    use bookkeeping_application::{
-        purchase_mutations::PurchaseMutationHandler, workflow_failure::WorkflowFailure,
-    };
-
-    let actor = crate::actor(ctx)?;
-    let purchase_id = match decode_node_id(&input.purchase_id, "Purchase") {
-        Ok(id) => id,
-        Err(error) => return Ok(error.into()),
-    };
+) -> std::result::Result<EditPendingPurchase, PurchaseMutationUserError> {
+    let purchase_id = decode_node_id(&input.purchase_id, "Purchase")?;
     let item_ids = input
         .items
         .iter()
@@ -766,13 +758,9 @@ pub async fn edit_pending_purchase(
                 .map(|id| decode_node_id(id, "PurchaseItem"))
                 .transpose()
         })
-        .collect::<std::result::Result<Vec<_>, _>>();
-    let item_ids = match item_ids {
-        Ok(ids) => ids,
-        Err(error) => return Ok(error.into()),
-    };
-    let mut parsed = match parse_create_input(
-        actor.0,
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut parsed = parse_create_input(
+        actor_id,
         CreatePurchaseInput {
             idempotency_key: input.idempotency_key,
             household_id: input.household_id,
@@ -788,17 +776,12 @@ pub async fn edit_pending_purchase(
             manual_amount_override_reason: None,
             items: input.items.into_iter().map(|item| item.value).collect(),
         },
-    ) {
-        Ok(value) => value,
-        Err(error) => return Ok(error.into()),
-    };
-    let Some(details) = parsed.recording else {
-        return Ok(bad_input().into());
-    };
+    )?;
+    let details = parsed.recording.ok_or_else(bad_input)?;
     parsed.command.purchase_id =
         PurchaseId::new(purchase_id.to_string()).expect("UUID is nonempty");
     let mut fingerprint = Sha256::new();
-    fingerprint.update(actor.0.as_bytes());
+    fingerprint.update(actor_id.as_bytes());
     fingerprint.update(purchase_id.as_bytes());
     fingerprint.update(input.expected_revision.to_be_bytes());
     fingerprint.update(parsed.persistence.request_fingerprint);
@@ -808,21 +791,35 @@ pub async fn edit_pending_purchase(
             item.item_id = ItemId::new(id.to_string()).expect("UUID is nonempty");
         }
     }
+    Ok(EditPendingPurchase {
+        submitted: RecordSimplePurchase {
+            actor_id,
+            household_id: parsed.household_id,
+            idempotency_key: parsed.persistence.idempotency_key,
+            request_fingerprint: fingerprint.finalize().into(),
+            purchase: parsed.command,
+            details,
+        },
+        expected_revision: i64::from(input.expected_revision),
+    })
+}
+
+pub async fn edit_pending_purchase(
+    ctx: &Context<'_>,
+    input: EditPendingPurchaseInput,
+) -> Result<CreatePurchaseResult> {
+    use bookkeeping_application::{
+        purchase_mutations::PurchaseMutationHandler, workflow_failure::WorkflowFailure,
+    };
+
+    let actor = crate::actor(ctx)?;
+    let command = match parse_purchase_replacement(actor.0, input) {
+        Ok(command) => command,
+        Err(error) => return Ok(error.into()),
+    };
+    let household_id = command.submitted.household_id;
     let handler = ctx.data::<std::sync::Arc<dyn PurchaseMutationHandler>>()?;
-    let recorded = match handler
-        .edit_pending_purchase(EditPendingPurchase {
-            submitted: RecordSimplePurchase {
-                actor_id: actor.0,
-                household_id: parsed.household_id,
-                idempotency_key: parsed.persistence.idempotency_key,
-                request_fingerprint: fingerprint.finalize().into(),
-                purchase: parsed.command,
-                details,
-            },
-            expected_revision: i64::from(input.expected_revision),
-        })
-        .await
-    {
+    let recorded = match handler.edit_pending_purchase(command).await {
         Ok(recorded) => recorded,
         Err(WorkflowFailure::Decision(_)) => return Ok(bad_input().into()),
         Err(WorkflowFailure::NotFound) => return Ok(not_found().into()),
@@ -833,13 +830,7 @@ pub async fn edit_pending_purchase(
         dyn bookkeeping_application::purchase_search_query::PurchaseSearchQuery,
     >>()?;
     Ok(Box::new(CreatePurchaseSuccess {
-        result: purchase_result(
-            &**query,
-            actor.0,
-            parsed.household_id,
-            &recorded.purchase_id,
-        )
-        .await?,
+        result: purchase_result(&**query, actor.0, household_id, &recorded.purchase_id).await?,
     })
     .into())
 }

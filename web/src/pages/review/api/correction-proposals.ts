@@ -1,0 +1,121 @@
+import { z } from "zod";
+
+const proposal = z.object({
+  id: z.string(),
+  purchase_id: z.string(),
+  base_revision: z.number().int(),
+  current_revision: z.number().int(),
+  merchant: z.string(),
+  reason: z.string(),
+  previous: z.unknown(),
+  proposed: z.unknown(),
+  status: z.enum(["pending", "stale", "applied"]),
+  created_at: z.string(),
+});
+
+const page = z.object({
+  proposals: z.array(proposal),
+  next_cursor: z.string().nullable(),
+});
+
+const balance = z.object({
+  member_id: z.string(),
+  display_name: z.string(),
+  amount_yen: z.number().int(),
+  burden_yen: z.number().int().optional(),
+  personal_payments_yen: z.number().int().optional(),
+});
+
+const preview = z.object({
+  preview_id: z.string().nullable(),
+  expires_at: z.string().nullable(),
+  conflicts: z.array(
+    z.object({ proposal_id: z.string(), purchase_id: z.string(), reason: z.string() }),
+  ),
+  changes: z.array(
+    z.object({
+      proposal_ids: z.array(z.string()),
+      purchase_id: z.string(),
+      merchant: z.string(),
+      before_yen: z.number().int(),
+      after_yen: z.number().int(),
+      before_occurred_at: z.string(),
+      after_occurred_at: z.string(),
+      previous: z.unknown().optional(),
+      proposed: z.unknown().optional(),
+    }),
+  ),
+  settlement_before: z.array(balance),
+  settlement_after: z.array(balance),
+  shared_before_yen: z.number().int().optional(),
+  shared_after_yen: z.number().int().optional(),
+  unknown_before_yen: z.number().int().optional(),
+  unknown_after_yen: z.number().int().optional(),
+});
+
+export type CorrectionProposal = z.infer<typeof proposal>;
+export type CorrectionPreview = z.infer<typeof preview>;
+
+export const CORRECTION_BATCH_LIMIT = 100;
+
+async function request(path: "list" | "preview" | "apply", payload: unknown, signal?: AbortSignal) {
+  const response = await fetch(`/purchases/correction-proposals/${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!response.ok) {
+    if (response.status === 409) {
+      throw new Error(
+        "提案が更新されたか、確認の期限が切れました。変更内容を確認し直してください。",
+      );
+    }
+    if (response.status === 403) {
+      throw new Error("ページを開き直してから再試行してください。");
+    }
+    throw new Error(
+      path === "list"
+        ? "訂正提案を読み込めませんでした。"
+        : path === "preview"
+          ? "変更内容を確認できませんでした。"
+          : "適用結果を取得できませんでした。一覧を更新して確認してください。",
+    );
+  }
+  return response.json() as Promise<unknown>;
+}
+
+export async function listCorrectionProposals(
+  householdId: string,
+  after: string | null,
+  signal?: AbortSignal,
+) {
+  return page.parse(
+    await request(
+      "list",
+      { household_id: householdId, limit: CORRECTION_BATCH_LIMIT, ...(after ? { after } : {}) },
+      signal,
+    ),
+  );
+}
+
+export async function previewCorrectionProposals(householdId: string, proposalIds: string[]) {
+  return preview.parse(
+    await request("preview", { household_id: householdId, proposal_ids: proposalIds }),
+  );
+}
+
+export async function applyCorrectionProposals(
+  householdId: string,
+  proposalIds: string[],
+  previewId: string,
+) {
+  return preview.parse(
+    await request("apply", {
+      household_id: householdId,
+      proposal_ids: proposalIds,
+      preview_id: previewId,
+    }),
+  );
+}

@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 export function LedgerRangeToggle({
   enabled,
   onToggle,
@@ -23,10 +25,12 @@ export function LedgerSelectionSummary({
   count,
   unit,
   onClear,
+  additionalAction,
 }: {
   count: number;
   unit: "件" | "品目";
   onClear: () => void;
+  additionalAction?: ReactNode;
 }) {
   return (
     <section className="panel ledger-bulk-actions" aria-label="選択中の記録">
@@ -34,6 +38,7 @@ export function LedgerSelectionSummary({
         {count}
         {unit}を選択中
       </output>
+      {additionalAction}
       <button className="text-button" type="button" onClick={onClear}>
         選択解除
       </button>

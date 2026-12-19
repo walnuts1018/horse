@@ -372,6 +372,7 @@ pub(super) async fn purchase_context(
                 ELSE NULL END,
             'latest_mcp_review', review.audit,
             'correction_proposals', COALESCE(proposals.rows, '[]'::jsonb),
+            'timestamp_corrections', COALESCE(timestamps.rows, '[]'::jsonb),
             'evidence', COALESCE(evidence.rows, '[]'::jsonb)
         )), '{}'::jsonb) AS payload
         FROM purchases p
@@ -410,13 +411,26 @@ pub(super) async fn purchase_context(
             SELECT jsonb_agg(to_jsonb(proposal) ORDER BY proposal.created_at DESC, proposal.id DESC) AS rows
             FROM (
                 SELECT q.id, q.proposed_by, m.display_name AS actor_name, q.created_at, q.base_revision,
-                       q.reason, q.previous, q.proposed, (q.base_revision <> p.revision) AS stale
+                       q.reason, q.previous, q.proposed,
+                       CASE WHEN q.approval IS NOT NULL THEN 'applied'
+                            WHEN q.base_revision <> p.revision THEN 'stale' ELSE 'pending' END AS status,
+                       (q.approval IS NULL AND q.base_revision <> p.revision) AS stale
                 FROM mcp_purchase_correction_proposals q
                 JOIN members m ON m.id = q.proposed_by
                 WHERE q.household_id = p.household_id AND q.purchase_id = p.id
                 ORDER BY q.created_at DESC, q.id DESC LIMIT 10
             ) proposal
         ) proposals ON true
+        LEFT JOIN LATERAL (
+            SELECT jsonb_agg(to_jsonb(operation) ORDER BY operation.revision DESC) AS rows
+            FROM (
+                SELECT c.base_revision + 1 AS revision, c.member_id,
+                       c.before_occurred_at, c.before_date_precision, c.occurred_at, c.changed_at
+                FROM purchase_timestamp_corrections c
+                WHERE c.household_id = p.household_id AND c.purchase_id = p.id
+                ORDER BY c.base_revision DESC LIMIT 10
+            ) operation
+        ) timestamps ON true
         WHERE p.household_id = $1 AND p.id = ANY($3)
           AND EXISTS (
               SELECT 1 FROM household_members
@@ -435,6 +449,14 @@ pub(super) async fn purchase_context(
             encode_member_fields(&mut purchase["registered_by"], &["member_id"]);
             encode_member_fields(&mut purchase["confirmed_by"], &["member_id"]);
             encode_member_fields(&mut purchase["latest_mcp_review"], &["actor_member_id"]);
+            if let Some(changes) = purchase
+                .get_mut("timestamp_corrections")
+                .and_then(Value::as_array_mut)
+            {
+                for change in changes {
+                    encode_member_fields(change, &["member_id"]);
+                }
+            }
             if let Some(proposals) = purchase
                 .get_mut("correction_proposals")
                 .and_then(Value::as_array_mut)

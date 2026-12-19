@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import type { Household } from "../../../shared/api";
 import type { PurchaseBulkEditController } from "../model/purchase-bulk-edit";
 
@@ -10,10 +12,12 @@ export function PurchaseBulkActions({
   accounts,
   bulkEdit,
   showSelectionControls,
+  mergeAction,
 }: {
   accounts: Household["accounts"];
   bulkEdit: PurchaseBulkEditController;
   showSelectionControls: boolean;
+  mergeAction?: ReactNode;
 }) {
   return (
     <>
@@ -22,6 +26,7 @@ export function PurchaseBulkActions({
           count={bulkEdit.selectedCount}
           unit="件"
           onClear={bulkEdit.clearSelection}
+          additionalAction={mergeAction}
         />
       )}
       {showSelectionControls && bulkEdit.selectedCount > 0 && bulkEdit.canApply && (

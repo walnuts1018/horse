@@ -1,5 +1,6 @@
 mod household_export;
 mod mcp;
+mod purchase_correction_approvals;
 pub use mcp::gateway::{McpGatewayConfig, router as mcp_gateway_router};
 
 use async_graphql::{Data, http::ALL_WEBSOCKET_PROTOCOLS};
@@ -94,6 +95,26 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/documents/{id}/confirm",
             post(confirm_document_evidence).layer(same_origin.clone()),
+        )
+        .route(
+            "/purchases/merge/preview",
+            post(mcp::purchase_merge_tools::http_preview).layer(same_origin.clone()),
+        )
+        .route(
+            "/purchases/merge",
+            post(mcp::purchase_merge_tools::http_apply).layer(same_origin.clone()),
+        )
+        .route(
+            "/purchases/correction-proposals/list",
+            post(purchase_correction_approvals::list_web).layer(same_origin.clone()),
+        )
+        .route(
+            "/purchases/correction-proposals/preview",
+            post(purchase_correction_approvals::preview_web).layer(same_origin.clone()),
+        )
+        .route(
+            "/purchases/correction-proposals/apply",
+            post(purchase_correction_approvals::apply_web).layer(same_origin.clone()),
         )
         .route("/events", get(events))
         .route(

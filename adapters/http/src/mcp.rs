@@ -37,6 +37,8 @@ mod observation_tools;
 mod pending_purchase_tool;
 #[path = "mcp_pending_review_reads.rs"]
 mod pending_review_reads;
+#[path = "mcp_purchase_merge_tools.rs"]
+pub(crate) mod purchase_merge_tools;
 #[path = "mcp_purchase_values.rs"]
 mod purchase_values;
 #[path = "mcp_read_contract.rs"]
@@ -47,6 +49,8 @@ mod read_tools;
 pub(crate) mod receipt_upload;
 #[path = "mcp_purchase_review_tools.rs"]
 mod review_tools;
+#[path = "mcp_timestamp_corrections.rs"]
+mod timestamp_corrections;
 #[path = "mcp_transfer_revisions.rs"]
 mod transfer_revisions;
 #[path = "mcp_update_purchase.rs"]
@@ -176,6 +180,32 @@ impl ServerHandler for Horse {
             .await?
             .into());
         }
+        if purchase_merge_tools::contains(&request.name) {
+            return Ok(purchase_merge_tools::execute(
+                &self.pool,
+                &households.0,
+                &request.name,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+        if crate::purchase_correction_approvals::NAMES.contains(&request.name.as_ref()) {
+            return Ok(crate::purchase_correction_approvals::mcp(
+                &self.pool,
+                &request.name,
+                request.arguments,
+                |household_id| {
+                    households
+                        .0
+                        .iter()
+                        .find(|household| household.household_id == household_id)
+                        .map(|household| household.actor_id)
+                },
+            )
+            .await?
+            .into());
+        }
         if review_tools::contains(&request.name) {
             return Ok(review_tools::run(
                 &self.pool,
@@ -185,6 +215,13 @@ impl ServerHandler for Horse {
             )
             .await?
             .into());
+        }
+        if request.name == timestamp_corrections::NAME {
+            return Ok(
+                timestamp_corrections::run(&self.pool, &households.0, request.arguments)
+                    .await?
+                    .into(),
+            );
         }
         if transfer_revisions::contains(&request.name) {
             return Ok(transfer_revisions::execute(
@@ -235,9 +272,12 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .chain(evidence_memos::tools())
         .chain(std::iter::once(receipt_upload::tool()))
         .chain(review_tools::tools())
+        .chain(purchase_merge_tools::tools())
+        .chain(crate::purchase_correction_approvals::tools())
         .chain(std::iter::once(update_purchase_tool::tool()))
         .chain(observation_tools::tools())
         .chain(transfer_revisions::tools())
+        .chain(std::iter::once(timestamp_corrections::tool()))
         .chain(
             management_tools::ManagementTool::ALL
                 .into_iter()

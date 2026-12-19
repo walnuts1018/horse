@@ -1,0 +1,308 @@
+import { z } from "zod";
+
+import type { CorrectionPreview, CorrectionProposal } from "../api/correction-proposals";
+
+import { householdMemberId, type Household } from "../../../shared/api";
+import { formatYen } from "../../../shared/lib";
+
+const conflictLabels: Record<string, string> = {
+  stale: "会計が更新されたため、最新の内容で提案し直してください。",
+  already_applied: "すでに適用されています。",
+  multiple_proposals: "変更が重なる提案です。同じ会計から1件だけ選んでください。",
+  unsupported_purchase: "この会計は訂正提案から変更できません。",
+  invalid_proposal: "提案された変更の内容を確認してください。",
+};
+
+const when = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  dateStyle: "short",
+  timeStyle: "short",
+  hourCycle: "h23",
+});
+
+export function formatWhen(value: string, dateOnly = false) {
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime())) return "日時不明";
+  if (dateOnly) return parsed.toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo" });
+  return when.format(parsed);
+}
+
+const payer = z.object({
+  kind: z.string(),
+  member_id: z.string().nullish(),
+  memberId: z.string().nullish(),
+});
+
+const stored = z.object({
+  payer: payer.nullish(),
+  recording: z.object({ payer: payer.nullish() }).nullish(),
+  merchant: z.string().optional(),
+  occurred_at: z.string().optional(),
+  occurredAt: z.string().optional(),
+  date_precision: z.string().optional(),
+  datePrecision: z.string().optional(),
+  items: z.array(z.unknown()).optional(),
+});
+const lineShape = z.object({
+  name: z.string(),
+  amount_yen: z.number().int().optional(),
+  amountYen: z.number().int().optional(),
+});
+const lineWrapper = z.object({ value: z.unknown() });
+
+function details(payload: unknown, members: Household["members"]) {
+  const record = stored.safeParse(payload).data;
+  if (!record) return null;
+  const occurredAt = record.occurred_at ?? record.occurredAt;
+  const source = record.recording?.payer ?? record.payer;
+  const payerId = source?.member_id ?? source?.memberId;
+  const payerLabel =
+    source?.kind.toUpperCase() === "SHARED"
+      ? "共用"
+      : source?.kind.toUpperCase() === "MEMBER" && payerId
+        ? (members.find(({ id }) => id === householdMemberId(payerId))?.displayName ??
+          "登録時のメンバー")
+        : source
+          ? "未確認"
+          : null;
+  const lines = (record.items ?? []).flatMap((row) => {
+    const nested = lineWrapper.safeParse(row).data?.value;
+    const line = lineShape.safeParse(nested ?? row).data;
+    const yen = line?.amount_yen ?? line?.amountYen;
+    return line && yen !== undefined ? [{ name: line.name, yen }] : [];
+  });
+  return {
+    merchant: record.merchant,
+    occurredAt: occurredAt
+      ? formatWhen(occurredAt, (record.date_precision ?? record.datePrecision) === "DATE_ONLY")
+      : null,
+    payerLabel,
+    lines,
+    total: lines.reduce((sum, line) => sum + line.yen, 0),
+  };
+}
+
+export function ProposalVersions({
+  merchant,
+  reason,
+  previous,
+  proposed,
+  members,
+}: {
+  merchant: string;
+  reason?: string;
+  previous: unknown;
+  proposed: unknown;
+  members: Household["members"];
+}) {
+  const before = details(previous, members);
+  const after = details(proposed, members);
+  return (
+    <details className="correction-proposal-versions">
+      <summary>提案の内訳</summary>
+      {reason && <p>{reason}</p>}
+      <div className="correction-proposal-snapshots">
+        {(
+          [
+            ["変更前", before],
+            ["提案", after],
+          ] as const
+        ).map(([label, snapshot]) => (
+          <section key={label}>
+            <h4>{label}</h4>
+            {snapshot ? (
+              <>
+                <p>
+                  {snapshot.merchant || merchant || "店舗名なし"} ·{" "}
+                  {snapshot.occurredAt ?? "日時不明"}
+                </p>
+                {snapshot.payerLabel && <p>支払元: {snapshot.payerLabel}</p>}
+                {snapshot.lines.length > 0 && (
+                  <ul>
+                    {snapshot.lines.map(({ name, yen }, index) => (
+                      <li key={index}>
+                        <span>{name}</span>
+                        <span>{formatYen(yen)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <strong>{formatYen(snapshot.total)}</strong>
+              </>
+            ) : (
+              <p>内訳なし</p>
+            )}
+          </section>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function balanceLabel(amount: number) {
+  if (amount === 0) return formatYen(0);
+  return `${formatYen(Math.abs(amount))}${amount < 0 ? "支払い" : "受け取り"}`;
+}
+
+export function PreviewDetails({
+  impact,
+  rows,
+  members,
+  onExcludeConflicts,
+}: {
+  impact: CorrectionPreview;
+  rows: readonly CorrectionProposal[];
+  members: Household["members"];
+  onExcludeConflicts?: () => void;
+}) {
+  const before = new Map(impact.settlement_before.map((row) => [row.member_id, row]));
+  const after = new Map(impact.settlement_after.map((row) => [row.member_id, row]));
+  const memberIds = [...new Set([...before.keys(), ...after.keys()])];
+  const changedBalances = memberIds.flatMap((id) => {
+    const old = before.get(id);
+    const next = after.get(id);
+    const oldAmount = old?.amount_yen ?? 0;
+    const nextAmount = next?.amount_yen ?? 0;
+    const oldBurden = old?.burden_yen;
+    const nextBurden = next?.burden_yen;
+    const oldPayment = old?.personal_payments_yen;
+    const nextPayment = next?.personal_payments_yen;
+    return oldAmount === nextAmount && oldBurden === nextBurden && oldPayment === nextPayment
+      ? []
+      : [
+          {
+            id,
+            name: next?.display_name ?? old?.display_name,
+            oldAmount,
+            nextAmount,
+            oldBurden,
+            nextBurden,
+            oldPayment,
+            nextPayment,
+          },
+        ];
+  });
+  const otherBalances = [
+    { name: "共用の繰越金", before: impact.shared_before_yen, after: impact.shared_after_yen },
+    { name: "支払元未確認", before: impact.unknown_before_yen, after: impact.unknown_after_yen },
+  ].filter(
+    (line) => line.before !== undefined && line.after !== undefined && line.before !== line.after,
+  );
+  return (
+    <div className="correction-proposal-preview">
+      {impact.conflicts.length > 0 ? (
+        <>
+          <ul className="correction-proposal-conflicts">
+            {impact.conflicts.map(({ proposal_id, reason }) => {
+              const row = rows.find(({ id }) => id === proposal_id);
+              return (
+                <li key={proposal_id}>
+                  <strong>{row?.merchant || "この会計"}</strong>
+                  {row && <span>{row.reason}</span>}
+                  <span>{conflictLabels[reason] ?? "現在の状態では適用できません。"}</span>
+                </li>
+              );
+            })}
+          </ul>
+          {onExcludeConflicts && (
+            <button type="button" className="button button-soft" onClick={onExcludeConflicts}>
+              競合した提案を選択から外す
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <section>
+            <h3>未精算額への影響</h3>
+            {changedBalances.length || otherBalances.length ? (
+              <dl>
+                {changedBalances.map((member) => (
+                  <div key={member.id}>
+                    <dt>{member.name ?? "メンバー"}</dt>
+                    <dd>
+                      <span>
+                        {balanceLabel(member.oldAmount)} → {balanceLabel(member.nextAmount)}
+                      </span>
+                      {member.oldBurden !== undefined &&
+                        member.nextBurden !== undefined &&
+                        member.oldBurden !== member.nextBurden && (
+                          <small>
+                            負担: {formatYen(member.oldBurden)} → {formatYen(member.nextBurden)}
+                          </small>
+                        )}
+                      {member.oldPayment !== undefined &&
+                        member.nextPayment !== undefined &&
+                        member.oldPayment !== member.nextPayment && (
+                          <small>
+                            立替: {formatYen(member.oldPayment)} → {formatYen(member.nextPayment)}
+                          </small>
+                        )}
+                    </dd>
+                  </div>
+                ))}
+                {otherBalances.map(({ name, before: old, after: next }) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>
+                      {formatYen(old)} → {formatYen(next)}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p>未精算額は変わりません。</p>
+            )}
+          </section>
+          <details>
+            <summary>会計ごとの変更</summary>
+            <ul className="correction-proposal-changes">
+              {impact.changes.map((change) => {
+                const source = rows.find(({ id }) => change.proposal_ids.includes(id));
+                const previous = change.previous ?? source?.previous;
+                const proposed = change.proposed ?? source?.proposed;
+                const old = details(previous, members);
+                const next = details(proposed, members);
+                return (
+                  <li key={change.purchase_id}>
+                    <strong>{change.merchant || "店舗名なし"}</strong>
+                    <span>
+                      {formatYen(change.before_yen)} → {formatYen(change.after_yen)}
+                    </span>
+                    {change.before_occurred_at !== change.after_occurred_at && (
+                      <span>
+                        {formatWhen(change.before_occurred_at)} →{" "}
+                        {formatWhen(change.after_occurred_at)}
+                      </span>
+                    )}
+                    {old?.merchant && next?.merchant && old.merchant !== next.merchant && (
+                      <span>
+                        {old.merchant} → {next.merchant}
+                      </span>
+                    )}
+                    {old?.payerLabel && next?.payerLabel && old.payerLabel !== next.payerLabel && (
+                      <span>
+                        支払元: {old.payerLabel} → {next.payerLabel}
+                      </span>
+                    )}
+                    {old && next && old.lines.length !== next.lines.length && (
+                      <span>
+                        品目: {old.lines.length}件 → {next.lines.length}件
+                      </span>
+                    )}
+                    <ProposalVersions
+                      merchant={change.merchant}
+                      reason={change.proposal_ids.length === 1 ? source?.reason : undefined}
+                      previous={previous}
+                      proposed={proposed}
+                      members={members}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        </>
+      )}
+    </div>
+  );
+}

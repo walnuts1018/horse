@@ -565,11 +565,20 @@ pub(super) async fn execute(
             let canonical_id = decode(requested_purchase_id, NodeKind::Purchase)
                 .or_else(|_| Uuid::parse_str(requested_purchase_id))
                 .map_err(|_| ErrorData::invalid_params("Use a valid purchase ID.", None))?;
+            let merged_into = cross_context_postgres::purchase_merge::merged_into(
+                pool,
+                entry.household_id,
+                entry.actor_id,
+                canonical_id,
+            )
+            .await
+            .map_err(super::purchase_merge_tools::tool_error)?;
+            let visible_id = merged_into.unwrap_or(canonical_id);
             let data = query(
                 schema,
                 entry,
                 &format!("{DETAIL_QUERY}\n{PURCHASE_FIELDS}"),
-                json!({ "id": encode(NodeKind::Purchase, canonical_id).as_str() }),
+                json!({ "id": encode(NodeKind::Purchase, visible_id).as_str() }),
             )
             .await?;
             if data["node"]["householdId"].as_str()
@@ -585,7 +594,12 @@ pub(super) async fn execute(
                 let context = store::purchase_context(pool, entry, &[id]).await?;
                 attach_purchase_context(&mut result, &context[id.to_string()]);
             }
-            args.response_format.purchase(result)?
+            let mut response = args.response_format.purchase(result)?;
+            if let Some(destination) = merged_into {
+                response["merged_from"] = json!(encode(NodeKind::Purchase, canonical_id).as_str());
+                response["merged_into"] = json!(encode(NodeKind::Purchase, destination).as_str());
+            }
+            response
         }
         ReadParameters::Observations => {
             let args: PageArguments = arguments(input, &input_schema)?;

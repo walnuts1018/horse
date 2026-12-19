@@ -1,0 +1,670 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use bookkeeping_application::{
+    actual_settlement::ActualSettlement, simple_purchase::EditPendingPurchase,
+};
+use chrono::{DateTime, Utc};
+use diesel::{
+    OptionalExtension, QueryableByName, sql_query,
+    sql_types::{Array, BigInt, Bool, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
+};
+use diesel_async::{AsyncConnection, RunQueryDsl};
+use horse_authorization::{Operation, authorize};
+use horse_postgres_common::{
+    AsyncPgConnection, PgPool, TOKYO_OFFSET, TransactionError, with_serializable_transaction,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub const MAX_PROPOSALS: usize = 100;
+const MAX_ACTIVE_PREVIEWS: i64 = 10;
+
+#[derive(Clone, Copy)]
+pub struct Actor {
+    pub household_id: Uuid,
+    pub member_id: Uuid,
+}
+
+pub type BuildReplacement = fn(Actor, Uuid, i64, Uuid, Value) -> Option<EditPendingPurchase>;
+
+#[derive(Debug)]
+pub enum Error {
+    InvalidInput,
+    Forbidden,
+    Conflict,
+    Persistence,
+}
+
+type TxError = TransactionError<Exit>;
+enum Exit {
+    Failure(Error),
+    Simulated(Box<Preview>),
+}
+
+fn fail(error: Error) -> TxError {
+    TransactionError::Workflow(Exit::Failure(error))
+}
+
+fn finish(error: TxError) -> Error {
+    match error {
+        TransactionError::Workflow(Exit::Failure(error)) => error,
+        TransactionError::Database(error)
+            if horse_postgres_common::is_retryable_serialization_or_deadlock(&error) =>
+        {
+            Error::Conflict
+        }
+        _ => Error::Persistence,
+    }
+}
+
+#[derive(QueryableByName)]
+struct Proposal {
+    #[diesel(sql_type = SqlUuid)]
+    id: Uuid,
+    #[diesel(sql_type = SqlUuid)]
+    purchase_id: Uuid,
+    #[diesel(sql_type = BigInt)]
+    base_revision: i64,
+    #[diesel(sql_type = BigInt)]
+    current_revision: i64,
+    #[diesel(sql_type = Text)]
+    merchant: String,
+    #[diesel(sql_type = Timestamptz)]
+    occurred_at: DateTime<Utc>,
+    #[diesel(sql_type = Text)]
+    reason: String,
+    #[diesel(sql_type = Jsonb)]
+    previous: Value,
+    #[diesel(sql_type = Jsonb)]
+    proposed: Value,
+    #[diesel(sql_type = Bool)]
+    applied: bool,
+    #[diesel(sql_type = Bool)]
+    confirmed: bool,
+    #[diesel(sql_type = Timestamptz)]
+    created_at: DateTime<Utc>,
+}
+
+fn proposal_status(row: &Proposal) -> &'static str {
+    if row.applied {
+        "applied"
+    } else if row.base_revision != row.current_revision || !row.confirmed {
+        "stale"
+    } else {
+        "pending"
+    }
+}
+
+const SELECT_PROPOSALS: &str = "
+SELECT q.id, q.purchase_id, q.base_revision, p.revision AS current_revision,
+       p.merchant, p.occurred_at, q.reason, q.previous, q.proposed, q.created_at,
+       (q.approval IS NOT NULL) AS applied,
+       (p.status = 'POSTED' AND p.review_status = 'confirmed') AS confirmed
+FROM mcp_purchase_correction_proposals q
+JOIN purchases p ON p.household_id = q.household_id AND p.id = q.purchase_id
+WHERE q.household_id = $1";
+
+#[derive(Serialize)]
+pub struct ProposalList {
+    pub proposals: Vec<ProposalView>,
+    pub next_cursor: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+pub struct ProposalView {
+    id: Uuid,
+    pub purchase_id: Uuid,
+    base_revision: i64,
+    current_revision: i64,
+    merchant: String,
+    reason: String,
+    previous: Value,
+    proposed: Value,
+    status: &'static str,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preview {
+    pub preview_id: Option<Uuid>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub conflicts: Vec<ProposalConflict>,
+    pub changes: Vec<Change>,
+    pub settlement_before: Vec<SettlementMember>,
+    pub settlement_after: Vec<SettlementMember>,
+    pub shared_before_yen: i64,
+    pub shared_after_yen: i64,
+    pub unknown_before_yen: i64,
+    pub unknown_after_yen: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposalConflict {
+    pub proposal_id: Uuid,
+    pub purchase_id: Uuid,
+    reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    pub proposal_ids: Vec<Uuid>,
+    pub purchase_id: Uuid,
+    pub before_yen: i64,
+    pub after_yen: i64,
+    pub merchant: String,
+    pub before_occurred_at: DateTime<Utc>,
+    pub after_occurred_at: DateTime<Utc>,
+    previous: Value,
+    proposed: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettlementMember {
+    member_id: String,
+    display_name: String,
+    amount_yen: i64,
+    burden_yen: i64,
+    personal_payments_yen: i64,
+}
+
+#[derive(QueryableByName)]
+struct StateSnapshot {
+    #[diesel(sql_type = Jsonb)]
+    prior: Value,
+}
+
+#[derive(QueryableByName)]
+struct Count {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+#[derive(QueryableByName)]
+struct Stored {
+    #[diesel(sql_type = Jsonb)]
+    payload: Value,
+    #[diesel(sql_type = Nullable<Timestamptz>)]
+    applied_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Approval {
+    ids: Vec<Uuid>,
+    preview: Preview,
+}
+
+async fn authorize_actor(
+    conn: &mut AsyncPgConnection,
+    actor: Actor,
+) -> Result<DateTime<Utc>, TxError> {
+    if !household_postgres::household_access::lock_household_for_share(conn, actor.household_id)
+        .await?
+    {
+        return Err(fail(Error::Forbidden));
+    }
+    let (role, joined_at) = household_postgres::household_access::active_membership_for_share(
+        conn,
+        actor.household_id,
+        actor.member_id,
+    )
+    .await?
+    .ok_or_else(|| fail(Error::Forbidden))?;
+    authorize(Some(&role), Operation::FinancialData).map_err(|_| fail(Error::Forbidden))?;
+    Ok(joined_at)
+}
+
+fn sorted_ids(mut ids: Vec<Uuid>) -> Result<Vec<Uuid>, Error> {
+    if ids.is_empty() || ids.len() > MAX_PROPOSALS {
+        return Err(Error::InvalidInput);
+    }
+    ids.sort_unstable();
+    if ids.first().is_some_and(Uuid::is_nil) || ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(Error::InvalidInput);
+    }
+    Ok(ids)
+}
+
+pub async fn list(
+    pool: &PgPool,
+    actor: Actor,
+    limit: usize,
+    after: Option<Uuid>,
+) -> Result<ProposalList, Error> {
+    if !(1..=MAX_PROPOSALS).contains(&limit) {
+        return Err(Error::InvalidInput);
+    }
+    with_serializable_transaction(pool, move |conn| {
+        Box::pin(async move {
+            authorize_actor(conn, actor).await?;
+            let mut rows = sql_query(format!(
+                "{SELECT_PROPOSALS}
+             AND q.approval IS NULL AND ($2::uuid IS NULL OR q.id > $2)
+             ORDER BY q.id LIMIT $3"
+            ))
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<Nullable<SqlUuid>, _>(after)
+            .bind::<BigInt, _>((limit + 1) as i64)
+            .load::<Proposal>(conn)
+            .await?;
+            let next_cursor = if rows.len() > limit {
+                rows.pop();
+                rows.last().map(|row| row.id)
+            } else {
+                None
+            };
+            Ok(ProposalList {
+                proposals: rows
+                    .into_iter()
+                    .map(|row| {
+                        let status = proposal_status(&row);
+                        ProposalView {
+                            id: row.id,
+                            purchase_id: row.purchase_id,
+                            base_revision: row.base_revision,
+                            current_revision: row.current_revision,
+                            merchant: row.merchant,
+                            reason: row.reason,
+                            previous: row.previous,
+                            proposed: row.proposed,
+                            status,
+                            created_at: row.created_at,
+                        }
+                    })
+                    .collect(),
+                next_cursor,
+            })
+        })
+    })
+    .await
+    .map_err(finish)
+}
+
+pub async fn preview(
+    pool: &PgPool,
+    actor: Actor,
+    ids: Vec<Uuid>,
+    build: BuildReplacement,
+) -> Result<Preview, Error> {
+    let ids = sorted_ids(ids)?;
+    with_serializable_transaction(pool, move |conn| {
+        Box::pin(async move {
+            let joined_at = authorize_actor(conn, actor).await?;
+            sql_query(
+                "DELETE FROM purchase_correction_batch_previews
+                   WHERE household_id = $1 AND member_id = $2 AND expires_at <= clock_timestamp()",
+            )
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<SqlUuid, _>(actor.member_id)
+            .execute(conn)
+            .await?;
+            let count = sql_query(
+                "SELECT count(*) AS count FROM purchase_correction_batch_previews
+                               WHERE household_id = $1 AND member_id = $2 AND applied_at IS NULL",
+            )
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<SqlUuid, _>(actor.member_id)
+            .get_result::<Count>(conn)
+            .await?
+            .count;
+            if count >= MAX_ACTIVE_PREVIEWS {
+                return Err(fail(Error::Conflict));
+            }
+            let id = Uuid::new_v4();
+            let mut preview = match conn
+                .transaction::<(), TxError, _>(async |conn| {
+                    let summary = evaluate(conn, actor, &ids, id, build).await?;
+                    // 同じ記録操作で精算差を算出し、プレビューでは全変更をセーブポイントへ戻す。
+                    Err(TransactionError::Workflow(Exit::Simulated(Box::new(
+                        summary,
+                    ))))
+                })
+                .await
+            {
+                Err(TransactionError::Workflow(Exit::Simulated(summary))) => *summary,
+                Err(error) => return Err(error),
+                Ok(()) => return Err(fail(Error::Persistence)),
+            };
+            if preview.conflicts.is_empty() {
+                let expiry = Utc::now() + chrono::Duration::minutes(5);
+                preview.preview_id = Some(id);
+                preview.expires_at = Some(expiry);
+                let payload = serde_json::to_value(Approval {
+                    ids,
+                    preview: preview.clone(),
+                })
+                .map_err(|_| fail(Error::Persistence))?;
+                sql_query(
+                    "INSERT INTO purchase_correction_batch_previews
+                       (id, household_id, member_id, membership_joined_at, expires_at, payload)
+                       VALUES ($1, $2, $3, $4, $5, $6)",
+                )
+                .bind::<SqlUuid, _>(id)
+                .bind::<SqlUuid, _>(actor.household_id)
+                .bind::<SqlUuid, _>(actor.member_id)
+                .bind::<Timestamptz, _>(joined_at)
+                .bind::<Timestamptz, _>(expiry)
+                .bind::<Jsonb, _>(payload)
+                .execute(conn)
+                .await?;
+            }
+            Ok(preview)
+        })
+    })
+    .await
+    .map_err(finish)
+}
+
+pub async fn apply(
+    pool: &PgPool,
+    actor: Actor,
+    id: Uuid,
+    ids: Vec<Uuid>,
+    build: BuildReplacement,
+) -> Result<Preview, Error> {
+    let ids = sorted_ids(ids)?;
+    with_serializable_transaction(pool, move |conn| Box::pin(async move {
+        let joined_at = authorize_actor(conn, actor).await?;
+        let stored = sql_query("SELECT payload, applied_at FROM purchase_correction_batch_previews
+                                WHERE household_id = $1 AND member_id = $2
+                                  AND membership_joined_at = $3 AND id = $4
+                                  AND expires_at > clock_timestamp() FOR UPDATE")
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<SqlUuid, _>(actor.member_id)
+            .bind::<Timestamptz, _>(joined_at)
+            .bind::<SqlUuid, _>(id)
+            .get_result::<Stored>(conn).await.optional()?.ok_or_else(|| fail(Error::Conflict))?;
+        let saved = serde_json::from_value::<Approval>(stored.payload)
+            .map_err(|_| fail(Error::Persistence))?;
+        if saved.ids != ids {
+            return Err(fail(Error::Conflict));
+        }
+        if stored.applied_at.is_some() {
+            return Ok(saved.preview);
+        }
+        let mut result = evaluate(conn, actor, &ids, id, build).await?;
+        result.preview_id = saved.preview.preview_id;
+        result.expires_at = saved.preview.expires_at;
+        if result != saved.preview {
+            return Err(fail(Error::Conflict));
+        }
+        sql_query("UPDATE purchase_correction_batch_previews SET applied_at = clock_timestamp() WHERE id = $1")
+            .bind::<SqlUuid, _>(id).execute(conn).await?;
+        Ok(result)
+    })).await.map_err(finish)
+}
+
+#[derive(QueryableByName)]
+struct SupportedPurchase {
+    #[diesel(sql_type = BigInt)]
+    total_yen: i64,
+    #[diesel(sql_type = Bool)]
+    financial_history: bool,
+}
+
+async fn eligible(
+    conn: &mut AsyncPgConnection,
+    actor: Actor,
+    row: &Proposal,
+) -> Result<SupportedPurchase, TxError> {
+    Ok(sql_query("
+        SELECT COALESCE((SELECT sum(i.amount_yen)::bigint FROM purchase_items i
+                         WHERE i.household_id = $1 AND i.purchase_id = $2), 0) AS total_yen,
+               (EXISTS(SELECT 1 FROM journals WHERE household_id = $1 AND source_id = $2)
+                OR EXISTS(SELECT 1 FROM recorded_purchase_adjustments WHERE household_id = $1 AND purchase_id = $2)
+                OR EXISTS(SELECT 1 FROM purchase_corrections WHERE household_id = $1 AND purchase_id = $2)
+                OR EXISTS(SELECT 1 FROM purchase_payments WHERE household_id = $1 AND purchase_id = $2)
+                OR EXISTS(SELECT 1 FROM purchase_allocations WHERE household_id = $1 AND purchase_id = $2)
+                OR NOT EXISTS(SELECT 1 FROM purchase_payers WHERE household_id = $1
+                              AND purchase_id = $2 AND kind IN ('MEMBER', 'SHARED'))) AS financial_history
+    ")
+    .bind::<SqlUuid, _>(actor.household_id)
+    .bind::<SqlUuid, _>(row.purchase_id)
+    .get_result::<SupportedPurchase>(conn).await?)
+}
+
+fn conflict(row: &Proposal, reason: &str) -> ProposalConflict {
+    ProposalConflict {
+        proposal_id: row.id,
+        purchase_id: row.purchase_id,
+        reason: reason.to_owned(),
+    }
+}
+
+fn initial_preview() -> Preview {
+    Preview {
+        preview_id: None,
+        expires_at: None,
+        conflicts: Vec::new(),
+        changes: Vec::new(),
+        settlement_before: Vec::new(),
+        settlement_after: Vec::new(),
+        shared_before_yen: 0,
+        shared_after_yen: 0,
+        unknown_before_yen: 0,
+        unknown_after_yen: 0,
+    }
+}
+
+async fn evaluate(
+    conn: &mut AsyncPgConnection,
+    actor: Actor,
+    ids: &[Uuid],
+    preview_id: Uuid,
+    build: BuildReplacement,
+) -> Result<Preview, TxError> {
+    let mut summary = initial_preview();
+    let rows = sql_query(format!(
+        "{SELECT_PROPOSALS} AND q.id = ANY($2) ORDER BY q.purchase_id, q.id FOR UPDATE OF p, q"
+    ))
+    .bind::<SqlUuid, _>(actor.household_id)
+    .bind::<Array<SqlUuid>, _>(ids)
+    .load::<Proposal>(conn)
+    .await?;
+    if rows.len() != ids.len() {
+        return Err(fail(Error::Forbidden));
+    }
+    let mut seen = BTreeSet::new();
+    let duplicate_targets = rows
+        .iter()
+        .filter_map(|row| (!seen.insert(row.purchase_id)).then_some(row.purchase_id))
+        .collect::<BTreeSet<_>>();
+    let mut commands = Vec::new();
+    let as_of = Utc::now();
+    for row in rows {
+        if row.applied || row.base_revision != row.current_revision || !row.confirmed {
+            summary.conflicts.push(conflict(
+                &row,
+                if row.applied {
+                    "already_applied"
+                } else {
+                    "stale"
+                },
+            ));
+            continue;
+        }
+        if duplicate_targets.contains(&row.purchase_id) {
+            summary.conflicts.push(conflict(&row, "multiple_proposals"));
+            continue;
+        }
+        let eligibility = eligible(conn, actor, &row).await?;
+        if eligibility.financial_history {
+            summary
+                .conflicts
+                .push(conflict(&row, "unsupported_purchase"));
+            continue;
+        }
+        let Some(command) = build(
+            actor,
+            row.purchase_id,
+            row.base_revision,
+            row.id,
+            row.proposed.clone(),
+        ) else {
+            summary.conflicts.push(conflict(&row, "invalid_proposal"));
+            continue;
+        };
+        let occurred_at = command.submitted.purchase.occurred_at.value();
+        if occurred_at > as_of
+            || row.occurred_at > as_of
+            || occurred_at.with_timezone(&TOKYO_OFFSET).date_naive()
+                != row.occurred_at.with_timezone(&TOKYO_OFFSET).date_naive()
+            || command.submitted.details.payer
+                == Some(bookkeeping_domain::purchase_payer::PurchasePayer::Unknown)
+        {
+            summary
+                .conflicts
+                .push(conflict(&row, "unsupported_purchase"));
+            continue;
+        }
+        let after_yen = command
+            .submitted
+            .details
+            .item_allocations
+            .iter()
+            .map(|allocation| allocation.amount.value())
+            .try_fold(0_i64, i64::checked_add)
+            .ok_or_else(|| fail(Error::InvalidInput))?;
+        summary.changes.push(Change {
+            proposal_ids: vec![row.id],
+            purchase_id: row.purchase_id,
+            merchant: row.merchant.clone(),
+            before_yen: eligibility.total_yen,
+            after_yen,
+            before_occurred_at: row.occurred_at,
+            after_occurred_at: occurred_at,
+            previous: row.previous.clone(),
+            proposed: row.proposed.clone(),
+        });
+        commands.push((row, command));
+    }
+    if !summary.conflicts.is_empty() {
+        return Ok(summary);
+    }
+    let before = settlement(conn, actor, as_of).await?;
+    for (row, command) in commands {
+        let updated = conn.transaction::<(), TxError, _>(async |conn| {
+            let prior = sql_query("
+                SELECT jsonb_build_object(
+                    'purchase', to_jsonb(p),
+                    'items', COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM purchase_items i
+                                       WHERE i.household_id = p.household_id AND i.purchase_id = p.id), '[]'),
+                    'payer', (SELECT to_jsonb(pay) FROM purchase_payers pay
+                              WHERE pay.household_id = p.household_id AND pay.purchase_id = p.id),
+                    'weights', COALESCE((SELECT jsonb_agg(to_jsonb(w) ORDER BY w.member_id) FROM purchase_member_allocation_weights w
+                                       WHERE w.household_id = p.household_id AND w.purchase_id = p.id), '[]'),
+                    'shares', COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.item_id, s.member_id) FROM purchase_item_member_allocations s
+                                       WHERE s.household_id = p.household_id AND s.purchase_id = p.id), '[]')
+                ) AS prior
+                FROM purchases p
+                WHERE p.household_id = $1 AND p.id = $2")
+                .bind::<SqlUuid, _>(actor.household_id)
+                .bind::<SqlUuid, _>(row.purchase_id)
+                .get_result::<StateSnapshot>(conn).await?.prior;
+            crate::simple_purchase::replace_purchase_in_transaction(conn, command, true)
+                .await
+                .map_err(|error| match error {
+                    TransactionError::Workflow(_) => fail(Error::Conflict),
+                    TransactionError::Database(error) => TransactionError::Database(error),
+                    TransactionError::Pool(error) => TransactionError::Pool(error),
+                })?;
+            sql_query("UPDATE mcp_purchase_correction_proposals SET approval = $3 WHERE household_id = $1 AND id = $2")
+                .bind::<SqlUuid, _>(actor.household_id)
+                .bind::<SqlUuid, _>(row.id)
+                .bind::<Jsonb, _>(json!({"member_id":actor.member_id, "preview_id":preview_id, "applied_at":as_of, "prior":prior}))
+                .execute(conn).await?;
+            Ok(())
+        }).await;
+        match updated {
+            Ok(()) => (),
+            Err(TransactionError::Workflow(Exit::Failure(Error::Conflict))) => {
+                summary.conflicts.push(conflict(&row, "invalid_proposal"));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if !summary.conflicts.is_empty() {
+        return Ok(summary);
+    }
+    let after = settlement(conn, actor, as_of).await?;
+    let names = names(conn, actor.household_id).await?;
+    summary.settlement_before = settlement_view(&before, &names);
+    summary.settlement_after = settlement_view(&after, &names);
+    summary.shared_before_yen = before.shared_carry_yen;
+    summary.shared_after_yen = after.shared_carry_yen;
+    summary.unknown_before_yen = before.unknown_payer_yen;
+    summary.unknown_after_yen = after.unknown_payer_yen;
+    Ok(summary)
+}
+
+async fn settlement(
+    conn: &mut AsyncPgConnection,
+    actor: Actor,
+    as_of: DateTime<Utc>,
+) -> Result<ActualSettlement, TxError> {
+    super::settlement_query::live_outstanding(conn, actor.household_id, as_of)
+        .await
+        .map_err(|_| fail(Error::Persistence))
+}
+
+#[derive(QueryableByName)]
+struct MemberName {
+    #[diesel(sql_type = SqlUuid)]
+    id: Uuid,
+    #[diesel(sql_type = Text)]
+    display_name: String,
+}
+
+async fn names(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+) -> Result<BTreeMap<String, String>, TxError> {
+    Ok(sql_query(
+        "SELECT m.id, COALESCE(hm.display_name_override, m.display_name) AS display_name
+                  FROM household_members hm JOIN members m ON m.id = hm.member_id
+                  WHERE hm.household_id = $1",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .load::<MemberName>(conn)
+    .await?
+    .into_iter()
+    .map(|row| (row.id.to_string(), row.display_name))
+    .collect())
+}
+
+fn settlement_view(
+    snapshot: &ActualSettlement,
+    names: &BTreeMap<String, String>,
+) -> Vec<SettlementMember> {
+    snapshot
+        .members
+        .iter()
+        .map(|(id, row)| SettlementMember {
+            member_id: id.clone(),
+            display_name: names
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| "メンバー".to_owned()),
+            amount_yen: row.net_yen,
+            burden_yen: row.cost_share_yen,
+            personal_payments_yen: row.personal_payments_yen,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proposal_selection_requires_unique_nonempty_ids() {
+        let id = Uuid::from_u128(1);
+        assert!(matches!(sorted_ids(vec![]), Err(Error::InvalidInput)));
+        assert!(matches!(
+            sorted_ids(vec![Uuid::nil()]),
+            Err(Error::InvalidInput)
+        ));
+        assert!(matches!(sorted_ids(vec![id, id]), Err(Error::InvalidInput)));
+        assert_eq!(sorted_ids(vec![Uuid::from_u128(2), id]).unwrap()[0], id);
+    }
+}

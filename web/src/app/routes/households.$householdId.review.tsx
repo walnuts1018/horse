@@ -12,22 +12,29 @@ import {
   readPurchaseEvidence,
   reviewPurchase,
 } from "../../pages/ledger";
-import { PurchaseReviewQueue, ReviewPage } from "../../pages/review";
+import { CorrectionProposalQueue, PurchaseReviewQueue, ReviewPage } from "../../pages/review";
 import { useHouseholdRouteContext } from "../household-route-context";
 
-const tabs = ["purchases", "documents", "matches"] as const;
-const tabLabels = { purchases: "取引", documents: "添付", matches: "一致候補" };
+const tabs = ["purchases", "documents", "matches", "corrections"] as const;
+const tabLabels = {
+  purchases: "取引",
+  documents: "添付",
+  matches: "一致候補",
+  corrections: "訂正",
+};
 
 export const Route = createFileRoute("/households/$householdId/review")({
   validateSearch: (search: Record<string, unknown>) => ({
     ...serializeDocumentFilters(parseDocumentFilters(search)),
     ...(search.capture === "1" ? { capture: "1" } : {}),
     tab:
-      search.tab === "documents" || search.tab === "matches" || search.capture === "1"
-        ? search.tab === "matches"
-          ? "matches"
-          : "documents"
-        : "purchases",
+      search.tab === "matches"
+        ? "matches"
+        : search.tab === "documents" || search.capture === "1"
+          ? "documents"
+          : search.tab === "corrections"
+            ? "corrections"
+            : "purchases",
   }),
   component: HouseholdReview,
 });
@@ -77,6 +84,8 @@ function HouseholdReview() {
             household={household}
             onUnsavedChanges={reportUnsavedChanges}
           />
+        ) : search.tab === "corrections" ? (
+          <CorrectionProposalQueue key={household.id} household={household} />
         ) : (
           <PurchaseReviewQueue
             key={household.id}

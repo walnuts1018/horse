@@ -1,4 +1,4 @@
-h1:SoWU/9wT1Hz+6NY0euAfd5OdFYfGvPteV5bBDKlqE48=
+h1:K/pt/mou3923fNFGPLUk4Dj9uqWL1/xR+QoHpvAeXNs=
 20261015000000_postpurchase.sql h1:Nm8PGsWtSwcoTotZgNgZPFEQ1ymTX4nJ60dXZiYac2g=
 20261015010000_household_mail_forwardings.sql h1:unQMFzawqE4eBgFrj26HLsG507Cuij1yzJIo59rN+qA=
 20261015020000_gemini_quota.sql h1:2demcZmqwpq9EUnpz7nx4WVQT/CS6JtpSVrdMBxqoiE=
@@ -60,3 +60,6 @@ h1:SoWU/9wT1Hz+6NY0euAfd5OdFYfGvPteV5bBDKlqE48=
 20261219170000_household_member_display_names.sql h1:5jGciUQjByuHWVVHZHmRibL2cPyrcV1qcoaplJK6e6Y=
 20261219172000_mcp_receipt_uploads.sql h1:btGkKXjN+IA+24TJEgj28iNdgmwYH6YnAghWsU4oFoA=
 20261219173000_evidence_link_rationales.sql h1:umeYv+O7hNUapNBM/+RCHt7Mv5woMhn/Chtp3zxAmJA=
+20261219174000_purchase_merges.sql h1:0PAY3/vWWag1Ra3pAM8JN64K1G9Gt01gxUxdevmJUEg=
+20261219175000_purchase_correction_batch_approvals.sql h1:xdVyneyCzEC8V0967+lGlAInnWdq8aW0gyOvBwG1mfc=
+20261219176000_purchase_timestamp_corrections.sql h1:3LuatSeJo+BJZi7KX/yeoXvWGJxeeExAKxf9vGQ6mEA=

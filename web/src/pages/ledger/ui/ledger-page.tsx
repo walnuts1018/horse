@@ -23,6 +23,7 @@ import { LedgerItemsList } from "./ledger-items-list";
 import { LedgerPurchasesList } from "./ledger-purchases-list";
 import { ObservationLedger } from "./observation-ledger";
 import { PurchaseBulkActions } from "./purchase-bulk-actions";
+import { PurchaseMergeAction } from "./purchase-merge-action";
 
 import "./ledger-page.css";
 
@@ -227,6 +228,7 @@ export function LedgerPage({
     minimumAmount,
     maximumAmount,
   ]);
+  const [mergedPurchase, setMergedPurchase] = useState<string>();
   const purchaseBulkEdit = usePurchaseBulkEdit({
     householdId: household.id,
     purchases,
@@ -312,7 +314,25 @@ export function LedgerPage({
         accounts={household.accounts}
         bulkEdit={purchaseBulkEdit}
         showSelectionControls={recordMode === "purchases" && viewMode === "purchases"}
+        mergeAction={
+          !editing &&
+          !correctionTarget &&
+          recordMode === "purchases" &&
+          viewMode === "purchases" ? (
+            <PurchaseMergeAction
+              key={selectionKey}
+              household={household}
+              selected={purchases.filter(({ id }) => purchaseBulkEdit.selectedPurchases.has(id))}
+              onApplied={() => {
+                setMergedPurchase(selectionKey);
+                purchaseBulkEdit.clearSelection();
+                void refresh();
+              }}
+            />
+          ) : null
+        }
       />
+      {mergedPurchase === selectionKey && <output>会計を1件に統合しました。</output>}
       <LedgerItemBulkActions
         edit={ledgerItemBulkEdit}
         household={household}

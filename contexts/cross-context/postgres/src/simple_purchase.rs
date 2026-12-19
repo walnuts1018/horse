@@ -236,7 +236,7 @@ pub async fn edit_pending_purchase(
     command: EditPendingPurchase,
 ) -> Result<CreatedPurchase, Failure> {
     with_transaction(pool, move |conn| {
-        Box::pin(edit_pending_purchase_in_transaction(conn, command))
+        Box::pin(replace_purchase_in_transaction(conn, command, false))
     })
     .await
     .map_err(|error| match error {
@@ -246,9 +246,10 @@ pub async fn edit_pending_purchase(
     })
 }
 
-async fn edit_pending_purchase_in_transaction(
+pub(crate) async fn replace_purchase_in_transaction(
     conn: &mut AsyncPgConnection,
     command: EditPendingPurchase,
+    approved: bool,
 ) -> Result<CreatedPurchase, TxError> {
     let submitted = command.submitted;
     let purchase = submitted.purchase;
@@ -290,7 +291,11 @@ async fn edit_pending_purchase_in_transaction(
     let Some(previous_payer) = load_purchase_payer(conn, household_id, purchase_id).await? else {
         return Err(TransactionError::Workflow(WorkflowFailure::NotFound));
     };
-    let operation = "edit_pending_purchase";
+    let operation = if approved {
+        "apply_purchase_correction_proposal"
+    } else {
+        "edit_pending_purchase"
+    };
     let inserted = insert_into(idempotency_records::table)
         .values((
             idempotency_records::household_id.eq(household_id),
@@ -321,9 +326,14 @@ async fn edit_pending_purchase_in_transaction(
         });
     }
     let occurred_at = purchase.occurred_at.value();
+    let (status, review_status) = if approved {
+        ("POSTED", "confirmed")
+    } else {
+        ("DRAFT", "pending")
+    };
     if purchase_row.1 != command.expected_revision
-        || purchase_row.2 != "DRAFT"
-        || purchase_row.3 != "pending"
+        || purchase_row.2 != status
+        || purchase_row.3 != review_status
         || is_period_frozen(conn, household_id, tokyo_month_start(purchase_row.0)?).await?
         || is_period_frozen(conn, household_id, tokyo_month_start(occurred_at)?).await?
     {
@@ -347,6 +357,9 @@ async fn edit_pending_purchase_in_transaction(
         return Err(invalid_input());
     }
     let removed_ids: Vec<_> = item_ids.difference(&submitted_ids).copied().collect();
+    if approved && !removed_ids.is_empty() {
+        return Err(TransactionError::Workflow(WorkflowFailure::Conflict));
+    }
     if !removed_ids.is_empty() {
         let has_evidence = diesel::select(diesel::dsl::exists(
             evidence_links::table
