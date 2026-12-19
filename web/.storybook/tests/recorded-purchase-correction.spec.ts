@@ -8,7 +8,9 @@ test("会計の訂正は現在値から始まり、理由だけ・元に戻し�
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "会計の訂正", exact: true });
   await expect(dialog.getByLabel("訂正後の合計", { exact: true })).toHaveValue("100");
-  await expect(dialog.getByRole("combobox", { name: /^支払元/ })).toHaveValue("member:story-hanako");
+  await expect(dialog.getByRole("combobox", { name: /^支払元/ })).toHaveValue(
+    "member:story-hanako",
+  );
   await expect(dialog.getByRole("spinbutton", { name: "花子", exact: true })).toHaveValue("100");
   await expect(dialog.getByRole("spinbutton", { name: "太郎", exact: true })).toHaveValue("0");
   expect(await page.getByText("会計を訂正", { exact: true }).boundingBox()).toEqual(before);
@@ -53,7 +55,9 @@ test("明細の訂正は選んだ項目だけ編集し、試算を確かめて�
   await expect(dialog.getByText("サンプル店", { exact: true })).toBeVisible();
   await expect(dialog.getByLabel("店舗", { exact: true })).toHaveCount(0);
   const items = dialog.getByRole("region", { name: "品目", exact: true });
-  const item = items.locator("summary").filter({ has: page.getByText("合成品目", { exact: true }) });
+  const item = items
+    .locator("summary")
+    .filter({ has: page.getByText("合成品目", { exact: true }) });
   const editPrice = items.getByRole("button", { name: "合成品目の金額を編集", exact: true });
   await expect(editPrice).toHaveCount(0);
   await item.click();
