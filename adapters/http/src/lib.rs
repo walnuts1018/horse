@@ -14,7 +14,6 @@ use axum::{
     Json, Router,
     body::{Body, to_bytes},
     extract::{Multipart, Path, RawQuery, State, ws::WebSocketUpgrade},
-    handler::Handler,
     http::{HeaderMap, HeaderValue, Request, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
