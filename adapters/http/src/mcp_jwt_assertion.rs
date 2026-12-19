@@ -12,7 +12,8 @@ use serde_json::{Map, Value};
 use tokio::sync::{Mutex, RwLock};
 use url::Url;
 
-const JWKS_CACHE_AGE: Duration = Duration::from_secs(300);
+const JWKS_REFRESH_AGE: Duration = Duration::from_secs(240);
+const JWKS_MAX_AGE: Duration = Duration::from_secs(300);
 const JWKS_UNKNOWN_KID_COOLDOWN: Duration = Duration::from_secs(30);
 // 取得失敗が続くたびにJWKSエンドポイントへ再試行すると障害時の負荷を増やすため、失敗後は指数バックオフで間隔を空ける。
 const JWKS_FETCH_FAILURE_BASE_BACKOFF: Duration = Duration::from_secs(1);
@@ -142,71 +143,68 @@ impl JwtAssertionVerifier {
     }
 
     async fn find_decoding_key(&self, kid: &str) -> Result<DecodingKey, AssertionError> {
-        let now = Instant::now();
-        let cached = {
-            let cache = self.0.cache.read().await;
-            cache.as_ref().and_then(|(fetched_at, jwks)| {
-                decoding_key_from_jwks(jwks, kid)
-                    .ok()
-                    .map(|key| (*fetched_at, key))
-            })
-        };
-        if let Some((fetched_at, key)) = &cached
-            && now.saturating_duration_since(*fetched_at) < JWKS_CACHE_AGE
-        {
-            return Ok(key.clone());
-        }
-        // 未知kidのたびに取得すると未認証クライアントにJWKS取得を強制されるため、一定間隔に抑える。
-        let unknown_kid_cooling_down = {
-            let cache = self.0.cache.read().await;
-            cache.as_ref().is_some_and(|(fetched_at, jwks)| {
-                !has_kid(jwks, kid)
-                    && now.saturating_duration_since(*fetched_at) < JWKS_UNKNOWN_KID_COOLDOWN
-            })
-        };
-        if unknown_kid_cooling_down {
-            return Err(AssertionError::Invalid);
-        }
-        match self.refresh_jwks(kid).await {
-            Ok(Some(key)) => Ok(key),
-            Ok(None) => Err(AssertionError::Invalid),
-            // 取得に失敗しても、キャッシュ済みの鍵で検証できるなら正当な利用者を拒否しない。
-            Err(error) => cached.map(|(_, key)| key).ok_or(error),
-        }
+        self.find_decoding_key_with(kid, || self.fetch_jwks()).await
     }
 
-    async fn refresh_jwks(&self, kid: &str) -> Result<Option<DecodingKey>, AssertionError> {
+    async fn find_decoding_key_with(
+        &self,
+        kid: &str,
+        fetch: impl AsyncFnOnce() -> Result<JwkSet, AssertionError>,
+    ) -> Result<DecodingKey, AssertionError> {
+        if let Some(result) = self.cached_decision(kid).await {
+            return result;
+        }
         let _refresh_guard = self.0.refresh_lock.lock().await;
-        let now = Instant::now();
+        if let Some(result) = self.cached_decision(kid).await {
+            return result;
+        }
+        if self
+            .0
+            .fetch_failure
+            .read()
+            .await
+            .is_cooling_down(Instant::now())
         {
-            let cache = self.0.cache.read().await;
-            if let Some((fetched_at, jwks)) = cache.as_ref() {
-                let elapsed = now.saturating_duration_since(*fetched_at);
-                // ロック待ちの間に別のリクエストが取得を終えていれば、そのJWKSを使う。
-                if elapsed < JWKS_CACHE_AGE {
-                    return decoding_key_from_jwks(jwks, kid).map(Some);
-                }
-                if !has_kid(jwks, kid) && elapsed < JWKS_UNKNOWN_KID_COOLDOWN {
-                    return Err(AssertionError::Invalid);
-                }
-            }
+            return self.cached_during_outage(kid).await;
         }
-        if self.0.fetch_failure.read().await.is_cooling_down(now) {
-            return Err(AssertionError::Unavailable);
-        }
-
-        match self.fetch_jwks().await {
+        match fetch().await {
             Ok(jwks) => {
                 self.0.fetch_failure.write().await.reset();
                 let key = decoding_key_from_jwks(&jwks, kid);
+                // 更新に成功したJWKSから鍵が消えていた場合、古い鍵へは戻さない。
                 *self.0.cache.write().await = Some((Instant::now(), jwks));
-                key.map(Some)
+                key
             }
-            Err(error) => {
+            Err(AssertionError::Unavailable) => {
                 self.0.fetch_failure.write().await.record(Instant::now());
-                Err(error)
+                self.cached_during_outage(kid).await
             }
+            Err(error) => Err(error),
         }
+    }
+
+    async fn cached_decision(&self, kid: &str) -> Option<Result<DecodingKey, AssertionError>> {
+        let cache = self.0.cache.read().await;
+        let (fetched_at, jwks) = cache.as_ref()?;
+        let age = fetched_at.elapsed();
+        if has_kid(jwks, kid) && age < JWKS_REFRESH_AGE {
+            Some(decoding_key_from_jwks(jwks, kid))
+        } else if age < JWKS_UNKNOWN_KID_COOLDOWN {
+            // 未知kidのたびに取得すると未認証のリクエストで取得回数が増えるため、再取得間隔を設ける。
+            Some(Err(AssertionError::Invalid))
+        } else {
+            None
+        }
+    }
+
+    async fn cached_during_outage(&self, kid: &str) -> Result<DecodingKey, AssertionError> {
+        let cache = self.0.cache.read().await;
+        let (fetched_at, jwks) = cache.as_ref().ok_or(AssertionError::Unavailable)?;
+        // JWKSを長時間取得できない間は鍵の失効を確認できないため、通常更新から最長1分だけ再利用する。
+        if fetched_at.elapsed() >= JWKS_MAX_AGE {
+            return Err(AssertionError::Unavailable);
+        }
+        decoding_key_from_jwks(jwks, kid).map_err(|_| AssertionError::Unavailable)
     }
 
     async fn fetch_jwks(&self) -> Result<JwkSet, AssertionError> {
@@ -379,6 +377,87 @@ mod tests {
         ));
     }
 
+    fn fixture_keys() -> JwkSet {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("fixtures/pomerium_assertions.json")).unwrap();
+        serde_json::from_value(fixtures["jwks"].clone()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn refreshed_keys_replace_a_removed_signing_key_without_fallback() {
+        let verifier = verifier("https://horse.example/", "horse.example", "zitadel_sub");
+        let keys = fixture_keys();
+        let kid = keys.keys[0].common.key_id.clone().unwrap();
+        *verifier.0.cache.write().await = Some((Instant::now() - JWKS_REFRESH_AGE, keys));
+        let refreshed = verifier
+            .find_decoding_key_with(&kid, async || Ok(JwkSet { keys: Vec::new() }))
+            .await;
+        assert!(matches!(refreshed, Err(AssertionError::Invalid)));
+        assert!(
+            verifier
+                .0
+                .cache
+                .read()
+                .await
+                .as_ref()
+                .unwrap()
+                .1
+                .keys
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn outage_uses_cached_keys_only_until_the_hard_expiry() {
+        let verifier = verifier("https://horse.example/", "horse.example", "zitadel_sub");
+        let keys = fixture_keys();
+        let kid = keys.keys[0].common.key_id.clone().unwrap();
+        *verifier.0.cache.write().await = Some((Instant::now() - JWKS_REFRESH_AGE, keys.clone()));
+        assert!(
+            verifier
+                .find_decoding_key_with(&kid, async || { Err(AssertionError::Unavailable) })
+                .await
+                .is_ok()
+        );
+
+        *verifier.0.cache.write().await = Some((Instant::now() - JWKS_MAX_AGE, keys));
+        assert!(matches!(
+            verifier
+                .find_decoding_key_with(&kid, async || {
+                    panic!("requests during a fetch outage are rate limited")
+                })
+                .await,
+            Err(AssertionError::Unavailable)
+        ));
+    }
+
+    #[tokio::test]
+    async fn unknown_key_refreshes_after_cooldown_before_known_keys_expire() {
+        let verifier = verifier("https://horse.example/", "horse.example", "zitadel_sub");
+        let old_keys = fixture_keys();
+        let mut new_keys = old_keys.clone();
+        let kid = "rotated";
+        new_keys.keys[0].common.key_id = Some(kid.to_owned());
+        *verifier.0.cache.write().await = Some((Instant::now(), old_keys.clone()));
+        assert!(matches!(
+            verifier
+                .find_decoding_key_with(kid, async || {
+                    panic!("unknown-key requests are rate limited")
+                })
+                .await,
+            Err(AssertionError::Invalid)
+        ));
+
+        *verifier.0.cache.write().await =
+            Some((Instant::now() - JWKS_UNKNOWN_KID_COOLDOWN, old_keys));
+        assert!(
+            verifier
+                .find_decoding_key_with(kid, async || Ok(new_keys))
+                .await
+                .is_ok()
+        );
+    }
+
     #[test]
     fn configuration_accepts_non_host_audiences_and_issuers_with_paths() {
         assert!(
@@ -462,7 +541,7 @@ mod tests {
         let fixtures: serde_json::Value =
             serde_json::from_str(include_str!("fixtures/pomerium_assertions.json")).unwrap();
         let jwks = serde_json::from_value(fixtures["jwks"].clone()).unwrap();
-        let stale = Instant::now() - JWKS_CACHE_AGE - Duration::from_secs(1);
+        let stale = Instant::now() - JWKS_REFRESH_AGE - Duration::from_secs(1);
         *verifier.0.cache.write().await = Some((stale, jwks));
         verifier
             .0

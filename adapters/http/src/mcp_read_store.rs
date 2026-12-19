@@ -241,87 +241,6 @@ fn query_error(error: impl std::fmt::Display) -> ErrorData {
     ErrorData::internal_error("The requested data could not be loaded.", None)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::pending_review_reads::{PendingFilters, list_pending};
-    use super::*;
-    use diesel_async::SimpleAsyncConnection;
-    use serde_json::json;
-
-    #[tokio::test]
-    async fn item_search_and_pending_review_use_purchase_status() {
-        let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
-        horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
-        let pool = horse_postgres_common::connect(postgres.connection_url())
-            .await
-            .unwrap();
-        pool.get()
-            .await
-            .unwrap()
-            .batch_execute(
-                "INSERT INTO households (id, name) VALUES
-                    ('00000000-0000-0000-0000-000000000001', 'Fixture');
-                 INSERT INTO members (id, oidc_subject, display_name) VALUES
-                    ('00000000-0000-0000-0000-000000000002', 'fixture-member', 'Member'),
-                    ('00000000-0000-0000-0000-000000000003', 'fixture-outsider', 'Outsider');
-                 INSERT INTO household_members (household_id, member_id, role) VALUES
-                    ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'OWNER');
-                 INSERT INTO purchases (id, household_id, occurred_at, merchant, created_by, review_status, allocation_rule_version)
-                    SELECT uuid, '00000000-0000-0000-0000-000000000001', now(),
-                           'Fixture shop', '00000000-0000-0000-0000-000000000002', status, 0
-                    FROM (VALUES
-                        ('00000000-0000-0000-0000-000000000051'::uuid, 'pending'),
-                        ('00000000-0000-0000-0000-000000000052'::uuid, 'rejected')
-                    ) AS purchase(uuid, status);
-                 INSERT INTO purchase_items (id, household_id, purchase_id, name, amount_yen) VALUES
-                    ('00000000-0000-0000-0000-000000000061', '00000000-0000-0000-0000-000000000001',
-                     '00000000-0000-0000-0000-000000000051', 'Fixture first', 100),
-                    ('00000000-0000-0000-0000-000000000062', '00000000-0000-0000-0000-000000000001',
-                     '00000000-0000-0000-0000-000000000051', 'Fixture second', 200),
-                    ('00000000-0000-0000-0000-000000000063', '00000000-0000-0000-0000-000000000001',
-                     '00000000-0000-0000-0000-000000000052', 'Fixture rejected', 400);",
-            )
-            .await
-            .unwrap();
-
-        let mut household = HouseholdContext {
-            household_id: Uuid::from_u128(1),
-            actor_id: Uuid::from_u128(2),
-            name: "Fixture".into(),
-        };
-        let search = items(&pool, &household, "fixture", None, 50).await.unwrap();
-        let names: Vec<_> = search["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["Fixture second", "Fixture first"]);
-
-        let pending_reviews = list_pending(&pool, &household, PendingFilters::default(), 10, None)
-            .await
-            .unwrap();
-        assert_eq!(pending_reviews["count"], 1);
-        assert_eq!(pending_reviews["total_yen"], 300);
-        assert_eq!(
-            pending_reviews["purchases"][0]["purchase_id"],
-            Uuid::from_u128(0x51).to_string()
-        );
-        assert_eq!(pending_reviews["purchases"][0]["merchant"], "Fixture shop");
-
-        household.actor_id = Uuid::from_u128(3);
-        assert!(
-            list_pending(&pool, &household, PendingFilters::default(), 10, None)
-                .await
-                .is_err()
-        );
-        assert_eq!(
-            items(&pool, &household, "fixture", None, 50).await.unwrap()["items"],
-            json!([])
-        );
-    }
-}
-
 pub(super) async fn context_settings(
     pool: &PgPool,
     household: &HouseholdContext,
@@ -440,4 +359,85 @@ pub(super) async fn purchase_context(
     .await
     .map_err(query_error)?;
     Ok(result.payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pending_review_reads::{PendingFilters, list_pending};
+    use super::*;
+    use diesel_async::SimpleAsyncConnection;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn item_search_and_pending_review_use_purchase_status() {
+        let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+        horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+        let pool = horse_postgres_common::connect(postgres.connection_url())
+            .await
+            .unwrap();
+        pool.get()
+            .await
+            .unwrap()
+            .batch_execute(
+                "INSERT INTO households (id, name) VALUES
+                    ('00000000-0000-0000-0000-000000000001', 'Fixture');
+                 INSERT INTO members (id, oidc_subject, display_name) VALUES
+                    ('00000000-0000-0000-0000-000000000002', 'fixture-member', 'Member'),
+                    ('00000000-0000-0000-0000-000000000003', 'fixture-outsider', 'Outsider');
+                 INSERT INTO household_members (household_id, member_id, role) VALUES
+                    ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'OWNER');
+                 INSERT INTO purchases (id, household_id, occurred_at, merchant, created_by, review_status, allocation_rule_version)
+                    SELECT uuid, '00000000-0000-0000-0000-000000000001', now(),
+                           'Fixture shop', '00000000-0000-0000-0000-000000000002', status, 0
+                    FROM (VALUES
+                        ('00000000-0000-0000-0000-000000000051'::uuid, 'pending'),
+                        ('00000000-0000-0000-0000-000000000052'::uuid, 'rejected')
+                    ) AS purchase(uuid, status);
+                 INSERT INTO purchase_items (id, household_id, purchase_id, name, amount_yen) VALUES
+                    ('00000000-0000-0000-0000-000000000061', '00000000-0000-0000-0000-000000000001',
+                     '00000000-0000-0000-0000-000000000051', 'Fixture first', 100),
+                    ('00000000-0000-0000-0000-000000000062', '00000000-0000-0000-0000-000000000001',
+                     '00000000-0000-0000-0000-000000000051', 'Fixture second', 200),
+                    ('00000000-0000-0000-0000-000000000063', '00000000-0000-0000-0000-000000000001',
+                     '00000000-0000-0000-0000-000000000052', 'Fixture rejected', 400);",
+            )
+            .await
+            .unwrap();
+
+        let mut household = HouseholdContext {
+            household_id: Uuid::from_u128(1),
+            actor_id: Uuid::from_u128(2),
+            name: "Fixture".into(),
+        };
+        let search = items(&pool, &household, "fixture", None, 50).await.unwrap();
+        let names: Vec<_> = search["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Fixture second", "Fixture first"]);
+
+        let pending_reviews = list_pending(&pool, &household, PendingFilters::default(), 10, None)
+            .await
+            .unwrap();
+        assert_eq!(pending_reviews["count"], 1);
+        assert_eq!(pending_reviews["total_yen"], 300);
+        assert_eq!(
+            pending_reviews["purchases"][0]["purchase_id"],
+            Uuid::from_u128(0x51).to_string()
+        );
+        assert_eq!(pending_reviews["purchases"][0]["merchant"], "Fixture shop");
+
+        household.actor_id = Uuid::from_u128(3);
+        assert!(
+            list_pending(&pool, &household, PendingFilters::default(), 10, None)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            items(&pool, &household, "fixture", None, 50).await.unwrap()["items"],
+            json!([])
+        );
+    }
 }

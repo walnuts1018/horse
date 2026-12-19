@@ -4,8 +4,7 @@ use uuid::Uuid;
 
 use bookkeeping_postgres::evidence_port::{
     EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, InsertConfirmation,
-    ObservationQuery, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
-    SourceReferenceQuery,
+    SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery, SourceReferenceQuery,
 };
 
 pub struct EvidencePostgresOperations;
@@ -126,43 +125,12 @@ impl EvidenceOperations for EvidencePostgresOperations {
             })
     }
 
-    async fn latest_observation(
+    async fn statement_observation(
         &self,
         conn: &mut AsyncPgConnection,
-        query: ObservationQuery,
-    ) -> Result<Option<serde_json::Value>, diesel::result::Error> {
-        crate::schema::public::source_observations::table
-            .filter(crate::schema::public::source_observations::household_id.eq(query.household_id))
-            .filter(
-                crate::schema::public::source_observations::source_document_id
-                    .eq(query.document_id),
-            )
-            .order_by(crate::schema::public::source_observations::created_at.desc())
-            .select(crate::schema::public::source_observations::raw_observation)
-            .first::<serde_json::Value>(conn)
-            .await
-            .optional()
-    }
-
-    async fn latest_observation_with_id(
-        &self,
-        conn: &mut AsyncPgConnection,
-        query: ObservationQuery,
+        query: SourceReferenceQuery<'_>,
     ) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error> {
-        crate::schema::public::source_observations::table
-            .filter(crate::schema::public::source_observations::household_id.eq(query.household_id))
-            .filter(
-                crate::schema::public::source_observations::source_document_id
-                    .eq(query.document_id),
-            )
-            .order_by(crate::schema::public::source_observations::created_at.desc())
-            .select((
-                crate::schema::public::source_observations::id,
-                crate::schema::public::source_observations::raw_observation,
-            ))
-            .first::<(Uuid, serde_json::Value)>(conn)
-            .await
-            .optional()
+        load_statement_observation(conn, query).await
     }
 
     async fn source_document_metadata(
@@ -290,4 +258,21 @@ impl EvidenceOperations for EvidencePostgresOperations {
         }
         Ok(())
     }
+}
+
+pub(crate) async fn load_statement_observation(
+    conn: &mut AsyncPgConnection,
+    query: SourceReferenceQuery<'_>,
+) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error> {
+    use crate::schema::public::source_observations as observations;
+
+    observations::table
+        .filter(observations::household_id.eq(query.household_id))
+        .filter(observations::source_document_id.eq(query.document_id))
+        .filter(observations::source_reference.eq(query.source_reference))
+        .order((observations::created_at.desc(), observations::id.desc()))
+        .select((observations::id, observations::raw_observation))
+        .first(conn)
+        .await
+        .optional()
 }

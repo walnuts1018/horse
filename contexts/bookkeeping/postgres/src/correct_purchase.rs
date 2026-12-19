@@ -1257,47 +1257,31 @@ async fn load_statement_refund_entry<E: EvidenceOperations + ?Sized>(
     if confirmed {
         return Err(CorrectPurchasePersistenceError::StatementAlreadyConfirmed);
     }
-    let (observation_id, result) = evidence
-        .latest_observation_with_id(
+    let (observation_id, statement) = evidence
+        .statement_observation(
             conn,
-            crate::evidence_port::ObservationQuery {
+            crate::evidence_port::SourceReferenceQuery {
                 household_id,
                 document_id,
+                source_reference,
             },
         )
         .await?
-        .ok_or(CorrectPurchasePersistenceError::StatementExtractionUnavailable)?;
-    let statements = result
-        .get("statements")
-        .and_then(serde_json::Value::as_array)
-        .ok_or(CorrectPurchasePersistenceError::StatementExtractionUnavailable)?;
-    for statement in statements {
-        let row = statement.get("row").and_then(serde_json::Value::as_i64);
-        let reference = statement
-            .get("sourceReference")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .or_else(|| row.map(|row| format!("row:{row}")));
-        if reference.as_deref() != Some(source_reference) {
-            continue;
-        }
-        if statement
-            .get("region")
-            .is_none_or(serde_json::Value::is_null)
-        {
-            return Err(CorrectPurchasePersistenceError::StatementNotRefundable);
-        }
-        return Ok(LoadedStatementRefund {
-            observation: statement_observation(statement, source_reference)?,
-            evidence: serde_json::json!({
-                "jobId": observation_id.to_string(),
-                "statement": statement,
-                "sourceHash": source_kind.sha256,
-            }),
-        });
+        .ok_or(CorrectPurchasePersistenceError::StatementReferenceNotFound)?;
+    if statement
+        .get("region")
+        .is_none_or(serde_json::Value::is_null)
+    {
+        return Err(CorrectPurchasePersistenceError::StatementNotRefundable);
     }
-    Err(CorrectPurchasePersistenceError::StatementReferenceNotFound)
+    Ok(LoadedStatementRefund {
+        observation: statement_observation(&statement, source_reference)?,
+        evidence: serde_json::json!({
+            "jobId": observation_id.to_string(),
+            "statement": statement,
+            "sourceHash": source_kind.sha256,
+        }),
+    })
 }
 
 fn parse_linked_refund_observation(

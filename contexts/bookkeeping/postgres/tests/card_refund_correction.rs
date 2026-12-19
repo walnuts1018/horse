@@ -2,8 +2,7 @@ use bookkeeping_postgres::{
     correct_purchase::{CorrectPurchaseRequest, correct_purchase},
     evidence_port::{
         EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, InsertConfirmation,
-        ObservationQuery, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
-        SourceReferenceQuery,
+        SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery, SourceReferenceQuery,
     },
     schema::public,
     settlement_preview::{
@@ -647,24 +646,19 @@ impl EvidenceOperations for TestEvidence {
                 })
             })
     }
-    async fn latest_observation(
+    async fn statement_observation(
         &self,
         conn: &mut AsyncPgConnection,
-        query: ObservationQuery,
-    ) -> Result<Option<serde_json::Value>, diesel::result::Error> {
-        self.latest_observation_with_id(conn, query)
-            .await
-            .map(|row| row.map(|(_, value)| value))
-    }
-    async fn latest_observation_with_id(
-        &self,
-        conn: &mut AsyncPgConnection,
-        query: ObservationQuery,
+        query: SourceReferenceQuery<'_>,
     ) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error> {
         public::source_observations::table
             .filter(public::source_observations::household_id.eq(query.household_id))
             .filter(public::source_observations::source_document_id.eq(query.document_id))
-            .order(public::source_observations::created_at.desc())
+            .filter(public::source_observations::source_reference.eq(query.source_reference))
+            .order((
+                public::source_observations::created_at.desc(),
+                public::source_observations::id.desc(),
+            ))
             .select((
                 public::source_observations::id,
                 public::source_observations::raw_observation,
@@ -980,18 +974,17 @@ async fn card_refund_correction_is_atomic_idempotent_and_bounded_by_remaining_am
                 public::source_observations::source_document_id.eq(source_document_id),
                 public::source_observations::source_hash.eq("c".repeat(64)),
                 public::source_observations::source_kind.eq("card"),
-                public::source_observations::transaction_kind.eq("statement"),
-                public::source_observations::raw_observation.eq(
-                    serde_json::json!({"statements": [{
-                        "row": row,
-                        "sourceReference": format!("row:{row}"),
-                        "kind": "REFUND",
-                        "occurredAt": statement_occurred_at,
-                        "merchant": "Market",
-                        "amount": amount,
-                        "region": {"page": 0, "top": 0.1, "left": 0.1, "bottom": 0.2, "right": 0.8}
-                    }]}),
-                ),
+                public::source_observations::transaction_kind.eq("REFUND"),
+                public::source_observations::source_reference.eq(format!("row:{row}")),
+                public::source_observations::raw_observation.eq(serde_json::json!({
+                    "row": row,
+                    "sourceReference": format!("row:{row}"),
+                    "kind": "REFUND",
+                    "occurredAt": statement_occurred_at,
+                    "merchant": "Market",
+                    "amount": amount,
+                    "region": {"page": 0, "top": 0.1, "left": 0.1, "bottom": 0.2, "right": 0.8}
+                })),
             ))
             .execute(&mut *conn)
             .await

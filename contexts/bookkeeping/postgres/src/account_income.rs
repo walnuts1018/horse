@@ -556,53 +556,37 @@ async fn load_statement_income_entry<E: EvidenceOperations + ?Sized>(
     if latest_confirmation.is_some_and(|confirmation| confirmation.status == "confirmed") {
         return Err(AccountIncomePersistenceError::StatementAlreadyConfirmed);
     }
-    let (_, result) = evidence
-        .latest_observation_with_id(
+    let (_, statement) = evidence
+        .statement_observation(
             conn,
-            crate::evidence_port::ObservationQuery {
+            crate::evidence_port::SourceReferenceQuery {
                 household_id,
                 document_id,
+                source_reference,
             },
         )
         .await?
-        .ok_or(AccountIncomePersistenceError::StatementExtractionUnavailable)?;
-    let statements = result
-        .get("statements")
-        .and_then(serde_json::Value::as_array)
-        .ok_or(AccountIncomePersistenceError::StatementExtractionUnavailable)?;
-    for statement in statements {
-        let row = statement.get("row").and_then(serde_json::Value::as_i64);
-        let source_ref = statement
-            .get("sourceReference")
+        .ok_or(AccountIncomePersistenceError::StatementReferenceNotFound)?;
+    let entry = StatementIncomeEntry {
+        kind: statement
+            .get("kind")
             .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .or_else(|| row.map(|row| format!("row:{row}")));
-        if source_ref.as_deref() != Some(source_reference) {
-            continue;
-        }
-        let entry = StatementIncomeEntry {
-            kind: statement
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                .ok_or(AccountIncomePersistenceError::StatementExtractionUnavailable)?
-                .to_owned(),
-            occurred_at: statement
-                .get("occurredAt")
-                .and_then(serde_json::Value::as_str)
-                .ok_or(AccountIncomePersistenceError::StatementExtractionUnavailable)?
-                .to_owned(),
-            amount: statement
-                .get("amount")
-                .and_then(serde_json::Value::as_i64)
-                .ok_or(AccountIncomePersistenceError::StatementExtractionUnavailable)?,
-            has_region: statement
-                .get("region")
-                .is_some_and(|region| !region.is_null()),
-        };
-        return Ok(entry);
-    }
-    Err(AccountIncomePersistenceError::StatementReferenceNotFound)
+            .ok_or(AccountIncomePersistenceError::StatementExtractionUnavailable)?
+            .to_owned(),
+        occurred_at: statement
+            .get("occurredAt")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(AccountIncomePersistenceError::StatementExtractionUnavailable)?
+            .to_owned(),
+        amount: statement
+            .get("amount")
+            .and_then(serde_json::Value::as_i64)
+            .ok_or(AccountIncomePersistenceError::StatementExtractionUnavailable)?,
+        has_region: statement
+            .get("region")
+            .is_some_and(|region| !region.is_null()),
+    };
+    Ok(entry)
 }
 
 async fn require_statement_income_confirmation<E: EvidenceOperations + ?Sized>(

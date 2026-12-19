@@ -56,7 +56,8 @@
         border: 1px solid #c5cec8;
         border-radius: 0.75rem;
       }
-      label {
+      label,
+      .offline-field {
         display: grid;
         gap: 0.4rem;
       }
@@ -84,6 +85,11 @@
       [hidden] {
         display: none !important;
       }
+      .offline-time-option {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
       #offline-status {
         min-height: 1.5rem;
       }
@@ -98,12 +104,22 @@
       <section id="offline-editor" hidden>
         <form id="draft-form" hidden>
           <label>店舗<input name="merchant" autocomplete="organization" /></label>
-          <label>購入日時<input name="occurredAt" type="datetime-local" /></label>
+          <label>購入日<input name="occurredAt" type="date" /></label>
+          <label class="offline-time-option"
+            ><input name="includeTime" type="checkbox" />時刻を指定</label
+          >
           <div id="draft-items"></div>
           <label>品目<input name="itemName" /></label>
           <label>金額<input name="itemAmount" inputmode="numeric" /></label>
           <button id="add-item" class="secondary" type="button">品目を追加</button>
-          <label id="payment-field" hidden>決済元<select name="paymentAccountId"></select></label>
+          <div class="offline-field" id="payer-field" hidden>
+            <label for="offline-payer">支払い元</label>
+            <select id="offline-payer" name="payer"></select>
+          </div>
+          <div class="offline-field" id="payment-field" hidden>
+            <label for="offline-payment-account">支払い元</label>
+            <select id="offline-payment-account" name="paymentAccountId"></select>
+          </div>
           <button id="save-draft" class="secondary" type="submit">下書きを保存</button>
           <button id="queue-purchase" type="submit" hidden>送信待ちに追加</button>
           <output id="offline-status" aria-live="polite"></output>

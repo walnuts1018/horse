@@ -620,31 +620,17 @@ async fn prepare_statement_transfer<E: EvidenceOperations + ?Sized>(
     if latest_status.as_deref() == Some("confirmed") {
         return Err(RecordTransferPersistenceError::StatementAlreadyConfirmed);
     }
-    let result = evidence
-        .latest_observation(
+    let (_, row) = evidence
+        .statement_observation(
             conn,
-            crate::evidence_port::ObservationQuery {
+            crate::evidence_port::SourceReferenceQuery {
                 household_id,
                 document_id,
+                source_reference: reference,
             },
         )
         .await?
-        .ok_or(RecordTransferPersistenceError::StatementExtractionUnavailable)?;
-    let rows = result
-        .get("statements")
-        .and_then(serde_json::Value::as_array)
-        .ok_or(RecordTransferPersistenceError::StatementExtractionUnavailable)?;
-    let row = rows.iter().find(|row| {
-        let row_no = row.get("row").and_then(serde_json::Value::as_i64);
-        let row_reference = row
-            .get("sourceReference")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .or_else(|| row_no.map(|number| format!("row:{number}")));
-        row_reference.as_deref() == Some(reference)
-    });
-    let row = row.ok_or(RecordTransferPersistenceError::StatementReferenceNotFound)?;
+        .ok_or(RecordTransferPersistenceError::StatementReferenceNotFound)?;
     let kind = row
         .get("kind")
         .and_then(serde_json::Value::as_str)

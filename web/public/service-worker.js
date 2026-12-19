@@ -1,4 +1,4 @@
-const CACHE_NAME = "horse-static-v6";
+const CACHE_NAME = "horse-static-v7";
 const OFFLINE_URL = "/offline.html";
 const OFFLINE_SCRIPT = "/offline-shell.js";
 const API_PATHS = ["/graphql", "/auth/", "/events", "/documents", "/purchases/", "/exports/"];

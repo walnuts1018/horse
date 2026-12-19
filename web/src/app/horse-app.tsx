@@ -216,6 +216,7 @@ export function App() {
       activeHousehold.id,
       window.localStorage,
       activeHousehold.accounts.filter(({ poolId }) => Boolean(poolId)),
+      activeHousehold.members.map(({ id, displayName: name }) => ({ id, name })),
     );
   }, [activeHousehold, error, householdLoadError, householdLoading, households, loading, viewer]);
   const outbox = usePurchaseOutbox(viewer?.id);

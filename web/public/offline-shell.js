@@ -5,6 +5,14 @@ const draftsStore = "purchase-drafts-v3";
 const outboxStore = "purchase-outbox-v3";
 const outboxChangeEvent = "horse:purchase-outbox-change";
 
+function namedIds(values) {
+  return Array.isArray(values)
+    ? values.filter(
+        (entry) => typeof entry?.id === "string" && entry.id && typeof entry.name === "string",
+      )
+    : [];
+}
+
 function readScope() {
   try {
     const value = JSON.parse(localStorage.getItem(scopeStorageKey) ?? "null");
@@ -20,13 +28,12 @@ function readScope() {
       value.householdId.length > 200
     )
       return undefined;
-    const accounts = Array.isArray(value.accounts)
-      ? value.accounts.filter(
-          (account) =>
-            typeof account?.id === "string" && account.id && typeof account.name === "string",
-        )
-      : [];
-    return { memberId: value.memberId, householdId: value.householdId, accounts };
+    return {
+      memberId: value.memberId,
+      householdId: value.householdId,
+      accounts: namedIds(value.accounts),
+      members: namedIds(value.members),
+    };
   } catch {
     return undefined;
   }
@@ -118,7 +125,8 @@ function emptyDraft(storageKey) {
   return {
     storageKey,
     merchant: "",
-    occurredAt: tokyoDateTimeLocal(),
+    occurredAt: tokyoDateTimeLocal().slice(0, 10),
+    recording: {},
     itemName: "",
     itemAmount: "",
     categoryId: "",
@@ -126,11 +134,53 @@ function emptyDraft(storageKey) {
   };
 }
 
+function usesRecording(draft) {
+  return (
+    Boolean(draft.recording) ||
+    !(
+      draft.paymentAccountId ||
+      draft.paymentAllocations?.some(({ paymentAccountId }) => paymentAccountId) ||
+      draft.paymentAmountManuallyEdited === true ||
+      draft.items.some(({ allocations }) => allocations?.length)
+    )
+  );
+}
+
+function recordingInput(recording, scope) {
+  const payer = recording?.payer ?? { kind: "UNKNOWN" };
+  if (
+    (payer.kind === "MEMBER" && !scope.members?.some(({ id }) => id === payer.memberId)) ||
+    !["MEMBER", "SHARED", "UNKNOWN"].includes(payer.kind)
+  ) {
+    throw new Error("支払い元を選び直してください。");
+  }
+  return {
+    payer,
+    paymentIdentifier: recording?.paymentIdentifier?.trim() || undefined,
+    memberAllocations: recordedWeights(recording?.memberAllocations, scope),
+  };
+}
+
+function recordedWeights(weights, scope) {
+  const positive = weights?.filter(({ weight }) => weight > 0);
+  if (
+    (weights?.length && !positive?.length) ||
+    positive?.some(({ memberId }) => !scope.members?.some(({ id }) => id === memberId))
+  ) {
+    throw new Error("メンバーと負担の割合をオンラインで確認してください。");
+  }
+  return positive?.length ? positive : undefined;
+}
+
 function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
-  if (!scope.accounts.some(({ id }) => id === paymentAccountId))
-    throw new Error("決済元を選んでください。");
-  const date = parseTokyoDateTimeLocal(draft.occurredAt);
-  if (!date) throw new Error("購入日時を確認してください。");
+  const recorded = usesRecording(draft);
+  if (!recorded && !scope.accounts.some(({ id }) => id === paymentAccountId))
+    throw new Error("支払い元を選んでください。");
+  const dateOnly = !draft.occurredAt.includes("T");
+  const date = parseTokyoDateTimeLocal(dateOnly ? `${draft.occurredAt}T00:00` : draft.occurredAt);
+  if (!date || tokyoDateTimeLocal(date).slice(0, dateOnly ? 10 : 16) !== draft.occurredAt) {
+    throw new Error("購入日を確認してください。");
+  }
   const rows = draft.items.slice();
   if (draft.itemName.trim() || draft.itemAmount.trim()) {
     rows.push({
@@ -141,15 +191,16 @@ function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
       allocations: [],
     });
   }
-  if (!rows.length) throw new Error("品目を1つ以上入力してください。");
+  if (!rows.length) throw new Error("品目を入力してください。");
   const items = rows.map((row) => {
     const name = row.name.trim();
     const amountYen = Number(row.amount);
     if (
       !name ||
-      !/^\d+$/.test(row.amount.trim()) ||
+      !(recorded ? /^-?\d+$/ : /^\d+$/).test(row.amount.trim()) ||
       !Number.isSafeInteger(amountYen) ||
-      amountYen < 1
+      (recorded ? amountYen === 0 : amountYen < 1) ||
+      Math.abs(amountYen) > 1_000_000_000_000
     )
       throw new Error("品目名と金額を確認してください。");
     const allocations = row.allocations?.filter(({ weight }) => weight > 0);
@@ -158,26 +209,33 @@ function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
       amountYen,
       categoryId: row.categoryId || null,
       productVariantId: row.productVariantId || null,
-      allocations: allocations && allocations.length > 0 ? allocations : null,
+      memberAllocations: recorded ? recordedWeights(row.memberAllocations, scope) : undefined,
+      allocations: recorded ? undefined : allocations?.length ? allocations : null,
     };
   });
   const amountYen = items.reduce((sum, item) => sum + item.amountYen, 0);
-  if (!Number.isSafeInteger(amountYen)) throw new Error("合計金額を確認してください。");
+  if (!Number.isSafeInteger(amountYen) || Math.abs(amountYen) > 1_000_000_000_000) {
+    throw new Error("合計金額を確認してください。");
+  }
   return {
     idempotencyKey,
     householdId: scope.householdId,
     occurredAt: date.toISOString(),
+    datePrecision: dateOnly ? "DATE_ONLY" : "DATE_TIME",
     merchant: draft.merchant.trim(),
     origin: "MANUAL",
-    paymentAllocations: [{ paymentAccountId, amountYen }],
+    ...(recorded
+      ? { recording: recordingInput(draft.recording, scope) }
+      : { paymentAllocations: [{ paymentAccountId, amountYen }] }),
     items,
   };
 }
 
 function requiresOnlineReview(draft) {
   return (
-    (draft.paymentAllocations?.length ?? 0) > 1 ||
-    draft.paymentAmountManuallyEdited === true ||
+    (!usesRecording(draft) &&
+      ((draft.paymentAllocations?.length ?? 0) > 1 ||
+        draft.paymentAmountManuallyEdited === true)) ||
     draft.items.some(({ quantity }) => quantity)
   );
 }
@@ -360,17 +418,40 @@ async function start() {
     const itemList = document.querySelector("#draft-items");
     const status = document.querySelector("#offline-status");
     const payment = form.elements.namedItem("paymentAccountId");
-    const canQueuePurchase = scope.accounts.length > 0 && !requiresOnlineReview(currentDraft);
-    if (canQueuePurchase) {
+    const payer = form.elements.namedItem("payer");
+    const recorded = usesRecording(currentDraft);
+    const canQueuePurchase =
+      (recorded || scope.accounts.length > 0) && !requiresOnlineReview(currentDraft);
+    if (recorded) {
+      payer.append(new Option("未確認", "UNKNOWN"), new Option("共用", "SHARED"));
+      for (const { id, name } of scope.members) payer.append(new Option(name, `member:${id}`));
+      const previous = currentDraft.recording?.payer;
+      if (previous?.kind === "MEMBER") {
+        const key = `member:${previous.memberId}`;
+        if (!scope.members.some(({ id }) => id === previous.memberId)) {
+          payer.append(new Option("利用できないメンバー", key));
+        }
+        payer.value = key;
+      } else if (previous?.kind === "SHARED") {
+        payer.value = "SHARED";
+      }
+      document.querySelector("#payer-field").hidden = false;
+    } else if (canQueuePurchase) {
       payment.append(new Option("選択", ""));
       for (const { id, name } of scope.accounts) payment.append(new Option(name, id));
       const previousPayment =
         currentDraft.paymentAllocations?.[0]?.paymentAccountId ?? currentDraft.paymentAccountId;
-      if (scope.accounts.some(({ id }) => id === previousPayment)) payment.value = previousPayment;
-      else if (scope.accounts.length === 1) payment.value = scope.accounts[0].id;
+      if (previousPayment) {
+        if (!scope.accounts.some(({ id }) => id === previousPayment)) {
+          payment.append(new Option("利用できない口座", previousPayment));
+        }
+        payment.value = previousPayment;
+      } else if (scope.accounts.length === 1) {
+        payment.value = scope.accounts[0].id;
+      }
       document.querySelector("#payment-field").hidden = false;
-      queueButton.hidden = false;
     }
+    queueButton.hidden = !canQueuePurchase;
     const readEditedItems = () =>
       currentDraft.items.map((item, index) => ({
         ...item,
@@ -397,7 +478,18 @@ async function start() {
     };
 
     form.elements.namedItem("merchant").value = currentDraft.merchant;
-    form.elements.namedItem("occurredAt").value = currentDraft.occurredAt;
+    const occurredAt = form.elements.namedItem("occurredAt");
+    const includeTime = form.elements.namedItem("includeTime");
+    includeTime.checked = currentDraft.occurredAt.includes("T");
+    occurredAt.type = includeTime.checked ? "datetime-local" : "date";
+    occurredAt.value = currentDraft.occurredAt;
+    let time = currentDraft.occurredAt.slice(11) || "00:00";
+    includeTime.addEventListener("input", () => {
+      const date = occurredAt.value.slice(0, 10);
+      if (occurredAt.type === "datetime-local") time = occurredAt.value.slice(11) || time;
+      occurredAt.type = includeTime.checked ? "datetime-local" : "date";
+      occurredAt.value = includeTime.checked && date ? `${date}T${time}` : date;
+    });
     form.elements.namedItem("itemName").value = currentDraft.itemName;
     form.elements.namedItem("itemAmount").value = currentDraft.itemAmount;
     renderItems();
@@ -405,9 +497,7 @@ async function start() {
     openDraft.hidden = true;
     document.querySelector("#offline-message").textContent = canQueuePurchase
       ? ""
-      : scope.accounts.length
-        ? "購入の確定はオンラインで行えます。"
-        : "決済元の設定と購入の確定はオンラインで行えます。";
+      : "確定はオンラインで行えます。";
 
     const readCurrentDraft = () => ({
       ...currentDraft,
@@ -416,14 +506,23 @@ async function start() {
       itemName: form.elements.namedItem("itemName").value,
       itemAmount: form.elements.namedItem("itemAmount").value,
       items: readEditedItems(),
-      ...(canQueuePurchase && {
-        paymentAccountId: undefined,
-        paymentAllocations: payment.value
-          ? [{ paymentAccountId: payment.value, amountYen: "" }]
-          : [],
-        paymentAutoTotal: true,
-        paymentAmountManuallyEdited: false,
+      ...(recorded && {
+        recording: {
+          ...currentDraft.recording,
+          payer: payer.value.startsWith("member:")
+            ? { kind: "MEMBER", memberId: payer.value.slice("member:".length) }
+            : { kind: payer.value },
+        },
       }),
+      ...(!recorded &&
+        canQueuePurchase && {
+          paymentAccountId: undefined,
+          paymentAllocations: payment.value
+            ? [{ paymentAccountId: payment.value, amountYen: "" }]
+            : [],
+          paymentAutoTotal: true,
+          paymentAmountManuallyEdited: false,
+        }),
     });
     const persistCurrentDraft = () => {
       const nextDraft = readCurrentDraft();

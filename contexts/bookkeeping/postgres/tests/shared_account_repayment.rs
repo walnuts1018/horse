@@ -11,8 +11,7 @@ use bookkeeping_postgres::{
     create_account::persist_create_account,
     evidence_port::{
         EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, InsertConfirmation,
-        ObservationQuery, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
-        SourceReferenceQuery,
+        SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery, SourceReferenceQuery,
     },
     loan_balance_query,
     monthly_spending_query::monthly_category_spending,
@@ -63,17 +62,10 @@ impl EvidenceOperations for EmptyEvidence {
     ) -> Result<Option<SourceConfirmation>, diesel::result::Error> {
         Ok(None)
     }
-    async fn latest_observation(
+    async fn statement_observation(
         &self,
         _: &mut AsyncPgConnection,
-        _: ObservationQuery,
-    ) -> Result<Option<serde_json::Value>, diesel::result::Error> {
-        Ok(None)
-    }
-    async fn latest_observation_with_id(
-        &self,
-        _: &mut AsyncPgConnection,
-        _: ObservationQuery,
+        _: SourceReferenceQuery<'_>,
     ) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error> {
         Ok(None)
     }

@@ -136,10 +136,7 @@ pub async fn load_statement_refund_corrections(
     first: Option<i32>,
     after: Option<Uuid>,
 ) -> Result<StatementRefundCorrectionConnectionProjection, StatementRefundCorrectionQueryError> {
-    use public::{
-        evidence_links, purchase_corrections, source_confirmations, source_documents,
-        source_observations,
-    };
+    use public::{evidence_links, purchase_corrections, source_confirmations, source_documents};
 
     let page_size = first.unwrap_or(50);
     if !(1..=100).contains(&page_size)
@@ -162,30 +159,19 @@ pub async fn load_statement_refund_corrections(
         .optional()?
         .ok_or(StatementRefundCorrectionQueryError::SourceDocumentNotFound)?;
 
-    let extraction_result = source_observations::table
-        .filter(source_observations::household_id.eq(household_id))
-        .filter(source_observations::source_document_id.eq(source_document_id))
-        .order_by(source_observations::created_at.desc())
-        .select(source_observations::raw_observation)
-        .first::<Value>(&mut *conn)
-        .await
-        .optional()?
-        .ok_or(StatementRefundCorrectionQueryError::StatementNotFound)?;
-    let current = extraction_result
-        .get("statements")
-        .and_then(Value::as_array)
-        .and_then(|statements| {
-            statements
-                .iter()
-                .filter_map(|statement| {
-                    if statement_reference(statement).as_deref() != Some(source_reference) {
-                        return None;
-                    }
-                    crate::correct_purchase::statement_observation(statement, source_reference).ok()
-                })
-                .map(RefundStatement::from)
-                .find(|statement| statement.reference == source_reference)
-        })
+    let (_, statement) = crate::evidence_operations::load_statement_observation(
+        &mut conn,
+        bookkeeping_postgres::evidence_port::SourceReferenceQuery {
+            household_id,
+            document_id: source_document_id,
+            source_reference,
+        },
+    )
+    .await?
+    .ok_or(StatementRefundCorrectionQueryError::StatementNotFound)?;
+    let current = crate::correct_purchase::statement_observation(&statement, source_reference)
+        .map(RefundStatement::from)
+        .ok()
         .filter(is_refund)
         .ok_or(StatementRefundCorrectionQueryError::StatementNotFound)?;
 

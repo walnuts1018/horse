@@ -41,12 +41,15 @@ describe("offline draft scope", () => {
     expect(readOfflineDraftScope(storage)).toBeUndefined();
   });
 
-  it("stores only payment account fields needed offline and clears them at logout", () => {
+  it("stores only account and member fields needed offline and clears them at logout", () => {
     const storage = createStorage();
     const account = { id: "account-1", name: "銀行", cardLast4: "1234" };
-    writeOfflineDraftScope("member-1", "household-1", storage, [account]);
+    const member = { id: "member-1", name: "本人", email: "not-for-offline@example.org" };
+    writeOfflineDraftScope("member-1", "household-1", storage, [account], [member]);
     expect(readOfflineDraftScope(storage)?.accounts).toEqual([{ id: "account-1", name: "銀行" }]);
+    expect(readOfflineDraftScope(storage)?.members).toEqual([{ id: "member-1", name: "本人" }]);
     expect(storage.getItem(offlineDraftScopeStorageKey)).not.toContain("1234");
+    expect(storage.getItem(offlineDraftScopeStorageKey)).not.toContain(member.email);
     clearOfflineDraftScope(storage);
     expect(readOfflineDraftScope(storage)).toBeUndefined();
   });

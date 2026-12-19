@@ -264,56 +264,40 @@ async fn load_statement<E: EvidenceOperations + ?Sized>(
     if already_confirmed.as_deref() == Some("confirmed") {
         return Err(StatementTransferPersistenceError::StatementAlreadyConfirmed);
     }
-    let result = evidence
-        .latest_observation(
+    let (_, row) = evidence
+        .statement_observation(
             conn,
-            crate::evidence_port::ObservationQuery {
+            crate::evidence_port::SourceReferenceQuery {
                 household_id,
                 document_id,
+                source_reference,
             },
         )
         .await?
+        .ok_or(StatementTransferPersistenceError::StatementReferenceNotFound)?;
+    let kind = row
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(StatementTransferPersistenceError::StatementExtractionUnavailable)?
+        .to_owned();
+    let amount_yen = row
+        .get("amount")
+        .and_then(serde_json::Value::as_i64)
         .ok_or(StatementTransferPersistenceError::StatementExtractionUnavailable)?;
-    let rows = result
-        .get("statements")
-        .and_then(serde_json::Value::as_array)
+    let occurred_at = row
+        .get("occurredAt")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.with_timezone(&Utc))
         .ok_or(StatementTransferPersistenceError::StatementExtractionUnavailable)?;
-    for row in rows {
-        let row_no = row.get("row").and_then(serde_json::Value::as_i64);
-        let reference = row
-            .get("sourceReference")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .or_else(|| row_no.map(|number| format!("row:{number}")));
-        if reference.as_deref() != Some(source_reference) {
-            continue;
-        }
-        let kind = row
-            .get("kind")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(StatementTransferPersistenceError::StatementExtractionUnavailable)?
-            .to_owned();
-        let amount_yen = row
-            .get("amount")
-            .and_then(serde_json::Value::as_i64)
-            .ok_or(StatementTransferPersistenceError::StatementExtractionUnavailable)?;
-        let occurred_at = row
-            .get("occurredAt")
-            .and_then(serde_json::Value::as_str)
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-            .map(|value| value.with_timezone(&Utc))
-            .ok_or(StatementTransferPersistenceError::StatementExtractionUnavailable)?;
-        return Ok((
-            source_kind,
-            StatementRow {
-                kind,
-                amount_yen,
-                occurred_at,
-            },
-        ));
-    }
-    Err(StatementTransferPersistenceError::StatementReferenceNotFound)
+    Ok((
+        source_kind,
+        StatementRow {
+            kind,
+            amount_yen,
+            occurred_at,
+        },
+    ))
 }
 
 async fn insert_confirmation<E: EvidenceOperations + ?Sized>(

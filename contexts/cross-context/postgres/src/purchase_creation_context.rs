@@ -325,7 +325,12 @@ async fn persist_source_evidence(
         let latest = observations::source_observations
             .filter(observations::household_id.eq(household_id))
             .filter(observations::source_document_id.eq(source_document_id))
-            .order_by(observations::created_at.desc())
+            .filter(observations::source_reference.eq(""))
+            // 旧ワーカーの要約には品目や候補がないため、原本を手動で関連付ける処理では抽出結果として扱わない。
+            .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+                "jsonb_typeof(raw_observation -> 'receipt') = 'object'",
+            ))
+            .order_by((observations::created_at.desc(), observations::id.desc()))
             .select((observations::id, observations::raw_observation))
             .first::<(Uuid, serde_json::Value)>(conn)
             .await

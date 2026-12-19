@@ -6,7 +6,7 @@ use aes_gcm::{
 };
 use aws_config::{BehaviorVersion, meta::region::RegionProviderChain};
 use aws_credential_types::Credentials;
-use aws_sdk_s3::Client;
+use aws_sdk_s3::{Client, error::SdkError, operation::put_object::PutObjectError};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
@@ -169,8 +169,16 @@ impl ObjectStore {
             .send()
             .await;
         if let Err(put_error) = result {
-            // オブジェクトキーは毎回新規生成するため、既存オブジェクトを読んで回復できる状況はない。
-            // 元の失敗理由を失わずに呼び出し元へ返す。
+            // SDKが応答を受け取れず再送すると、成功済みのキーへの条件付き作成が412になる。
+            // 書き込みの成否を確定できない場合だけ、同じキーに同じ内容があるかを確認する。
+            if put_result_may_be_unknown(&put_error)
+                && self
+                    .get(&object_key, mime_type)
+                    .await
+                    .is_ok_and(|existing| existing.data == data)
+            {
+                return Ok((object_key, hash));
+            }
             tracing::warn!(
                 error = %put_error,
                 object_key = %object_key,
@@ -267,6 +275,18 @@ impl ObjectStore {
             mime_type: mime_type.to_owned(),
             data,
         })
+    }
+}
+
+fn put_result_may_be_unknown(error: &SdkError<PutObjectError>) -> bool {
+    match error {
+        SdkError::TimeoutError(_) | SdkError::ResponseError(_) => true,
+        SdkError::DispatchFailure(error) => error.is_timeout() || error.is_io(),
+        SdkError::ServiceError(error) => {
+            let status = error.raw().status();
+            status.as_u16() == 412 || status.is_server_error()
+        }
+        _ => false,
     }
 }
 
@@ -438,6 +458,149 @@ mod tests {
         assert!(verify_object_hash("abc", data).is_err());
         assert!(verify_object_hash(&format!("{hash}00"), data).is_err());
         assert!(verify_object_hash(&"z".repeat(64), data).is_err());
+    }
+
+    #[tokio::test]
+    async fn put_recovers_only_the_matching_object_after_an_ambiguous_retry() {
+        use aws_sdk_s3::config::{Region, retry::RetryConfig};
+        use std::time::Duration;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::{TcpListener, TcpStream},
+        };
+
+        async fn read_request(connection: &mut TcpStream) -> String {
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(connection.read_u8().await.unwrap());
+            }
+            let headers = String::from_utf8(request).unwrap();
+            if headers
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("expect: 100-continue"))
+            {
+                connection
+                    .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+            let body_size = headers
+                .lines()
+                .find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            let mut body = vec![0; body_size];
+            connection.read_exact(&mut body).await.unwrap();
+            headers.lines().next().unwrap().to_owned()
+        }
+
+        async fn response(connection: &mut TcpStream, status: &str, data: &[u8]) {
+            connection
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        data.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            connection.write_all(data).await.unwrap();
+        }
+
+        for original in [Some(b"memo".as_slice()), Some(b"fake".as_slice()), None] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut first, _) = listener.accept().await.unwrap();
+                let put = read_request(&mut first).await;
+                let path = put
+                    .strip_prefix("PUT ")
+                    .and_then(|line| line.strip_suffix(" HTTP/1.1"))
+                    .unwrap();
+                if let Some(original) = original {
+                    // 最初の書き込みは反映済みだが成功応答は失われ、再送は412になる。
+                    response(
+                        &mut first,
+                        "500 Internal Server Error",
+                        b"<Error><Code>InternalError</Code></Error>",
+                    )
+                    .await;
+                    drop(first);
+                    let (mut retry, _) = listener.accept().await.unwrap();
+                    assert_eq!(read_request(&mut retry).await, put);
+                    response(
+                        &mut retry,
+                        "412 Precondition Failed",
+                        b"<Error><Code>PreconditionFailed</Code></Error>",
+                    )
+                    .await;
+                    drop(retry);
+                    let (mut read, _) = listener.accept().await.unwrap();
+                    assert_eq!(
+                        read_request(&mut read).await,
+                        format!("GET {path} HTTP/1.1")
+                    );
+                    response(&mut read, "200 OK", original).await;
+                } else {
+                    response(
+                        &mut first,
+                        "403 Forbidden",
+                        b"<Error><Code>AccessDenied</Code></Error>",
+                    )
+                    .await;
+                    drop(first);
+                    assert!(
+                        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                            .await
+                            .is_err()
+                    );
+                }
+            });
+            let config = aws_sdk_s3::Config::builder()
+                .behavior_version(BehaviorVersion::latest())
+                .region(Region::new("us-east-1"))
+                .credentials_provider(Credentials::new("test", "test", None, None, "local"))
+                .endpoint_url(endpoint)
+                .force_path_style(true)
+                .retry_config(RetryConfig::standard().with_max_attempts(2))
+                .build();
+            let store = ObjectStore {
+                client: Client::from_conf(config),
+                bucket: "horse".to_owned(),
+                email_keys: HashMap::new(),
+                active_email_key_id: None,
+            };
+            let result = tokio::time::timeout(
+                Duration::from_secs(10),
+                store.put(Uuid::new_v4(), "text/plain", b"memo"),
+            )
+            .await
+            .unwrap();
+            if original == Some(b"memo".as_slice()) {
+                let (_, checksum) = result.unwrap();
+                assert_eq!(checksum, hex::encode(Sha256::digest(b"memo")));
+            } else {
+                let error = result.unwrap_err();
+                let sdk_error = error
+                    .source()
+                    .unwrap()
+                    .downcast_ref::<SdkError<PutObjectError>>()
+                    .unwrap();
+                let expected = if original.is_some() { 412 } else { 403 };
+                assert_eq!(
+                    sdk_error.raw_response().unwrap().status().as_u16(),
+                    expected
+                );
+            }
+            tokio::time::timeout(Duration::from_secs(10), server)
+                .await
+                .unwrap()
+                .unwrap();
+        }
     }
 
     #[test]

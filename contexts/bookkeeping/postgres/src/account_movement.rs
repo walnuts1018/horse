@@ -568,52 +568,36 @@ async fn load_statement_movement_entry<E: EvidenceOperations + ?Sized>(
     if has_confirmation.as_deref() == Some("confirmed") {
         return Err(AccountMovementPersistenceError::StatementAlreadyConfirmed);
     }
-    let result = evidence
-        .latest_observation(
+    let (_, statement) = evidence
+        .statement_observation(
             conn,
-            crate::evidence_port::ObservationQuery {
+            crate::evidence_port::SourceReferenceQuery {
                 household_id,
                 document_id,
+                source_reference,
             },
         )
         .await?
-        .ok_or(AccountMovementPersistenceError::StatementExtractionUnavailable)?;
-    let statements = result
-        .get("statements")
-        .and_then(serde_json::Value::as_array)
-        .ok_or(AccountMovementPersistenceError::StatementExtractionUnavailable)?;
-    for statement in statements {
-        let row = statement.get("row").and_then(serde_json::Value::as_i64);
-        let reference = statement
-            .get("sourceReference")
+        .ok_or(AccountMovementPersistenceError::StatementReferenceNotFound)?;
+    Ok(StatementMovementEntry {
+        kind: statement
+            .get("kind")
             .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .or_else(|| row.map(|row| format!("row:{row}")));
-        if reference.as_deref() != Some(source_reference) {
-            continue;
-        }
-        return Ok(StatementMovementEntry {
-            kind: statement
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                .ok_or(AccountMovementPersistenceError::StatementExtractionUnavailable)?
-                .to_owned(),
-            occurred_at: statement
-                .get("occurredAt")
-                .and_then(serde_json::Value::as_str)
-                .ok_or(AccountMovementPersistenceError::StatementExtractionUnavailable)?
-                .to_owned(),
-            amount_yen: statement
-                .get("amount")
-                .and_then(serde_json::Value::as_i64)
-                .ok_or(AccountMovementPersistenceError::StatementExtractionUnavailable)?,
-            has_region: statement
-                .get("region")
-                .is_some_and(|region| !region.is_null()),
-        });
-    }
-    Err(AccountMovementPersistenceError::StatementReferenceNotFound)
+            .ok_or(AccountMovementPersistenceError::StatementExtractionUnavailable)?
+            .to_owned(),
+        occurred_at: statement
+            .get("occurredAt")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(AccountMovementPersistenceError::StatementExtractionUnavailable)?
+            .to_owned(),
+        amount_yen: statement
+            .get("amount")
+            .and_then(serde_json::Value::as_i64)
+            .ok_or(AccountMovementPersistenceError::StatementExtractionUnavailable)?,
+        has_region: statement
+            .get("region")
+            .is_some_and(|region| !region.is_null()),
+    })
 }
 
 async fn require_statement_movement_confirmation<E: EvidenceOperations + ?Sized>(

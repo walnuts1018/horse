@@ -76,6 +76,7 @@ it("builds a scoped outbox purchase using both saved and currently entered items
   const scope = { householdId: "household", accounts: [{ id: "account", name: "銀行" }] };
   const draft = {
     occurredAt: "2026-12-18T19:00",
+    paymentAccountId: "account",
     merchant: " 店舗 ",
     itemName: "パン",
     itemAmount: "50",
@@ -95,11 +96,54 @@ it("builds a scoped outbox purchase using both saved and currently entered items
   });
   expect(() =>
     makeInput({ ...draft, occurredAt: "invalid" }, scope, "account", "purchase-id"),
-  ).toThrow("購入日時");
-  expect(() => makeInput(draft, scope, "foreign-account", "purchase-id")).toThrow("決済元");
+  ).toThrow("購入日");
+  expect(() => makeInput(draft, scope, "foreign-account", "purchase-id")).toThrow("支払い元");
   expect(() => makeInput({ ...draft, itemAmount: "" }, scope, "account", "purchase-id")).toThrow(
     "品目名と金額",
   );
+});
+
+it("keeps a signed recorded purchase, payer, and member shares without legacy accounts", () => {
+  const makeInput = runInNewContext(
+    asset("offline-shell.js").replace("void start();", "purchaseInput;"),
+  );
+  const scope = {
+    householdId: "household",
+    accounts: [],
+    members: [{ id: "member", name: "本人" }],
+  };
+  const weights = [{ memberId: "member", weight: 3 }];
+  const draft = {
+    occurredAt: "2026-12-18",
+    merchant: "店舗",
+    itemName: "",
+    itemAmount: "",
+    items: [{ name: "返品", amount: "-100", allocations: [], memberAllocations: weights }],
+    recording: {
+      payer: { kind: "SHARED" },
+      paymentIdentifier: "末尾 1234",
+      memberAllocations: weights,
+    },
+  };
+  const queued = makeInput(draft, scope, "", "purchase-id");
+  expect(queued).toMatchObject({
+    occurredAt: "2026-12-17T15:00:00.000Z",
+    datePrecision: "DATE_ONLY",
+    recording: draft.recording,
+    items: [{ name: "返品", amountYen: -100, memberAllocations: weights }],
+  });
+  expect(queued).not.toHaveProperty("paymentAllocations");
+  expect(makeInput({ ...draft, recording: undefined }, scope, "", "new-id")).toMatchObject({
+    recording: { payer: { kind: "UNKNOWN" } },
+  });
+  expect(() =>
+    makeInput(
+      { ...draft, recording: { payer: { kind: "MEMBER", memberId: "outside" } } },
+      scope,
+      "",
+      "foreign",
+    ),
+  ).toThrow("支払い元");
 });
 
 it("labels pending and failed outbox entries separately", () => {

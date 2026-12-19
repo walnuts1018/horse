@@ -750,7 +750,7 @@ mod tests {
         assert!(find_household(&households, Uuid::from_u128(2)).is_err());
         assert!(
             checked_id(
-                &encode(NodeKind::Category, Uuid::from_u128(2)).to_string(),
+                encode(NodeKind::Category, Uuid::from_u128(2)).as_str(),
                 NodeKind::Member,
             )
             .is_err()

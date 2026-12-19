@@ -2486,6 +2486,7 @@ dependencies = [
  "reqwest 0.13.5",
  "sha2 0.11.3",
  "subtle",
+ "tokio",
  "tracing",
  "uuid",
 ]
