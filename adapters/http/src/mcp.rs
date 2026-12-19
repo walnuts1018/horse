@@ -27,10 +27,20 @@ use uuid::Uuid;
 pub(crate) mod gateway;
 #[path = "mcp_jwt_assertion.rs"]
 mod jwt_assertion;
+#[path = "mcp_management_tools.rs"]
+mod management_tools;
+#[path = "mcp_observation_tools.rs"]
+mod observation_tools;
 #[path = "mcp_pending_purchase_tool.rs"]
 mod pending_purchase_tool;
+#[path = "mcp_pending_review_reads.rs"]
+mod pending_review_reads;
 #[path = "mcp_read_tools.rs"]
 mod read_tools;
+#[path = "mcp_purchase_review_tools.rs"]
+mod review_tools;
+#[path = "mcp_update_purchase.rs"]
+mod update_purchase_tool;
 
 struct Horse {
     schema: horse_graphql_api::Schema,
@@ -62,22 +72,13 @@ impl ServerHandler for Horse {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let tools = read_tools::READ_TOOLS
-            .iter()
-            .map(mcp_tool)
-            .chain(std::iter::once(pending_purchase_tool::tool()))
-            .collect();
-        Ok(ListToolsResult::with_all_items(tools))
+        Ok(ListToolsResult::with_all_items(
+            registered_tools().collect(),
+        ))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        if name == pending_purchase_tool::NAME {
-            return Some(pending_purchase_tool::tool());
-        }
-        read_tools::READ_TOOLS
-            .iter()
-            .find(|tool| tool.name == name)
-            .map(mcp_tool)
+        registered_tools().find(|tool| tool.name == name)
     }
 
     async fn call_tool(
@@ -93,7 +94,24 @@ impl ServerHandler for Horse {
             .extensions
             .get::<AuthorizedHouseholds>()
             .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
-        if request.name == pending_purchase_tool::NAME {
+        if observation_tools::contains(&request.name)
+            && !observation_tools::uses_legacy_pagination(&request.name, request.arguments.as_ref())
+        {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(observation_tools::execute(
+                &self.pool,
+                actor,
+                &households.0,
+                &request.name,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+        if pending_purchase_tool::contains(&request.name) {
             let actor = parts
                 .extensions
                 .get::<VerifiedMcpActor>()
@@ -102,6 +120,40 @@ impl ServerHandler for Horse {
                 &self.pool,
                 actor,
                 &households.0,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+        if request.name == update_purchase_tool::NAME {
+            return Ok(update_purchase_tool::run(
+                &self.schema,
+                &self.pool,
+                &households.0,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+        if review_tools::contains(&request.name) {
+            return Ok(review_tools::run(
+                &self.pool,
+                &households.0,
+                &request.name,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+        if let Some(tool) = management_tools::ManagementTool::ALL
+            .into_iter()
+            .find(|tool| tool.name() == request.name)
+        {
+            return Ok(management_tools::execute(
+                &self.schema,
+                &self.pool,
+                &households.0,
+                tool,
                 request.arguments,
             )
             .await?
@@ -121,6 +173,22 @@ impl ServerHandler for Horse {
         .await?
         .into())
     }
+}
+
+fn registered_tools() -> impl Iterator<Item = Tool> {
+    read_tools::READ_TOOLS
+        .iter()
+        .filter(|tool| tool.name != observation_tools::LIST_NAME)
+        .map(mcp_tool)
+        .chain(pending_purchase_tool::tools())
+        .chain(review_tools::tools())
+        .chain(std::iter::once(update_purchase_tool::tool()))
+        .chain(observation_tools::tools())
+        .chain(
+            management_tools::ManagementTool::ALL
+                .into_iter()
+                .map(management_tools::ManagementTool::tool),
+        )
 }
 
 fn mcp_tool(tool: &read_tools::ReadTool) -> Tool {
@@ -174,4 +242,36 @@ async fn run_authorized(
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observation_list_keeps_one_schema_for_both_pagination_contracts() {
+        let tools = registered_tools().collect::<Vec<_>>();
+        let names = tools
+            .iter()
+            .map(|tool| tool.name.as_ref())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names.len(), tools.len());
+        let listing = tools
+            .iter()
+            .find(|tool| tool.name == observation_tools::LIST_NAME)
+            .expect("registered observation list");
+        let props = listing.input_schema["properties"].as_object().unwrap();
+        assert!(props.contains_key("first"));
+        assert!(props.contains_key("limit"));
+        let first = serde_json::Map::from_iter([("first".into(), json!(10))]);
+        let limit = serde_json::Map::from_iter([("limit".into(), json!(25))]);
+        assert!(observation_tools::uses_legacy_pagination(
+            observation_tools::LIST_NAME,
+            Some(&first),
+        ));
+        assert!(!observation_tools::uses_legacy_pagination(
+            observation_tools::LIST_NAME,
+            Some(&limit),
+        ));
+    }
 }

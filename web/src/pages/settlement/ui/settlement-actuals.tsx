@@ -108,7 +108,11 @@ export function SettlementActuals({
                 className="text-button settlement-review-link"
                 to="/households/$householdId/ledger"
                 params={{ householdId }}
-                search={{ reviewStatusFilter: "PENDING", toMonth: settlement.period }}
+                search={{
+                  reviewStatusFilter: "PENDING",
+                  fromMonth: settlement.period,
+                  toMonth: settlement.period,
+                }}
               >
                 確認待ちの購入
               </Link>

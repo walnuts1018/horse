@@ -22,18 +22,88 @@ const meta = {
     const graphql = Array.isArray(parameters.settlementBalances)
       ? withBalances(parameters.settlementBalances)
       : householdGraphql;
+    const savedEventSource = globalThis.EventSource;
+    class FixtureEventSource extends EventTarget {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: MessageEvent<string>) => void) | null = null;
+      constructor(url: string) {
+        super();
+        const params = new URL(url, location.href).searchParams;
+        window.addEventListener("horse:settlement-event", this.emit);
+        window.addEventListener("horse:settlement-connect", this.connect);
+        queueMicrotask(this.connect);
+        if (parameters.live && params.get("after") !== "latest") {
+          throw new Error("Settlement must resume from the latest household event");
+        }
+      }
+      private connect = () => this.onopen?.();
+      private emit = (event: Event) => {
+        if (!(event instanceof MessageEvent) || typeof event.data !== "string") return;
+        this.onmessage?.(event);
+      };
+      close() {
+        window.removeEventListener("horse:settlement-event", this.emit);
+        window.removeEventListener("horse:settlement-connect", this.connect);
+        this.onopen = null;
+      }
+    }
+    Object.defineProperty(globalThis, "EventSource", { value: FixtureEventSource, writable: true });
+    let netYen = 600;
+    let holdReply: Promise<void> | undefined;
+    let resumeReply: (() => void) | undefined;
+    const receiveBalance = (event: Event) => {
+      if (!(event instanceof MessageEvent) || typeof event.data !== "number") return;
+      netYen = event.data;
+    };
+    const pause = () => {
+      holdReply = new Promise((resolve) => {
+        resumeReply = resolve;
+      });
+    };
+    const resume = () => {
+      resumeReply?.();
+      holdReply = undefined;
+    };
+    const liveSettlement = async (variables: Record<string, unknown>) => {
+      const balance = netYen;
+      const settlement = householdGraphql.SettlementQuery(variables).settlement;
+      window.dispatchEvent(new Event("horse:read-settlement"));
+      await holdReply;
+      return {
+        settlement: {
+          ...settlement,
+          actuals: {
+            ...settlement.actuals,
+            members: settlement.actuals.members.map((member, index) =>
+              Object.assign(member, { netYen: index === 0 ? balance : -balance }),
+            ),
+          },
+        },
+      };
+    };
+    if (parameters.live) {
+      window.addEventListener("horse:settlement-balance", receiveBalance);
+      window.addEventListener("horse:pause-settlement", pause);
+      window.addEventListener("horse:resume-settlement", resume);
+    }
     if (parameters.legacyFunding) {
       localStorage.setItem(legacyFundingKey, JSON.stringify(legacyFundingIntent));
     }
     const restore = mockStoryApi({
       graphql: {
         ...graphql,
+        ...(parameters.live && { SettlementQuery: liveSettlement }),
         ...(parameters.recordDeposit && { SettlementRecordSharedDepositMutation: recordDeposit }),
         ...(parameters.legacyFunding && { SettlementRecordFundingMutation: recordLegacyFunding }),
       },
     });
     return () => {
       restore();
+      globalThis.EventSource = savedEventSource;
+      window.removeEventListener("horse:settlement-balance", receiveBalance);
+      window.removeEventListener("horse:pause-settlement", pause);
+      window.removeEventListener("horse:resume-settlement", resume);
+      resume();
       if (parameters.legacyFunding) localStorage.removeItem(legacyFundingKey);
     };
   },
@@ -43,6 +113,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Balances: Story = {};
+
+export const LiveBalances: Story = { parameters: { live: true } };
 
 const recordDeposit = fn((_variables: Record<string, unknown>) => ({
   recordSharedDeposit: { __typename: "RecordSharedDepositSuccess", depositId: "story-funding" },

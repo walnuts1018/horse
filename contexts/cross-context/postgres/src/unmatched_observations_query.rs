@@ -146,6 +146,7 @@ pub async fn unmatched_observations(
     let is_confirmed = diesel::dsl::exists(
         confirmations::table
             .filter(confirmations::household_id.eq(household_id))
+            .filter(confirmations::status.eq("confirmed"))
             .filter(confirmations::source_document_id.eq(observations::source_document_id))
             .filter(confirmations::source_reference.eq(observations::source_reference))
             .filter(
@@ -156,7 +157,18 @@ pub async fn unmatched_observations(
     );
     match state {
         Some("CONFIRMED") => query = query.filter(is_confirmed),
-        Some("UNMATCHED") => query = query.filter(diesel::dsl::not(is_confirmed)),
+        Some("UNMATCHED") => {
+            // 取消済みの対応付けは未対応に戻るが、理由を残して無視した行は確認一覧から除外する。
+            let not_ignored = diesel::dsl::sql::<diesel::sql_types::Bool>(
+                "(SELECT action FROM source_observation_actions
+                  WHERE household_id = source_observations.household_id
+                    AND observation_id = source_observations.id
+                  ORDER BY created_at DESC, id DESC LIMIT 1) IS DISTINCT FROM 'ignore'",
+            );
+            query = query
+                .filter(diesel::dsl::not(is_confirmed))
+                .filter(not_ignored);
+        }
         Some(_) => return Err(UnmatchedObservationsError::InvalidRange),
         None => (),
     }
@@ -213,6 +225,7 @@ pub async fn unmatched_observations(
     } else {
         confirmations::table
             .filter(confirmations::household_id.eq(household_id))
+            .filter(confirmations::status.eq("confirmed"))
             .filter(confirmations::source_document_id.eq_any(&document_ids))
             .filter(confirmations::source_reference.eq_any(&source_references))
             .select((

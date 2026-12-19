@@ -66,6 +66,16 @@ async fn record_in_transaction(
     {
         return verify_retry(deposit, &command);
     }
+    if bookkeeping_postgres::record_transfer::has_recorded_transfer_key(
+        conn,
+        command.household_id,
+        &command.idempotency_key,
+    )
+    .await
+    .map_err(infrastructure)?
+    {
+        return Err(Failure::Conflict);
+    }
     if active_member_role(conn, command.household_id, command.member_id)
         .await
         .map_err(infrastructure)?
@@ -103,6 +113,17 @@ async fn record_in_transaction(
         .bind::<Text, _>(&command.idempotency_key)
         .execute(conn)
         .await.map_err(infrastructure)?;
+    horse_postgres_common::insert_ui_change(
+        conn,
+        command.household_id,
+        id,
+        1,
+        command.actor_id,
+        Utc::now(),
+        bookkeeping_application::ui_changes::funding_recorded(["amountYen"]),
+    )
+    .await
+    .map_err(infrastructure)?;
     Ok(id)
 }
 

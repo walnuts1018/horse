@@ -53,6 +53,27 @@ impl PostgresHouseholdMembership {
 }
 
 impl HouseholdMembershipHandler for PostgresHouseholdMembership {
+    fn list_mcp_purchase_review_permissions(
+        &self,
+        household_id: Uuid,
+        actor_id: Uuid,
+    ) -> household_application::membership::MembershipFuture<'_, Vec<Uuid>> {
+        Box::pin(crate::mcp_purchase_review_permission::list(
+            &self.pool,
+            household_id,
+            actor_id,
+        ))
+    }
+
+    fn set_mcp_purchase_review_permission(
+        &self,
+        command: household_application::membership::SetMcpPurchaseReviewPermission,
+    ) -> household_application::membership::MembershipFuture<'_, ()> {
+        Box::pin(crate::mcp_purchase_review_permission::set(
+            &self.pool, command,
+        ))
+    }
+
     fn leave<'a>(
         &'a self,
         command: LeaveHouseholdCommand,

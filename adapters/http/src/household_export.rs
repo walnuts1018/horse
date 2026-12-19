@@ -118,6 +118,43 @@ const CUSTOM_DATASETS: &[(&str, &str)] = &[
         "SELECT to_jsonb(t) - 'idempotency_key' AS record FROM shared_deposits t WHERE household_id = $1",
     ),
     (
+        "source_observation_actions",
+        "SELECT jsonb_build_object(
+                    'id', action.id,
+                    'household_id', action.household_id,
+                    'document_id', action.document_id,
+                    'observation_id', action.observation_id,
+                    'actor_id', action.actor_id,
+                    'action', action.action,
+                    'purchase_id', purchase.id,
+                    'reason', action.reason,
+                    'agent_name', action.agent_name,
+                    'previous_links', previous.links,
+                    'created_at', action.created_at
+                ) AS record
+         FROM source_observation_actions action
+         LEFT JOIN purchases purchase
+            ON purchase.household_id = action.household_id AND purchase.id = action.purchase_id
+         CROSS JOIN LATERAL (
+            SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                       'purchase_id', purchase.id,
+                       'item_id', item.id,
+                       'created_by', member.member_id
+                   ) ORDER BY link.ordinality), '[]'::jsonb) AS links
+            FROM jsonb_array_elements(action.previous_links) WITH ORDINALITY AS link(value, ordinality)
+            LEFT JOIN purchase_items item
+                ON item.household_id = action.household_id AND item.purchase_id = purchase.id
+                AND item.id::text = link.value->>'item_id'
+            LEFT JOIN household_members member
+                ON member.household_id = action.household_id
+                AND member.member_id::text = link.value->>'created_by'
+            WHERE purchase.id::text = link.value->>'purchase_id'
+              AND action.household_id::text = link.value->>'household_id'
+              AND action.document_id::text = link.value->>'source_document_id'
+         ) previous
+         WHERE action.household_id = $1",
+    ),
+    (
         "source_confirmations",
         "SELECT to_jsonb(t) - 'idempotency_key' AS record FROM source_confirmations t WHERE household_id = $1",
     ),

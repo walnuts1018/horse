@@ -26,7 +26,16 @@ use uuid::Uuid;
 
 use super::{HouseholdContext, VerifiedMcpActor};
 
-pub(super) const NAME: &str = "create_purchase_draft";
+const NAME: &str = "create_purchase";
+const LEGACY_NAME: &str = "create_purchase_draft";
+
+pub(super) fn contains(name: &str) -> bool {
+    matches!(name, NAME | LEGACY_NAME)
+}
+
+pub(super) fn tools() -> impl Iterator<Item = Tool> {
+    [NAME, LEGACY_NAME].into_iter().map(tool)
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +50,8 @@ struct PendingInput {
     source_reference: String,
     rationale: String,
     confidence: Confidence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_display_name: Option<String>,
     idempotency_key: String,
 }
 
@@ -87,7 +98,7 @@ enum Confidence {
     High,
 }
 
-pub(super) fn tool() -> Tool {
+fn tool(name: &'static str) -> Tool {
     let allocations_schema = json!({
         "type": "array", "maxItems": 100,
         "items": {
@@ -141,6 +152,8 @@ pub(super) fn tool() -> Tool {
             "source_reference": {"type": "string", "minLength": 1, "maxLength": 256},
             "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
             "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+            "agent_display_name": {"type": "string", "minLength": 1, "maxLength": 120,
+                "description": "Optional, unverified label for the registering agent. Never determines the authorized user."},
             "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 200}
         }
     })
@@ -148,7 +161,7 @@ pub(super) fn tool() -> Tool {
     .cloned()
     .expect("MCP purchase schema is an object");
     Tool::new(
-        NAME,
+        name,
         "Create a purchase awaiting human review using an existing household document. Call find_duplicate_candidates before creating a new draft. This tool does not post a purchase or register a document.",
         Arc::new(schema),
     )
@@ -208,6 +221,12 @@ fn command(
         || !(1..=200).contains(&input.idempotency_key.len())
         || input.idempotency_key.trim() != input.idempotency_key
         || input.idempotency_key.chars().any(char::is_control)
+        || input.agent_display_name.as_ref().is_some_and(|name| {
+            name.is_empty()
+                || name.len() > 120
+                || name.trim() != name
+                || name.chars().any(char::is_control)
+        })
     {
         return Err(bad_input());
     }
@@ -302,6 +321,7 @@ fn command(
         document_id: input.document_id,
         source_reference: input.source_reference,
         rationale: input.rationale,
+        agent_display_name: input.agent_display_name,
         confidence: match input.confidence {
             Confidence::Low => McpPurchaseConfidence::Low,
             Confidence::Medium => McpPurchaseConfidence::Medium,

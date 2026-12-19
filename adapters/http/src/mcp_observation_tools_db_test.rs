@@ -1,0 +1,212 @@
+use chrono::Utc;
+use diesel::{ExpressionMethods, QueryDsl, insert_into};
+use diesel_async::RunQueryDsl;
+use horse_postgres_common::schema::public::{
+    household_members, households, members, purchases, source_observation_actions,
+};
+
+use super::*;
+
+#[tokio::test]
+async fn mcp_observation_replay_state_changes_and_permissions() {
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    exercise(&pool).await;
+    postgres.terminate().await.unwrap();
+}
+
+async fn exercise(pool: &PgPool) {
+    let household = Uuid::now_v7();
+    let member = Uuid::now_v7();
+    let other_household = Uuid::now_v7();
+    let purchase = Uuid::now_v7();
+    let subject = format!("observations-{member}");
+    {
+        let mut conn = pool.get().await.unwrap();
+        for id in [household, other_household] {
+            insert_into(households::table)
+                .values((households::id.eq(id), households::name.eq("Test")))
+                .execute(&mut conn)
+                .await
+                .unwrap();
+        }
+        insert_into(members::table)
+            .values((
+                members::id.eq(member),
+                members::oidc_subject.eq(&subject),
+                members::display_name.eq("Tester"),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        insert_into(household_members::table)
+            .values((
+                household_members::household_id.eq(household),
+                household_members::member_id.eq(member),
+                household_members::role.eq("MEMBER"),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        insert_into(purchases::table)
+            .values((
+                purchases::id.eq(purchase),
+                purchases::household_id.eq(household),
+                purchases::occurred_at.eq(Utc::now()),
+                purchases::merchant.eq("Market"),
+                purchases::status.eq("DRAFT"),
+                purchases::review_status.eq("pending"),
+                purchases::revision.eq(1_i64),
+                purchases::created_by.eq(member),
+                purchases::allocation_rule_version.eq(0_i64),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+
+    let authorized = [HouseholdContext {
+        household_id: household,
+        name: "Test".into(),
+        actor_id: member,
+    }];
+    let actor = VerifiedMcpActor(subject);
+    let call = async |name: &str, args: Value| {
+        execute(pool, &actor, &authorized, name, args.as_object().cloned())
+            .await
+            .map(|result| result.structured_content.unwrap())
+    };
+    let file = call(
+        "register_evidence",
+        json!({
+            "household_id": household,
+            "source_kind": "card",
+            "evidence": {"kind": "text", "text": "カード明細の抜粋\nMarket 500円"},
+        }),
+    )
+    .await
+    .unwrap();
+    let document = &file["document_id"];
+    let rows = json!({
+        "household_id": household,
+        "document_id": document,
+        "source_kind": "card",
+        "external_source": "card#1234",
+        "agent_name": "Example app",
+        "rows": [{"external_line_id": "line-1234", "transaction_kind": "purchase", "amount_yen": 500}],
+    });
+    let first = call("register_observations", rows.clone()).await.unwrap();
+    let row = &first["observations"][0];
+    let id = &row["observation_id"];
+    assert_eq!(row["created"], true);
+    assert_eq!(row["state"], "unmatched");
+    let made_link = call(
+        "link_observation",
+        json!({
+            "household_id": household, "observation_id": id, "purchase_id": purchase,
+            "expected_version": row["version"], "agent_name": "Example app",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(made_link["state"], "linked");
+    assert_eq!(made_link["linked_entity_id"], purchase.to_string());
+
+    let replay = call("register_observations", rows.clone()).await.unwrap();
+    let existing = &replay["observations"][0];
+    assert_eq!(existing["created"], false);
+    assert_eq!(existing["observation_id"], *id);
+    assert_eq!(existing["state"], "linked");
+    let mut conflicting = rows.clone();
+    conflicting["rows"][0]["amount_yen"] = json!(750);
+    assert!(call("register_observations", conflicting).await.is_err());
+    let unmatched = call(
+        "list_unmatched_observations",
+        json!({"household_id": household}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unmatched["observations"], json!([]));
+
+    let stale = call(
+        "unlink_observation",
+        json!({
+            "household_id": household, "observation_id": id, "purchase_id": purchase,
+            "expected_version": row["version"],
+        }),
+    )
+    .await;
+    assert!(stale.is_err());
+    let unlinked = call(
+        "unlink_observation",
+        json!({
+            "household_id": household, "observation_id": id, "purchase_id": purchase,
+            "expected_version": made_link["version"],
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unlinked["state"], "unmatched");
+    let ignored = call(
+        "ignore_observation",
+        json!({
+            "household_id": household, "observation_id": id,
+            "expected_version": unlinked["version"], "reason": "購入対象外",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ignored["state"], "ignored");
+    assert_eq!(ignored["ignore_reason"], "購入対象外");
+    assert_eq!(
+        call(
+            "list_unmatched_observations",
+            json!({"household_id": household})
+        )
+        .await
+        .unwrap()["observations"],
+        json!([]),
+    );
+    assert!(call(
+        "register_evidence",
+        json!({"household_id": other_household, "evidence": {"kind": "file", "document_id": document}}),
+    ).await.is_err());
+
+    let mut conn = pool.get().await.unwrap();
+    let review = purchases::table
+        .find(purchase)
+        .select((purchases::status, purchases::review_status))
+        .first::<(String, String)>(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(review, ("DRAFT".to_owned(), "pending".to_owned()));
+    let audit = source_observation_actions::table
+        .filter(source_observation_actions::household_id.eq(household))
+        .order_by(source_observation_actions::created_at.asc())
+        .select((
+            source_observation_actions::action,
+            source_observation_actions::actor_id,
+        ))
+        .load::<(String, Uuid)>(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        audit,
+        vec![
+            ("link".into(), member),
+            ("unlink".into(), member),
+            ("ignore".into(), member)
+        ]
+    );
+    diesel::update(household_members::table)
+        .filter(household_members::household_id.eq(household))
+        .filter(household_members::member_id.eq(member))
+        .set(household_members::left_at.eq(Utc::now()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert!(call("register_observations", rows).await.is_err());
+}

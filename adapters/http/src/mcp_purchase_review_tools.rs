@@ -1,0 +1,259 @@
+use std::sync::Arc;
+
+use cross_context_postgres::mcp_purchase_reviews::{
+    self, ExecuteRequest, McpPurchaseReviewAction, McpReviewError, PreviewRequest, ReviewActor,
+    ReviewTarget,
+};
+use horse_graphql_api::node_id::{NodeKind, decode};
+use horse_postgres_common::PgPool;
+use rmcp::{
+    ErrorData,
+    model::{CallToolResult, MetaObject, Tool, ToolAnnotations},
+};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+use super::HouseholdContext;
+
+const PREVIEW: &str = "preview_purchase_review";
+const CONFIRM: &str = "confirm_purchases";
+const REJECT: &str = "reject_purchases";
+const DELETE: &str = "delete_pending_purchases";
+const TOOL_NAMES: [&str; 4] = [PREVIEW, CONFIRM, REJECT, DELETE];
+
+pub(super) fn tools() -> impl Iterator<Item = Tool> {
+    TOOL_NAMES.into_iter().filter_map(tool)
+}
+
+pub(super) fn contains(name: &str) -> bool {
+    TOOL_NAMES.contains(&name)
+}
+
+pub(super) fn tool(name: &str) -> Option<Tool> {
+    let action = match name {
+        PREVIEW => None,
+        CONFIRM => Some(McpPurchaseReviewAction::Confirm),
+        REJECT => Some(McpPurchaseReviewAction::Reject),
+        DELETE => Some(McpPurchaseReviewAction::Delete),
+        _ => return None,
+    };
+    let name = TOOL_NAMES
+        .into_iter()
+        .find(|candidate| *candidate == name)?;
+    let mut schema = json!({
+        "type": "object", "additionalProperties": false,
+        "properties": {
+            "household_id": {"type": "string", "format": "uuid"},
+            "purchases": {
+                "type": "array", "minItems": 1, "maxItems": 25,
+                "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["purchase_id", "revision"],
+                    "properties": {
+                        "purchase_id": {"type": "string", "description": "Purchase ID from Horse."},
+                        "revision": {"type": "integer", "minimum": 1}
+                    }
+                }
+            }
+        }
+    });
+    let properties = schema["properties"].as_object_mut()?;
+    if action.is_some() {
+        properties.insert(
+            "preview_id".into(),
+            json!({"type":"string", "format":"uuid"}),
+        );
+        properties.insert("total_yen".into(), json!({"type":"integer"}));
+        properties.insert("summary".into(), json!({
+            "type":"string", "maxLength":24_000,
+            "description":"Show this summary to the user in the client approval UI. Copy it exactly from preview_purchase_review.",
+        }));
+        schema["required"] = json!([
+            "household_id",
+            "purchases",
+            "preview_id",
+            "total_yen",
+            "summary"
+        ]);
+    } else {
+        properties.insert(
+            "action".into(),
+            json!({"type":"string","enum":["confirm","reject","delete"]}),
+        );
+        properties.insert("agent_display_name".into(), json!({
+            "type":"string","maxLength":240,"description":"Optional, self-reported name of the requesting AI application.",
+        }));
+        schema["required"] = json!(["household_id", "purchases", "action"]);
+    }
+    let description = match action {
+        None => {
+            "Preview the count, price, and exact unsettled balance changes for purchase review. No purchases are changed. Show the returned summary and require approval in the MCP client before passing execution_arguments to the specified review tool."
+        }
+        Some(McpPurchaseReviewAction::Confirm) => {
+            "Confirm the pending purchases in a fresh review preview. This changes unsettled amounts. Require explicit user approval in the MCP client, then copy the preview ID, purchases, revisions, total, and summary exactly."
+        }
+        Some(McpPurchaseReviewAction::Reject) => {
+            "Reject the pending purchases in a fresh review preview. Require explicit user approval in the MCP client, then copy the preview ID, purchases, revisions, total, and summary exactly."
+        }
+        Some(McpPurchaseReviewAction::Delete) => {
+            "Remove pending, unposted purchases from the review queue without erasing their history. Require explicit user approval in the MCP client, then copy the preview ID, purchases, revisions, total, and summary exactly."
+        }
+    };
+    Some(
+        Tool::new(name, description, Arc::new(schema.as_object()?.clone()))
+            .with_annotations(
+                ToolAnnotations::new()
+                    .read_only(action.is_none())
+                    .destructive(action.is_some())
+                    .open_world(false),
+            )
+            .with_meta(MetaObject(Map::from_iter([(
+                "securitySchemes".into(),
+                json!([{ "type": "oauth2", "scopes": [] }]),
+            )]))),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TargetInput {
+    purchase_id: String,
+    revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewInput {
+    household_id: Uuid,
+    action: McpPurchaseReviewAction,
+    purchases: Vec<TargetInput>,
+    agent_display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExecuteInput {
+    household_id: Uuid,
+    preview_id: Uuid,
+    purchases: Vec<TargetInput>,
+    total_yen: i64,
+    summary: String,
+}
+
+fn targets(rows: Vec<TargetInput>) -> Result<Vec<ReviewTarget>, ErrorData> {
+    rows.into_iter()
+        .map(|row| {
+            Ok(ReviewTarget {
+                purchase_id: decode(&row.purchase_id, NodeKind::Purchase)
+                    .or_else(|_| Uuid::parse_str(&row.purchase_id))
+                    .map_err(|_| invalid_input())?,
+                revision: row.revision,
+            })
+        })
+        .collect::<Result<_, ErrorData>>()
+}
+
+fn actor(households: &[HouseholdContext], household_id: Uuid) -> Result<ReviewActor, ErrorData> {
+    let household = households
+        .iter()
+        .find(|entry| entry.household_id == household_id)
+        .ok_or_else(permission_required)?;
+    Ok(ReviewActor {
+        household_id,
+        member_id: household.actor_id,
+    })
+}
+
+pub(super) async fn run(
+    pool: &PgPool,
+    households: &[HouseholdContext],
+    name: &str,
+    args: Option<Map<String, Value>>,
+) -> Result<CallToolResult, ErrorData> {
+    let input = Value::Object(args.unwrap_or_default());
+    if name == PREVIEW {
+        let form: PreviewInput = serde_json::from_value(input).map_err(|_| invalid_input())?;
+        let request = PreviewRequest {
+            actor: actor(households, form.household_id)?,
+            action: form.action,
+            purchases: targets(form.purchases)?,
+            agent_display_name: form.agent_display_name,
+        };
+        let result = mcp_purchase_reviews::preview(pool, request)
+            .await
+            .map_err(tool_error)?;
+        return Ok(CallToolResult::structured(json!({
+            "operation": match form.action {
+                McpPurchaseReviewAction::Confirm => CONFIRM,
+                McpPurchaseReviewAction::Reject => REJECT,
+                McpPurchaseReviewAction::Delete => DELETE,
+            },
+            "preview": result,
+            "execution_arguments": result.execution_arguments(form.household_id),
+        })));
+    }
+    let action = match name {
+        CONFIRM => McpPurchaseReviewAction::Confirm,
+        REJECT => McpPurchaseReviewAction::Reject,
+        DELETE => McpPurchaseReviewAction::Delete,
+        _ => return Err(invalid_input()),
+    };
+    let form: ExecuteInput = serde_json::from_value(input).map_err(|_| invalid_input())?;
+    let request = ExecuteRequest {
+        actor: actor(households, form.household_id)?,
+        action,
+        preview_id: form.preview_id,
+        purchases: targets(form.purchases)?,
+        total_yen: form.total_yen,
+        summary: form.summary,
+    };
+    // クライアントが表示する承認はMCPリクエストに含まれないため、サーバーでは権限と見積りの一致を検証する。
+    let result = mcp_purchase_reviews::execute(pool, request)
+        .await
+        .map_err(tool_error)?;
+    Ok(CallToolResult::structured(
+        json!({"review": result, "applied": true}),
+    ))
+}
+
+fn invalid_input() -> ErrorData {
+    ErrorData::invalid_params("Invalid review arguments.", None)
+}
+
+fn permission_required() -> ErrorData {
+    ErrorData::invalid_params(
+        "This user does not have MCP purchase review permission in this household.",
+        None,
+    )
+}
+
+fn tool_error(error: McpReviewError) -> ErrorData {
+    use bookkeeping_application::purchase_mutations::ReviewPurchaseRejection;
+
+    match error {
+        McpReviewError::PermissionRequired => permission_required(),
+        McpReviewError::InvalidInput => invalid_input(),
+        McpReviewError::ConflictingPreview => ErrorData::invalid_params(
+            "The preview expired, differs from the request, or the selected purchases or unsettled amounts changed. Request a new preview and ask for approval again.",
+            None,
+        ),
+        McpReviewError::TooManyPreviews => ErrorData::invalid_params(
+            "Too many active review previews. Wait for the previous previews to expire.",
+            None,
+        ),
+        McpReviewError::ReviewRejected(ReviewPurchaseRejection::UnknownPayment) => {
+            ErrorData::invalid_params(
+                "Identify the payer before confirming these purchases.",
+                None,
+            )
+        }
+        McpReviewError::ReviewRejected(_) => ErrorData::invalid_params(
+            "Review the items, payment and allocations before confirming these purchases.",
+            None,
+        ),
+        McpReviewError::Persistence => {
+            ErrorData::internal_error("Purchase review could not be completed.", None)
+        }
+    }
+}

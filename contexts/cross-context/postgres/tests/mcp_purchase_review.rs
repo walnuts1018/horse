@@ -1,0 +1,263 @@
+use cross_context_postgres::mcp_purchase_correction_proposals::{
+    CorrectionProposalInput, record as record_proposal,
+};
+use cross_context_postgres::mcp_purchase_reviews::{
+    ExecuteRequest, McpPurchaseReviewAction, McpReviewError, PreviewRequest, ReviewActor,
+    ReviewPreview, ReviewTarget, execute, preview,
+};
+use diesel::{ExpressionMethods, QueryDsl};
+use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
+use horse_postgres_common::schema::public::{household_members, purchases};
+use household_application::membership::{
+    HouseholdMembershipHandler, SetMcpPurchaseReviewPermission,
+};
+use household_postgres::household_membership::PostgresHouseholdMembership;
+use uuid::Uuid;
+
+#[tokio::test]
+async fn review_requires_permission_and_an_unchanged_single_use_preview() {
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    let ids = |value| Uuid::from_u128(value);
+    let (household, owner, member, purchase) = (ids(1), ids(2), ids(3), ids(4));
+    let mut conn = pool.get().await.unwrap();
+    conn.batch_execute(
+        "INSERT INTO households (id, name) VALUES ('00000000-0000-0000-0000-000000000001', '生活費');
+         INSERT INTO members (id, oidc_subject, display_name) VALUES
+             ('00000000-0000-0000-0000-000000000002', 'owner-subject', 'Owner'),
+             ('00000000-0000-0000-0000-000000000003', 'member-subject', 'Member');
+         INSERT INTO household_members (household_id, member_id, role) VALUES
+             ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'OWNER'),
+             ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000003', 'MEMBER');
+         INSERT INTO purchases (id, household_id, occurred_at, merchant, status, revision, allocation_rule_version, created_by, review_status, created_by_kind)
+             VALUES ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001',
+                     '2026-01-01T00:00:00Z', 'Market', 'DRAFT', 1, 0, '00000000-0000-0000-0000-000000000002', 'pending', 'agent');
+         INSERT INTO purchase_items (id, household_id, purchase_id, name, amount_yen, revision) VALUES
+             ('00000000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000001',
+              '00000000-0000-0000-0000-000000000004', 'Item', 900, 1);
+         INSERT INTO purchase_payers (purchase_id, household_id, kind, member_id) VALUES
+             ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001',
+              'MEMBER', '00000000-0000-0000-0000-000000000002');
+         INSERT INTO purchase_item_member_allocations (household_id, purchase_id, item_id, member_id, weight, amount_yen) VALUES
+             ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000004',
+              '00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000003',1,900);",
+    )
+    .await
+    .unwrap();
+    let actor = ReviewActor {
+        household_id: household,
+        member_id: member,
+    };
+    let action = McpPurchaseReviewAction::Confirm;
+    let target = ReviewTarget {
+        purchase_id: purchase,
+        revision: 1,
+    };
+    let request = || PreviewRequest {
+        actor,
+        action,
+        purchases: vec![target],
+        agent_display_name: Some("AIアプリ1".into()),
+    };
+    let membership = PostgresHouseholdMembership::new(pool.clone());
+    let permission = |actor_id, enabled| SetMcpPurchaseReviewPermission {
+        household_id: household,
+        actor_id,
+        member_id: member,
+        enabled,
+    };
+
+    assert!(matches!(
+        preview(&pool, request()).await,
+        Err(McpReviewError::PermissionRequired)
+    ));
+    assert!(
+        membership
+            .set_mcp_purchase_review_permission(permission(member, true))
+            .await
+            .is_err()
+    );
+    membership
+        .set_mcp_purchase_review_permission(permission(owner, true))
+        .await
+        .unwrap();
+    assert_eq!(
+        membership
+            .list_mcp_purchase_review_permissions(household, owner)
+            .await
+            .unwrap(),
+        [member]
+    );
+
+    let original = preview(&pool, request()).await.unwrap();
+    let execution = |from: &ReviewPreview| {
+        let arguments = from.execution_arguments(household);
+        ExecuteRequest {
+            actor,
+            action,
+            preview_id: from.preview_id,
+            purchases: vec![target],
+            total_yen: 900,
+            summary: arguments["summary"].as_str().unwrap().to_owned(),
+        }
+    };
+    assert_eq!(
+        purchases::table
+            .find(purchase)
+            .select((purchases::revision, purchases::review_status))
+            .first::<(i64, String)>(&mut *conn)
+            .await
+            .unwrap(),
+        (1, "pending".to_owned()),
+    );
+    let summary = original.execution_arguments(household)["summary"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(summary.contains("900円"));
+    assert!(summary.contains("Member"));
+    let mut forged_summary = execution(&original);
+    forged_summary.summary = "変更はありません".into();
+    assert!(matches!(
+        execute(&pool, forged_summary).await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    let mut wrong_actor = execution(&original);
+    wrong_actor.actor.member_id = owner;
+    assert!(matches!(
+        execute(&pool, wrong_actor).await,
+        Err(McpReviewError::PermissionRequired)
+    ));
+
+    membership
+        .set_mcp_purchase_review_permission(permission(owner, false))
+        .await
+        .unwrap();
+    assert!(matches!(
+        execute(&pool, execution(&original)).await,
+        Err(McpReviewError::PermissionRequired)
+    ));
+    membership
+        .set_mcp_purchase_review_permission(permission(owner, true))
+        .await
+        .unwrap();
+    assert!(matches!(
+        execute(&pool, execution(&original)).await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    let expired = preview(&pool, request()).await.unwrap();
+    diesel::sql_query("UPDATE mcp_purchase_review_previews SET expires_at = clock_timestamp() - interval '1 second' WHERE id = $1")
+        .bind::<diesel::sql_types::Uuid, _>(expired.preview_id).execute(&mut *conn).await.unwrap();
+    assert!(matches!(
+        execute(&pool, execution(&expired)).await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+
+    let stale = preview(&pool, request()).await.unwrap();
+    diesel::update(purchases::table.find(purchase))
+        .set((
+            purchases::revision.eq(2),
+            purchases::merchant.eq("Updated market"),
+        ))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(matches!(
+        execute(&pool, execution(&stale)).await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    let new_target = ReviewTarget {
+        revision: 2,
+        ..target
+    };
+    let fresh = preview(
+        &pool,
+        PreviewRequest {
+            purchases: vec![new_target],
+            ..request()
+        },
+    )
+    .await
+    .unwrap();
+    let fresh_execution = || ExecuteRequest {
+        purchases: vec![new_target],
+        ..execution(&fresh)
+    };
+    execute(&pool, fresh_execution()).await.unwrap();
+    assert!(matches!(
+        execute(&pool, fresh_execution()).await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    assert_eq!(
+        purchases::table
+            .find(purchase)
+            .select((purchases::review_status, purchases::confirmed_by_member_id))
+            .first::<(String, Option<Uuid>)>(&mut *conn)
+            .await
+            .unwrap(),
+        ("confirmed".to_owned(), Some(member)),
+    );
+    let ReviewAudit {
+        actor_id,
+        agent_display_name,
+    } = diesel::sql_query(
+        "SELECT actor_id, agent_display_name FROM mcp_purchase_review_actions WHERE id = $1",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(fresh.preview_id)
+    .get_result::<ReviewAudit>(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(actor_id, member);
+    assert_eq!(agent_display_name.as_deref(), Some("AIアプリ1"));
+
+    let proposal = || CorrectionProposalInput {
+        household_id: household,
+        actor_id: member,
+        purchase_id: purchase,
+        expected_revision: 3,
+        idempotency_key: "correct-market-1".to_owned(),
+        reason: "New receipt".to_owned(),
+        proposed: serde_json::json!({"merchant": "Proposed market"}),
+        member_ids: vec![],
+        category_ids: vec![],
+        item_ids: vec![],
+    };
+    let proposal_id = record_proposal(&pool, proposal()).await.unwrap();
+    assert_eq!(
+        record_proposal(&pool, proposal()).await.unwrap(),
+        proposal_id
+    );
+    assert_eq!(
+        purchases::table
+            .find(purchase)
+            .select((purchases::merchant, purchases::revision))
+            .first::<(String, i64)>(&mut *conn)
+            .await
+            .unwrap(),
+        ("Updated market".to_owned(), 3),
+    );
+
+    diesel::update(household_members::table.find((household, member)))
+        .set(household_members::joined_at.eq(chrono::Utc::now()))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        membership
+            .list_mcp_purchase_review_permissions(household, owner)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[derive(diesel::QueryableByName)]
+struct ReviewAudit {
+    #[diesel(sql_type = diesel::sql_types::Uuid)]
+    actor_id: Uuid,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    agent_display_name: Option<String>,
+}

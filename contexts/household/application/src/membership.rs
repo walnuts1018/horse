@@ -67,7 +67,29 @@ pub enum MembershipHandlerError {
     Infrastructure(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetMcpPurchaseReviewPermission {
+    pub household_id: uuid::Uuid,
+    pub actor_id: uuid::Uuid,
+    pub member_id: uuid::Uuid,
+    pub enabled: bool,
+}
+
+pub type MembershipFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, MembershipHandlerError>> + Send + 'a>>;
+
 pub trait HouseholdMembershipHandler: Send + Sync {
+    fn list_mcp_purchase_review_permissions(
+        &self,
+        household_id: uuid::Uuid,
+        actor_id: uuid::Uuid,
+    ) -> MembershipFuture<'_, Vec<uuid::Uuid>>;
+
+    fn set_mcp_purchase_review_permission(
+        &self,
+        command: SetMcpPurchaseReviewPermission,
+    ) -> MembershipFuture<'_, ()>;
+
     fn leave<'a>(
         &'a self,
         command: LeaveHouseholdCommand,

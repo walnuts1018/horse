@@ -231,6 +231,17 @@ pub async fn persist_record_transfer_in_transaction(
             });
         }
 
+        // 同じ家計簿の入金処理も排他ロックを取得するため、同じ取引キーを別の種類の送金に使う前に確実に拒否できる。
+        if diesel::select(diesel::dsl::exists(
+            public::shared_deposits::table
+                .filter(public::shared_deposits::household_id.eq(household_id))
+                .filter(public::shared_deposits::idempotency_key.eq(&input.idempotency_key)),
+        ))
+        .get_result::<bool>(&mut *conn)
+        .await?
+        {
+            return Err(RecordTransferPersistenceError::IdempotencyConflict);
+        }
         ensure_open_period(&mut *conn, household_id, period_start).await?;
         let payment_pool_kind = validate_transfer_accounts(
             &mut *conn,
@@ -419,6 +430,23 @@ pub async fn find_record_transfer_replay(
         .await
         .map_err(|error| RecordTransferPersistenceError::Pool(error.to_string()))?;
     find_record_transfer_replay_with_conn(&mut conn, input, evidence).await
+}
+
+pub async fn has_recorded_transfer_key(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_id: Uuid,
+    key: &str,
+) -> Result<bool, diesel::result::Error> {
+    use public::idempotency_records as records;
+
+    diesel::select(diesel::dsl::exists(
+        records::table
+            .filter(records::household_id.eq(household_id))
+            .filter(records::operation.eq(OPERATION))
+            .filter(records::key.eq(key)),
+    ))
+    .get_result(conn)
+    .await
 }
 
 pub async fn find_record_transfer_replay_with_conn(

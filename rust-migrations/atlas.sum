@@ -1,4 +1,4 @@
-h1:9PlD2DpXASTcVDJPTLTHXzxPd+zmPxNZi9l2GzyQTJY=
+h1:pV6YKUfA16RanzC+IS2cOrrq6L9l4Nv0WWmaj+3kPYU=
 20261015000000_postpurchase.sql h1:Nm8PGsWtSwcoTotZgNgZPFEQ1ymTX4nJ60dXZiYac2g=
 20261015010000_household_mail_forwardings.sql h1:unQMFzawqE4eBgFrj26HLsG507Cuij1yzJIo59rN+qA=
 20261015020000_gemini_quota.sql h1:2demcZmqwpq9EUnpz7nx4WVQT/CS6JtpSVrdMBxqoiE=
@@ -47,3 +47,6 @@ h1:9PlD2DpXASTcVDJPTLTHXzxPd+zmPxNZi9l2GzyQTJY=
 20261219143000_signed_recorded_purchase_items.sql h1:cwtcTkFximF38fR+/xoy3DJFhx+zcNiDZb+k3dw5lyo=
 20261219150000_keep_accounting_months_editable.sql h1:WLDXV2zmHzQaJMcvvunaA5Y32NnVYM83KquyA5k8VfA=
 20261219151000_zero_net_recorded_purchase_adjustments.sql h1:A+e4Vk18bo9TbBh0dd0qSy288+0Wob8ysyk4oAehKpY=
+20261219152000_mcp_purchase_reviews.sql h1:FCHjcftG5WxQLbKGuNpdc0PNkka0jrHJV9rh4/Lv0U4=
+20261219153000_mcp_purchase_correction_proposals.sql h1:fssGtqSfVjhrcYgEUi+BVQAagScJFYhdazW+lXnCnX0=
+20261219154000_observation_ingestion.sql h1:EFqxZ7QbugPMgS+V2+UMhHALWxrhZl8zjL/NSVptMgw=

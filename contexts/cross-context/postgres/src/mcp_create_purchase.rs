@@ -54,6 +54,7 @@ pub struct McpPendingPurchase {
     pub document_id: Uuid,
     pub source_reference: String,
     pub rationale: String,
+    pub agent_display_name: Option<String>,
     pub confidence: McpPurchaseConfidence,
     pub idempotency_key: String,
     pub request_fingerprint: [u8; 32],
@@ -109,6 +110,10 @@ pub async fn create_mcp_pending_purchase(
 ) -> Result<CreatedPurchase, McpPurchaseError> {
     if !evidence_text(&input.source_reference, 256)
         || !evidence_text(&input.rationale, 2_000)
+        || input
+            .agent_display_name
+            .as_deref()
+            .is_some_and(|name| !evidence_text(name, 120))
         || input.purchase.source_document_id.is_some()
         || input.purchase.source_reference.is_some()
         || input.purchase.receipt_candidate_id.is_some()
@@ -214,6 +219,9 @@ pub async fn create_mcp_pending_purchase(
                     "confidence": input.confidence.as_str(),
                     "origin": "mcp",
                 });
+                if let Some(agent_display_name) = input.agent_display_name {
+                    observation["agentDisplayName"] = json!(agent_display_name);
+                }
                 if let Some(payment_evidence) = payment_evidence {
                     observation["paymentIdentifier"] = payment_evidence;
                 }

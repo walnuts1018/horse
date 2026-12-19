@@ -1,0 +1,704 @@
+use std::{collections::HashSet, sync::Arc};
+
+use chrono::{DateTime, Utc};
+use evidence_postgres::observation_ingestion::{
+    self as storage, Action, Error, ExternalObservation, ObservationBatch, ObservationChange,
+    Principal, RegisterEvidence,
+};
+use horse_postgres_common::PgPool;
+use rmcp::{
+    ErrorData,
+    model::{CallToolResult, MetaObject, Tool, ToolAnnotations},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::{HouseholdContext, VerifiedMcpActor};
+
+#[derive(Clone, Copy)]
+enum Operation {
+    RegisterEvidence,
+    RegisterObservations,
+    List,
+    Link,
+    Unlink,
+    Ignore,
+}
+
+pub(super) const LIST_NAME: &str = "list_unmatched_observations";
+
+const OPERATIONS: [Operation; 6] = [
+    Operation::RegisterEvidence,
+    Operation::RegisterObservations,
+    Operation::List,
+    Operation::Link,
+    Operation::Unlink,
+    Operation::Ignore,
+];
+
+impl Operation {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::RegisterEvidence => "register_evidence",
+            Self::RegisterObservations => "register_observations",
+            Self::List => LIST_NAME,
+            Self::Link => "link_observation",
+            Self::Unlink => "unlink_observation",
+            Self::Ignore => "ignore_observation",
+        }
+    }
+
+    const fn description(self) -> &'static str {
+        match self {
+            Self::RegisterEvidence => {
+                "Record text, a URL reference, an external reference or a personal statement, or reuse an uploaded file. URLs are stored, not visited."
+            }
+            Self::RegisterObservations => {
+                "Register statement lines from one stable source namespace. The same external line ID and data returns its existing association. This does not create or confirm a purchase."
+            }
+            Self::List => {
+                "List statement lines not linked or ignored. Set limit to obtain observation IDs and versions for changing associations. first selects the existing purchase-search pagination format."
+            }
+            Self::Link => {
+                "Link an observed line to an existing purchase, without confirming the purchase. Supply the displayed observation version."
+            }
+            Self::Unlink => {
+                "Remove the matching observation association, without rejecting or deleting the purchase. Supply the displayed version and linked purchase ID."
+            }
+            Self::Ignore => {
+                "Move an unmatched line out of the review list, with a reason. The line remains stored."
+            }
+        }
+    }
+
+    fn schema(self) -> Map<String, Value> {
+        let mut properties = Map::from_iter([("household_id".to_owned(), uuid_schema())]);
+        let mut required = vec!["household_id"];
+        match self {
+            Self::RegisterEvidence => {
+                properties.insert("source_kind".into(), source_kind_schema());
+                properties.insert("agent_name".into(), bounded_text(120));
+                properties.insert("title".into(), bounded_text(240));
+                properties.insert(
+                    "evidence".into(),
+                    json!({"oneOf": [
+                        evidence_variant("file", &["document_id"], json!({"document_id": uuid_schema()})),
+                        evidence_variant("text", &["text"], json!({"text": bounded_text(16000)})),
+                        evidence_variant("url", &["url"], json!({"url": {"type": "string", "format": "uri", "maxLength": 2048}})),
+                        evidence_variant("external_reference", &["source", "reference"], json!({"source": bounded_text(120), "reference": bounded_text(500)})),
+                        evidence_variant("personal_statement", &["text"], json!({"text": bounded_text(4000)}))
+                    ]}),
+                );
+                required.push("evidence");
+            }
+            Self::RegisterObservations => {
+                properties.insert("source_kind".into(), source_kind_schema());
+                properties.insert("agent_name".into(), bounded_text(120));
+                properties.insert("document_id".into(), uuid_schema());
+                properties.insert(
+                    "external_source".into(),
+                    json!({"type": "string", "minLength": 1, "maxLength": 120, "description": "Stable provider and account namespace. Do not include a full account or card number."}),
+                );
+                properties.insert(
+                    "rows".into(),
+                    json!({
+                        "type": "array", "minItems": 1, "maxItems": 100,
+                        "items": {
+                            "type": "object", "additionalProperties": false,
+                            "required": ["external_line_id", "transaction_kind"],
+                            "properties": {
+                                "external_line_id": bounded_text(200),
+                                "transaction_kind": {
+                                    "type": "string", "minLength": 1, "maxLength": 128,
+                                    "description": "Use RECEIPT_PURCHASE, CARD_PURCHASE, PURCHASE_PAYMENT, or REFUND for recognized purchase and refund lines."
+                                },
+                                "merchant": {"type": "string", "maxLength": 240},
+                                "occurred_at": {"type": "string", "format": "date-time"},
+                                "amount_yen": {
+                                    "type": "integer", "minimum": -bookkeeping_domain::MAX_YEN,
+                                    "maximum": bookkeeping_domain::MAX_YEN
+                                },
+                                "external_transaction_id": bounded_text(200),
+                                "external_order_id": bounded_text(200),
+                                "card_last4": {"type": "string", "pattern": "^[0-9]{4}$"},
+                                "description": bounded_text(1500)
+                            }
+                        }
+                    }),
+                );
+                required.extend(["document_id", "source_kind", "external_source", "rows"]);
+            }
+            Self::List => {
+                properties.insert(
+                    "after".into(),
+                    json!({"type": "string", "maxLength": 2048, "description":"Cursor returned by the prior response."}),
+                );
+                properties.insert(
+                    "first".into(),
+                    json!({"type": "integer", "minimum": 1, "maximum": 25, "description":"Use only with the existing pagination format (default 10)."}),
+                );
+                properties.insert(
+                    "limit".into(),
+                    json!({"type": "integer", "minimum": 1, "maximum": 100, "description": "Select the association-editing format. Do not combine with first."}),
+                );
+            }
+            Self::Link | Self::Unlink | Self::Ignore => {
+                properties.insert("observation_id".into(), uuid_schema());
+                properties.insert("expected_version".into(), bounded_text(73));
+                properties.insert("agent_name".into(), bounded_text(120));
+                required.extend(["observation_id", "expected_version"]);
+                if matches!(self, Self::Ignore) {
+                    properties.insert("reason".into(), bounded_text(1000));
+                    required.push("reason");
+                } else {
+                    properties.insert("purchase_id".into(), bounded_text(100));
+                    required.push("purchase_id");
+                }
+            }
+        }
+        schema_object(properties, &required)
+    }
+
+    fn tool(self) -> Tool {
+        Tool::new(self.name(), self.description(), Arc::new(self.schema()))
+            .with_annotations(
+                ToolAnnotations::new()
+                    .read_only(matches!(self, Self::List))
+                    .destructive(matches!(self, Self::Unlink | Self::Ignore))
+                    .idempotent(true)
+                    .open_world(false),
+            )
+            .with_meta(MetaObject(Map::from_iter([(
+                "securitySchemes".to_owned(),
+                json!([{ "type": "oauth2", "scopes": [] }]),
+            )])))
+    }
+}
+
+fn uuid_schema() -> Value {
+    json!({"type": "string", "format": "uuid"})
+}
+
+fn bounded_text(max: u16) -> Value {
+    json!({"type": "string", "minLength": 1, "maxLength": max})
+}
+
+fn source_kind_schema() -> Value {
+    json!({"type": "string", "enum": ["receipt", "order", "email", "card", "bank"]})
+}
+
+fn schema_object(properties: Map<String, Value>, required: &[&str]) -> Map<String, Value> {
+    Map::from_iter([
+        ("type".into(), json!("object")),
+        ("additionalProperties".into(), json!(false)),
+        ("properties".into(), Value::Object(properties)),
+        ("required".into(), json!(required)),
+    ])
+}
+
+fn evidence_variant(kind: &str, fields: &[&str], properties: Value) -> Value {
+    let mut properties = properties.as_object().cloned().expect("object schema");
+    properties.insert("kind".into(), json!({"const": kind}));
+    let mut required = vec!["kind"];
+    required.extend(fields);
+    Value::Object(schema_object(properties, &required))
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SourceKind {
+    #[default]
+    Receipt,
+    Order,
+    Email,
+    Card,
+    Bank,
+}
+
+impl SourceKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Receipt => "receipt",
+            Self::Order => "order",
+            Self::Email => "email",
+            Self::Card => "card",
+            Self::Bank => "bank",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EvidenceArgs {
+    household_id: Uuid,
+    #[serde(default)]
+    source_kind: SourceKind,
+    title: Option<String>,
+    agent_name: Option<String>,
+    evidence: EvidenceInput,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum EvidenceInput {
+    File { document_id: Uuid },
+    Text { text: String },
+    Url { url: String },
+    ExternalReference { source: String, reference: String },
+    PersonalStatement { text: String },
+}
+
+impl EvidenceArgs {
+    fn storage(self, actor_id: Uuid) -> Result<RegisterEvidence, ErrorData> {
+        optional_text(self.title.as_deref(), 240)?;
+        optional_text(self.agent_name.as_deref(), 120)?;
+        let (label, contents) = match &self.evidence {
+            EvidenceInput::File { document_id } => {
+                return Ok(RegisterEvidence::Uploaded(*document_id));
+            }
+            EvidenceInput::Text { text } => {
+                text_block(text, 16_000)?;
+                ("メモ", text.clone())
+            }
+            EvidenceInput::Url { url } => {
+                validate_reference_url(url)?;
+                ("URL", url.clone())
+            }
+            EvidenceInput::ExternalReference { source, reference } => {
+                text_field(source, 120)?;
+                text_field(reference, 500)?;
+                ("外部参照", format!("{source}\n{reference}"))
+            }
+            EvidenceInput::PersonalStatement { text } => {
+                text_block(text, 4_000)?;
+                ("申告メモ", text.clone())
+            }
+        };
+        // 同じ文面でも申告した利用者が異なれば別の根拠なので、申告だけ登録者を重複判定に含める。
+        let claimant =
+            matches!(self.evidence, EvidenceInput::PersonalStatement { .. }).then_some(actor_id);
+        let canonical = json!([self.source_kind, self.evidence, claimant]);
+        let hash = fingerprint(&canonical, b"horse:inline-evidence:v1\0")?;
+        Ok(RegisterEvidence::Inline {
+            source_kind: self.source_kind.as_str().to_owned(),
+            title: self.title.unwrap_or_else(|| label.to_owned()),
+            hash,
+            content: json!({
+                "inlineText": contents,
+                "source": canonical[1],
+                "agentName": self.agent_name,
+            }),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchArgs {
+    household_id: Uuid,
+    document_id: Uuid,
+    source_kind: SourceKind,
+    external_source: String,
+    agent_name: Option<String>,
+    rows: Vec<RowArgs>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RowArgs {
+    external_line_id: String,
+    transaction_kind: String,
+    #[serde(default)]
+    merchant: String,
+    occurred_at: Option<DateTime<Utc>>,
+    amount_yen: Option<i64>,
+    external_order_id: Option<String>,
+    external_transaction_id: Option<String>,
+    card_last4: Option<String>,
+    description: Option<String>,
+}
+
+impl BatchArgs {
+    fn storage(self) -> Result<ObservationBatch, ErrorData> {
+        text_field(&self.external_source, 120)?;
+        optional_text(self.agent_name.as_deref(), 120)?;
+        if self.document_id.is_nil() || !(1..=100).contains(&self.rows.len()) {
+            return Err(invalid(
+                "Supply one to 100 lines and a document in this household.",
+            ));
+        }
+        let mut distinct = HashSet::with_capacity(self.rows.len());
+        let mut rows = Vec::with_capacity(self.rows.len());
+        for row in self.rows {
+            text_field(&row.external_line_id, 200)?;
+            if !distinct.insert(row.external_line_id.clone()) {
+                return Err(invalid(
+                    "Each external line ID must be unique within the batch.",
+                ));
+            }
+            text_field(&row.transaction_kind, 128)?;
+            if row.amount_yen.is_some_and(|amount| {
+                !(-bookkeeping_domain::MAX_YEN..=bookkeeping_domain::MAX_YEN).contains(&amount)
+            }) {
+                return Err(invalid(
+                    "amount_yen is outside Horse's supported signed range.",
+                ));
+            }
+            optional_text(
+                (!row.merchant.is_empty()).then_some(row.merchant.as_str()),
+                240,
+            )?;
+            optional_text(row.external_order_id.as_deref(), 200)?;
+            optional_text(row.external_transaction_id.as_deref(), 200)?;
+            if let Some(description) = row.description.as_deref() {
+                text_block(description, 1_500)?;
+            }
+            if let Some(last4) = &row.card_last4
+                && (last4.len() != 4 || !last4.bytes().all(|digit| digit.is_ascii_digit()))
+            {
+                return Err(invalid("card_last4 must be exactly four digits."));
+            }
+            let data = serde_json::to_value(&row).map_err(|_| invalid("Invalid line."))?;
+            let hash = fingerprint(&data, b"horse:observation:v1\0")?;
+            rows.push(ExternalObservation {
+                external_line_id: row.external_line_id,
+                transaction_kind: row.transaction_kind,
+                merchant: row.merchant,
+                occurred_at: row.occurred_at,
+                amount_yen: row.amount_yen,
+                external_order_id: row.external_order_id.unwrap_or_default(),
+                external_transaction_id: row.external_transaction_id.unwrap_or_default(),
+                card_last4: row.card_last4.unwrap_or_default(),
+                hash,
+                source_data: data,
+            });
+        }
+        Ok(ObservationBatch {
+            document_id: self.document_id,
+            source_kind: self.source_kind.as_str().to_owned(),
+            external_source: self.external_source,
+            agent_name: self.agent_name,
+            rows,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListArgs {
+    household_id: Uuid,
+    after: Option<Uuid>,
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkArgs {
+    household_id: Uuid,
+    observation_id: Uuid,
+    purchase_id: String,
+    expected_version: String,
+    agent_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IgnoreArgs {
+    household_id: Uuid,
+    observation_id: Uuid,
+    expected_version: String,
+    agent_name: Option<String>,
+    reason: String,
+}
+
+pub(super) fn tools() -> impl Iterator<Item = Tool> {
+    OPERATIONS.into_iter().map(Operation::tool)
+}
+
+pub(super) fn uses_legacy_pagination(name: &str, arguments: Option<&Map<String, Value>>) -> bool {
+    if name != LIST_NAME {
+        return false;
+    }
+    arguments.is_none_or(|args| {
+        !args.contains_key("limit")
+            && args
+                .get("after")
+                .and_then(Value::as_str)
+                .is_none_or(|cursor| Uuid::parse_str(cursor).is_err())
+    })
+}
+
+pub(super) fn contains(name: &str) -> bool {
+    find(name).is_some()
+}
+
+fn find(name: &str) -> Option<Operation> {
+    OPERATIONS
+        .into_iter()
+        .find(|operation| operation.name() == name)
+}
+
+fn principal<'a>(
+    caller: &'a VerifiedMcpActor,
+    households: &[HouseholdContext],
+    household_id: Uuid,
+) -> Result<Principal<'a>, ErrorData> {
+    let member_id = households
+        .iter()
+        .find(|entry| entry.household_id == household_id)
+        .map(|entry| entry.actor_id)
+        .ok_or_else(unavailable)?;
+    Ok(Principal {
+        household_id,
+        member_id,
+        subject: &caller.0,
+    })
+}
+
+pub(super) async fn execute(
+    pool: &PgPool,
+    caller: &VerifiedMcpActor,
+    households: &[HouseholdContext],
+    name: &str,
+    args: Option<Map<String, Value>>,
+) -> Result<CallToolResult, ErrorData> {
+    let operation = find(name).ok_or_else(|| invalid("Unknown tool."))?;
+    let args = Value::Object(args.unwrap_or_default());
+    let result = match operation {
+        Operation::RegisterEvidence => {
+            let args: EvidenceArgs = decode(args)?;
+            let principal = principal(caller, households, args.household_id)?;
+            let evidence = args.storage(principal.member_id)?;
+            let (document_id, created) = storage::register_evidence(pool, principal, evidence)
+                .await
+                .map_err(storage_error)?;
+            json!({
+                "document_id": document_id,
+                "source_reference": "evidence",
+                "created": created,
+            })
+        }
+        Operation::RegisterObservations => {
+            let args: BatchArgs = decode(args)?;
+            let principal = principal(caller, households, args.household_id)?;
+            let observations = storage::register_observations(pool, principal, args.storage()?)
+                .await
+                .map_err(storage_error)?;
+            json!({"observations": observations})
+        }
+        Operation::List => {
+            let args: ListArgs = decode(args)?;
+            let principal = principal(caller, households, args.household_id)?;
+            let limit = args.limit.unwrap_or(25);
+            if !(1..=100).contains(&limit) {
+                return Err(invalid("limit must be between 1 and 100."));
+            }
+            storage::list_unmatched(pool, principal, args.after, limit)
+                .await
+                .map_err(storage_error)?
+        }
+        Operation::Link | Operation::Unlink => {
+            let args: LinkArgs = decode(args)?;
+            let principal = principal(caller, households, args.household_id)?;
+            let purchase_id = Uuid::parse_str(&args.purchase_id)
+                .ok()
+                .or_else(|| {
+                    horse_graphql_api::node_id::decode(
+                        &args.purchase_id,
+                        horse_graphql_api::node_id::NodeKind::Purchase,
+                    )
+                    .ok()
+                })
+                .ok_or_else(|| invalid("Use a purchase ID returned by Horse."))?;
+            let action = if matches!(operation, Operation::Link) {
+                Action::Link(purchase_id)
+            } else {
+                Action::Unlink(purchase_id)
+            };
+            storage::change_observation(
+                pool,
+                principal,
+                observation_change(
+                    args.observation_id,
+                    args.expected_version,
+                    args.agent_name,
+                    action,
+                )?,
+            )
+            .await
+            .map_err(storage_error)?
+        }
+        Operation::Ignore => {
+            let args: IgnoreArgs = decode(args)?;
+            let principal = principal(caller, households, args.household_id)?;
+            text_field(&args.reason, 1_000)?;
+            storage::change_observation(
+                pool,
+                principal,
+                observation_change(
+                    args.observation_id,
+                    args.expected_version,
+                    args.agent_name,
+                    Action::Ignore(args.reason),
+                )?,
+            )
+            .await
+            .map_err(storage_error)?
+        }
+    };
+    Ok(CallToolResult::structured(result))
+}
+
+fn observation_change(
+    observation_id: Uuid,
+    expected_version: String,
+    agent_name: Option<String>,
+    action: Action,
+) -> Result<ObservationChange, ErrorData> {
+    optional_text(agent_name.as_deref(), 120)?;
+    let valid_version = expected_version.split_once(':').is_some_and(|(a, b)| {
+        [a, b]
+            .iter()
+            .all(|id| id.len() == 36 && Uuid::parse_str(id).is_ok())
+    });
+    if observation_id.is_nil() || !valid_version {
+        return Err(invalid(
+            "An observation ID and its returned version are required.",
+        ));
+    }
+    Ok(ObservationChange {
+        observation_id,
+        expected_version,
+        agent_name,
+        action,
+    })
+}
+
+fn decode<T: DeserializeOwned>(args: Value) -> Result<T, ErrorData> {
+    serde_json::from_value(args).map_err(|_| invalid("Invalid tool arguments."))
+}
+
+fn fingerprint(payload: &Value, domain: &[u8]) -> Result<String, ErrorData> {
+    let mut hasher = Sha256::new();
+    hasher.update(domain);
+    hasher.update(serde_json::to_vec(payload).map_err(|_| invalid("Invalid content."))?);
+    Ok(hex::encode(hasher.finalize()))
+}
+
+fn text_field(text: &str, limit: usize) -> Result<(), ErrorData> {
+    if text.is_empty()
+        || text.len() > limit
+        || text.trim() != text
+        || text.chars().any(char::is_control)
+    {
+        return Err(invalid(
+            "Text is empty, too long, or contains control characters.",
+        ));
+    }
+    Ok(())
+}
+
+fn optional_text(text: Option<&str>, limit: usize) -> Result<(), ErrorData> {
+    text.map_or(Ok(()), |text| text_field(text, limit))
+}
+
+fn text_block(text: &str, limit: usize) -> Result<(), ErrorData> {
+    if text.trim().is_empty()
+        || text.len() > limit
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
+    {
+        return Err(invalid(
+            "Text is empty, too long, or contains control characters.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_reference_url(value: &str) -> Result<(), ErrorData> {
+    let error = || invalid("Provide an HTTP or HTTPS reference without credentials.");
+    text_field(value, 2_048)?;
+    let url = url::Url::parse(value).map_err(|_| error())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(error());
+    }
+    Ok(())
+}
+
+fn invalid(message: &'static str) -> ErrorData {
+    ErrorData::invalid_params(message, None)
+}
+
+fn unavailable() -> ErrorData {
+    invalid("Household or record unavailable.")
+}
+
+fn storage_error(error: Error) -> ErrorData {
+    match error {
+        Error::NotFound => unavailable(),
+        Error::Conflict => invalid(
+            "The source data or association changed. Refresh the observation before retrying.",
+        ),
+        Error::Pool => ErrorData::internal_error("Database unavailable.", None),
+        // DB errors may contain the source text or external identifier; only their category is logged.
+        Error::Database(_) | Error::Document(_) => {
+            tracing::warn!("MCP observation database operation failed");
+            ErrorData::internal_error("The observation operation could not be completed.", None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uploaded_references_and_literal_inline_values_have_separate_contracts() {
+        assert!(validate_reference_url("https://example.org/receipt?id=1").is_ok());
+        assert!(validate_reference_url("javascript:alert(1)").is_err());
+        assert!(validate_reference_url("https://name:secret@example.org/").is_err());
+        let base = json!({
+            "household_id": Uuid::now_v7(),
+            "evidence": {"kind": "text", "text": "行1\n行2"},
+        });
+        let one: EvidenceArgs = decode(base.clone()).unwrap();
+        let mut other = base;
+        other["agent_name"] = json!("推定したアプリ");
+        let other: EvidenceArgs = decode(other).unwrap();
+        let RegisterEvidence::Inline { hash: first, .. } = one.storage(Uuid::nil()).unwrap() else {
+            panic!("expected inline");
+        };
+        let RegisterEvidence::Inline { hash: second, .. } = other.storage(Uuid::nil()).unwrap()
+        else {
+            panic!("expected inline");
+        };
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn batches_reject_ambiguous_duplicate_line_ids() {
+        let args: BatchArgs = decode(json!({
+            "household_id": Uuid::now_v7(),
+            "document_id": Uuid::now_v7(),
+            "source_kind": "card",
+            "external_source": "wallet#1234",
+            "rows": [
+                {"external_line_id": "line-1", "transaction_kind": "refund", "amount_yen": -120},
+                {"external_line_id": "line-1", "transaction_kind": "purchase", "amount_yen": 120},
+            ]
+        }))
+        .unwrap();
+        assert!(args.storage().is_err());
+    }
+}
+
+#[cfg(test)]
+#[path = "mcp_observation_tools_db_test.rs"]
+mod database_test;

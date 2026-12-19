@@ -1,0 +1,566 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use bookkeeping_application::{
+    actual_settlement::ActualSettlement,
+    purchase_mutations::{ReviewPurchaseCommand, ReviewPurchaseDecision, ReviewPurchaseRejection},
+    workflow_failure::WorkflowFailure,
+};
+use bookkeeping_postgres::settlement_query::live_outstanding;
+use chrono::{DateTime, Utc};
+use diesel::{
+    ExpressionMethods, OptionalExtension, QueryDsl, QueryableByName, sql_query,
+    sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
+};
+use diesel_async::{AsyncConnection, RunQueryDsl};
+use horse_postgres_common::{
+    AsyncPgConnection, PgPool, TransactionError, with_serializable_transaction,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::schema::public::{purchase_items, purchases};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpPurchaseReviewAction {
+    Confirm,
+    Reject,
+    Delete,
+}
+
+impl McpPurchaseReviewAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirm => "confirm",
+            Self::Reject => "reject",
+            Self::Delete => "delete",
+        }
+    }
+
+    fn action_text(self) -> &'static str {
+        match self {
+            Self::Confirm => "確定",
+            Self::Reject => "却下",
+            Self::Delete => "削除（取り消し可能）",
+        }
+    }
+
+    fn decision(self) -> ReviewPurchaseDecision {
+        match self {
+            Self::Confirm => ReviewPurchaseDecision::Confirm {
+                confirm_unknown_payment: false,
+            },
+            Self::Reject | Self::Delete => ReviewPurchaseDecision::Reject,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewActor {
+    pub household_id: Uuid,
+    pub member_id: Uuid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewTarget {
+    pub purchase_id: Uuid,
+    pub revision: i64,
+}
+
+#[derive(Debug)]
+pub struct PreviewRequest {
+    pub actor: ReviewActor,
+    pub action: McpPurchaseReviewAction,
+    pub purchases: Vec<ReviewTarget>,
+    pub agent_display_name: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct ExecuteRequest {
+    pub actor: ReviewActor,
+    pub action: McpPurchaseReviewAction,
+    pub preview_id: Uuid,
+    pub purchases: Vec<ReviewTarget>,
+    pub total_yen: i64,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ReviewRow {
+    #[serde(flatten)]
+    target: ReviewTarget,
+    merchant: String,
+    occurred_at: DateTime<Utc>,
+    amount_yen: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct MemberImpact {
+    member_id: String,
+    member_name: String,
+    before_yen: i64,
+    after_yen: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ReviewImpact {
+    members: Vec<MemberImpact>,
+    shared_before_yen: i64,
+    shared_after_yen: i64,
+    unknown_before_yen: i64,
+    unknown_after_yen: i64,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewPreview {
+    pub preview_id: Uuid,
+    pub expires_at: DateTime<Utc>,
+    household_name: String,
+    action: McpPurchaseReviewAction,
+    agent_display_name: Option<String>,
+    purchases: Vec<ReviewRow>,
+    count: usize,
+    total_yen: i64,
+    impact: ReviewImpact,
+    summary: String,
+}
+
+impl ReviewPreview {
+    pub fn execution_arguments(&self, household_id: Uuid) -> serde_json::Value {
+        serde_json::json!({
+            "household_id": household_id,
+            "preview_id": self.preview_id,
+            "purchases": self.purchases.iter().map(|row| row.target).collect::<Vec<_>>(),
+            "total_yen": self.total_yen,
+            "summary": self.summary,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub enum McpReviewError {
+    PermissionRequired,
+    InvalidInput,
+    ConflictingPreview,
+    TooManyPreviews,
+    ReviewRejected(ReviewPurchaseRejection),
+    Persistence,
+}
+
+#[derive(Debug)]
+enum Exit {
+    Rejected(McpReviewError),
+    Preview(ReviewImpact),
+}
+
+type TxError = TransactionError<Exit>;
+
+fn rejected(error: McpReviewError) -> TxError {
+    TransactionError::Workflow(Exit::Rejected(error))
+}
+
+fn map_error(error: TxError) -> McpReviewError {
+    match error {
+        TransactionError::Workflow(Exit::Rejected(error)) => error,
+        TransactionError::Database(error)
+            if horse_postgres_common::is_retryable_serialization_or_deadlock(&error) =>
+        {
+            McpReviewError::ConflictingPreview
+        }
+        _ => McpReviewError::Persistence,
+    }
+}
+
+fn canonical_targets(mut targets: Vec<ReviewTarget>) -> Result<Vec<ReviewTarget>, McpReviewError> {
+    if !(1..=25).contains(&targets.len())
+        || targets
+            .iter()
+            .any(|row| row.purchase_id.is_nil() || row.revision < 1)
+    {
+        return Err(McpReviewError::InvalidInput);
+    }
+    targets.sort_unstable_by_key(|row| row.purchase_id);
+    if targets
+        .windows(2)
+        .any(|pair| pair[0].purchase_id == pair[1].purchase_id)
+    {
+        return Err(McpReviewError::InvalidInput);
+    }
+    Ok(targets)
+}
+
+fn agent_name(name: Option<String>) -> Result<Option<String>, McpReviewError> {
+    let Some(name) = name else { return Ok(None) };
+    if name.is_empty()
+        || name.trim() != name
+        || name.len() > 240
+        || name.chars().any(char::is_control)
+    {
+        return Err(McpReviewError::InvalidInput);
+    }
+    Ok(Some(name))
+}
+
+#[derive(QueryableByName)]
+struct ActiveCount {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+#[derive(QueryableByName)]
+struct Expiry {
+    #[diesel(sql_type = Timestamptz)]
+    expires_at: DateTime<Utc>,
+}
+
+#[derive(QueryableByName)]
+struct StoredPreview {
+    #[diesel(sql_type = Jsonb)]
+    payload: serde_json::Value,
+}
+
+pub async fn preview(
+    pool: &PgPool,
+    request: PreviewRequest,
+) -> Result<ReviewPreview, McpReviewError> {
+    let targets = canonical_targets(request.purchases)?;
+    let agent_display_name = agent_name(request.agent_display_name)?;
+    with_serializable_transaction(pool, move |conn| Box::pin(async move {
+        let actor = request.actor;
+        let grant = lock_grant(conn, actor).await?;
+        sql_query("DELETE FROM mcp_purchase_review_previews WHERE grant_id = $1 AND expires_at <= clock_timestamp()")
+            .bind::<SqlUuid, _>(grant).execute(conn).await?;
+        let active = sql_query("SELECT count(*) AS count FROM mcp_purchase_review_previews WHERE grant_id = $1")
+            .bind::<SqlUuid, _>(grant).get_result::<ActiveCount>(conn).await?.count;
+        if active >= 25 {
+            return Err(rejected(McpReviewError::TooManyPreviews));
+        }
+        let preview_id = Uuid::new_v4();
+        let (household_name, purchases) = load_review_rows(conn, actor.household_id, &targets).await?;
+        let total_yen = total(&purchases)?;
+        let impact = match conn.transaction::<(), TxError, _>(async |conn| {
+            let impact = apply_and_measure(conn, actor, request.action, preview_id, &targets).await?;
+            // 本番と同じレビューで精算差を算出するため、見積り中の変更はセーブポイントで取り消す。
+            Err(TransactionError::Workflow(Exit::Preview(impact)))
+        }).await {
+            Err(TransactionError::Workflow(Exit::Preview(impact))) => impact,
+            Err(error) => return Err(error),
+            Ok(()) => return Err(rejected(McpReviewError::Persistence)),
+        };
+        let expires_at = sql_query("SELECT clock_timestamp() + interval '5 minutes' AS expires_at")
+            .get_result::<Expiry>(conn).await?.expires_at;
+        let mut preview = ReviewPreview {
+            preview_id, expires_at, household_name, action: request.action, agent_display_name,
+            count: targets.len(), purchases, total_yen, impact, summary: String::new(),
+        };
+        preview.summary = render_summary(&preview);
+        sql_query(
+            "INSERT INTO mcp_purchase_review_previews (id, grant_id, action, expires_at, payload)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind::<SqlUuid, _>(preview_id)
+        .bind::<SqlUuid, _>(grant)
+        .bind::<Text, _>(request.action.as_str())
+        .bind::<Timestamptz, _>(expires_at)
+        .bind::<Jsonb, _>(encode_json(&preview)?)
+        .execute(conn).await?;
+        Ok(preview)
+    })).await.map_err(map_error)
+}
+
+pub async fn execute(
+    pool: &PgPool,
+    request: ExecuteRequest,
+) -> Result<ReviewPreview, McpReviewError> {
+    let targets = canonical_targets(request.purchases)?;
+    if request.preview_id.is_nil() || request.summary.len() > 24_000 {
+        return Err(McpReviewError::InvalidInput);
+    }
+    with_serializable_transaction(pool, move |conn| Box::pin(async move {
+        let grant = lock_grant(conn, request.actor).await?;
+        let stored = sql_query(
+            "SELECT payload FROM mcp_purchase_review_previews
+             WHERE id = $1 AND grant_id = $2 AND action = $3 AND expires_at > clock_timestamp()
+             FOR UPDATE",
+        )
+        .bind::<SqlUuid, _>(request.preview_id)
+        .bind::<SqlUuid, _>(grant)
+        .bind::<Text, _>(request.action.as_str())
+        .get_result::<StoredPreview>(conn).await.optional()?
+        .ok_or_else(|| rejected(McpReviewError::ConflictingPreview))?;
+        let preview: ReviewPreview = serde_json::from_value(stored.payload)
+            .map_err(|_| rejected(McpReviewError::Persistence))?;
+        let (household_name, rows) = load_review_rows(
+            conn, request.actor.household_id, &targets,
+        ).await?;
+        if preview.purchases != rows || preview.total_yen != request.total_yen
+            || preview.summary != request.summary || preview.summary != render_summary(&preview)
+            || preview.household_name != household_name || preview.expires_at <= Utc::now()
+        {
+            return Err(rejected(McpReviewError::ConflictingPreview));
+        }
+        let impact = apply_and_measure(
+            conn, request.actor, request.action, request.preview_id, &targets,
+        ).await?;
+        if impact != preview.impact {
+            return Err(rejected(McpReviewError::ConflictingPreview));
+        }
+        let consumed = sql_query(
+            "DELETE FROM mcp_purchase_review_previews WHERE id = $1 AND expires_at > clock_timestamp()",
+        )
+        .bind::<SqlUuid, _>(request.preview_id).execute(conn).await?;
+        if consumed != 1 {
+            return Err(rejected(McpReviewError::ConflictingPreview));
+        }
+        sql_query(
+            "INSERT INTO mcp_purchase_review_actions
+               (id, household_id, actor_id, action, agent_display_name, purchase_rows)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind::<SqlUuid, _>(request.preview_id)
+        .bind::<SqlUuid, _>(request.actor.household_id)
+        .bind::<SqlUuid, _>(request.actor.member_id)
+        .bind::<Text, _>(request.action.as_str())
+        .bind::<Nullable<Text>, _>(preview.agent_display_name.as_deref())
+        .bind::<Jsonb, _>(encode_json(&preview.purchases)?)
+        .execute(conn).await?;
+        Ok(preview)
+    })).await.map_err(map_error)
+}
+
+async fn lock_grant(conn: &mut AsyncPgConnection, actor: ReviewActor) -> Result<Uuid, TxError> {
+    household_postgres::mcp_purchase_review_permission::lock_grant(
+        conn,
+        actor.household_id,
+        actor.member_id,
+    )
+    .await?
+    .ok_or_else(|| rejected(McpReviewError::PermissionRequired))
+}
+
+#[derive(QueryableByName)]
+struct DisplayName {
+    #[diesel(sql_type = Text)]
+    name: String,
+}
+
+async fn load_review_rows(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    targets: &[ReviewTarget],
+) -> Result<(String, Vec<ReviewRow>), TxError> {
+    let household_name = sql_query("SELECT name FROM households WHERE id = $1")
+        .bind::<SqlUuid, _>(household_id)
+        .get_result::<DisplayName>(conn)
+        .await?
+        .name;
+    let ids = targets
+        .iter()
+        .map(|row| row.purchase_id)
+        .collect::<Vec<_>>();
+    let rows = purchases::table
+        .filter(purchases::household_id.eq(household_id))
+        .filter(purchases::id.eq_any(&ids))
+        .select((
+            purchases::id,
+            purchases::revision,
+            purchases::merchant,
+            purchases::occurred_at,
+            purchases::status,
+            purchases::review_status,
+        ))
+        .order(purchases::id)
+        .load::<(Uuid, i64, String, DateTime<Utc>, String, String)>(conn)
+        .await?;
+    if rows.len() != targets.len() {
+        return Err(rejected(McpReviewError::ConflictingPreview));
+    }
+    let items = purchase_items::table
+        .filter(purchase_items::household_id.eq(household_id))
+        .filter(purchase_items::purchase_id.eq_any(&ids))
+        .select((purchase_items::purchase_id, purchase_items::amount_yen))
+        .load::<(Uuid, i64)>(conn)
+        .await?;
+    let mut totals = BTreeMap::<Uuid, i64>::new();
+    for (id, amount) in items {
+        let sum = totals.entry(id).or_default();
+        *sum = sum
+            .checked_add(amount)
+            .ok_or_else(|| rejected(McpReviewError::InvalidInput))?;
+    }
+    let purchases = rows
+        .into_iter()
+        .zip(targets)
+        .map(
+            |((id, revision, merchant, occurred_at, status, review), target)| {
+                if (id, revision) != (target.purchase_id, target.revision)
+                    || review != "pending"
+                    || status != "DRAFT"
+                {
+                    return Err(rejected(McpReviewError::ConflictingPreview));
+                }
+                Ok(ReviewRow {
+                    target: *target,
+                    merchant,
+                    occurred_at,
+                    amount_yen: totals.get(&id).copied().unwrap_or_default(),
+                })
+            },
+        )
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((household_name, purchases))
+}
+
+fn total(rows: &[ReviewRow]) -> Result<i64, TxError> {
+    rows.iter()
+        .map(|row| row.amount_yen)
+        .try_fold(0_i64, i64::checked_add)
+        .ok_or_else(|| rejected(McpReviewError::InvalidInput))
+}
+
+async fn apply_and_measure(
+    conn: &mut AsyncPgConnection,
+    actor: ReviewActor,
+    action: McpPurchaseReviewAction,
+    preview_id: Uuid,
+    targets: &[ReviewTarget],
+) -> Result<ReviewImpact, TxError> {
+    let as_of = Utc::now();
+    let before = live_outstanding(conn, actor.household_id, as_of)
+        .await
+        .map_err(|_| rejected(McpReviewError::Persistence))?;
+    for target in targets {
+        let command = ReviewPurchaseCommand {
+            actor_id: actor.member_id,
+            purchase_id: target.purchase_id,
+            expected_revision: target.revision,
+            decision: action.decision(),
+            payer: None,
+            idempotency_key: format!("mcp-review/{preview_id}/{}", target.purchase_id),
+            request_fingerprint: Sha256::digest(
+                serde_json::to_vec(&(
+                    actor.household_id,
+                    actor.member_id,
+                    action,
+                    preview_id,
+                    target,
+                ))
+                .map_err(|_| rejected(McpReviewError::Persistence))?,
+            )
+            .into(),
+        };
+        crate::purchase_review::review_in_transaction(conn, command)
+            .await
+            .map_err(|error| match error {
+                TransactionError::Workflow(WorkflowFailure::Decision(cause)) => {
+                    rejected(McpReviewError::ReviewRejected(cause))
+                }
+                TransactionError::Workflow(
+                    WorkflowFailure::NotFound | WorkflowFailure::Conflict,
+                ) => rejected(McpReviewError::ConflictingPreview),
+                TransactionError::Workflow(WorkflowFailure::Infrastructure(_)) => {
+                    rejected(McpReviewError::Persistence)
+                }
+                TransactionError::Database(error) => TransactionError::Database(error),
+                TransactionError::Pool(error) => TransactionError::Pool(error),
+            })?;
+    }
+    let after = live_outstanding(conn, actor.household_id, as_of)
+        .await
+        .map_err(|_| rejected(McpReviewError::Persistence))?;
+    impact(conn, actor.household_id, &before, &after).await
+}
+
+#[derive(QueryableByName)]
+struct NamedMember {
+    #[diesel(sql_type = SqlUuid)]
+    id: Uuid,
+    #[diesel(sql_type = Text)]
+    name: String,
+}
+
+async fn impact(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    before: &ActualSettlement,
+    after: &ActualSettlement,
+) -> Result<ReviewImpact, TxError> {
+    let names = sql_query(
+        "SELECT m.id, m.display_name AS name FROM members m
+         JOIN household_members hm ON m.id = hm.member_id WHERE hm.household_id = $1",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .load::<NamedMember>(conn)
+    .await?
+    .into_iter()
+    .map(|row| (row.id.to_string(), row.name))
+    .collect::<BTreeMap<_, _>>();
+    let members = before
+        .members
+        .keys()
+        .chain(after.members.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| MemberImpact {
+            member_id: id.clone(),
+            member_name: names
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| "不明なメンバー".to_owned()),
+            before_yen: before.members.get(id).map_or(0, |line| line.net_yen),
+            after_yen: after.members.get(id).map_or(0, |line| line.net_yen),
+        })
+        .collect();
+    Ok(ReviewImpact {
+        members,
+        shared_before_yen: before.shared_carry_yen,
+        shared_after_yen: after.shared_carry_yen,
+        unknown_before_yen: before.unknown_payer_yen,
+        unknown_after_yen: after.unknown_payer_yen,
+    })
+}
+
+fn encode_json<T: Serialize>(data: T) -> Result<serde_json::Value, TxError> {
+    serde_json::to_value(data).map_err(|_| rejected(McpReviewError::Persistence))
+}
+
+fn render_summary(preview: &ReviewPreview) -> String {
+    use std::fmt::Write;
+
+    // 店名・家計簿名に制御文字があると承認画面で別の項目に見えるため、値は引用して1行に表示する。
+    let mut summary = format!(
+        "{:?}で{}（{}件、合計{}円）",
+        preview.household_name,
+        preview.action.action_text(),
+        preview.count,
+        preview.total_yen,
+    );
+    let jst = chrono::FixedOffset::east_opt(9 * 3600).expect("JST offset is valid");
+    for row in &preview.purchases {
+        let _ = write!(
+            summary,
+            "\n{} {:?} {}円",
+            row.occurred_at.with_timezone(&jst).date_naive(),
+            row.merchant,
+            row.amount_yen
+        );
+    }
+    for member in &preview.impact.members {
+        let _ = write!(
+            summary,
+            "\n{:?}の未精算額: {}円 → {}円",
+            member.member_name, member.before_yen, member.after_yen
+        );
+    }
+    let _ = write!(
+        summary,
+        "\n共用口座の余り: {}円 → {}円\n支払い元未確認: {}円 → {}円",
+        preview.impact.shared_before_yen,
+        preview.impact.shared_after_yen,
+        preview.impact.unknown_before_yen,
+        preview.impact.unknown_after_yen
+    );
+    summary
+}

@@ -12,6 +12,8 @@ import { Notice, type NoticeKind } from "../../src/shared/ui";
 import { mockStoryApi, storyHousehold, storyViewerId, StorySurface } from "./fixtures";
 
 const graphQL = {
+  McpReviewPermissionsQuery: () => ({ mcpPurchaseReviewPermissions: [] }),
+
   MemberAllocationDefaultsQuery: () => ({
     memberAllocationDefaults: storyHousehold.members.map((member, index) => ({
       memberId: member.id,

@@ -1,5 +1,6 @@
 export * from "./auth";
 export * from "./errors";
+export { subscribeHouseholdEvents } from "./household-events";
 export * from "./idempotency";
 export * from "./relay-environment";
 export * from "./types";
@@ -270,3 +271,6 @@ export type {
   ReviewBatchMutation,
   ReviewBatchMutation$variables,
 } from "./__generated__/ReviewBatchMutation.graphql";
+
+export type { McpReviewPermissionsMutation } from "./__generated__/McpReviewPermissionsMutation.graphql";
+export type { McpReviewPermissionsQuery } from "./__generated__/McpReviewPermissionsQuery.graphql";

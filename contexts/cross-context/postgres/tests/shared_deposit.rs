@@ -1,8 +1,19 @@
 use bookkeeping_application::workflow_failure::WorkflowFailure;
 use bookkeeping_domain::funding_record::RecordFundingError;
-use cross_context_application::funding_mutation::{FundingMutationHandler, RecordSharedDeposit};
-use cross_context_postgres::funding_mutation::PostgresFundingMutationHandler;
-use diesel::{QueryableByName, sql_query, sql_types::BigInt};
+use cross_context_application::{
+    financial_mutations::{
+        FinancialMutationError, FinancialMutationsHandler, RecordTransferCommand, TransferKind,
+    },
+    funding_mutation::{FundingMutationHandler, RecordSharedDeposit},
+};
+use cross_context_postgres::{
+    financial_mutations::PostgresFinancialMutations,
+    funding_mutation::PostgresFundingMutationHandler,
+};
+use diesel::{
+    QueryableByName, sql_query,
+    sql_types::{BigInt, Uuid as SqlUuid},
+};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_postgres_common::connect;
 use horse_test_infra::{TestPostgres, apply_migrations};
@@ -26,10 +37,12 @@ async fn deposit_retries_are_exact_and_household_scoped_without_pool_setup() {
             ('00000000-0000-0000-0000-000000000002', 'Second');
         INSERT INTO members(id, oidc_subject, display_name) VALUES
             ('00000000-0000-0000-0000-000000000010', 'one', 'First member'),
-            ('00000000-0000-0000-0000-000000000011', 'two', 'Second member');
+            ('00000000-0000-0000-0000-000000000011', 'two', 'Second member'),
+            ('00000000-0000-0000-0000-000000000012', 'three', 'Co-member');
         INSERT INTO household_members(household_id, member_id, role) VALUES
             ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000010', 'OWNER'),
-            ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000011', 'OWNER');",
+            ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000011', 'OWNER'),
+            ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000012', 'MEMBER');",
     ).await.unwrap();
 
     let handler = PostgresFundingMutationHandler::new(pool.clone());
@@ -89,10 +102,52 @@ async fn deposit_retries_are_exact_and_household_scoped_without_pool_setup() {
         ))
     ));
 
+    let financial = PostgresFinancialMutations::new(pool.clone());
+    let transfer = RecordTransferCommand {
+        household_id: command.household_id,
+        actor_id: command.actor_id,
+        from_member_id: command.member_id,
+        to_member_id: Uuid::from_u128(0x12),
+        kind: TransferKind::Advance,
+        payment_account_id: None,
+        destination_account_id: None,
+        amount_yen: command.amount_yen,
+        occurred_at: command.occurred_at,
+        description: "Settlement".to_owned(),
+        idempotency_key: command.idempotency_key.clone(),
+        source_document_id: None,
+        source_reference: None,
+        source_account_id: None,
+        request_fingerprint: [1; 32],
+    };
+    assert_eq!(
+        financial.record_transfer(transfer.clone()).await,
+        Err(FinancialMutationError::Conflict)
+    );
+
+    let transfer = RecordTransferCommand {
+        idempotency_key: "other-transfer".into(),
+        ..transfer
+    };
+    let receipt = financial.record_transfer(transfer.clone()).await.unwrap();
+    assert_eq!(financial.record_transfer(transfer).await.unwrap(), receipt);
+    assert!(matches!(
+        handler
+            .record_shared_deposit(RecordSharedDeposit {
+                idempotency_key: "other-transfer".into(),
+                ..command.clone()
+            })
+            .await,
+        Err(WorkflowFailure::Conflict)
+    ));
+
     conn.batch_execute(
-        "INSERT INTO accounting_periods(household_id, period_start, status, closed_by, closed_at)
-         VALUES ('00000000-0000-0000-0000-000000000001', '2026-12-01', 'CLOSED',
-                 '00000000-0000-0000-0000-000000000010', '2027-01-01T00:00:00Z')",
+        "UPDATE accounting_periods
+         SET status = 'CLOSED',
+             closed_by = '00000000-0000-0000-0000-000000000010',
+             closed_at = '2027-01-01T00:00:00Z'
+         WHERE household_id = '00000000-0000-0000-0000-000000000001'
+           AND period_start = '2026-12-01'",
     )
     .await
     .unwrap();
@@ -119,6 +174,16 @@ async fn deposit_retries_are_exact_and_household_scoped_without_pool_setup() {
         .await
         .unwrap();
     assert_eq!(count.records, 1);
+    let events: DepositCount = sql_query(
+        "SELECT count(*) AS records FROM household_events
+         WHERE household_id = $1 AND entity_id = $2 AND event_type = 'funding.recorded'",
+    )
+    .bind::<SqlUuid, _>(Uuid::from_u128(1))
+    .bind::<SqlUuid, _>(id)
+    .get_result(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(events.records, 1);
     drop(conn);
     postgres.terminate().await.unwrap();
 }

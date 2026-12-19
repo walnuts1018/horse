@@ -847,6 +847,22 @@ pub mod public {
     }
 
     diesel::table! {
+        source_observation_actions (id) {
+            id -> Uuid,
+            household_id -> Uuid,
+            document_id -> Uuid,
+            observation_id -> Uuid,
+            actor_id -> Uuid,
+            action -> Text,
+            purchase_id -> Nullable<Uuid>,
+            reason -> Nullable<Text>,
+            agent_name -> Nullable<Text>,
+            previous_links -> Jsonb,
+            created_at -> Timestamptz,
+        }
+    }
+
+    diesel::table! {
         source_observations (id) {
             id -> Uuid,
             household_id -> Uuid,
@@ -864,6 +880,9 @@ pub mod public {
             currency_code -> Text,
             raw_observation -> Jsonb,
             created_at -> Timestamptz,
+            external_source -> Nullable<Text>,
+            external_line_id -> Nullable<Text>,
+            registered_by -> Nullable<Uuid>,
         }
     }
 
@@ -996,6 +1015,7 @@ pub mod public {
         source_confirmations,
         source_document_attachments,
         source_documents,
+        source_observation_actions,
         source_observations,
         tags,
         transfers,

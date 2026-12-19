@@ -1,12 +1,18 @@
 use async_graphql::{Request, Variables};
-use horse_graphql_api::{Actor, Schema, encode_household_id};
+use horse_graphql_api::{
+    Actor, Schema, encode_household_id,
+    node_id::{NodeKind, decode, encode},
+};
 use horse_postgres_common::PgPool;
 use rmcp::{ErrorData, model::CallToolResult};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::HouseholdContext;
+use super::{
+    HouseholdContext,
+    pending_review_reads::{self, PendingFilters},
+};
 
 #[path = "mcp_read_store.rs"]
 mod store;
@@ -32,17 +38,17 @@ pub(super) enum ReadParameters {
 pub(super) const READ_TOOLS: [ReadTool; 8] = [
     ReadTool {
         name: "get_household_context",
-        description: "List households visible to this user, or supply household_id for its members, spending accounts, pools, categories, and default allocation.",
+        description: "List households visible to this user, or supply household_id for members, categories, burden defaults and their history, and payment hints.",
         parameters: ReadParameters::Context,
     },
     ReadTool {
         name: "search_purchases",
-        description: "Search purchases and their line items in a household visible to this user. Use a next-page cursor from the previous result to continue.",
+        description: "Search purchases with line items, evidence and confidence, and confirmation in a household visible to this user. Use a next-page cursor from the previous result to continue.",
         parameters: ReadParameters::Purchases,
     },
     ReadTool {
         name: "get_purchase",
-        description: "Read a purchase, line items, payments, allocations, and evidence types in a household visible to this user.",
+        description: "Read the purchase, line items, evidence and confidence, recorded actor, confirmation, and latest MCP review in this household.",
         parameters: ReadParameters::Purchase,
     },
     ReadTool {
@@ -52,7 +58,7 @@ pub(super) const READ_TOOLS: [ReadTool; 8] = [
     },
     ReadTool {
         name: "get_settlement",
-        description: "Read the confirmed settlement and, for an open month, the draft-inclusive figures and differences.",
+        description: "Read current unsettled balances, confirmed and pending effects, and amounts without an identified payer. Optionally also return a monthly view.",
         parameters: ReadParameters::Settlement,
     },
     ReadTool {
@@ -67,7 +73,7 @@ pub(super) const READ_TOOLS: [ReadTool; 8] = [
     },
     ReadTool {
         name: "list_pending_reviews",
-        description: "Count pending purchases and transfers. Source group totals can overlap when evidence comes from multiple sources.",
+        description: "List pending purchases by shop, evidence source, reason and amount. Returns total count, amount and estimated unsettled effect for all matches.",
         parameters: ReadParameters::Pending,
     },
 ];
@@ -124,7 +130,17 @@ impl ReadParameters {
                 json!(["household_id", "date", "amount_yen", "merchant"]),
             ),
             Self::Pending => (
-                json!({ "household_id": household }),
+                json!({
+                    "household_id": household, "first": page_size,
+                    "after": { "type": "string", "format": "uuid" },
+                    "filters": { "type": "object", "additionalProperties": false, "properties": {
+                        "merchant": { "type": "string", "minLength": 1, "maxLength": 200 },
+                        "source_kind": { "enum": ["receipt", "order", "email", "card", "bank"] },
+                        "reason": { "enum": ["unknown_payer", "missing_burden", "needs_review"] },
+                        "minimum_amount_yen": { "type": "integer" },
+                        "maximum_amount_yen": { "type": "integer" }
+                    } }
+                }),
                 json!(["household_id"]),
             ),
             Self::Settlement => (
@@ -132,7 +148,7 @@ impl ReadParameters {
                     "household_id": household,
                     "period": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
                 }),
-                json!(["household_id", "period"]),
+                json!(["household_id"]),
             ),
         };
         Map::from_iter([
@@ -191,7 +207,7 @@ struct PageArguments {
 #[serde(deny_unknown_fields)]
 struct SettlementArguments {
     household_id: Uuid,
-    period: String,
+    period: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -215,8 +231,11 @@ struct DuplicateArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct HouseholdArguments {
+struct PendingArguments {
     household_id: Uuid,
+    first: Option<u8>,
+    after: Option<Uuid>,
+    filters: Option<PendingFilters>,
 }
 
 const HOUSEHOLD_QUERY: &str = "query($id: ID!) {
@@ -232,7 +251,7 @@ const HOUSEHOLD_QUERY: &str = "query($id: ID!) {
 
 const PURCHASE_FIELDS: &str = "fragment McpPurchase on Purchase {
     id householdId occurredAt datePrecision merchant origin hasEvidence sourceKinds
-    totalYen currency status reviewStatus
+    totalYen currency status reviewStatus revision
     payer { kind memberId }
     items { id name amountYen categoryId quantity { numerator denominator unit }
             allocations { poolId poolName weight amountYen }
@@ -309,7 +328,10 @@ pub(super) async fn execute(
                     None,
                 ));
             }
-            json!({ "household_id": id, "household": data["household"] })
+            let context = store::context_settings(pool, entry).await?;
+            json!({ "household_id": id, "household": data["household"],
+                    "burden_defaults": context["burden_defaults"],
+                    "payment_hints": context["payment_hints"] })
         }
         ReadParameters::Purchases => {
             let args: SearchArguments = arguments(input)?;
@@ -351,7 +373,22 @@ pub(super) async fn execute(
                 }),
             )
             .await?;
-            json!({ "purchases": data["purchases"] })
+            let mut result = data["purchases"].clone();
+            if let Some(edges) = result["edges"].as_array_mut() {
+                let ids = edges
+                    .iter()
+                    .filter_map(|edge| purchase_id(&edge["node"]))
+                    .collect::<Vec<_>>();
+                if !ids.is_empty() {
+                    let context = store::purchase_context(pool, entry, &ids).await?;
+                    for edge in edges {
+                        if let Some(id) = purchase_id(&edge["node"]) {
+                            attach_purchase_context(&mut edge["node"], &context[id.to_string()]);
+                        }
+                    }
+                }
+            }
+            json!({ "purchases": result })
         }
         ReadParameters::Purchase => {
             let args: PurchaseArguments = arguments(input)?;
@@ -362,11 +399,14 @@ pub(super) async fn execute(
                     None,
                 ));
             }
+            let canonical_id = decode(&args.purchase_id, NodeKind::Purchase)
+                .or_else(|_| Uuid::parse_str(&args.purchase_id))
+                .map_err(|_| ErrorData::invalid_params("Use a valid purchase ID.", None))?;
             let data = query(
                 schema,
                 entry,
                 &format!("{DETAIL_QUERY}\n{PURCHASE_FIELDS}"),
-                json!({ "id": args.purchase_id }),
+                json!({ "id": encode(NodeKind::Purchase, canonical_id).as_str() }),
             )
             .await?;
             if data["node"]["householdId"].as_str()
@@ -377,7 +417,12 @@ pub(super) async fn execute(
                     None,
                 ));
             }
-            json!({ "purchase": data["node"] })
+            let mut result = data["node"].clone();
+            if let Some(id) = purchase_id(&result) {
+                let context = store::purchase_context(pool, entry, &[id]).await?;
+                attach_purchase_context(&mut result, &context[id.to_string()]);
+            }
+            json!({ "purchase": result })
         }
         ReadParameters::Observations => {
             let args: PageArguments = arguments(input)?;
@@ -417,35 +462,57 @@ pub(super) async fn execute(
             store::duplicates(pool, entry, args.date, args.amount_yen, merchant, first).await?
         }
         ReadParameters::Pending => {
-            let args: HouseholdArguments = arguments(input)?;
-            store::pending(pool, household(args.household_id)?).await?
+            let args: PendingArguments = arguments(input)?;
+            let first = usize::from(page_limit(args.first, None)?);
+            pending_review_reads::list_pending(
+                pool,
+                household(args.household_id)?,
+                args.filters.unwrap_or_default(),
+                first,
+                args.after,
+            )
+            .await?
         }
         ReadParameters::Settlement => {
             let args: SettlementArguments = arguments(input)?;
             let entry = household(args.household_id)?;
-            if args.period.len() != 7
-                || chrono::NaiveDate::parse_from_str(&format!("{}-01", args.period), "%Y-%m-%d")
-                    .is_err()
-            {
+            if args.period.as_ref().is_some_and(|period| {
+                period.len() != 7
+                    || chrono::NaiveDate::parse_from_str(&format!("{period}-01"), "%Y-%m-%d")
+                        .is_err()
+            }) {
                 return Err(ErrorData::invalid_params(
                     "period must be a month in YYYY-MM format.",
                     None,
                 ));
             }
-            let data = query(
-                schema,
-                entry,
-                SETTLEMENT_QUERY,
-                json!({
-                    "household": encode_household_id(args.household_id).as_str(),
-                    "period": args.period,
-                }),
-            )
-            .await?;
-            json!({ "settlement": data["settlement"] })
+            let current = pending_review_reads::get_settlement(pool, entry).await?;
+            if let Some(period) = args.period {
+                let data = query(
+                    schema, entry, SETTLEMENT_QUERY,
+                    json!({ "household": encode_household_id(args.household_id).as_str(), "period": period }),
+                ).await?;
+                json!({ "settlement": data["settlement"], "current_outstanding": current })
+            } else {
+                json!({ "current_outstanding": current })
+            }
         }
     };
     Ok(CallToolResult::structured(payload))
+}
+
+fn purchase_id(node: &Value) -> Option<Uuid> {
+    decode(node.get("id")?.as_str()?, NodeKind::Purchase).ok()
+}
+
+fn attach_purchase_context(purchase: &mut Value, context: &Value) {
+    if let (Some(purchase), Some(context)) = (purchase.as_object_mut(), context.as_object()) {
+        purchase.extend(
+            context
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+    }
 }
 
 fn search_term(value: &str) -> Result<&str, ErrorData> {

@@ -1392,7 +1392,9 @@ async fn delete_document(
     {
         keys.push(key);
     }
-    for key in &keys {
+    for key in keys.iter().filter(|key| {
+        !key.starts_with(evidence_postgres::observation_ingestion::INLINE_OBJECT_PREFIX)
+    }) {
         let mut connection = match state.pool.get().await {
             Ok(connection) => connection,
             Err(error) => {
@@ -1475,9 +1477,6 @@ async fn document_content(
     Path(raw_id): Path<String>,
     SessionPrincipal(principal): SessionPrincipal,
 ) -> Response {
-    let Some(store) = &state.config.object_store else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -1497,10 +1496,14 @@ async fn document_content(
         .filter(source_documents::id.eq(document_id))
         .filter(household_members::member_id.eq(principal.member_id))
         .filter(household_members::left_at.is_null())
-        .select((source_documents::object_key, source_documents::mime_type))
-        .first::<(String, String)>(&mut *pooled)
+        .select((
+            source_documents::object_key,
+            source_documents::mime_type,
+            source_documents::metadata,
+        ))
+        .first::<(String, String, Value)>(&mut *pooled)
         .await;
-    let (object_key, mime_type) = match document {
+    let (object_key, mime_type, metadata) = match document {
         Ok(document) => document,
         Err(diesel::result::Error::NotFound) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -1509,6 +1512,15 @@ async fn document_content(
         }
     };
     drop(pooled);
+    if object_key.starts_with(evidence_postgres::observation_ingestion::INLINE_OBJECT_PREFIX) {
+        return match metadata.get("inlineText").and_then(Value::as_str) {
+            Some(text) => build_document_content_response(text.as_bytes().to_vec(), "text/plain"),
+            None => StatusCode::NOT_FOUND.into_response(),
+        };
+    }
+    let Some(store) = &state.config.object_store else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
     match store.get(&object_key, &mime_type).await {
         Ok(document) => build_document_content_response(document.data, &document.mime_type),
         Err(error) => {
@@ -1522,6 +1534,7 @@ fn build_document_content_response(data: Vec<u8>, mime_type: &str) -> Response {
     let (content_type, disposition) = match mime_type {
         "image/jpeg" | "image/png" | "image/webp" | "application/pdf" => (mime_type, "inline"),
         "text/csv" | "message/rfc822" => (mime_type, "attachment"),
+        "text/plain" => ("text/plain; charset=utf-8", "inline"),
         _ => ("application/octet-stream", "attachment"),
     };
     let mut response = Response::new(axum::body::Body::from(data));
@@ -2474,6 +2487,8 @@ async fn confirm_purchase_sources(
                 }
                 let source_household = source_documents::table
                     .filter(source_documents::id.eq(document_id))
+                    .filter(source_documents::household_id.eq(household_id))
+                    .for_key_share()
                     .select(source_documents::household_id)
                     .first::<uuid::Uuid>(conn)
                     .await?;
@@ -2509,6 +2524,7 @@ async fn confirm_purchase_sources(
                         .filter(source_observations::source_reference.eq(source_reference))
                         .select(source_observations::id)
                         .limit(2)
+                        .for_update()
                         .load::<uuid::Uuid>(conn)
                         .await?;
                     match matches.as_slice() {
@@ -2519,20 +2535,6 @@ async fn confirm_purchase_sources(
                 };
                 let observation = json!({});
                 let region: Option<Value> = None;
-                let active_confirmation = source_confirmations::table
-                    .filter(source_confirmations::household_id.eq(household_id))
-                    .filter(source_confirmations::source_document_id.eq(document_id))
-                    .filter(source_confirmations::source_reference.eq(source_reference))
-                    .filter(source_confirmations::status.eq("confirmed"))
-                    .select(source_confirmations::entity_id)
-                    .first::<uuid::Uuid>(conn)
-                    .await
-                    .optional()?;
-                if active_confirmation
-                    .is_some_and(|confirmed_purchase| confirmed_purchase != purchase_id)
-                {
-                    return Err(diesel::result::Error::RollbackTransaction);
-                }
                 let confirmation_id = uuid::Uuid::now_v7();
                 diesel::insert_into(source_confirmations::table)
                     .values((
@@ -2544,16 +2546,34 @@ async fn confirm_purchase_sources(
                         source_confirmations::entity_kind.eq("purchase"),
                         source_confirmations::entity_id.eq(purchase_id),
                         source_confirmations::status.eq("confirmed"),
-                        // 同じ紐付けの再送で新しい行を作らないよう、対象を決める値からキーを導出する。
-                        source_confirmations::idempotency_key.eq(format!(
-                            "http:{household_id}:{purchase_id}:{document_id}:{source_reference}"
-                        )),
+                        // 有効な紐付けは明細ごとに一意なので再送は競合として無視する。取消後の再紐付けは履歴を残すため別のIDを発行する。
+                        source_confirmations::idempotency_key
+                            .eq(format!("http-evidence:{confirmation_id}")),
                         source_confirmations::changed_by.eq(member_id),
                         source_confirmations::changed_at.eq(chrono::Utc::now()),
                     ))
                     .on_conflict_do_nothing()
                     .execute(conn)
                     .await?;
+                let active_confirmation = source_confirmations::table
+                    .filter(source_confirmations::household_id.eq(household_id))
+                    .filter(source_confirmations::source_document_id.eq(document_id))
+                    .filter(source_confirmations::source_reference.eq(source_reference))
+                    .filter(source_confirmations::status.eq("confirmed"))
+                    .select((
+                        source_confirmations::entity_kind,
+                        source_confirmations::entity_id,
+                    ))
+                    .first::<(String, uuid::Uuid)>(conn)
+                    .await
+                    .optional()?;
+                if active_confirmation
+                    .as_ref()
+                    .map(|(kind, id)| (kind.as_str(), *id))
+                    != Some(("purchase", purchase_id))
+                {
+                    return Err(diesel::result::Error::RollbackTransaction);
+                }
                 diesel::insert_into(evidence_links::table)
                     .values((
                         evidence_links::id.eq(uuid::Uuid::now_v7()),
@@ -2745,23 +2765,30 @@ async fn events(
             return Err(StatusCode::SERVICE_UNAVAILABLE.into_response());
         }
     }
-    let mut cursor = match query.get("after") {
-        Some(value) if !value.is_empty() => match value.parse::<i64>() {
+    let last_event_id = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty());
+    let after = query
+        .get("after")
+        .map(String::as_str)
+        .filter(|value| !value.is_empty());
+    let cursor = match (last_event_id, after) {
+        (None, Some("latest")) => {
+            match latest_household_event_cursor(&state.pool, household_id).await {
+                Ok(cursor) => cursor,
+                Err(error) => {
+                    tracing::error!(?error, "Event stream cursor lookup failed");
+                    return Err(StatusCode::SERVICE_UNAVAILABLE.into_response());
+                }
+            }
+        }
+        (Some(value), _) | (None, Some(value)) => match value.parse::<i64>() {
             Ok(cursor) => cursor,
             Err(_) => return Err((StatusCode::BAD_REQUEST, "invalid event cursor").into_response()),
         },
-        _ => 0,
+        (None, None) => 0,
     };
-    if let Some(last_event_id) = headers
-        .get("last-event-id")
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty())
-    {
-        cursor = match last_event_id.parse::<i64>() {
-            Ok(cursor) => cursor,
-            Err(_) => return Err((StatusCode::BAD_REQUEST, "invalid event cursor").into_response()),
-        };
-    }
     if cursor < 0 {
         return Err((StatusCode::BAD_REQUEST, "invalid event cursor").into_response());
     }
@@ -2783,6 +2810,24 @@ async fn events(
         )
         .into_response();
     Ok(event_stream_response(response))
+}
+
+async fn latest_household_event_cursor(
+    pool: &PgPool,
+    household_id: uuid::Uuid,
+) -> Result<i64, horse_auth::ResolveError> {
+    use horse_postgres_common::schema::public::household_events;
+    let mut connection = pool
+        .get()
+        .await
+        .map_err(|error| horse_auth::ResolveError::Pool(error.to_string()))?;
+    let cursor = household_events::table
+        .filter(household_events::household_id.eq(household_id))
+        .select(diesel::dsl::max(household_events::stream_cursor))
+        .first::<Option<i64>>(&mut connection)
+        .await
+        .map_err(horse_auth::ResolveError::Database)?;
+    Ok(cursor.unwrap_or_default())
 }
 
 async fn wait_for_shutdown(shutdown: Option<tokio::sync::watch::Receiver<bool>>) {

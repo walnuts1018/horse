@@ -52,6 +52,7 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
         document_id,
         source_reference: "receipt-1".into(),
         rationale: "Same shop and total".into(),
+        agent_display_name: None,
         confidence: McpPurchaseConfidence::High,
         idempotency_key: "mcp-fixture-draft-1".into(),
         request_fingerprint: [fingerprint; 32],

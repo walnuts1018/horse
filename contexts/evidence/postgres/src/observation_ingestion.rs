@@ -1,0 +1,610 @@
+use chrono::{DateTime, Utc};
+use diesel::{
+    OptionalExtension, QueryableByName,
+    result::Error as DieselError,
+    sql_query,
+    sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
+};
+use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{PgPool, document_registration::register_document_in_transaction};
+use evidence_application::RegisterDocumentCommand;
+
+pub const INLINE_OBJECT_PREFIX: &str = "inline:";
+
+pub struct Principal<'a> {
+    pub household_id: Uuid,
+    pub member_id: Uuid,
+    pub subject: &'a str,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    NotFound,
+    Conflict,
+    Pool,
+    Database(DieselError),
+    Document(crate::document_registration::RegisterDocumentError),
+}
+
+impl From<DieselError> for Error {
+    fn from(error: DieselError) -> Self {
+        match error {
+            DieselError::NotFound => Self::NotFound,
+            DieselError::DatabaseError(diesel::result::DatabaseErrorKind::UniqueViolation, _) => {
+                Self::Conflict
+            }
+            other => Self::Database(other),
+        }
+    }
+}
+
+#[derive(QueryableByName)]
+struct IdRow {
+    #[diesel(sql_type = SqlUuid)]
+    id: Uuid,
+}
+
+async fn authorize(conn: &mut AsyncPgConnection, principal: &Principal<'_>) -> Result<(), Error> {
+    sql_query(
+        "SELECT hm.member_id AS id FROM household_members hm
+         JOIN members m ON m.id = hm.member_id
+         WHERE hm.household_id = $1 AND hm.member_id = $2 AND hm.left_at IS NULL
+           AND m.oidc_subject = $3 FOR SHARE OF hm, m",
+    )
+    .bind::<SqlUuid, _>(principal.household_id)
+    .bind::<SqlUuid, _>(principal.member_id)
+    .bind::<Text, _>(principal.subject)
+    .get_result::<IdRow>(conn)
+    .await?;
+    Ok(())
+}
+
+async fn require_document(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    document_id: Uuid,
+) -> Result<(), Error> {
+    sql_query(
+        "SELECT id FROM source_documents
+         WHERE household_id = $1 AND id = $2 FOR KEY SHARE",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<SqlUuid, _>(document_id)
+    .get_result::<IdRow>(conn)
+    .await?;
+    Ok(())
+}
+
+pub enum RegisterEvidence {
+    Uploaded(Uuid),
+    Inline {
+        source_kind: String,
+        title: String,
+        hash: String,
+        content: Value,
+    },
+}
+
+pub async fn register_evidence(
+    pool: &PgPool,
+    principal: Principal<'_>,
+    input: RegisterEvidence,
+) -> Result<(Uuid, bool), Error> {
+    let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
+    conn.transaction::<_, Error, _>(async move |conn| {
+        authorize(conn, &principal).await?;
+        match input {
+            RegisterEvidence::Uploaded(document_id) => {
+                require_document(conn, principal.household_id, document_id).await?;
+                Ok((document_id, false))
+            }
+            RegisterEvidence::Inline {
+                source_kind,
+                title,
+                hash,
+                content,
+            } => {
+                let stored = register_document_in_transaction(
+                    conn,
+                    RegisterDocumentCommand {
+                        household_id: principal.household_id,
+                        created_by: principal.member_id,
+                        object_key: format!(
+                            "{INLINE_OBJECT_PREFIX}{}:{hash}",
+                            principal.household_id
+                        ),
+                        sha256: hash,
+                        mime_type: "text/plain".to_owned(),
+                        source_kind,
+                        original_filename: title,
+                        metadata: content,
+                    },
+                )
+                .await
+                .map_err(Error::Document)?;
+                Ok((stored.document_id, !stored.duplicate))
+            }
+        }
+    })
+    .await
+}
+
+pub struct ExternalObservation {
+    pub external_line_id: String,
+    pub transaction_kind: String,
+    pub merchant: String,
+    pub occurred_at: Option<DateTime<Utc>>,
+    pub amount_yen: Option<i64>,
+    pub external_order_id: String,
+    pub external_transaction_id: String,
+    pub card_last4: String,
+    pub hash: String,
+    pub source_data: Value,
+}
+
+pub struct ObservationBatch {
+    pub document_id: Uuid,
+    pub source_kind: String,
+    pub external_source: String,
+    pub agent_name: Option<String>,
+    pub rows: Vec<ExternalObservation>,
+}
+
+#[derive(QueryableByName)]
+struct ExistingRow {
+    #[diesel(sql_type = SqlUuid)]
+    id: Uuid,
+    #[diesel(sql_type = Text)]
+    source_hash: String,
+}
+
+pub async fn register_observations(
+    pool: &PgPool,
+    principal: Principal<'_>,
+    batch: ObservationBatch,
+) -> Result<Vec<Value>, Error> {
+    let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
+    conn.transaction::<_, Error, _>(async move |conn| {
+        authorize(conn, &principal).await?;
+        require_document(conn, principal.household_id, batch.document_id).await?;
+        let mut rows = batch.rows.into_iter().enumerate().collect::<Vec<_>>();
+        // 複数の一括登録に同じ明細が含まれると一意制約の待機順によってデッドロックするため、明細ID順で登録する。
+        rows.sort_unstable_by(|a, b| a.1.external_line_id.cmp(&b.1.external_line_id));
+        let mut result = Vec::with_capacity(rows.len());
+        for (index, row) in rows {
+            let candidate = Uuid::now_v7();
+            let source_reference = format!("mcp:{candidate}");
+            let raw_observation = json!({
+                "data": row.source_data,
+                "agentName": batch.agent_name,
+            });
+            let inserted = sql_query(
+                "INSERT INTO source_observations
+                   (id, household_id, source_document_id, source_reference, source_hash, source_kind,
+                    transaction_kind, external_order_id, external_transaction_id, merchant,
+                    occurred_at, amount_yen, card_last4, raw_observation,
+                    external_source, external_line_id, registered_by)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                 ON CONFLICT (household_id, source_kind, external_source, external_line_id) DO NOTHING
+                 RETURNING id",
+            )
+            .bind::<SqlUuid, _>(candidate)
+            .bind::<SqlUuid, _>(principal.household_id)
+            .bind::<SqlUuid, _>(batch.document_id)
+            .bind::<Text, _>(source_reference)
+            .bind::<Text, _>(&row.hash)
+            .bind::<Text, _>(&batch.source_kind)
+            .bind::<Text, _>(row.transaction_kind)
+            .bind::<Text, _>(row.external_order_id)
+            .bind::<Text, _>(row.external_transaction_id)
+            .bind::<Text, _>(row.merchant)
+            .bind::<Nullable<Timestamptz>, _>(row.occurred_at)
+            .bind::<Nullable<BigInt>, _>(row.amount_yen)
+            .bind::<Text, _>(row.card_last4)
+            .bind::<Jsonb, _>(raw_observation)
+            .bind::<Text, _>(&batch.external_source)
+            .bind::<Text, _>(&row.external_line_id)
+            .bind::<SqlUuid, _>(principal.member_id)
+            .get_result::<IdRow>(conn)
+            .await
+            .optional()?;
+            let (id, created) = if let Some(inserted) = inserted {
+                (inserted.id, true)
+            } else {
+                let existing = sql_query(
+                    "SELECT id, source_hash FROM source_observations
+                     WHERE household_id = $1 AND source_kind = $2 AND external_source = $3
+                       AND external_line_id = $4",
+                )
+                .bind::<SqlUuid, _>(principal.household_id)
+                .bind::<Text, _>(&batch.source_kind)
+                .bind::<Text, _>(&batch.external_source)
+                .bind::<Text, _>(&row.external_line_id)
+                .get_result::<ExistingRow>(conn)
+                .await?;
+                if existing.source_hash != row.hash {
+                    return Err(Error::Conflict);
+                }
+                (existing.id, false)
+            };
+            let mut view = observation(conn, principal.household_id, id).await?.value();
+            view["created"] = json!(created);
+            result.push((index, view));
+        }
+        result.sort_unstable_by_key(|(index, _)| *index);
+        Ok(result.into_iter().map(|(_, view)| view).collect())
+    })
+    .await
+}
+
+#[derive(QueryableByName)]
+struct Observation {
+    #[diesel(sql_type = SqlUuid)]
+    id: Uuid,
+    #[diesel(sql_type = SqlUuid)]
+    document_id: Uuid,
+    #[diesel(sql_type = Text)]
+    source_reference: String,
+    #[diesel(sql_type = Text)]
+    source_kind: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    external_source: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    external_line_id: Option<String>,
+    #[diesel(sql_type = Text)]
+    merchant: String,
+    #[diesel(sql_type = Text)]
+    transaction_kind: String,
+    #[diesel(sql_type = Text)]
+    external_transaction_id: String,
+    #[diesel(sql_type = Text)]
+    external_order_id: String,
+    #[diesel(sql_type = Text)]
+    card_last4: String,
+    #[diesel(sql_type = Nullable<Timestamptz>)]
+    occurred_at: Option<DateTime<Utc>>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    amount_yen: Option<i64>,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    confirmation_id: Option<Uuid>,
+    #[diesel(sql_type = Nullable<Text>)]
+    linked_entity_kind: Option<String>,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    linked_entity_id: Option<Uuid>,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    last_action_id: Option<Uuid>,
+    #[diesel(sql_type = Nullable<Text>)]
+    ignore_reason: Option<String>,
+}
+
+impl Observation {
+    fn version(&self) -> String {
+        let confirmation = self.confirmation_id.unwrap_or_default();
+        let action = self.last_action_id.unwrap_or_default();
+        format!("{confirmation}:{action}")
+    }
+
+    fn value(&self) -> Value {
+        let state = if self.confirmation_id.is_some() {
+            "linked"
+        } else if self.ignore_reason.is_some() {
+            "ignored"
+        } else {
+            "unmatched"
+        };
+        json!({
+            "observation_id": self.id,
+            "document_id": self.document_id,
+            "source_reference": self.source_reference,
+            "source_kind": self.source_kind,
+            "external_source": self.external_source,
+            "external_line_id": self.external_line_id,
+            "merchant": self.merchant,
+            "transaction_kind": self.transaction_kind,
+            "external_transaction_id": self.external_transaction_id,
+            "external_order_id": self.external_order_id,
+            "card_last4": self.card_last4,
+            "occurred_at": self.occurred_at,
+            "amount_yen": self.amount_yen,
+            "state": state,
+            "linked_entity_kind": self.linked_entity_kind,
+            "linked_entity_id": self.linked_entity_id,
+            "ignore_reason": self.ignore_reason.as_ref().filter(|_| state == "ignored"),
+            "version": self.version(),
+        })
+    }
+}
+
+const OBSERVATION_QUERY: &str = "
+ SELECT o.id, o.source_document_id AS document_id, o.source_reference, o.source_kind,
+        o.external_source, o.external_line_id, o.merchant, o.transaction_kind,
+        o.external_transaction_id, o.external_order_id, o.card_last4, o.occurred_at, o.amount_yen,
+        c.id AS confirmation_id, c.entity_kind AS linked_entity_kind, c.entity_id AS linked_entity_id,
+        a.id AS last_action_id, CASE WHEN a.action = 'ignore' THEN a.reason END AS ignore_reason
+ FROM source_observations o
+ LEFT JOIN source_confirmations c
+   ON c.household_id = o.household_id AND c.source_document_id = o.source_document_id
+   AND c.source_reference = o.source_reference AND c.status = 'confirmed'
+ LEFT JOIN LATERAL (
+      SELECT id, action, reason FROM source_observation_actions
+      WHERE household_id = o.household_id AND observation_id = o.id
+      ORDER BY created_at DESC, id DESC LIMIT 1
+ ) a ON true
+ WHERE o.household_id = $1";
+
+async fn observation(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    id: Uuid,
+) -> Result<Observation, Error> {
+    sql_query(format!("{OBSERVATION_QUERY} AND o.id = $2"))
+        .bind::<SqlUuid, _>(household_id)
+        .bind::<SqlUuid, _>(id)
+        .get_result::<Observation>(conn)
+        .await
+        .map_err(Into::into)
+}
+
+pub async fn list_unmatched(
+    pool: &PgPool,
+    principal: Principal<'_>,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Result<Value, Error> {
+    let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
+    conn.transaction::<_, Error, _>(async move |conn| {
+        authorize(conn, &principal).await?;
+        let mut rows = sql_query(format!(
+            "{OBSERVATION_QUERY}
+             AND c.id IS NULL AND a.action IS DISTINCT FROM 'ignore'
+             AND ($2 IS NULL OR o.id < $2)
+             ORDER BY o.id DESC LIMIT $3"
+        ))
+        .bind::<SqlUuid, _>(principal.household_id)
+        .bind::<Nullable<SqlUuid>, _>(after)
+        .bind::<BigInt, _>(limit + 1)
+        .load::<Observation>(conn)
+        .await?;
+        let has_more = i64::try_from(rows.len()).expect("bounded page") > limit;
+        if has_more {
+            rows.pop();
+        }
+        Ok(json!({
+            "observations": rows.iter().map(Observation::value).collect::<Vec<_>>(),
+            "next_cursor": rows.last().filter(|_| has_more).map(|row| row.id),
+        }))
+    })
+    .await
+}
+
+pub enum Action {
+    Link(Uuid),
+    Unlink(Uuid),
+    Ignore(String),
+}
+
+pub struct ObservationChange {
+    pub observation_id: Uuid,
+    pub expected_version: String,
+    pub agent_name: Option<String>,
+    pub action: Action,
+}
+
+#[derive(QueryableByName)]
+struct RemovedLinks {
+    #[diesel(sql_type = Jsonb)]
+    links: Value,
+}
+
+pub async fn change_observation(
+    pool: &PgPool,
+    principal: Principal<'_>,
+    change: ObservationChange,
+) -> Result<Value, Error> {
+    let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
+    conn.transaction::<_, Error, _>(async move |conn| {
+        authorize(conn, &principal).await?;
+        let household = principal.household_id;
+        let id = change.observation_id;
+        let purchase_revision = match &change.action {
+            Action::Link(purchase) | Action::Unlink(purchase) => {
+                Some(lock_purchase(conn, household, *purchase).await?)
+            }
+            Action::Ignore(_) => None,
+        };
+        // Webの紐付けとファイル削除が先に取るロックと順番を揃え、証憑削除や再紐付けの途中で明細を変更しない。
+        let parent = sql_query(
+            "SELECT source_document_id AS id FROM source_observations
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind::<SqlUuid, _>(household)
+        .bind::<SqlUuid, _>(id)
+        .get_result::<IdRow>(conn)
+        .await?;
+        require_document(conn, household, parent.id).await?;
+        sql_query(
+            "SELECT id FROM source_observations WHERE household_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind::<SqlUuid, _>(household)
+        .bind::<SqlUuid, _>(id)
+        .get_result::<IdRow>(conn)
+        .await?;
+        let current = observation(conn, household, id).await?;
+        if current.version() != change.expected_version {
+            return Err(Error::Conflict);
+        }
+        let mut previous_links = json!([]);
+        let action_id = Uuid::now_v7();
+        let (action, purchase, reason) = match change.action {
+            Action::Link(purchase) => {
+                if current.confirmation_id.is_some() {
+                    if current.linked_entity_kind.as_deref() == Some("purchase")
+                        && current.linked_entity_id == Some(purchase)
+                    {
+                        return Ok(current.value());
+                    }
+                    return Err(Error::Conflict);
+                }
+                let purchase_revision = purchase_revision.ok_or(Error::Conflict)?;
+                sql_query(
+                    "INSERT INTO source_confirmations
+                       (id, household_id, source_document_id, observation_id, source_reference,
+                        entity_kind, entity_id, status, idempotency_key, changed_by)
+                     VALUES ($1, $2, $3, $4, $5, 'purchase', $6, 'confirmed', $7, $8)",
+                )
+                .bind::<SqlUuid, _>(action_id)
+                .bind::<SqlUuid, _>(household)
+                .bind::<SqlUuid, _>(current.document_id)
+                .bind::<SqlUuid, _>(id)
+                .bind::<Text, _>(&current.source_reference)
+                .bind::<SqlUuid, _>(purchase)
+                .bind::<Text, _>(format!("mcp-observation:{action_id}"))
+                .bind::<SqlUuid, _>(principal.member_id)
+                .execute(conn)
+                .await?;
+                sql_query(
+                    "INSERT INTO evidence_links
+                       (id, household_id, source_document_id, observation_id, source_reference,
+                        entity_kind, entity_id, observation, created_by)
+                     VALUES ($1, $2, $3, $4, $5, 'purchase', $6, $7, $8)
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind::<SqlUuid, _>(Uuid::now_v7())
+                .bind::<SqlUuid, _>(household)
+                .bind::<SqlUuid, _>(current.document_id)
+                .bind::<SqlUuid, _>(id)
+                .bind::<Text, _>(&current.source_reference)
+                .bind::<SqlUuid, _>(purchase)
+                .bind::<Jsonb, _>(json!({"origin": "mcp", "agentName": change.agent_name}))
+                .bind::<SqlUuid, _>(principal.member_id)
+                .execute(conn)
+                .await?;
+                evidence_event(
+                    conn,
+                    &principal,
+                    purchase,
+                    purchase_revision,
+                    "evidence.group_linked",
+                )
+                .await?;
+                ("link", Some(purchase), None)
+            }
+            Action::Unlink(purchase) => {
+                let confirmation = current.confirmation_id.filter(|_| {
+                    current.linked_entity_kind.as_deref() == Some("purchase")
+                        && current.linked_entity_id == Some(purchase)
+                });
+                let confirmation = confirmation.ok_or(Error::Conflict)?;
+                let purchase_revision = purchase_revision.ok_or(Error::Conflict)?;
+                let changed = sql_query(
+                    "UPDATE source_confirmations
+                     SET status = 'revoked'
+                     WHERE household_id = $1 AND id = $2 AND status = 'confirmed'",
+                )
+                .bind::<SqlUuid, _>(household)
+                .bind::<SqlUuid, _>(confirmation)
+                .execute(conn)
+                .await?;
+                if changed != 1 {
+                    return Err(Error::Conflict);
+                }
+                previous_links = sql_query(
+                    "WITH removed AS (
+                         DELETE FROM evidence_links e
+                         WHERE e.household_id = $1 AND e.source_document_id = $2
+                           AND e.source_reference = $3 AND e.purchase_id = $4
+                         RETURNING to_jsonb(e) AS link
+                     )
+                     SELECT COALESCE(jsonb_agg(link), '[]'::jsonb) AS links FROM removed",
+                )
+                .bind::<SqlUuid, _>(household)
+                .bind::<SqlUuid, _>(current.document_id)
+                .bind::<Text, _>(&current.source_reference)
+                .bind::<SqlUuid, _>(purchase)
+                .get_result::<RemovedLinks>(conn)
+                .await?
+                .links;
+                evidence_event(
+                    conn,
+                    &principal,
+                    purchase,
+                    purchase_revision,
+                    "evidence.group_unlinked",
+                )
+                .await?;
+                ("unlink", Some(purchase), None)
+            }
+            Action::Ignore(reason) => {
+                if current.confirmation_id.is_some() {
+                    return Err(Error::Conflict);
+                }
+                ("ignore", None, Some(reason))
+            }
+        };
+        sql_query(
+            "INSERT INTO source_observation_actions
+               (id, household_id, document_id, observation_id, actor_id, action, purchase_id,
+                reason, agent_name, previous_links)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        )
+        .bind::<SqlUuid, _>(action_id)
+        .bind::<SqlUuid, _>(household)
+        .bind::<SqlUuid, _>(current.document_id)
+        .bind::<SqlUuid, _>(id)
+        .bind::<SqlUuid, _>(principal.member_id)
+        .bind::<Text, _>(action)
+        .bind::<Nullable<SqlUuid>, _>(purchase)
+        .bind::<Nullable<Text>, _>(reason)
+        .bind::<Nullable<Text>, _>(change.agent_name)
+        .bind::<Jsonb, _>(previous_links)
+        .execute(conn)
+        .await?;
+        Ok(observation(conn, household, id).await?.value())
+    })
+    .await
+}
+
+#[derive(QueryableByName)]
+struct PurchaseRevision {
+    #[diesel(sql_type = BigInt)]
+    revision: i64,
+}
+
+async fn lock_purchase(
+    conn: &mut AsyncPgConnection,
+    household: Uuid,
+    purchase: Uuid,
+) -> Result<i64, Error> {
+    Ok(sql_query(
+        "SELECT revision FROM purchases WHERE household_id = $1 AND id = $2
+           AND review_status <> 'rejected' FOR UPDATE",
+    )
+    .bind::<SqlUuid, _>(household)
+    .bind::<SqlUuid, _>(purchase)
+    .get_result::<PurchaseRevision>(conn)
+    .await?
+    .revision)
+}
+
+async fn evidence_event(
+    conn: &mut AsyncPgConnection,
+    principal: &Principal<'_>,
+    purchase: Uuid,
+    revision: i64,
+    event_kind: &'static str,
+) -> Result<(), Error> {
+    horse_postgres_common::insert_ui_change(
+        conn,
+        principal.household_id,
+        purchase,
+        revision,
+        principal.member_id,
+        Utc::now(),
+        horse_household_change::UiChangeDescriptor::new(event_kind, "purchase", ["evidence"]),
+    )
+    .await?;
+    Ok(())
+}

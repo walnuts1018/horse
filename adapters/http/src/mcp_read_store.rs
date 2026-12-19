@@ -96,72 +96,6 @@ pub(super) async fn items(
     Ok(payload)
 }
 
-pub(super) async fn pending(
-    pool: &PgPool,
-    household: &HouseholdContext,
-) -> Result<Value, ErrorData> {
-    let mut conn = pool.get().await.map_err(query_error)?;
-    sql_query(
-        r"
-        WITH allowed AS (
-            SELECT 1 FROM household_members
-            WHERE household_id = $1 AND member_id = $2 AND left_at IS NULL
-        ), pending AS (
-            SELECT 'purchase'::text AS kind, p.id, p.id AS purchase_id, NULL::uuid AS transfer_id,
-                   NULLIF(p.merchant, '') AS merchant,
-                   COALESCE((SELECT sum(i.amount_yen) FROM purchase_items i
-                             WHERE i.household_id = $1 AND i.purchase_id = p.id), 0) AS amount_yen
-            FROM purchases p
-            WHERE p.household_id = $1 AND p.review_status = 'pending' AND EXISTS (SELECT 1 FROM allowed)
-            UNION ALL
-            SELECT 'transfer', t.id, NULL, t.id, NULL, t.amount_yen
-            FROM transfers t
-            WHERE t.household_id = $1 AND t.review_status = 'pending' AND EXISTS (SELECT 1 FROM allowed)
-        ), groups AS (
-            SELECT k.kind, k.merchant, d.source_kind, count(*) AS pending_count, sum(k.amount_yen) AS total_yen
-            FROM pending k
-            LEFT JOIN LATERAL (
-                SELECT DISTINCT sd.source_kind
-                FROM source_documents sd
-                JOIN (
-                    SELECT e.source_document_id FROM evidence_links e
-                    WHERE e.household_id = $1 AND (
-                        e.purchase_id = k.purchase_id OR e.transfer_id = k.transfer_id
-                    )
-                    UNION
-                    SELECT c.source_document_id FROM source_confirmations c
-                    WHERE c.household_id = $1 AND c.status = 'confirmed'
-                      AND (c.purchase_id = k.purchase_id OR c.transfer_id = k.transfer_id)
-                ) origin ON origin.source_document_id = sd.id
-                WHERE sd.household_id = $1
-            ) d ON true
-            GROUP BY k.kind, k.merchant, d.source_kind
-        ), first_groups AS (
-            SELECT * FROM groups ORDER BY pending_count DESC, kind, merchant, source_kind LIMIT 100
-        )
-        SELECT jsonb_build_object(
-            'totals', COALESCE((
-                SELECT jsonb_agg(to_jsonb(t) ORDER BY kind) FROM (
-                    SELECT kind, count(*) AS pending_count, sum(amount_yen) AS total_yen FROM pending GROUP BY kind
-                ) t
-            ), '[]'::jsonb),
-            'by_merchant_and_source', COALESCE((
-                SELECT jsonb_agg(to_jsonb(g) ORDER BY pending_count DESC, kind, merchant, source_kind)
-                FROM first_groups g
-            ), '[]'::jsonb),
-            'omitted_group_count', GREATEST((SELECT count(*) FROM groups) - 100, 0),
-            'source_groups_may_overlap', true
-        ) AS payload
-        ",
-    )
-    .bind::<SqlUuid, _>(household.household_id)
-    .bind::<SqlUuid, _>(household.actor_id)
-    .get_result::<ResultJson>(&mut conn)
-    .await
-    .map(|row| row.payload)
-    .map_err(query_error)
-}
-
 pub(super) async fn duplicates(
     pool: &PgPool,
     household: &HouseholdContext,
@@ -309,6 +243,7 @@ fn query_error(error: impl std::fmt::Display) -> ErrorData {
 
 #[cfg(test)]
 mod tests {
+    use super::super::pending_review_reads::{PendingFilters, list_pending};
     use super::*;
     use diesel_async::SimpleAsyncConnection;
     use serde_json::json;
@@ -363,25 +298,146 @@ mod tests {
             .collect();
         assert_eq!(names, ["Fixture second", "Fixture first"]);
 
-        let pending_reviews = pending(&pool, &household).await.unwrap();
+        let pending_reviews = list_pending(&pool, &household, PendingFilters::default(), 10, None)
+            .await
+            .unwrap();
+        assert_eq!(pending_reviews["count"], 1);
+        assert_eq!(pending_reviews["total_yen"], 300);
         assert_eq!(
-            pending_reviews["totals"],
-            json!([{"kind": "purchase", "pending_count": 1, "total_yen": 300}])
+            pending_reviews["purchases"][0]["purchase_id"],
+            Uuid::from_u128(0x51).to_string()
         );
-        assert_eq!(
-            pending_reviews["by_merchant_and_source"],
-            json!([{"kind": "purchase", "merchant": "Fixture shop", "source_kind": null,
-                    "pending_count": 1, "total_yen": 300}])
-        );
+        assert_eq!(pending_reviews["purchases"][0]["merchant"], "Fixture shop");
 
         household.actor_id = Uuid::from_u128(3);
-        assert_eq!(
-            pending(&pool, &household).await.unwrap()["totals"],
-            json!([])
+        assert!(
+            list_pending(&pool, &household, PendingFilters::default(), 10, None)
+                .await
+                .is_err()
         );
         assert_eq!(
             items(&pool, &household, "fixture", None, 50).await.unwrap()["items"],
             json!([])
         );
     }
+}
+
+pub(super) async fn context_settings(
+    pool: &PgPool,
+    household: &HouseholdContext,
+) -> Result<Value, ErrorData> {
+    let mut conn = pool.get().await.map_err(query_error)?;
+    let result = sql_query(
+        r"
+        WITH allowed AS (
+            SELECT 1 FROM household_members
+            WHERE household_id = $1 AND member_id = $2 AND left_at IS NULL
+        ), histories AS (
+            SELECT effective_from, version,
+                   jsonb_agg(jsonb_build_object('member_id', member_id, 'weight', weight)
+                             ORDER BY member_id) AS weights
+            FROM household_member_allocation_defaults
+            WHERE household_id = $1 AND EXISTS (SELECT 1 FROM allowed)
+            GROUP BY effective_from, version
+        )
+        SELECT jsonb_build_object(
+            'burden_defaults', jsonb_build_object(
+                'effective', (SELECT to_jsonb(h) FROM histories h
+                    WHERE h.effective_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tokyo')::date
+                    ORDER BY h.effective_from DESC, h.version DESC LIMIT 1),
+                'history', COALESCE((SELECT jsonb_agg(to_jsonb(h) ORDER BY effective_from, version)
+                    FROM histories h), '[]'::jsonb)
+            ),
+            'payment_hints', COALESCE((
+                SELECT jsonb_agg(
+                    jsonb_build_object('id', id, 'label', label, 'payer_kind', kind,
+                                       'member_id', member_id, 'used_by_member_id', used_by_member_id)
+                    ORDER BY lower(label), id
+                ) FROM payment_identifiers
+                WHERE household_id = $1 AND EXISTS (SELECT 1 FROM allowed)
+            ), '[]'::jsonb)
+        ) AS payload
+        ",
+    )
+    .bind::<SqlUuid, _>(household.household_id)
+    .bind::<SqlUuid, _>(household.actor_id)
+    .get_result::<ResultJson>(&mut conn)
+    .await
+    .map_err(query_error)?;
+    Ok(result.payload)
+}
+
+pub(super) async fn purchase_context(
+    pool: &PgPool,
+    household: &HouseholdContext,
+    purchases: &[Uuid],
+) -> Result<Value, ErrorData> {
+    let mut conn = pool.get().await.map_err(query_error)?;
+    let result = sql_query(
+        r"
+        SELECT COALESCE(jsonb_object_agg(p.id, jsonb_build_object(
+            'registered_by', jsonb_build_object(
+                'member_id', p.created_by, 'display_name', registered.display_name,
+                'origin', p.created_by_kind, 'agent_display_name', evidence.agent_display_name
+            ),
+            'confirmed_by', CASE WHEN p.confirmed_by_member_id IS NOT NULL THEN
+                jsonb_build_object('member_id', p.confirmed_by_member_id,
+                                   'display_name', reviewer.display_name, 'at', p.confirmed_at)
+                ELSE NULL END,
+            'latest_mcp_review', review.audit,
+            'correction_proposals', COALESCE(proposals.rows, '[]'::jsonb),
+            'evidence', COALESCE(evidence.rows, '[]'::jsonb)
+        )), '{}'::jsonb) AS payload
+        FROM purchases p
+        JOIN members registered ON registered.id = p.created_by
+        LEFT JOIN members reviewer ON reviewer.id = p.confirmed_by_member_id
+        LEFT JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object(
+                'document_id', e.source_document_id, 'source_reference', e.source_reference,
+                'source_kind', d.source_kind, 'filename', d.original_filename,
+                'rationale', e.observation->>'rationale', 'confidence', e.observation->>'confidence'
+            ) ORDER BY e.created_at DESC, e.id) AS rows,
+                (array_agg(e.observation->>'agentDisplayName' ORDER BY e.created_at, e.id)
+                    FILTER (WHERE e.observation->>'agentDisplayName' IS NOT NULL))[1] AS agent_display_name
+            FROM evidence_links e
+            JOIN source_documents d ON d.household_id = e.household_id AND d.id = e.source_document_id
+            WHERE e.household_id = p.household_id AND e.purchase_id = p.id
+        ) evidence ON true
+        LEFT JOIN LATERAL (
+            SELECT jsonb_build_object(
+                'id', a.id, 'action', a.action, 'actor_member_id', a.actor_id,
+                'actor_name', m.display_name, 'at', a.acted_at,
+                'agent_display_name', a.agent_display_name
+            ) AS audit
+            FROM mcp_purchase_review_actions a
+            JOIN members m ON m.id = a.actor_id
+            WHERE a.household_id = p.household_id
+              AND a.purchase_rows @> jsonb_build_array(jsonb_build_object('purchase_id', p.id))
+            ORDER BY a.acted_at DESC, a.id DESC LIMIT 1
+        ) review ON true
+        LEFT JOIN LATERAL (
+            SELECT jsonb_agg(to_jsonb(proposal) ORDER BY proposal.created_at DESC, proposal.id DESC) AS rows
+            FROM (
+                SELECT q.id, q.proposed_by, m.display_name AS actor_name, q.created_at, q.base_revision,
+                       q.reason, q.previous, q.proposed, (q.base_revision <> p.revision) AS stale
+                FROM mcp_purchase_correction_proposals q
+                JOIN members m ON m.id = q.proposed_by
+                WHERE q.household_id = p.household_id AND q.purchase_id = p.id
+                ORDER BY q.created_at DESC, q.id DESC LIMIT 10
+            ) proposal
+        ) proposals ON true
+        WHERE p.household_id = $1 AND p.id = ANY($3)
+          AND EXISTS (
+              SELECT 1 FROM household_members
+              WHERE household_id = $1 AND member_id = $2 AND left_at IS NULL
+          )
+        ",
+    )
+    .bind::<SqlUuid, _>(household.household_id)
+    .bind::<SqlUuid, _>(household.actor_id)
+    .bind::<diesel::sql_types::Array<SqlUuid>, _>(purchases)
+    .get_result::<ResultJson>(&mut conn)
+    .await
+    .map_err(query_error)?;
+    Ok(result.payload)
 }
