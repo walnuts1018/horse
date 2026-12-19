@@ -33,12 +33,19 @@ test("別の操作による精算更新で編集中の送金を維持する", as
   await page.goto(
     `/iframe.html?id=${encodeURIComponent("画面-精算--live-balances")}&viewMode=story`,
   );
-  const outstanding = page.getByRole("region", { name: "現在の未精算額" });
-  const directions = outstanding.getByRole("list", { name: "共用口座への入金の目安" });
-  const balance = directions.getByRole("listitem").first();
+  const outstanding = page.getByRole("region", {
+    name: "現在の未精算額",
+    includeHidden: true,
+  });
+  const directions = outstanding.getByRole("list", {
+    name: "共用口座への入金の目安",
+    includeHidden: true,
+  });
+  const balance = directions.getByRole("listitem", { includeHidden: true }).first();
   await expect(balance).toContainText("￥600");
   await page.getByRole("button", { name: "送金を記録" }).click();
-  const amount = page.getByRole("textbox", { name: "金額", exact: true });
+  const dialog = page.getByRole("dialog", { name: "送金を記録", exact: true });
+  const amount = dialog.getByRole("textbox", { name: "金額", exact: true });
   await amount.fill("250");
 
   const settle = (netYen: number, type: string) =>
@@ -105,7 +112,8 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
     `/iframe.html?id=${encodeURIComponent("画面-精算--member-transfer")}&viewMode=story`,
   );
   await page.getByRole("button", { name: "送金を記録", exact: true }).click();
-  const form = page.locator(".settlement-transfer-entry-form");
+  const dialog = page.getByRole("dialog", { name: "送金を記録", exact: true });
+  const form = dialog.locator(".settlement-transfer-entry-form");
   const from = form.getByRole("combobox", { name: "送金元" });
   const to = form.getByRole("combobox", { name: "送金先" });
   const date = form.getByLabel("送金日");
@@ -120,7 +128,8 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
   await expect(to).toHaveValue("story-hanako");
   await date.fill("2026-12-10");
   await amount.fill("680");
-  await page.getByRole("button", { name: "入力を閉じる" }).click();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(dialog).toBeHidden();
   await page.getByRole("button", { name: "送金を記録", exact: true }).click();
   await expect(date).toHaveValue("2026-12-10");
   await expect(amount).toHaveValue("680");
