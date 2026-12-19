@@ -1,4 +1,4 @@
-import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
+import { expect, test, type Page, type APIRequestContext, type Locator } from "@playwright/test";
 import { z } from "zod";
 
 const sessionToken = "horse-e2e-session-token";
@@ -12,7 +12,19 @@ function createSignal() {
 }
 
 async function openHouseholdMenu(page: Page, name: string) {
-  await page.getByRole("button", { name, exact: true }).click();
+  const selector = { name, exact: true };
+  await expect(page.locator(".sidebar").getByRole("button", selector)).toHaveCount(0);
+  await expect(page.locator(".topbar").getByRole("button", selector)).toHaveCount(0);
+  await page.locator(".page-content").getByRole("button", selector).click();
+}
+
+function navPositions(nav: Locator) {
+  return nav.getByRole("link").evaluateAll((links) =>
+    links.map((link) => {
+      const { x, y } = link.getBoundingClientRect();
+      return { x, y };
+    }),
+  );
 }
 
 async function seedHousehold(
@@ -73,6 +85,7 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
 
   const dock = page.getByRole("navigation", { name: "モバイルメニュー" });
   await expect(dock.getByRole("link")).toHaveText(["ホーム", "確認", "帳簿", "精算", "設定"]);
+  const dockPositions = await navPositions(dock);
   await page.getByRole("button", { name: "アカウントメニューを開く" }).click();
   const drawer = page.getByRole("dialog", { name: "アカウント", exact: true });
   await expect(drawer.getByRole("link")).toHaveCount(0);
@@ -150,6 +163,7 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(page.getByRole("button", { name: originalName, exact: true })).toBeVisible();
   await dock.getByRole("link", { name: "ホーム", exact: true }).click();
   await expect(page.getByRole("heading", { name: originalName })).toBeVisible();
+  await expect.poll(() => navPositions(dock)).toEqual(dockPositions);
   const width = page.viewportSize()?.width ?? 1280;
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     width,
@@ -161,10 +175,16 @@ test("設定で変更した家計簿名がメニューとホームに反映さ�
   const originalName = `変更前の家計簿 ${suffix}`;
   const updatedName = `変更後の家計簿 ${suffix}`;
   const id = await seedHousehold(page, request, baseURL!, originalName);
-  await page.goto(`/households/${id}/settings?tab=members`);
+  await page.goto(`/households/${id}`);
+  await expect(page.getByRole("heading", { name: originalName })).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "メニュー", exact: true });
+  await expect(nav.getByRole("link")).toHaveCount(5);
+  const homePositions = await navPositions(nav);
+  await nav.getByRole("link", { name: "設定", exact: true }).click();
   const input = page.getByRole("textbox", { name: "名前", exact: true });
   const rename = page.getByRole("button", { name: "名前を変更", exact: true });
   await expect(input).toHaveValue(originalName);
+  await expect.poll(() => navPositions(nav)).toEqual(homePositions);
   await input.fill("家".repeat(41));
   await expect(rename).toBeDisabled();
   await expect(page.getByText("家計簿名が長すぎます")).toBeVisible();

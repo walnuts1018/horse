@@ -5,7 +5,7 @@ import { expect, userEvent, within } from "storybook/test";
 
 import type { SettingsTab } from "../../src/pages/settings/model/settings-navigation";
 
-import { SettingsPage } from "../../src/pages/settings/ui/settings-page";
+import { SettingsHouseholdSwitcher, SettingsPage } from "../../src/pages/settings";
 import { householdMemberId, type Household } from "../../src/shared/api";
 import { isRecord } from "../../src/shared/lib";
 import { Notice, type NoticeKind } from "../../src/shared/ui";
@@ -83,6 +83,12 @@ function SettingsStory({
   viewerId?: string;
 }) {
   const [tab, setTab] = useState(initialTab);
+  const households = [
+    household,
+    { ...household, id: "story-other-household", name: "もう一冊の家計簿" },
+  ];
+  const [activeHouseholdId, setActiveHouseholdId] = useState(household.id);
+  const active = households.find(({ id }) => id === activeHouseholdId) ?? household;
   const [notice, setNotice] = useState<{ message: string; kind: NoticeKind } | null>(null);
   const onNotice = useCallback((message: string, kind: NoticeKind = "info") => {
     setNotice({ message, kind });
@@ -91,7 +97,16 @@ function SettingsStory({
     <StorySurface>
       {notice && <Notice message={notice.message} kind={notice.kind} />}
       <SettingsPage
-        household={household}
+        key={active.id}
+        household={active}
+        householdSwitcher={
+          <SettingsHouseholdSwitcher
+            household={active}
+            households={households}
+            onSelect={setActiveHouseholdId}
+            onCreate={() => {}}
+          />
+        }
         viewerId={viewerId}
         onLeave={() => {}}
         onRefresh={async () => {}}

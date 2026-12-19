@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type RefObject } from "react";
 
 import type { Household } from "../shared/api";
 import type { NoticeKind } from "../shared/ui";
@@ -60,6 +60,14 @@ export function createUnsavedChangesRegistry(): UnsavedChangesRegistry {
 
 export type HouseholdRouteContext = {
   household: Household | null;
+  householdSwitch: {
+    households: readonly Pick<Household, "id" | "name">[];
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onSelect: (id: string) => void;
+    onCreate: () => void;
+    triggerRef: RefObject<HTMLButtonElement | null>;
+  };
   viewerId: string | null;
   navigateToPage: (page: AppPage) => void;
   onNavigateToPurchase: () => void;

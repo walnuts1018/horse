@@ -1,19 +1,15 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
   AlertCircle,
   BookOpen,
-  Check,
   CloudUpload,
-  ChevronDown,
   ChevronRight,
   ClipboardCheck,
   Home,
   LogOut,
   Menu,
-  Plus,
   Settings2,
   X,
   WifiOff,
@@ -356,9 +352,24 @@ export function App() {
     },
     [leaveHouseholdSession, navigate, navigateToHouseholdPage, unsavedChangesRegistry],
   );
+  const householdSwitch = useMemo(
+    () => ({
+      households,
+      open: householdMenu,
+      onOpenChange: setHouseholdMenu,
+      onSelect: selectHousehold,
+      triggerRef: householdSwitchRef,
+      onCreate: () => {
+        createHouseholdCompleted.current = false;
+        setCreateOpen(true);
+      },
+    }),
+    [householdMenu, households, selectHousehold],
+  );
   const routeContext = useMemo(
     () => ({
       household: activeHousehold,
+      householdSwitch,
       viewerId: viewer?.id ?? null,
       navigateToPage,
       onNavigateToPurchase,
@@ -372,6 +383,7 @@ export function App() {
     }),
     [
       activeHousehold,
+      householdSwitch,
       viewer?.id,
       navigateToPage,
       onNavigateToPurchase,
@@ -415,47 +427,6 @@ export function App() {
       />
     );
 
-  const renderHouseholdMenu = (className: string) =>
-    activeHousehold && (
-      <MenuPrimitive.Root open={householdMenu} onOpenChange={setHouseholdMenu}>
-        <MenuPrimitive.Trigger className={className} ref={householdSwitchRef}>
-          <span className="household-name">{activeHousehold.name}</span>
-          <ChevronDown size={15} aria-hidden="true" />
-        </MenuPrimitive.Trigger>
-        <MenuPrimitive.Portal>
-          <MenuPrimitive.Positioner
-            className="floating-positioner"
-            align={isMobileViewport ? "end" : "start"}
-            sideOffset={6}
-          >
-            <MenuPrimitive.Popup className="household-menu">
-              {households.map((item) => (
-                <MenuPrimitive.Item
-                  key={item.id}
-                  className="household-option"
-                  aria-current={item.id === activeHousehold.id ? "true" : undefined}
-                  onClick={() => selectHousehold(item.id)}
-                >
-                  <span className="household-menu-label">{item.name}</span>
-                  {item.id === activeHousehold.id && <Check size={14} aria-hidden="true" />}
-                </MenuPrimitive.Item>
-              ))}
-              <MenuPrimitive.Separator className="household-menu-divider" />
-              <MenuPrimitive.Item
-                className="household-menu-create"
-                onClick={() => {
-                  createHouseholdCompleted.current = false;
-                  setCreateOpen(true);
-                }}
-              >
-                <Plus size={15} aria-hidden="true" />
-                <span>家計簿を追加</span>
-              </MenuPrimitive.Item>
-            </MenuPrimitive.Popup>
-          </MenuPrimitive.Positioner>
-        </MenuPrimitive.Portal>
-      </MenuPrimitive.Root>
-    );
   const profile = (
     <div className="profile-row">
       <div>
@@ -487,7 +458,6 @@ export function App() {
           </span>
         )}
       </div>
-      {page === "settings" && renderHouseholdMenu("household-switch")}
       <nav className="main-nav" aria-label="メニュー">
         {navigationPages.map((item) => (
           <NavItem key={item} item={item} active={page === item} householdId={householdId} />
@@ -543,9 +513,6 @@ export function App() {
               <b>{pageTitle(page)}</b>
             </div>
             <div className="topbar-actions">
-              {isMobileViewport === true &&
-                page === "settings" &&
-                renderHouseholdMenu("mobile-household-chip")}
               {syncLabel &&
                 (householdId && household ? (
                   <Link

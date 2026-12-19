@@ -1,5 +1,5 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { householdMemberId, type Household } from "../../../shared/api";
 import { useSettingsChangeTracking } from "../model/settings-change-tracking";
@@ -22,6 +22,7 @@ import styles from "./settings-page.module.css";
 
 export function SettingsPage({
   household,
+  householdSwitcher,
   viewerId,
   onLeave,
   onRefresh,
@@ -32,6 +33,7 @@ export function SettingsPage({
   onSelectTab,
 }: {
   household: Household;
+  householdSwitcher: ReactNode;
   viewerId: string | null;
   onLeave: () => void;
   onRefresh: () => Promise<void>;
@@ -78,6 +80,7 @@ export function SettingsPage({
     >
       <div className={`page-heading ${styles.settingsHeading}`}>
         <h1>設定</h1>
+        {householdSwitcher}
       </div>
       <SettingsTabs activeTab={activeTab} isOwner={isOwner} />
       <Tabs.Panel value="accounts" keepMounted className={styles.settingsLayout}>

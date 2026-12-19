@@ -614,9 +614,8 @@ a {
 }
 
 .household-switch {
-  width: 100%;
+  width: min(100%, 16rem);
   min-height: 46px;
-  margin-bottom: 10px;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -1361,8 +1360,7 @@ a {
 .mobile-dock,
 .menu-toggle,
 .close-menu,
-.sidebar-scrim,
-.mobile-household-chip {
+.sidebar-scrim {
   display: none;
 }
 
@@ -1469,37 +1467,6 @@ a {
 
   .topbar-actions .sync-status-pill span {
     display: none;
-  }
-
-  .mobile-household-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    max-width: 100%;
-    min-height: 44px;
-    padding: 0 10px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--paper);
-    color: var(--ink);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .mobile-household-chip:active {
-    background-color: var(--accent-wash);
-  }
-
-  .mobile-household-chip span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .mobile-household-chip svg {
-    flex: none;
   }
 
   .dialog-popup {

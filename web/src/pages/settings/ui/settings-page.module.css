@@ -353,7 +353,7 @@
 }
 
 @media (width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse) {
-  .settingsHeading {
+  .settingsHeading > h1 {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;

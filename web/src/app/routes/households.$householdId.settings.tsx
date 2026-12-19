@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   defaultSettingsTab,
   parseSettingsTab,
+  SettingsHouseholdSwitcher,
   SettingsPage,
   type SettingsTab,
 } from "../../pages/settings";
@@ -22,6 +23,7 @@ function HouseholdSettings() {
   const { tab = defaultSettingsTab } = Route.useSearch();
   const {
     household,
+    householdSwitch,
     refreshHousehold,
     updateHouseholdName,
     onHouseholdLeft,
@@ -34,6 +36,7 @@ function HouseholdSettings() {
     <SettingsPage
       key={household.id}
       household={household}
+      householdSwitcher={<SettingsHouseholdSwitcher household={household} {...householdSwitch} />}
       viewerId={viewerId}
       onLeave={() => onHouseholdLeft(household.id)}
       activeTab={tab}
