@@ -106,11 +106,22 @@ function getServerMobileViewport(): null {
   return null;
 }
 
-export function App() {
-  const navigate = useNavigate();
+function SignInForCurrentLocation({
+  pendingInvitation,
+}: Pick<Parameters<typeof HorseSignIn>[0], "pendingInvitation">) {
   const returnTo = useRouterState({
     select: (state) => `${state.location.pathname}${state.location.searchStr}`,
   });
+  return (
+    <HorseSignIn
+      loginHref={`/auth/login?returnTo=${encodeURIComponent(returnTo)}`}
+      pendingInvitation={pendingInvitation}
+    />
+  );
+}
+
+export function App() {
+  const navigate = useNavigate();
   const createAndPostPurchase = useCreateAndPostPurchase();
   const [unsavedChangesRegistry] = useState(createUnsavedChangesRegistry);
   const {
@@ -435,13 +446,7 @@ export function App() {
         </section>
       </main>
     );
-  if (!viewer)
-    return (
-      <HorseSignIn
-        loginHref={`/auth/login?returnTo=${encodeURIComponent(returnTo)}`}
-        pendingInvitation={pendingInvitation}
-      />
-    );
+  if (!viewer) return <SignInForCurrentLocation pendingInvitation={pendingInvitation} />;
 
   const profile = (
     <div className="profile-row">
@@ -610,7 +615,7 @@ export function App() {
               );
             })}
           <MobileMore
-            key={returnTo}
+            key={pathname}
             householdId={activeHousehold?.id}
             page={page}
             displayName={viewer.displayName}

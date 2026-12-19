@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { useState } from "react";
-import { fn } from "storybook/test";
+import { useRef, useState } from "react";
 
 import type { Household, Tag } from "../../../shared/api";
 
@@ -42,8 +41,17 @@ const tags: Tag[] = [
   { id: "tag-review", householdId: household.id, name: "要確認", archived: false, revision: 1 },
 ];
 
-function FilterStory({ initialFilters }: { initialFilters: LedgerSearch }) {
+function FilterStory({
+  initialFilters,
+  searchCommitDelay = 0,
+  cancelFirstSearch = false,
+}: {
+  initialFilters: LedgerSearch;
+  searchCommitDelay?: number;
+  cancelFirstSearch?: boolean;
+}) {
   const [filters, setFilters] = useState(initialFilters);
+  const cancelledSearch = useRef(false);
 
   return (
     <div style={{ width: "min(1080px, 92vw)" }}>
@@ -51,12 +59,18 @@ function FilterStory({ initialFilters }: { initialFilters: LedgerSearch }) {
         household={household}
         filters={filters}
         tags={tags}
-        recordCount={filters.recordMode === "purchases" ? "128件" : "12件"}
-        onFiltersChange={(updates) => setFilters((current) => ({ ...current, ...updates }))}
+        onFiltersChange={(updates) => {
+          if (cancelFirstSearch && "search" in updates && !cancelledSearch.current) {
+            cancelledSearch.current = true;
+            return;
+          }
+          const apply = () => setFilters((current) => ({ ...current, ...updates }));
+          if (searchCommitDelay && "search" in updates) setTimeout(apply, searchCommitDelay);
+          else apply();
+        }}
         onViewModeChange={(viewMode) =>
           setFilters((current) => ({ ...current, recordMode: "purchases", viewMode }))
         }
-        onClearSelection={fn()}
       />
     </div>
   );
@@ -73,6 +87,14 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Purchases: Story = {};
+
+export const DelayedSearch: Story = {
+  args: { initialFilters: { ...defaultLedgerSearch, search: "米" }, searchCommitDelay: 150 },
+};
+
+export const CancelledSearch: Story = {
+  args: { initialFilters: { ...defaultLedgerSearch, search: "米" }, cancelFirstSearch: true },
+};
 
 export const FilteredPurchases: Story = {
   args: {

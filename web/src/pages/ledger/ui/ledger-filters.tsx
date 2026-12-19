@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Search, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { SlidersHorizontal, X } from "lucide-react";
+import { useCallback, useId, useRef, useState } from "react";
 
 import type { Household, Tag } from "../../../shared/api";
 
@@ -13,32 +13,9 @@ import {
   type LedgerMonthPreset,
   type LedgerSearch,
 } from "../model/ledger-search";
+import { LedgerSearchInput } from "./ledger-search-input";
 
 import styles from "./ledger-search.module.css";
-
-const selectionFilterKeys = [
-  "recordMode",
-  "viewMode",
-  "search",
-  "fromMonth",
-  "toMonth",
-  "categoryFilter",
-  "payerFilter",
-  "allocationFilter",
-  "sourceFilter",
-  "pendingReasonFilter",
-  "poolFilter",
-  "accountFilter",
-  "tagFilter",
-  "originFilter",
-  "reviewStatusFilter",
-  "spendingScope",
-  "evidenceFilter",
-  "observationSourceFilter",
-  "observationStateFilter",
-  "minimumAmount",
-  "maximumAmount",
-] as const satisfies ReadonlyArray<keyof LedgerSearch>;
 
 export const ledgerViewTabs = ["purchases", "items"] as const;
 const ledgerViewLabels = {
@@ -50,44 +27,20 @@ export function LedgerFilters({
   household,
   filters,
   tags,
-  recordCount,
   onFiltersChange,
   onViewModeChange,
-  onClearSelection,
 }: {
   household: Household;
   filters: LedgerSearch;
   tags: Tag[];
-  recordCount: string;
   onFiltersChange: (updates: Partial<LedgerSearch>) => void;
   onViewModeChange: (mode: LedgerSearch["viewMode"]) => void;
-  onClearSelection: () => void;
 }) {
-  const updateFilters = (updates: Partial<LedgerSearch>) => {
-    if (selectionFilterKeys.some((key) => key in updates && filters[key] !== updates[key])) {
-      onClearSelection();
-    }
-    onFiltersChange(updates);
-  };
-  const [searchInput, setSearchInput] = useState({
-    source: filters.search,
-    value: filters.search,
-    submitted: null as string | null,
-  });
-  const localNavigation = searchInput.submitted === filters.search;
-  if (searchInput.source !== filters.search) {
-    setSearchInput({
-      source: filters.search,
-      value: localNavigation ? searchInput.value : filters.search,
-      submitted: null,
-    });
-  }
-  const searchDraft =
-    searchInput.source === filters.search || localNavigation ? searchInput.value : filters.search;
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSearch = useRef<string | null>(null);
-  const submittedSearch = useRef<string | null>(null);
-  const searchComposing = useRef(false);
+  const [searchReset, setSearchReset] = useState(0);
+  const submitSearch = useCallback(
+    (search: string) => onFiltersChange({ search }),
+    [onFiltersChange],
+  );
   const {
     recordMode,
     viewMode,
@@ -111,56 +64,6 @@ export function LedgerFilters({
     minimumAmount,
     maximumAmount,
   } = filters;
-
-  useEffect(() => {
-    const acknowledgedSubmission = submittedSearch.current === search;
-    submittedSearch.current = null;
-    if (acknowledgedSubmission) return;
-    pendingSearch.current = null;
-    searchComposing.current = false;
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = null;
-  }, [search]);
-
-  useEffect(
-    () => () => {
-      if (searchTimer.current) clearTimeout(searchTimer.current);
-    },
-    [],
-  );
-
-  const commitSearch = (value: string) => {
-    if (value === search) return;
-    submittedSearch.current = value;
-    setSearchInput((current) => ({ ...current, submitted: value }));
-    updateFilters({ search: value });
-  };
-
-  const flushSearch = () => {
-    if (searchComposing.current) return;
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = null;
-    const nextSearch = pendingSearch.current;
-    pendingSearch.current = null;
-    if (nextSearch !== null) commitSearch(nextSearch);
-  };
-
-  const resetSearchDraft = () => {
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = null;
-    pendingSearch.current = null;
-    submittedSearch.current = "";
-    searchComposing.current = false;
-    setSearchInput({ source: search, value: "", submitted: "" });
-  };
-
-  const changeSearch = (value: string) => {
-    setSearchInput((current) => ({ ...current, value }));
-    if (searchComposing.current) return;
-    pendingSearch.current = value;
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(flushSearch, 300);
-  };
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filterEdits, setFilterEdits] = useState<Partial<LedgerSearch>>({});
@@ -303,40 +206,7 @@ export function LedgerFilters({
         </fieldset>
         <div className={styles.controls}>
           {recordMode === "purchases" && (
-            <label className={`input-with-icon ${styles.search}`}>
-              <Search size={16} aria-hidden="true" />
-              <input
-                value={searchDraft}
-                onChange={(event) => changeSearch(event.target.value)}
-                onCompositionStart={() => {
-                  searchComposing.current = true;
-                  if (searchTimer.current) clearTimeout(searchTimer.current);
-                  searchTimer.current = null;
-                  pendingSearch.current = null;
-                }}
-                onCompositionEnd={(event) => {
-                  if (!searchComposing.current) return;
-                  searchComposing.current = false;
-                  changeSearch(event.currentTarget.value);
-                }}
-                onBlur={flushSearch}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    !searchComposing.current &&
-                    !event.nativeEvent.isComposing
-                  ) {
-                    event.preventDefault();
-                    flushSearch();
-                  }
-                }}
-                type="search"
-                name="search"
-                autoComplete="off"
-                placeholder="店名・品名"
-                aria-label="店名・品名で検索"
-              />
-            </label>
+            <LedgerSearchInput search={search} reset={searchReset} onSearchChange={submitSearch} />
           )}
 
           <Dialog.Root
@@ -375,7 +245,7 @@ export function LedgerFilters({
                     event.preventDefault();
                     if (rangeError) return;
                     if (Object.keys(filterEdits).length > 0) {
-                      updateFilters(
+                      onFiltersChange(
                         draft.reviewStatusFilter && draft.reviewStatusFilter !== "PENDING"
                           ? { ...filterEdits, pendingReasonFilter: "" }
                           : filterEdits,
@@ -721,7 +591,6 @@ export function LedgerFilters({
           </Dialog.Root>
         </div>
       </div>
-      {recordCount && <output className={styles.recordCount}>{recordCount}</output>}
       {activeFilters.length > 0 && (
         <fieldset className={styles.activeFilters} aria-label="適用中の条件">
           {activeFilters.map(({ label, updates }) => (
@@ -731,8 +600,8 @@ export function LedgerFilters({
               type="button"
               aria-label={`${label}を解除`}
               onClick={() => {
-                if ("search" in updates) resetSearchDraft();
-                updateFilters(updates);
+                if ("search" in updates) setSearchReset((current) => current + 1);
+                onFiltersChange(updates);
                 disclosureButton.current?.focus();
               }}
             >
@@ -744,8 +613,8 @@ export function LedgerFilters({
             className="text-button"
             type="button"
             onClick={() => {
-              resetSearchDraft();
-              updateFilters({
+              setSearchReset((current) => current + 1);
+              onFiltersChange({
                 search: "",
                 fromMonth: "",
                 toMonth: "",

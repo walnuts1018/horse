@@ -32,6 +32,7 @@ import {
 } from "./operations";
 
 type Options = {
+  fetchKey?: number;
   payerKind?: PurchasesQuery["variables"]["filter"]["payerKind"];
   payerMemberId?: string;
   allocationMemberId?: string;
@@ -190,6 +191,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
   const relayEnvironment = useRelayEnvironment();
   const query = useLazyLoadQuery<PurchasesQuery>(purchasesQuery, variables, {
     fetchPolicy: "store-or-network",
+    fetchKey: options.fetchKey,
   });
   const requestKey = JSON.stringify(variables);
   const activeRequestKey = useRef(requestKey);

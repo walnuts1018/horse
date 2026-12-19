@@ -716,10 +716,16 @@ test("帳簿検索は変換中に更新せず、結果を待つ間も入力欄�
     await expect(searchInput).toBeFocused();
     await expect(searchInput).toHaveAttribute("data-e2e-preserved", "yes");
     await expect(oldResults).toBeVisible();
+    await expect(
+      page.locator("[inert][aria-busy=true]").getByText("まだ買い物が記録されていません"),
+    ).toBeVisible();
+    await searchInput.evaluate((input: HTMLInputElement) => input.setSelectionRange(1, 1));
   } finally {
     releaseSearch();
   }
   await expect(page.getByText("条件に一致する買い物がありません")).toBeVisible();
+  await expect(searchInput).toBeFocused();
+  await expect(searchInput).toHaveJSProperty("selectionStart", 1);
   await searchInput.fill("milk");
   await page.clock.runFor(400);
   await expect(page).toHaveURL(/search=milk/);
@@ -729,4 +735,44 @@ test("帳簿検索は変換中に更新せず、結果を待つ間も入力欄�
   await expect(page.getByRole("heading", { name: "検索の家計簿" })).toBeVisible();
   await page.goForward();
   await expect(searchInput).toHaveValue("milk");
+});
+
+test("帳簿の検索エラーから入力欄を維持したまま再試行できる", async ({ page, request, baseURL }) => {
+  const householdId = await createAuthenticatedHousehold(
+    page,
+    request,
+    baseURL!,
+    "検索再試行の家計簿",
+    true,
+  );
+  await page.goto(`/households/${householdId}`);
+  await page.getByRole("link", { name: "帳簿", exact: true }).click();
+  await expect(page.getByText("まだ買い物が記録されていません")).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "店名・品名で検索" });
+  await search.evaluate((input) => input.setAttribute("data-e2e-preserved", "yes"));
+  let attempts = 0;
+  await page.route("**/graphql", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes("query PurchasesQuery") && body.includes('"search":"米"')) {
+      attempts += 1;
+      if (attempts === 1) {
+        await route.fulfill({ status: 503, json: { errors: [{ message: "test failure" }] } });
+        return;
+      }
+    }
+    await route.continue();
+  });
+  await search.fill("米");
+  await search.press("Enter");
+  const error = page.getByRole("alert").filter({ hasText: "帳簿の一覧を読み込めませんでした" });
+  await expect(error).toBeVisible();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("米");
+  await expect(search).toHaveAttribute("data-e2e-preserved", "yes");
+  await expect(page.getByRole("heading", { name: "帳簿", exact: true })).toBeVisible();
+  await error.getByRole("button", { name: "再試行" }).click();
+  await expect(page.getByText("条件に一致する買い物がありません")).toBeVisible();
+  await expect(error).toHaveCount(0);
+  await expect(search).toHaveAttribute("data-e2e-preserved", "yes");
+  expect(attempts).toBe(2);
 });
