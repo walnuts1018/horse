@@ -246,6 +246,15 @@ impl JwtAssertionVerifier {
         let claims = decode::<Map<String, Value>>(token, key, &validation)
             .map_err(|_| AssertionError::Invalid)?
             .claims;
+        // aud に別のクライアントが並ぶトークンは、本来の宛先を取り違えている可能性があるため受け入れない。
+        match claims.get("aud") {
+            Some(Value::String(value)) if value == &self.0.audience => {}
+            Some(Value::Array(values))
+                if values.len() == 1
+                    && values.first().and_then(Value::as_str) == Some(self.0.audience.as_str()) => {
+            }
+            _ => return Err(AssertionError::Invalid),
+        }
         // 標準subはプロキシ内部のIDであり、家計簿の照合には指定クレームの所有者識別子だけを使う。
         // 指定クレームが無いときにsubへフォールバックすると、別の主体として誤認されるため行わない。
         subject_from_claims(&claims, &self.0.user_id_claim).ok_or(AssertionError::Invalid)
