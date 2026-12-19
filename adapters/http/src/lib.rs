@@ -100,6 +100,12 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             "/purchases/{id}/evidence",
             get(read_purchase_evidence).post(link_purchase_evidence.layer(same_origin.clone())),
         )
+        .route(
+            "/purchases/{id}/evidence/{link_id}/rationale",
+            axum::routing::put(update_purchase_evidence_rationale)
+                .layer::<_, Infallible>(same_origin)
+                .layer(axum::extract::DefaultBodyLimit::max(24 * 1024)),
+        )
         .with_state(state)
 }
 
@@ -1620,6 +1626,46 @@ async fn update_document_memo(
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdatePurchaseEvidenceRationale {
+    expected_revision: i32,
+    text: String,
+}
+
+async fn update_purchase_evidence_rationale(
+    State(state): State<ApiState>,
+    Path((raw_purchase_id, link_id)): Path<(String, uuid::Uuid)>,
+    SessionPrincipal(principal): SessionPrincipal,
+    Json(input): Json<UpdatePurchaseEvidenceRationale>,
+) -> Response {
+    use evidence_postgres::link_rationales::{Error, update};
+
+    let Some(purchase_id) = decode_relay_uuid(&raw_purchase_id, "Purchase") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let result = update(
+        &state.pool,
+        purchase_id,
+        link_id,
+        principal.member_id,
+        input.expected_revision,
+        input.text,
+    )
+    .await;
+    let response = match result {
+        Ok(rationale) => Json(rationale.json()).into_response(),
+        Err(Error::Invalid) => StatusCode::BAD_REQUEST.into_response(),
+        Err(Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(Error::Conflict) => StatusCode::CONFLICT.into_response(),
+        Err(error) => {
+            tracing::warn!(?error, "Evidence rationale update failed");
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+    };
+    ([(header::CACHE_CONTROL, "private, no-store")], response).into_response()
+}
+
 async fn read_purchase_evidence(
     State(state): State<ApiState>,
     Path(raw_purchase_id): Path<String>,
@@ -1689,6 +1735,7 @@ async fn purchase_evidence_representation(
             evidence_links::evidence_region,
             evidence_links::observation,
             evidence_links::created_at,
+            evidence_links::id,
         ))
         .load::<(
             uuid::Uuid,
@@ -1702,6 +1749,7 @@ async fn purchase_evidence_representation(
             Option<Value>,
             Value,
             chrono::DateTime<chrono::Utc>,
+            uuid::Uuid,
         )>(&mut *pooled)
         .await;
     match rows {
@@ -1721,6 +1769,21 @@ async fn purchase_evidence_representation(
                     return StatusCode::SERVICE_UNAVAILABLE.into_response();
                 }
             };
+            let link_ids = rows.iter().map(|row| row.11).collect::<Vec<_>>();
+            let rationales = match evidence_postgres::link_rationales::read(
+                &mut pooled,
+                household_id,
+                member_id,
+                &link_ids,
+            )
+            .await
+            {
+                Ok(rationales) => rationales,
+                Err(error) => {
+                    tracing::warn!(?error, "Evidence rationale lookup failed");
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+            };
             let evidence = rows
                 .into_iter()
                 .map(
@@ -1736,6 +1799,7 @@ async fn purchase_evidence_representation(
                         region,
                         observation,
                         created_at,
+                        link_id,
                     )| {
                         let mut transform = json!([1, 0, 0, 0, 1, 0, 0, 0, 1]);
                         if let Some(stored) = observation.get("transform") {
@@ -1743,6 +1807,8 @@ async fn purchase_evidence_representation(
                         }
                         json!({
                             "documentId": document_id,
+                            "linkId": link_id,
+                            "rationale": rationales.get(&link_id).map(evidence_postgres::link_rationales::Rationale::json),
                             "memo": memos.get(&document_id).map(evidence_postgres::document_memos::Memo::json),
                             "itemId": item_id.map(|id| encode_relay_uuid("PurchaseItem", id)),
                             "sourceKind": source_kind,
