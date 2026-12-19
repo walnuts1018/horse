@@ -2,7 +2,7 @@
 
 FROM --platform=$BUILDPLATFORM ghcr.io/pnpm/pnpm:12.30.1@sha256:3124aecab7198bf53e203bad0cb9bb21e07840bffaad6482737bc7ec28c4a448 AS pnpm
 
-FROM --platform=$BUILDPLATFORM node:24.24.0-trixie-slim AS web-base
+FROM --platform=$BUILDPLATFORM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web-base
 
 COPY --from=pnpm --chmod=0755 /opt/pnpm/pnpm /usr/local/bin/pnpm
 
