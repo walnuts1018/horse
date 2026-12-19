@@ -218,10 +218,11 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
     .await
     .unwrap();
     assert_eq!(initial["created"], true);
+    let legacy_purchase_id = existing.to_string();
     let replay = mcp(
         "attach_purchase_evidence",
         args(
-            &existing.to_string(),
+            legacy_purchase_id.as_str(),
             document.document_id,
             "Do not overwrite",
         ),
