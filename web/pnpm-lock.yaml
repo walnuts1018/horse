@@ -18,10 +18,10 @@ importers:
         specifier: 5.108.7
         version: 5.108.7(@types/react@19.3.3)(react@19.3.1)
       '@tanstack/react-router':
-        specifier: ^1.170.44
+        specifier: ^1.171.0
         version: 1.171.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-start':
-        specifier: ^1.169.2
+        specifier: ^1.170.1
         version: 1.170.1(@types/react@19.3.3)(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.5.0)(supports-color@10.2.2)(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0))
       graphql:
         specifier: ^17.0.2
