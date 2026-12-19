@@ -1309,6 +1309,7 @@ pub enum MutationError {
     CreateAccountUserError(account_creation::CreateAccountUserError),
     RecordFundingUserError(funding::RecordFundingUserError),
     LeaveHouseholdUserError(household_membership::LeaveHouseholdUserError),
+    DeleteHouseholdUserError(household_membership::DeleteHouseholdUserError),
     RemoveHouseholdMemberUserError(household_membership::RemoveHouseholdMemberUserError),
     TransferHouseholdOwnerUserError(household_membership::TransferHouseholdOwnerUserError),
     AddHouseholdMemberUserError(household_membership::AddHouseholdMemberUserError),
@@ -1369,6 +1370,44 @@ pub enum MutationError {
 #[cfg(test)]
 mod tests {
     use super::PageLimit;
+
+    #[tokio::test]
+    async fn delete_household_error_supports_concrete_and_interface_fragments() {
+        let schema = async_graphql::Schema::build(
+            super::QueryRoot,
+            super::MutationRoot,
+            super::subscriptions::SubscriptionRoot,
+        )
+        .register_output_type::<super::MutationError>()
+        .finish();
+        let response = schema
+            .execute(
+                async_graphql::Request::new(
+                    r#"mutation {
+                        deleteHousehold(input: { householdId: "not-a-household-id" }) {
+                            __typename
+                            ... on DeleteHouseholdSuccess { householdId }
+                            ... on MutationError { legacyCode: code legacyMessage: message }
+                            ... on DeleteHouseholdUserError { code message }
+                        }
+                    }"#,
+                )
+                .data(super::Actor(uuid::Uuid::nil())),
+            )
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        let data = response.data.into_json().unwrap();
+        let error = &data["deleteHousehold"];
+        assert_eq!(error["__typename"], "DeleteHouseholdUserError");
+        assert_eq!(error["code"], "BAD_INPUT");
+        assert_eq!(error["legacyCode"], error["code"]);
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|message| !message.is_empty())
+        );
+        assert_eq!(error["legacyMessage"], error["message"]);
+    }
 
     #[test]
     fn page_limit_rejects_out_of_bounds_values() {

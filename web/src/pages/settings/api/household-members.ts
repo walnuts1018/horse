@@ -244,7 +244,7 @@ export const deleteHouseholdMutation = graphql`
       ... on DeleteHouseholdSuccess {
         householdId
       }
-      ... on MutationError {
+      ... on DeleteHouseholdUserError {
         code
         message
       }

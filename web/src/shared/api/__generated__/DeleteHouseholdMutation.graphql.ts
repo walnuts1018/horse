@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ca9811d527a64f02d87787e1183d7402>>
+ * @generated SignedSource<<52115bcf260289a373e43536de7471ba>>
  * @lightSyntaxTransform
  */
 
@@ -17,10 +17,16 @@ export type DeleteHouseholdMutation$variables = {
 };
 export type DeleteHouseholdMutation$data = {
   readonly deleteHousehold: {
-    readonly __typename: string;
-    readonly code?: MutationErrorCode;
-    readonly householdId?: string;
-    readonly message?: string;
+    readonly __typename: "DeleteHouseholdSuccess";
+    readonly householdId: string;
+  } | {
+    readonly __typename: "DeleteHouseholdUserError";
+    readonly code: MutationErrorCode;
+    readonly message: string;
+  } | {
+    // This will never be '%other', but we need some
+    // value in case none of the concrete values match.
+    readonly __typename: "%other";
   };
 };
 export type DeleteHouseholdMutation = {
@@ -90,8 +96,8 @@ v1 = [
             "storageKey": null
           }
         ],
-        "type": "MutationError",
-        "abstractKey": "__isMutationError"
+        "type": "DeleteHouseholdUserError",
+        "abstractKey": null
       }
     ],
     "storageKey": null
@@ -115,16 +121,16 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "0f94238707ab0089ae8a6b761033148e",
+    "cacheID": "437fc77689f64651ffd656ac365cbc2f",
     "id": null,
     "metadata": {},
     "name": "DeleteHouseholdMutation",
     "operationKind": "mutation",
-    "text": "mutation DeleteHouseholdMutation(\n  $input: DeleteHouseholdInput!\n) {\n  deleteHousehold(input: $input) {\n    __typename\n    ... on DeleteHouseholdSuccess {\n      householdId\n    }\n    ... on MutationError {\n      __isMutationError: __typename\n      code\n      message\n    }\n  }\n}\n"
+    "text": "mutation DeleteHouseholdMutation(\n  $input: DeleteHouseholdInput!\n) {\n  deleteHousehold(input: $input) {\n    __typename\n    ... on DeleteHouseholdSuccess {\n      householdId\n    }\n    ... on DeleteHouseholdUserError {\n      code\n      message\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "74c1a77fe845a8d9fdc27229043b2105";
+(node as any).hash = "e9754c5cbb5ba1b03a6b3634da6a783e";
 
 export default node;
