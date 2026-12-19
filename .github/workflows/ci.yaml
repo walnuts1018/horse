@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18.6@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+        image: postgres:18.7@sha256:3eab16bcc9f03c3cda15c4195d98f241677556ca95ade20ead13fabb1c089ac9
         env:
           POSTGRES_USER: horse_test
           POSTGRES_PASSWORD: horse_test_ci_only
@@ -111,7 +111,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18.6@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+        image: postgres:18.7@sha256:3eab16bcc9f03c3cda15c4195d98f241677556ca95ade20ead13fabb1c089ac9
         env:
           POSTGRES_USER: horse_test
           POSTGRES_PASSWORD: horse_test_ci_only
