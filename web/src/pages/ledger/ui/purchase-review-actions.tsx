@@ -137,10 +137,7 @@ export function PurchaseReviewActions({
       confirmation.command.expectedRevision !== purchase.revision);
 
   return (
-    <section
-      className="panel ledger-evidence-panel purchase-review-actions"
-      aria-label="会計の確認"
-    >
+    <section className="purchase-review-actions" aria-label="会計の確認">
       {payer && reviewed === null && (
         <label>
           支払元
@@ -160,9 +157,6 @@ export function PurchaseReviewActions({
         </label>
       )}
       <div className="purchase-review-buttons">
-        <span aria-live="polite">
-          {reviewed === "CONFIRM" ? "確認済み" : reviewed === "REJECT" ? "却下済み" : "未確認"}
-        </span>
         <button
           className="button button-primary"
           type="button"

@@ -8,7 +8,7 @@ use cross_context_postgres::{
 };
 use diesel::{
     QueryableByName, sql_query,
-    sql_types::{Jsonb, Text, Timestamptz, Uuid as SqlUuid},
+    sql_types::{Array, Bool, Jsonb, Text, Timestamptz, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
 use horse_graphql_api::node_id::{NodeKind, encode};
@@ -80,6 +80,14 @@ struct MemberName {
     id: Uuid,
     #[diesel(sql_type = Text)]
     name: String,
+}
+
+#[derive(QueryableByName)]
+struct SharedDepositDestination {
+    #[diesel(sql_type = Bool)]
+    available: bool,
+    #[diesel(sql_type = Array<SqlUuid>)]
+    active_members: Vec<Uuid>,
 }
 
 #[derive(QueryableByName)]
@@ -230,11 +238,14 @@ pub(super) async fn get_settlement(
         let totals = pending_totals(&rows).map_err(|_| ReadError::Amount)?;
         let names = names(conn, household.household_id).await?;
         let deposits = recent_shared_deposits(conn, household.household_id, as_of).await?;
+        let destination = shared_deposit_destination(conn, household.household_id, &confirmed).await?;
+        let shared_deposit_guidance = shared_deposit_guidance(&confirmed, &totals.known, &names, &destination);
         Ok(json!({
             "as_of": as_of,
             "recent_shared_deposits": deposits,
             "confirmed": actuals_json(&confirmed, &names),
             "payment_guidance": payment_guidance(&confirmed, &names, rows.len()),
+            "shared_deposit_guidance": shared_deposit_guidance,
             "pending": {
                 "count": rows.len(),
                 "total_yen": totals.total_yen,
@@ -246,12 +257,85 @@ pub(super) async fn get_settlement(
     }).await.map_err(error)
 }
 
+async fn shared_deposit_destination(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    confirmed: &ActualSettlement,
+) -> Result<SharedDepositDestination, diesel::result::Error> {
+    let shared_activity = confirmed.shared_carry_yen != 0
+        || confirmed.shared_deposits_yen != 0
+        || confirmed.shared_expenses_yen != 0;
+    sql_query(
+        "WITH shared_pools AS (
+            SELECT id, current_funding_version FROM pools WHERE household_id = $1 AND kind = 'SHARED'
+        )
+        SELECT (
+            ($2 OR EXISTS (SELECT 1 FROM shared_pools WHERE current_funding_version IS NOT NULL))
+            AND (SELECT count(*) FROM shared_pools) <= 1
+            AND (SELECT count(*) FROM accounts a JOIN shared_pools p ON p.id = a.pool_id
+                 WHERE a.household_id = $1 AND a.kind = 'BANK') <= 1
+        ) AS available,
+        ARRAY(SELECT member_id FROM household_members WHERE household_id = $1 AND left_at IS NULL ORDER BY member_id)
+            AS active_members",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<Bool, _>(shared_activity)
+    .get_result(conn)
+    .await
+}
+
+fn shared_deposit_guidance(
+    confirmed: &ActualSettlement,
+    pending: &ActualSettlement,
+    names: &BTreeMap<String, String>,
+    destination: &SharedDepositDestination,
+) -> Option<Value> {
+    if !destination.available {
+        return None;
+    }
+    let deposits = destination
+        .active_members
+        .iter()
+        .filter_map(|uuid| {
+            let id = uuid.to_string();
+            let net = confirmed
+                .members
+                .get(&id)
+                .map_or(0, |balance| balance.net_yen);
+            let pending_effect = pending
+                .members
+                .get(&id)
+                .map_or(0, |balance| balance.net_yen);
+            let amount = net.min(0).unsigned_abs();
+            let outlook = (i128::from(net) + i128::from(pending_effect))
+                .min(0)
+                .unsigned_abs();
+            if amount == 0 && outlook == 0 {
+                return None;
+            }
+            let member_name = names.get(&id).map_or("元メンバー", String::as_str);
+            let pending_included = u64::try_from(outlook).ok().filter(|value| *value != amount);
+            Some(json!({
+                "member_id": public_member_id(&id),
+                "member_name": member_name,
+                "destination": "shared_account",
+                "amount_yen": amount,
+                "including_pending_yen": pending_included,
+            }))
+        })
+        .collect::<Vec<_>>();
+    Some(json!({
+        "deposits": deposits,
+        "recorded_shared_carry_yen": confirmed.shared_carry_yen,
+    }))
+}
+
 async fn names(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
 ) -> Result<BTreeMap<String, String>, diesel::result::Error> {
     Ok(sql_query(
-        "SELECT m.id, m.display_name AS name FROM members m
+        "SELECT m.id, COALESCE(hm.display_name_override, m.display_name) AS name FROM members m
         JOIN household_members hm ON m.id = hm.member_id WHERE hm.household_id = $1",
     )
     .bind::<SqlUuid, _>(household_id)
@@ -430,6 +514,57 @@ fn payment_guidance(
 mod tests {
     use super::*;
     use bookkeeping_application::actual_settlement::MemberActuals;
+
+    #[test]
+    fn shared_deposit_guidance_preserves_credits_and_keeps_pending_separate() {
+        let payer = Uuid::from_u128(1);
+        let creditor = Uuid::from_u128(2);
+        let member = |net_yen| MemberActuals {
+            net_yen,
+            ..Default::default()
+        };
+        let confirmed = ActualSettlement {
+            members: BTreeMap::from([
+                (payer.to_string(), member(-750)),
+                (creditor.to_string(), member(1050)),
+            ]),
+            shared_carry_yen: 300,
+            ..Default::default()
+        };
+        let pending = ActualSettlement {
+            members: BTreeMap::from([(payer.to_string(), member(-100))]),
+            ..Default::default()
+        };
+        let names = BTreeMap::from([(payer.to_string(), "支払メンバー".into())]);
+        let available = SharedDepositDestination {
+            available: true,
+            active_members: vec![payer, creditor],
+        };
+        let result = shared_deposit_guidance(&confirmed, &pending, &names, &available).unwrap();
+        assert_eq!(result["recorded_shared_carry_yen"], 300);
+        assert_eq!(
+            result["deposits"],
+            json!([{
+                "member_id": public_member_id(&payer.to_string()),
+                "member_name": "支払メンバー",
+                "destination": "shared_account",
+                "amount_yen": 750,
+                "including_pending_yen": 850,
+            }]),
+        );
+        assert!(
+            shared_deposit_guidance(
+                &confirmed,
+                &pending,
+                &names,
+                &SharedDepositDestination {
+                    available: false,
+                    ..available
+                },
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn payment_guidance_names_the_parties_and_keeps_pending_purchases_separate() {

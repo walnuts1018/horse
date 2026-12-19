@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import type { PurchaseEvidenceMemo, PurchaseEvidenceRationale } from "../../../shared/api";
+
 import { errorMessage } from "../../../shared/lib";
 import { readPurchaseEvidence, type PurchaseEvidence } from "../api/purchase-evidence";
 
@@ -31,5 +33,29 @@ export function usePurchaseEvidence(purchaseId: string | null) {
 
   const evidence = result.purchaseId === purchaseId ? result.evidence : [];
   const error = result.purchaseId === purchaseId ? result.error : "";
-  return { evidence, error };
+  const updateMemo = (documentId: string, memo: PurchaseEvidenceMemo) => {
+    setResult((current) =>
+      current.purchaseId === purchaseId
+        ? {
+            ...current,
+            evidence: current.evidence.map((entry) =>
+              entry.documentId === documentId ? { ...entry, memo } : entry,
+            ),
+          }
+        : current,
+    );
+  };
+  const updateRationale = (linkId: string, rationale: PurchaseEvidenceRationale) => {
+    setResult((current) =>
+      current.purchaseId === purchaseId
+        ? {
+            ...current,
+            evidence: current.evidence.map((entry) =>
+              entry.linkId === linkId ? { ...entry, rationale } : entry,
+            ),
+          }
+        : current,
+    );
+  };
+  return { evidence, error, updateMemo, updateRationale };
 }
