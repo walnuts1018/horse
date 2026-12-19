@@ -317,21 +317,22 @@ pub(super) async fn context_settings(
             SELECT role FROM household_members
             WHERE household_id = $1 AND member_id = $2 AND left_at IS NULL
         ), histories AS (
-            SELECT effective_from, version,
+            SELECT effective_from, version, retired,
                    jsonb_agg(jsonb_build_object('member_id', member_id, 'weight', weight)
                              ORDER BY member_id) AS weights
-            FROM household_member_allocation_defaults
+            FROM household_member_allocation_default_history
             WHERE household_id = $1 AND EXISTS (SELECT 1 FROM allowed)
-            GROUP BY effective_from, version
+            GROUP BY effective_from, version, retired
         )
         SELECT jsonb_build_object(
             'viewer_role', (SELECT role FROM allowed),
             'burden_defaults', jsonb_build_object(
-                'effective', (SELECT to_jsonb(h) FROM histories h
-                    WHERE h.effective_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tokyo')::date
+                'effective', (SELECT to_jsonb(h) - 'retired' FROM histories h
+                    WHERE NOT h.retired AND h.effective_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tokyo')::date
                     ORDER BY h.effective_from DESC, h.version DESC LIMIT 1),
-                'history', COALESCE((SELECT jsonb_agg(to_jsonb(h) ORDER BY effective_from, version)
-                    FROM histories h), '[]'::jsonb)
+                'history', COALESCE((SELECT jsonb_agg(
+                    CASE WHEN h.retired THEN to_jsonb(h) ELSE to_jsonb(h) - 'retired' END
+                    ORDER BY effective_from, version) FROM histories h), '[]'::jsonb)
             ),
             'payment_hints', COALESCE((
                 SELECT jsonb_agg(

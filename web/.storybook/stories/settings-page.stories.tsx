@@ -39,6 +39,15 @@ const graphQL = {
   MemberAllocationHistoryQuery: () => ({
     memberAllocationHistory: [
       {
+        version: 3,
+        effectiveFrom: "2090-01-01",
+        allocations: storyHousehold.members.map((member, index) => ({
+          memberId: member.id,
+          memberName: member.displayName,
+          weight: index + 2,
+        })),
+      },
+      {
         version: 2,
         effectiveFrom: "2026-12-15",
         allocations: storyHousehold.members.map((member, index) => ({
@@ -68,7 +77,30 @@ const graphQL = {
 };
 
 function setupSettings() {
-  return mockStoryApi({ graphql: graphQL });
+  let scheduled = true;
+  return mockStoryApi({
+    graphql: graphQL,
+    http: async (request) => {
+      if (!new URL(request.url).pathname.startsWith("/purchases/member-allocation-schedule/")) {
+        return undefined;
+      }
+      if (request.method === "GET") {
+        return Response.json(scheduled ? [{ effective_from: "2090-01-01", version: "3" }] : []);
+      }
+      const input: unknown = await request.json();
+      if (
+        request.method === "POST" &&
+        isRecord(input) &&
+        input.action === "cancel" &&
+        input.original_date === "2090-01-01" &&
+        input.expected_version === "3"
+      ) {
+        scheduled = false;
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 400 });
+    },
+  });
 }
 
 function SettingsStory({

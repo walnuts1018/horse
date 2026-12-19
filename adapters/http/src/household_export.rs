@@ -56,6 +56,7 @@ const BASIC_DATASETS: &[&str] = &[
     "funding_obligations",
     "funding_schedules",
     "household_member_allocation_defaults",
+    "household_member_allocation_retirements",
     "journal_entries",
     "ledger_entries",
     "merchant_aliases",

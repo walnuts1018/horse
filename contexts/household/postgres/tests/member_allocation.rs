@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use diesel::{ExpressionMethods, QueryDsl, insert_into};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use horse_postgres_common::schema::public::{
@@ -11,7 +11,10 @@ use horse_test_infra::{TestPostgres, apply_migrations};
 use household_postgres::{
     AsyncPgConnection, MemberAllocationError, MemberAllocationIssue, MemberAllocationWeight,
     PurchaseItemAllocationRequest,
-    member_allocation::{get_member_allocation_defaults, set_member_allocation_defaults},
+    member_allocation::{
+        ScheduleChange, get_member_allocation_defaults, modify_schedule, scheduled_revisions,
+        set_member_allocation_defaults,
+    },
     persist_purchase_member_allocations,
 };
 use uuid::Uuid;
@@ -139,6 +142,164 @@ async fn effective_defaults_and_overrides_are_snapshotted_by_purchase_date() {
     set_member_allocation_defaults(&pool, owner, household, date(19), &weights(9, 1))
         .await
         .unwrap();
+
+    assert!(matches!(
+        modify_schedule(
+            &pool,
+            owner,
+            household,
+            ScheduleChange::Revise {
+                original: household_postgres::member_allocation::ScheduledRevision {
+                    effective_from: NaiveDate::from_ymd_opt(2020, 1, 1).unwrap(),
+                    version: 1,
+                },
+                replacement: None,
+            },
+        )
+        .await,
+        Err(MemberAllocationError::Started)
+    ));
+    let start = household_domain::member_allocation::allocation_date(Utc::now())
+        .checked_add_days(Days::new(30))
+        .unwrap()
+        .max(NaiveDate::from_ymd_opt(2027, 1, 20).unwrap());
+    let moved = start.succ_opt().unwrap();
+    let original = |date, version| household_postgres::member_allocation::ScheduledRevision {
+        effective_from: date,
+        version,
+    };
+    modify_schedule(
+        &pool,
+        owner,
+        household,
+        ScheduleChange::Create {
+            date: start,
+            weights: &weights(1, 4),
+        },
+    )
+    .await
+    .unwrap();
+    let pending = scheduled_revisions(&pool, owner, household).await.unwrap();
+    let old = pending
+        .iter()
+        .find(|entry| entry.effective_from == start)
+        .unwrap()
+        .version;
+    assert!(matches!(
+        modify_schedule(
+            &pool,
+            owner,
+            household,
+            ScheduleChange::Create {
+                date: start,
+                weights: &weights(1, 3),
+            }
+        )
+        .await,
+        Err(MemberAllocationError::Conflict)
+    ));
+    assert!(matches!(
+        modify_schedule(
+            &pool,
+            owner,
+            household,
+            ScheduleChange::Revise {
+                original: original(start, old),
+                replacement: Some((start, &weights(2, 8))),
+            }
+        )
+        .await,
+        Err(MemberAllocationError::Unchanged)
+    ));
+    modify_schedule(
+        &pool,
+        owner,
+        household,
+        ScheduleChange::Revise {
+            original: original(start, old),
+            replacement: Some((start, &weights(1, 5))),
+        },
+    )
+    .await
+    .unwrap();
+    let updated = scheduled_revisions(&pool, owner, household).await.unwrap();
+    let newer = updated
+        .iter()
+        .find(|entry| entry.effective_from == start)
+        .unwrap()
+        .version;
+    assert!(matches!(
+        modify_schedule(
+            &pool,
+            owner,
+            household,
+            ScheduleChange::Revise {
+                original: original(start, old),
+                replacement: None,
+            }
+        )
+        .await,
+        Err(MemberAllocationError::Conflict)
+    ));
+    assert!(matches!(
+        modify_schedule(
+            &pool,
+            member,
+            household,
+            ScheduleChange::Revise {
+                original: original(start, newer),
+                replacement: None,
+            }
+        )
+        .await,
+        Err(MemberAllocationError::NotFound)
+    ));
+    modify_schedule(
+        &pool,
+        owner,
+        household,
+        ScheduleChange::Revise {
+            original: original(start, newer),
+            replacement: Some((moved, &weights(1, 5))),
+        },
+    )
+    .await
+    .unwrap();
+    let active = scheduled_revisions(&pool, owner, household).await.unwrap();
+    assert!(!active.iter().any(|entry| entry.effective_from == start));
+    let moved_version = active
+        .iter()
+        .find(|entry| entry.effective_from == moved)
+        .unwrap()
+        .version;
+    let before = get_member_allocation_defaults(&pool, owner, household, start)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|entry| (entry.member_id, entry.weight))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(before, BTreeMap::from([(owner, 1), (member, 2)]));
+    modify_schedule(
+        &pool,
+        owner,
+        household,
+        ScheduleChange::Revise {
+            original: original(moved, moved_version),
+            replacement: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        get_member_allocation_defaults(&pool, owner, household, moved)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entry| (entry.member_id, entry.weight))
+            .collect::<BTreeMap<_, _>>(),
+        before
+    );
+
     for (item, expected) in [
         (first[0], [120, 180]),
         (first[1], [180, 120]),

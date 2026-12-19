@@ -1,6 +1,7 @@
 mod category_colors;
 mod household_export;
 mod mcp;
+mod member_allocation_schedule;
 mod merchant_aliases;
 mod observation_review;
 mod purchase_correction_approvals;
@@ -126,6 +127,11 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             "/purchases/category-colors/{household}",
             get(category_colors::list)
                 .merge(post(category_colors::change).route_layer(same_origin.clone())),
+        )
+        .route(
+            "/purchases/member-allocation-schedule/{household}",
+            get(member_allocation_schedule::list)
+                .merge(post(member_allocation_schedule::change).route_layer(same_origin.clone())),
         )
         .route(
             "/purchases/merchant-aliases/{household}",

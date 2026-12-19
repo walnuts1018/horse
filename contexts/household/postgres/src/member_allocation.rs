@@ -6,7 +6,7 @@ use diesel::{
     dsl::now,
     result::Error as DieselError,
     sql_query,
-    sql_types::{BigInt, Uuid as SqlUuid},
+    sql_types::{BigInt, Date as SqlDate, Nullable, Uuid as SqlUuid},
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use horse_authorization::{Operation, authorize};
@@ -22,6 +22,9 @@ use crate::{AsyncPgConnection, PgPool, schema::public};
 pub enum MemberAllocationError {
     Invalid(MemberAllocationIssue),
     NotFound,
+    Conflict,
+    Started,
+    Unchanged,
     Database(DieselError),
     Pool(String),
 }
@@ -151,6 +154,79 @@ pub async fn set_member_allocation_defaults(
     effective_from: NaiveDate,
     weights: &[MemberAllocationWeight],
 ) -> Result<(), MemberAllocationError> {
+    modify_schedule(
+        pool,
+        actor_id,
+        household_id,
+        ScheduleChange::CompatibleSet {
+            date: effective_from,
+            weights,
+        },
+    )
+    .await
+}
+
+#[derive(QueryableByName)]
+pub struct ScheduledRevision {
+    #[diesel(sql_type = SqlDate)]
+    pub effective_from: NaiveDate,
+    #[diesel(sql_type = BigInt)]
+    pub version: i64,
+}
+
+pub async fn scheduled_revisions(
+    pool: &PgPool,
+    actor_id: Uuid,
+    household_id: Uuid,
+) -> Result<Vec<ScheduledRevision>, MemberAllocationError> {
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|e| MemberAllocationError::Pool(e.to_string()))?;
+    conn.transaction::<_, MemberAllocationError, _>(async move |conn| {
+        if !crate::household_access::lock_household_for_share(conn, household_id).await?
+            || !active_members(conn, household_id)
+                .await?
+                .contains(&actor_id)
+        {
+            return Err(MemberAllocationError::NotFound);
+        }
+        let rows = sql_query(
+            "SELECT DISTINCT ON (d.effective_from) d.effective_from, d.version
+             FROM household_member_allocation_default_history d
+             WHERE d.household_id = $1 AND d.effective_from > $2 AND NOT d.retired
+             ORDER BY d.effective_from, d.version DESC",
+        )
+        .bind::<SqlUuid, _>(household_id)
+        .bind::<SqlDate, _>(allocation_date(Utc::now()))
+        .load::<ScheduledRevision>(conn)
+        .await?;
+        Ok(rows)
+    })
+    .await
+}
+
+pub enum ScheduleChange<'a> {
+    CompatibleSet {
+        date: NaiveDate,
+        weights: &'a [MemberAllocationWeight],
+    },
+    Create {
+        date: NaiveDate,
+        weights: &'a [MemberAllocationWeight],
+    },
+    Revise {
+        original: ScheduledRevision,
+        replacement: Option<(NaiveDate, &'a [MemberAllocationWeight])>,
+    },
+}
+
+pub async fn modify_schedule(
+    pool: &PgPool,
+    actor_id: Uuid,
+    household_id: Uuid,
+    change: ScheduleChange<'_>,
+) -> Result<(), MemberAllocationError> {
     use public::{
         household_member_allocation_defaults as defaults, household_members as members, households,
     };
@@ -177,27 +253,99 @@ pub async fn set_member_allocation_defaults(
             .optional()?;
         authorize(role.as_deref(), Operation::ManageHousehold)
             .map_err(|_| MemberAllocationError::NotFound)?;
-        let allocation =
-            MemberAllocation::new(weights, &active_members(conn, household_id).await?)?;
+        let today = allocation_date(Utc::now());
+        let (original, replacement, compatible) = match change {
+            ScheduleChange::CompatibleSet { date, weights } => (None, Some((date, weights)), true),
+            ScheduleChange::Create { date, weights } => {
+                if date < today {
+                    return Err(MemberAllocationError::Started);
+                }
+                (None, Some((date, weights)), false)
+            }
+            ScheduleChange::Revise {
+                original,
+                replacement,
+            } => {
+                if original.effective_from <= today
+                    || replacement.is_some_and(|(date, _)| date <= today)
+                {
+                    return Err(MemberAllocationError::Started);
+                }
+                let current =
+                    latest_revision(conn, household_id, original.effective_from, true).await?;
+                if current.map(|row| row.version) != Some(original.version) {
+                    return Err(MemberAllocationError::Conflict);
+                }
+                (Some(original), replacement, false)
+            }
+        };
+
         let version = revision
             .checked_add(1)
-            .ok_or_else(|| MemberAllocationError::Database(DieselError::RollbackTransaction))?;
-        let values = allocation
-            .weights()
-            .map(|weight| {
-                (
-                    defaults::household_id.eq(household_id),
-                    defaults::effective_from.eq(effective_from),
-                    defaults::version.eq(version),
-                    defaults::member_id.eq(weight.member_id),
-                    defaults::weight.eq(weight.weight),
+            .ok_or(MemberAllocationError::Database(
+                DieselError::RollbackTransaction,
+            ))?;
+        if let Some((date, weights)) = replacement {
+            let same_date = original
+                .as_ref()
+                .is_some_and(|row| row.effective_from == date);
+            if !compatible
+                && !same_date
+                && latest_revision(conn, household_id, date, true)
+                    .await?
+                    .is_some()
+            {
+                return Err(MemberAllocationError::Conflict);
+            }
+            let members = active_members(conn, household_id).await?;
+            let allocation = MemberAllocation::new(weights, &members)?;
+            let unchanged = (original.is_none() || same_date)
+                && same_ratio(
+                    &allocation,
+                    &resolve_default(conn, household_id, date, &members).await?,
+                );
+            if unchanged {
+                return if compatible {
+                    Ok(())
+                } else {
+                    Err(MemberAllocationError::Unchanged)
+                };
+            }
+            let values = allocation
+                .weights()
+                .map(|weight| {
+                    (
+                        defaults::household_id.eq(household_id),
+                        defaults::effective_from.eq(date),
+                        defaults::version.eq(version),
+                        defaults::member_id.eq(weight.member_id),
+                        defaults::weight.eq(weight.weight),
+                    )
+                })
+                .collect::<Vec<_>>();
+            diesel::insert_into(defaults::table)
+                .values(values)
+                .execute(conn)
+                .await?;
+        }
+        if let Some(original) = original {
+            let next_date = replacement.map(|(date, _)| date);
+            if next_date != Some(original.effective_from) {
+                sql_query(
+                    "INSERT INTO household_member_allocation_retirements
+                     (household_id, effective_from, retired_through_version, version,
+                      actor_id, replacement_effective_from) VALUES ($1, $2, $3, $4, $5, $6)",
                 )
-            })
-            .collect::<Vec<_>>();
-        diesel::insert_into(defaults::table)
-            .values(values)
-            .execute(conn)
-            .await?;
+                .bind::<SqlUuid, _>(household_id)
+                .bind::<SqlDate, _>(original.effective_from)
+                .bind::<BigInt, _>(original.version)
+                .bind::<BigInt, _>(version)
+                .bind::<SqlUuid, _>(actor_id)
+                .bind::<Nullable<SqlDate>, _>(next_date)
+                .execute(conn)
+                .await?;
+            }
+        }
         diesel::update(households::table.filter(households::id.eq(household_id)))
             .set((
                 households::revision.eq(version),
@@ -210,6 +358,38 @@ pub async fn set_member_allocation_defaults(
     .await
 }
 
+fn same_ratio(left: &MemberAllocation, right: &MemberAllocation) -> bool {
+    let left_weight: i64 = left.weights().map(|entry| i64::from(entry.weight)).sum();
+    let right_weight: i64 = right.weights().map(|entry| i64::from(entry.weight)).sum();
+    left.weights().count() == right.weights().count()
+        && left.weights().zip(right.weights()).all(|(a, b)| {
+            a.member_id == b.member_id
+                && i128::from(a.weight) * i128::from(right_weight)
+                    == i128::from(b.weight) * i128::from(left_weight)
+        })
+}
+
+async fn latest_revision(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    as_of: NaiveDate,
+    exact: bool,
+) -> Result<Option<ScheduledRevision>, DieselError> {
+    sql_query(
+        "SELECT d.effective_from, d.version
+         FROM household_member_allocation_default_history d
+         WHERE d.household_id = $1 AND d.effective_from <= $2
+           AND (NOT $3 OR d.effective_from = $2) AND NOT d.retired
+         ORDER BY d.effective_from DESC, d.version DESC LIMIT 1",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<SqlDate, _>(as_of)
+    .bind::<diesel::sql_types::Bool, _>(exact)
+    .get_result(conn)
+    .await
+    .optional()
+}
+
 async fn resolve_default(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
@@ -217,16 +397,12 @@ async fn resolve_default(
     members: &BTreeSet<Uuid>,
 ) -> Result<MemberAllocation, MemberAllocationError> {
     use public::household_member_allocation_defaults as defaults;
-    let latest = defaults::table
-        .filter(defaults::household_id.eq(household_id))
-        .filter(defaults::effective_from.le(as_of))
-        .order((defaults::effective_from.desc(), defaults::version.desc()))
-        .select((defaults::effective_from, defaults::version))
-        .first::<(NaiveDate, i64)>(conn)
-        .await
-        .optional()?;
+    let latest = latest_revision(conn, household_id, as_of, false).await?;
     let mut entries = match latest {
-        Some((date, version)) => defaults::table
+        Some(ScheduledRevision {
+            effective_from: date,
+            version,
+        }) => defaults::table
             .filter(defaults::household_id.eq(household_id))
             .filter(defaults::effective_from.eq(date))
             .filter(defaults::version.eq(version))
@@ -441,7 +617,10 @@ impl MemberAllocationDefaults for PostgresMemberAllocationDefaults {
 
 fn map_failure(error: MemberAllocationError) -> MemberAllocationDefaultsFailure {
     match error {
-        MemberAllocationError::Invalid(_) => MemberAllocationDefaultsFailure::Invalid,
+        MemberAllocationError::Invalid(_)
+        | MemberAllocationError::Conflict
+        | MemberAllocationError::Started
+        | MemberAllocationError::Unchanged => MemberAllocationDefaultsFailure::Invalid,
         MemberAllocationError::NotFound => MemberAllocationDefaultsFailure::NotFound,
         error => MemberAllocationDefaultsFailure::Infrastructure(format!("{error:?}")),
     }
