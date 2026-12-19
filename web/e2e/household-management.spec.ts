@@ -210,12 +210,24 @@ test("セッション取得が一時的に失敗したときは再ログイン�
 }) => {
   const name = `再試行 ${crypto.randomUUID().slice(0, 6)}`;
   const id = await seedHousehold(page, request, baseURL!, name);
-  await page.route("**/auth/me", (route) => route.fulfill({ status: 503 }), { times: 1 });
+  // StrictModeでは初回のEffectを再実行するため、エラー画面を確認するまで障害を維持する。
+  const failedSession = page.waitForResponse(
+    (response) => response.url().endsWith("/auth/me") && response.status() === 503,
+  );
+  await page.route("**/auth/me", (route) => route.fulfill({ status: 503 }));
   await page.goto(`/households/${id}`);
+  await failedSession;
   await expect(page.getByRole("heading", { name: "家計簿を読み込めませんでした" })).toBeVisible();
   await expect(page.getByRole("link", { name: "ログイン" })).toHaveCount(0);
+
+  await page.unroute("**/auth/me");
+  const recoveredSession = page.waitForResponse(
+    (response) => response.url().endsWith("/auth/me") && response.ok(),
+  );
   await page.getByRole("button", { name: "再試行" }).click();
-  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await recoveredSession;
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page).toHaveURL(`/households/${id}`);
 });
 
 test("旧分析と証憑のリンクから期間や証憑条件を失わず移動する", async ({

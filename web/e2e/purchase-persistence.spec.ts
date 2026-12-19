@@ -264,45 +264,64 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
     z.object({ createAccount: z.object({ result: z.object({ id: z.string() }) }) }),
     { input: { householdId, poolId, name: "E2E銀行", kind: "BANK" } },
   );
-  const { createAndPostPurchase } = await graphql(
-    request,
-    `
-      mutation ($input: CreatePurchaseInput!) {
-        createAndPostPurchase(input: $input) {
-          __typename
-          ... on CreateAndPostPurchaseSuccess {
-            result {
-              status
+  const postPurchase = (input: Record<string, unknown>) =>
+    graphql(
+      request,
+      `
+        mutation ($input: CreatePurchaseInput!) {
+          createAndPostPurchase(input: $input) {
+            __typename
+            ... on CreateAndPostPurchaseSuccess {
+              result {
+                status
+              }
             }
           }
         }
-      }
-    `,
-    z.object({
-      createAndPostPurchase: z.object({
-        __typename: z.literal("CreateAndPostPurchaseSuccess"),
-        result: z.object({ status: z.literal("POSTED") }),
+      `,
+      z.object({
+        createAndPostPurchase: z.object({
+          __typename: z.literal("CreateAndPostPurchaseSuccess"),
+          result: z.object({ status: z.literal("POSTED") }),
+        }),
       }),
-    }),
-    {
-      input: {
-        householdId,
-        idempotencyKey: crypto.randomUUID(),
-        occurredAt: new Date().toISOString(),
-        merchant: "E2Eスーパー",
-        paymentAllocations: [{ paymentAccountId: createAccount.result.id, amountYen: 436 }],
-        items: [
-          { name: "りんご", amountYen: 198 },
-          { name: "牛乳", amountYen: 238 },
-        ],
-      },
-    },
-  );
+      { input },
+    );
+  const occurredAt = new Date();
+  const monthParts = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(occurredAt);
+  const year = monthParts.find(({ type }) => type === "year")?.value;
+  const month = monthParts.find(({ type }) => type === "month")?.value;
+  const currentTokyoMonth = `${year}-${month}`;
+  const previousPurchaseDate = new Date(Date.UTC(Number(year), Number(month) - 2, 15));
+  const { createAndPostPurchase } = await postPurchase({
+    householdId,
+    idempotencyKey: crypto.randomUUID(),
+    occurredAt: occurredAt.toISOString(),
+    merchant: "E2Eスーパー",
+    paymentAllocations: [{ paymentAccountId: createAccount.result.id, amountYen: 436 }],
+    items: [
+      { name: "りんご", amountYen: 198 },
+      { name: "牛乳", amountYen: 238 },
+    ],
+  });
   expect(createAndPostPurchase.result.status).toBe("POSTED");
+  await postPurchase({
+    householdId,
+    idempotencyKey: crypto.randomUUID(),
+    occurredAt: previousPurchaseDate.toISOString(),
+    merchant: "先月だけのE2E店舗",
+    recording: { payer: { kind: "SHARED" } },
+    items: [{ name: "先月の品目", amountYen: 50 }],
+  });
   await page.goto(`/households/${householdId}/ledger`);
   await expect(page.getByRole("heading", { name: "帳簿" })).toBeVisible();
   await page.reload();
   await expect(page.getByText("E2Eスーパー").first()).toBeVisible();
+  await expect(page.getByText("先月だけのE2E店舗", { exact: true })).toBeVisible();
   await page.goto(`/households/${householdId}/new`);
   await expect(page.getByRole("combobox", { name: "店名" })).toHaveValue("");
   await page.goto(`/households/${householdId}/ledger`);
@@ -373,13 +392,31 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
   await expect(
     page.getByRole("navigation").getByRole("link", { name: "分析", exact: true }),
   ).toHaveCount(0);
-  await page.getByRole("link", { name: /月の支出/ }).click();
-  await expect(page.getByRole("heading", { name: "支出内訳", exact: true })).toBeVisible();
+  await page
+    .getByRole("region", { name: "今月の家計" })
+    .getByRole("link", { name: /月の支出/ })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `/households/${householdId}/ledger` &&
+      url.searchParams.get("fromMonth") === currentTokyoMonth &&
+      url.searchParams.get("toMonth") === currentTokyoMonth,
+  );
+  await expect(page.getByRole("heading", { name: "帳簿", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `開始: ${currentTokyoMonth}を解除` }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `終了: ${currentTokyoMonth}を解除` }),
+  ).toBeVisible();
+  await expect(page.getByText("E2Eスーパー", { exact: true })).toBeVisible();
+  await expect(page.getByText("先月だけのE2E店舗", { exact: true })).toHaveCount(0);
   await page.goto(`/households/${householdId}/settlement`);
   await expect(page.getByRole("heading", { name: "精算", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "送金を記録", exact: true }).click();
-  await page.getByText("贈与", { exact: true }).click();
   const transferForm = page.locator("form.settlement-transfer-entry-form");
+  await transferForm.getByRole("radio", { name: "贈与", exact: true }).check();
+  await expect(transferForm.getByRole("radio", { name: "贈与", exact: true })).toBeChecked();
   const amount = transferForm.getByLabel("金額", { exact: true });
   const saveTransfer = transferForm.getByRole("button", { name: "送金を記録" });
   await amount.fill("1.5");
