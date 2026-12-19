@@ -289,3 +289,135 @@ async fn valid_household_id_without_membership_is_rejected_as_not_found() {
     drop(conn);
     postgres.terminate().await.unwrap();
 }
+
+#[tokio::test]
+async fn editing_purchase_evidence_rationale_keeps_original_and_checks_membership_and_revision() {
+    use axum::http::StatusCode;
+    use diesel_async::SimpleAsyncConnection;
+    use evidence_postgres::link_rationales::{Error, update};
+    use serde_json::{Value, json};
+
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    {
+        let mut conn = pool.get().await.unwrap();
+        conn.batch_execute(
+            "INSERT INTO households (id, name)
+             VALUES ('00000000-0000-0000-0000-000000000001', 'Test');
+             INSERT INTO members (id, oidc_subject, display_name) VALUES
+                ('00000000-0000-0000-0000-000000000010', 'writer', 'Writer'),
+                ('00000000-0000-0000-0000-000000000011', 'outsider', 'Outsider');
+             INSERT INTO household_members (household_id, member_id, role)
+             VALUES ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000010', 'OWNER');
+             INSERT INTO purchases
+                 (id, household_id, occurred_at, merchant, status, allocation_rule_version, created_by, review_status)
+             VALUES ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000001',
+                     '2026-12-19T00:00:00Z', 'Shop', 'DRAFT', 0, '00000000-0000-0000-0000-000000000010', 'pending');
+             INSERT INTO source_documents
+                 (id, household_id, sha256, object_key, mime_type, source_kind, original_filename, created_by)
+             VALUES ('00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000001',
+                     repeat('a', 64), 'receipt/image', 'image/jpeg', 'receipt', 'receipt.jpg',
+                     '00000000-0000-0000-0000-000000000010');
+             INSERT INTO evidence_links
+                 (id, household_id, source_document_id, entity_kind, entity_id, observation, created_by)
+             VALUES ('00000000-0000-0000-0000-000000000040', '00000000-0000-0000-0000-000000000001',
+                     '00000000-0000-0000-0000-000000000030', 'purchase', '00000000-0000-0000-0000-000000000020',
+                     jsonb_build_object('rationale', 'Import reason', 'origin', 'mcp'),
+                     '00000000-0000-0000-0000-000000000010');",
+        )
+        .await
+        .unwrap();
+    }
+    let purchase_id = Uuid::from_u128(0x20);
+    let link_id = Uuid::from_u128(0x40);
+    let owner = Uuid::from_u128(0x10);
+    let outsider = Uuid::from_u128(0x11);
+    let read = async || {
+        let response = super::purchase_evidence_representation(&pool, owner, purchase_id).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        body["evidence"][0].clone()
+    };
+    assert_eq!(
+        read().await["rationale"],
+        json!({"text": "Import reason", "revision": 0})
+    );
+    assert!(matches!(
+        update(
+            &pool,
+            purchase_id,
+            link_id,
+            outsider,
+            0,
+            "Wrong user".into()
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        update(
+            &pool,
+            Uuid::from_u128(0x21),
+            link_id,
+            owner,
+            0,
+            "Wrong purchase".into()
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+    assert_eq!(
+        update(
+            &pool,
+            purchase_id,
+            link_id,
+            owner,
+            0,
+            "Corrected\nreason".into()
+        )
+        .await
+        .unwrap()
+        .json(),
+        json!({"text": "Corrected\nreason", "revision": 1}),
+    );
+    assert!(matches!(
+        update(&pool, purchase_id, link_id, owner, 0, "Stale".into()).await,
+        Err(Error::Conflict)
+    ));
+    update(&pool, purchase_id, link_id, owner, 1, String::new())
+        .await
+        .unwrap();
+    let entry = read().await;
+    assert_eq!(entry["rationale"], json!({"text": "", "revision": 2}));
+    assert_eq!(entry["linkId"], link_id.to_string());
+    assert_eq!(entry["observation"]["rationale"], "Import reason");
+    assert_eq!(entry["documentId"], Uuid::from_u128(0x30).to_string());
+
+    #[derive(diesel::QueryableByName)]
+    struct Revision {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        text: String,
+        #[diesel(sql_type = diesel::sql_types::Uuid)]
+        edited_by_member_id: Uuid,
+    }
+    {
+        let mut conn = pool.get().await.unwrap();
+        let previous = diesel::sql_query(
+            "SELECT text, edited_by_member_id FROM evidence_link_rationale_revisions
+             WHERE link_id = $1 AND revision = 1",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(link_id)
+        .get_result::<Revision>(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(previous.text, "Corrected\nreason");
+        assert_eq!(previous.edited_by_member_id, owner);
+    }
+    postgres.terminate().await.unwrap();
+}

@@ -5,6 +5,7 @@ import type { Household } from "../../../shared/api";
 
 import "./settlement-page.css";
 import { useSettlementActivity } from "../model/settlement-activity";
+import { settlementDepositPlan, sharedDepositDestination } from "../model/settlement-deposit-plan";
 import { useSettlementFunding } from "../model/settlement-funding";
 import { useSettlementLoanState } from "../model/settlement-loan-state";
 import { useSettlementOverview } from "../model/settlement-overview";
@@ -62,6 +63,24 @@ export function SettlementPage({
   const hasPendingTransfer = transfer.hasPendingTransfer || loanState.hasPendingRepayment;
   const invalidTransferAmount = parseSettlementYen(transfer.transferAmount) === null;
   const transferHintId = useId();
+  const outstanding = settlement?.actuals;
+  const sharedDestination = outstanding ? sharedDepositDestination(household, outstanding) : null;
+  const depositPlan =
+    outstanding && sharedDestination === "shared"
+      ? settlementDepositPlan(
+          outstanding,
+          settlement?.__typename === "OpenSettlement" ? settlement.pendingPreview.differences : [],
+        )
+      : [];
+  const availableDeposit = (memberId: string, amount: number) =>
+    funding.isOpen &&
+    !funding.hasUnsavedFunding &&
+    Boolean(parseSettlementYen(String(amount))) &&
+    !funding.pendingFunding[memberId] &&
+    household.members.some(({ id }) => id === memberId);
+  const hasPrefill = depositPlan.some(({ memberId, amountYen }) =>
+    availableDeposit(memberId, amountYen),
+  );
   const transferBlocked =
     household.members.length < 2
       ? "送金を記録するには、設定からメンバーを招待してください。"
@@ -79,12 +98,25 @@ export function SettlementPage({
         loadError={loadError}
         onRetryLoad={() => void load()}
       />
-      <SettlementActuals settlement={settlement} householdId={household.id} />
-      <SettlementDeposits household={household} funding={funding} pending={pending} />
+      <SettlementActuals
+        settlement={settlement}
+        householdId={household.id}
+        sharedDestination={sharedDestination}
+        depositPlan={depositPlan}
+        canOpenDeposit={availableDeposit}
+        pending={pending}
+        onOpenDeposit={funding.openSuggestedDeposit}
+      />
+      <SettlementDeposits
+        household={household}
+        funding={funding}
+        pending={pending}
+        hasPrefill={hasPrefill}
+      />
       <div className="settlement-panel">
         <div className="settlement-actions">
           <button
-            className="button button-primary"
+            className="button button-soft"
             type="button"
             aria-expanded={transfer.transferOpen}
             disabled={pending || Boolean(transferBlocked)}
