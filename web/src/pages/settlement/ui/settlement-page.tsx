@@ -3,6 +3,7 @@ import { Plus, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import type { Household } from "../../../shared/api";
+
 import { InlineError } from "../../../shared/ui";
 
 import "./settlement-page.css";

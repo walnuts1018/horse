@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c0c09e75b4563ee0de0ab5aa067eb43a>>
+ * @generated SignedSource<<d8da3af6663d2bbdb46fff142d079975>>
  * @lightSyntaxTransform
  */
 
@@ -14,6 +14,7 @@ export type SettlementActivityQuery$variables = {
   after?: string | null | undefined;
   first?: number | null | undefined;
   householdId: string;
+  kinds?: ReadonlyArray<SettlementActivityKind> | null | undefined;
 };
 export type SettlementActivityQuery$data = {
   readonly settlementActivity: {
@@ -22,11 +23,16 @@ export type SettlementActivityQuery$data = {
         readonly affectsSettlement: boolean;
         readonly amountYen: number;
         readonly description: string | null | undefined;
+        readonly editable: boolean;
+        readonly fromMemberId: string;
         readonly fromMemberName: string;
         readonly id: string;
         readonly kind: SettlementActivityKind;
         readonly occurredAt: string;
+        readonly recordId: string;
+        readonly revision: number;
         readonly state: SettlementActivityState;
+        readonly toMemberId: string | null | undefined;
         readonly toMemberName: string | null | undefined;
       };
     }>;
@@ -57,7 +63,12 @@ v2 = {
   "kind": "LocalArgument",
   "name": "householdId"
 },
-v3 = [
+v3 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "kinds"
+},
+v4 = [
   {
     "alias": null,
     "args": [
@@ -75,6 +86,11 @@ v3 = [
         "kind": "Variable",
         "name": "householdId",
         "variableName": "householdId"
+      },
+      {
+        "kind": "Variable",
+        "name": "kinds",
+        "variableName": "kinds"
       }
     ],
     "concreteType": "SettlementActivityConnection",
@@ -103,6 +119,41 @@ v3 = [
                 "args": null,
                 "kind": "ScalarField",
                 "name": "id",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "recordId",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "revision",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "editable",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "fromMemberId",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "toMemberId",
                 "storageKey": null
               },
               {
@@ -201,12 +252,13 @@ return {
     "argumentDefinitions": [
       (v0/*:: as any*/),
       (v1/*:: as any*/),
-      (v2/*:: as any*/)
+      (v2/*:: as any*/),
+      (v3/*:: as any*/)
     ],
     "kind": "Fragment",
     "metadata": null,
     "name": "SettlementActivityQuery",
-    "selections": (v3/*:: as any*/),
+    "selections": (v4/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -215,23 +267,24 @@ return {
     "argumentDefinitions": [
       (v2/*:: as any*/),
       (v1/*:: as any*/),
-      (v0/*:: as any*/)
+      (v0/*:: as any*/),
+      (v3/*:: as any*/)
     ],
     "kind": "Operation",
     "name": "SettlementActivityQuery",
-    "selections": (v3/*:: as any*/)
+    "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "7fee2edcc00ded62f3c449863706b7c0",
+    "cacheID": "38e4c8e984145ebfc18505618f0ce055",
     "id": null,
     "metadata": {},
     "name": "SettlementActivityQuery",
     "operationKind": "query",
-    "text": "query SettlementActivityQuery(\n  $householdId: ID!\n  $first: Int\n  $after: String\n) {\n  settlementActivity(householdId: $householdId, first: $first, after: $after) {\n    edges {\n      node {\n        id\n        kind\n        occurredAt\n        amountYen\n        fromMemberName\n        toMemberName\n        description\n        state\n        affectsSettlement\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n"
+    "text": "query SettlementActivityQuery(\n  $householdId: ID!\n  $first: Int\n  $after: String\n  $kinds: [SettlementActivityKind!]\n) {\n  settlementActivity(householdId: $householdId, first: $first, after: $after, kinds: $kinds) {\n    edges {\n      node {\n        id\n        recordId\n        revision\n        editable\n        fromMemberId\n        toMemberId\n        kind\n        occurredAt\n        amountYen\n        fromMemberName\n        toMemberName\n        description\n        state\n        affectsSettlement\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2902caa6267820f81fc2d984ffab40c4";
+(node as any).hash = "afa4fb2c40263640cee13be61cde030e";
 
 export default node;

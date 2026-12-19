@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 
+import type { SettlementActivityEntry } from "../model/settlement-activity";
+
 import { makeIdempotencyKey, type Household } from "../../../shared/api";
 import { errorMessage, formatTokyoDate, parseTokyoDateTimeLocal } from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
-import type { SettlementActivityEntry } from "../model/settlement-activity";
 import { formatSettlementYen, parseSettlementYen } from "../model/settlement-view";
 
 const clock = new Intl.DateTimeFormat("en-GB", {
@@ -73,7 +74,7 @@ export function SettlementTransferRevision({
     ? ""
     : !changed
       ? "変更はありません。"
-      : parsedAmount === null || !timestamp || Date.parse(timestamp) > Date.now()
+      : parsedAmount === null || !timestamp
         ? "金額と日時を確認してください。"
         : !validMember(from) || (!deposit && (!validMember(to) || from === to))
           ? "送金する人と受け取る人を確認してください。"
@@ -85,6 +86,11 @@ export function SettlementTransferRevision({
 
   async function save() {
     if (pending || hint || conflict) return;
+    if (!cancelling && timestamp && Date.parse(timestamp) > Date.now()) {
+      setError("現在より後の日時は指定できません。");
+      return;
+    }
+    setError("");
     if (!confirming) {
       setConfirming(true);
       return;
@@ -111,7 +117,6 @@ export function SettlementTransferRevision({
       attempt.current = { body, key: makeIdempotencyKey() };
     }
     setPending(true);
-    setError("");
     try {
       const response = await fetch(`/transfers/${encodeURIComponent(entry.recordId)}/revision`, {
         method: "POST",
