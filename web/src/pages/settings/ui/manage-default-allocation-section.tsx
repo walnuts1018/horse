@@ -18,7 +18,13 @@ import styles from "./settings-page.module.css";
 const FORM_ID = "default-allocation";
 
 type Weights = Readonly<Record<string, string>>;
-type LoadedAllocation = { date: string; weights: Weights };
+type LoadedAllocation = {
+  householdId: string;
+  date: string;
+  attempt: number;
+  revision: number;
+  result: { weights: Weights } | { error: string };
+};
 type History = Awaited<ReturnType<typeof readMemberAllocationHistory>>;
 type HistoryRow = History[number];
 
@@ -67,7 +73,6 @@ export function ManageDefaultAllocationSection({
   const [cancelling, setCancelling] = useState<HistoryRow | null>(null);
   const [loaded, setLoaded] = useState<LoadedAllocation | null>(null);
   const [draft, setDraft] = useState<Weights | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
   const [historyRevision, setHistoryRevision] = useState(0);
@@ -77,12 +82,13 @@ export function ManageDefaultAllocationSection({
   useEffect(() => {
     if (!date || !enabled || target) return;
     let active = true;
-    void readMemberAllocationDefaults(household.id, date).then(
+    const lookup = { householdId: household.id, date, attempt: retry, revision: historyRevision };
+    void readMemberAllocationDefaults(lookup.householdId, lookup.date).then(
       (weights) => {
-        if (active) setLoaded({ date, weights: toWeights(weights) });
+        if (active) setLoaded({ ...lookup, result: { weights: toWeights(weights) } });
       },
       (error: unknown) => {
-        if (active) setLoadError(errorMessage(error));
+        if (active) setLoaded({ ...lookup, result: { error: errorMessage(error) } });
       },
     );
     return () => {
@@ -90,8 +96,17 @@ export function ManageDefaultAllocationSection({
     };
   }, [date, enabled, household.id, retry, target, historyRevision]);
 
-  const ready = target !== null || loaded?.date === date;
-  const original = (target ? toWeights(target.allocations) : loaded?.weights) ?? {};
+  const activeLoad =
+    loaded?.householdId === household.id &&
+    loaded.date === date &&
+    loaded.attempt === retry &&
+    loaded.revision === historyRevision
+      ? loaded.result
+      : null;
+  const loadError = activeLoad && "error" in activeLoad ? activeLoad.error : null;
+  const loadedWeights = activeLoad && "weights" in activeLoad ? activeLoad.weights : null;
+  const ready = target !== null || loadedWeights !== null;
+  const original = (target ? toWeights(target.allocations) : loadedWeights) ?? {};
   const weights = draft ?? original;
   const allocations = household.members.map(({ id }) => ({
     memberId: id,
@@ -125,7 +140,6 @@ export function ManageDefaultAllocationSection({
     setTarget(null);
     setDate(today);
     setLoaded(null);
-    setLoadError(null);
     setRetry((count) => count + 1);
     onFormClean(FORM_ID);
   };
@@ -191,7 +205,6 @@ export function ManageDefaultAllocationSection({
               onChange={(event) => {
                 setDate(event.target.value);
                 setLoaded(null);
-                setLoadError(null);
               }}
               disabled={saving || (draft !== null && !target)}
               required
@@ -205,7 +218,7 @@ export function ManageDefaultAllocationSection({
               <div className="number-field">
                 <input
                   inputMode="numeric"
-                  value={ready ? (weights[member.id] ?? "0") : ""}
+                  value={ready || draft !== null ? (weights[member.id] ?? "0") : ""}
                   disabled={!isOwner || !ready || saving}
                   onChange={(event) =>
                     setDraft({
@@ -222,14 +235,7 @@ export function ManageDefaultAllocationSection({
         {loadError && (
           <div className={styles.settingsSave}>
             <span role="alert">{loadError}</span>
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                setLoadError(null);
-                setRetry((count) => count + 1);
-              }}
-            >
+            <button type="button" className="button" onClick={() => setRetry((count) => count + 1)}>
               再読み込み
             </button>
           </div>
@@ -264,7 +270,7 @@ export function ManageDefaultAllocationSection({
           revision={historyRevision}
           canManage={isOwner && !saving && draft === null && target === null}
           onEdit={(row) => {
-            setLoadError(null);
+            setLoaded(null);
             setTarget(row);
             setDate(row.effectiveFrom);
             formDate.current?.focus();

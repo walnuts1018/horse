@@ -80,25 +80,26 @@ function setupSettings() {
   let scheduled = true;
   return mockStoryApi({
     graphql: graphQL,
-    http: async (request) => {
+    http: (request) => {
       if (!new URL(request.url).pathname.startsWith("/purchases/member-allocation-schedule/")) {
         return undefined;
       }
       if (request.method === "GET") {
         return Response.json(scheduled ? [{ effective_from: "2090-01-01", version: "3" }] : []);
       }
-      const input: unknown = await request.json();
-      if (
-        request.method === "POST" &&
-        isRecord(input) &&
-        input.action === "cancel" &&
-        input.original_date === "2090-01-01" &&
-        input.expected_version === "3"
-      ) {
-        scheduled = false;
-        return new Response(null, { status: 204 });
-      }
-      return new Response(null, { status: 400 });
+      if (request.method !== "POST") return new Response(null, { status: 400 });
+      return request.json().then((input: unknown) => {
+        if (
+          isRecord(input) &&
+          input.action === "cancel" &&
+          input.original_date === "2090-01-01" &&
+          input.expected_version === "3"
+        ) {
+          scheduled = false;
+          return new Response(null, { status: 204 });
+        }
+        return new Response(null, { status: 400 });
+      });
     },
   });
 }
