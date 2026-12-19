@@ -221,8 +221,8 @@ pub(super) async fn run(
                 McpPurchaseReviewAction::Reject => REJECT,
                 McpPurchaseReviewAction::Delete => DELETE,
             },
-            "preview": result.tool_view(),
-            "execution_arguments": result.execution_arguments(form.household_id),
+            "preview": publish_purchase_rows(result.tool_view()),
+            "execution_arguments": publish_purchase_rows(result.execution_arguments(form.household_id)),
         })));
     }
     let action = match name {
@@ -246,7 +246,7 @@ pub(super) async fn run(
         .await
         .map_err(tool_error)?;
     Ok(CallToolResult::structured(
-        json!({"review": result.tool_view(), "applied": true}),
+        json!({"review": publish_purchase_rows(result.tool_view()), "applied": true}),
     ))
 }
 
