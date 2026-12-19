@@ -2,7 +2,7 @@ import { fetchQuery, graphql } from "react-relay";
 
 import type { MemberAllocationDefaultsQuery } from "./__generated__/MemberAllocationDefaultsQuery.graphql";
 
-import { getRelayEnvironment } from "./household";
+import { getRelayEnvironment } from "./relay-environment";
 
 const memberAllocationDefaultsQuery = graphql`
   query MemberAllocationDefaultsQuery($householdId: ID!, $asOf: Date!) {
