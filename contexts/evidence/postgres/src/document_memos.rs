@@ -122,6 +122,105 @@ pub async fn lookup(
 }
 
 #[derive(QueryableByName)]
+struct PurchaseMemoRow {
+    #[diesel(sql_type = SqlUuid)]
+    purchase_id: Uuid,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    document_id: Option<Uuid>,
+    #[diesel(sql_type = Text)]
+    text: String,
+    #[diesel(sql_type = Integer)]
+    revision: i32,
+    #[diesel(sql_type = Bool)]
+    editable: bool,
+    #[diesel(sql_type = Integer)]
+    max_length: i32,
+}
+
+pub struct PurchaseMemos {
+    pub purchases: BTreeMap<Uuid, Vec<Uuid>>,
+    pub memos: BTreeMap<Uuid, Memo>,
+    pub next_cursor: Option<PurchaseMemoCursor>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PurchaseMemoCursor {
+    pub purchase_id: Uuid,
+    pub document_id: Option<Uuid>,
+}
+
+pub async fn lookup_purchases(
+    pool: &PgPool,
+    household_id: Uuid,
+    actor_id: Uuid,
+    purchase_ids: &[Uuid],
+    cursor: Option<PurchaseMemoCursor>,
+) -> Result<PurchaseMemos, Error> {
+    let mut ids = purchase_ids.to_vec();
+    validate_ids(&mut ids)?;
+    if cursor.is_some_and(|cursor| !ids.contains(&cursor.purchase_id)) {
+        return Err(Error::Invalid);
+    }
+    let mut conn = pool.get().await.map_err(|_| Error::Unavailable)?;
+    let rows = sql_query(
+        "SELECT p.id AS purchase_id, linked.document_id,
+                COALESCE(linked.text, '') AS text, COALESCE(linked.revision, 0) AS revision,
+                COALESCE(linked.kind = 'text' OR linked.created_by = $2, false) AS editable,
+                COALESCE(linked.max_length, 0) AS max_length
+         FROM purchases p
+         JOIN household_members hm ON hm.household_id = p.household_id
+         LEFT JOIN LATERAL (
+             SELECT DISTINCT v.document_id, v.text, v.revision, v.kind, v.created_by, v.max_length
+             FROM evidence_links l
+             JOIN source_document_memos v
+               ON v.household_id = l.household_id AND v.document_id = l.source_document_id
+             WHERE l.household_id = p.household_id AND l.entity_kind = 'purchase' AND l.entity_id = p.id
+         ) linked ON true
+         WHERE p.household_id = $1 AND hm.member_id = $2 AND hm.left_at IS NULL
+           AND p.id = ANY($3)
+           AND ($4 IS NULL OR (p.id, COALESCE(linked.document_id, '00000000-0000-0000-0000-000000000000'::uuid))
+                    > ($4, COALESCE($5, '00000000-0000-0000-0000-000000000000'::uuid)))
+         ORDER BY p.id, linked.document_id
+         LIMIT $6",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<SqlUuid, _>(actor_id)
+    .bind::<Array<SqlUuid>, _>(&ids)
+    .bind::<Nullable<SqlUuid>, _>(cursor.map(|cursor| cursor.purchase_id))
+    .bind::<Nullable<SqlUuid>, _>(cursor.and_then(|cursor| cursor.document_id))
+    .bind::<diesel::sql_types::BigInt, _>((MAX_MEMOS + 1) as i64)
+    .load::<PurchaseMemoRow>(&mut *conn)
+    .await?;
+    let next_cursor = if rows.len() > MAX_MEMOS {
+        rows.get(MAX_MEMOS - 1).map(|row| PurchaseMemoCursor {
+            purchase_id: row.purchase_id,
+            document_id: row.document_id,
+        })
+    } else {
+        None
+    };
+    let mut purchases: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+    let mut memos = BTreeMap::new();
+    for row in rows.into_iter().take(MAX_MEMOS) {
+        let documents = purchases.entry(row.purchase_id).or_default();
+        if let Some(document_id) = row.document_id {
+            documents.push(document_id);
+            memos.entry(document_id).or_insert(Memo {
+                text: row.text,
+                revision: row.revision,
+                editable: row.editable,
+                max_length: row.max_length,
+            });
+        }
+    }
+    Ok(PurchaseMemos {
+        purchases,
+        memos,
+        next_cursor,
+    })
+}
+
+#[derive(QueryableByName)]
 struct LockedRow {
     #[diesel(sql_type = SqlUuid)]
     household_id: Uuid,
