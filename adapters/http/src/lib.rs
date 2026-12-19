@@ -77,7 +77,7 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/documents",
             get(list_documents)
-                .post(upload_document.layer(same_origin.clone()))
+                .merge(post(upload_document).route_layer(same_origin.clone()))
                 .layer(axum::extract::DefaultBodyLimit::max(42 << 20)),
         )
         .route(
@@ -94,7 +94,8 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route("/documents/{id}/matches", get(document_matches))
         .route(
             "/documents/{id}",
-            get(read_document).delete(delete_document.layer(same_origin.clone())),
+            get(read_document)
+                .merge(axum::routing::delete(delete_document).route_layer(same_origin.clone())),
         )
         .route(
             "/documents/{id}/confirm",
@@ -122,7 +123,8 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         )
         .route(
             "/purchases/category-colors/{household}",
-            get(category_colors::list).post(category_colors::change.layer(same_origin.clone())),
+            get(category_colors::list)
+                .merge(post(category_colors::change).route_layer(same_origin.clone())),
         )
         .route(
             "/purchases/merchant-aliases/{household}",
@@ -149,12 +151,13 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/purchases/{id}/memo",
             get(purchase_memo::read)
-                .put(purchase_memo::update.layer(same_origin.clone()))
+                .merge(axum::routing::put(purchase_memo::update).route_layer(same_origin.clone()))
                 .layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
         )
         .route(
             "/purchases/{id}/evidence",
-            get(read_purchase_evidence).post(link_purchase_evidence.layer(same_origin.clone())),
+            get(read_purchase_evidence)
+                .merge(post(link_purchase_evidence).route_layer(same_origin.clone())),
         )
         .route(
             "/purchases/{id}/evidence/{link_id}/rationale",
