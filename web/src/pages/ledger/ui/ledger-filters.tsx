@@ -113,9 +113,9 @@ export function LedgerFilters({
   } = filters;
 
   useEffect(() => {
-    const localNavigation = submittedSearch.current === search;
+    const acknowledgedSubmission = submittedSearch.current === search;
     submittedSearch.current = null;
-    if (localNavigation) return;
+    if (acknowledgedSubmission) return;
     pendingSearch.current = null;
     searchComposing.current = false;
     if (searchTimer.current) clearTimeout(searchTimer.current);

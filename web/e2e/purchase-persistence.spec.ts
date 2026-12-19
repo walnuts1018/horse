@@ -675,13 +675,19 @@ test("帳簿検索は変換中に更新せず、結果を待つ間も入力欄�
   baseURL,
 }) => {
   await page.setViewportSize({ width: 390, height: 820 });
-  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "検索の家計簿", true);
+  const householdId = await createAuthenticatedHousehold(
+    page,
+    request,
+    baseURL!,
+    "検索の家計簿",
+    true,
+  );
   await page.goto(`/households/${householdId}`);
   await page.getByRole("link", { name: "帳簿", exact: true }).click();
   const searchInput = page.getByRole("searchbox", { name: "店名・品名で検索" });
   const oldResults = page.getByText("まだ買い物が記録されていません");
   await expect(oldResults).toBeVisible();
-  let releaseSearch: () => void = () => undefined;
+  let releaseSearch!: () => void;
   const holdSearch = new Promise<void>((resolve) => {
     releaseSearch = resolve;
   });
