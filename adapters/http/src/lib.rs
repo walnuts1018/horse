@@ -8,6 +8,7 @@ use axum::{
     Json, Router,
     body::{Body, to_bytes},
     extract::{Multipart, Path, RawQuery, State, ws::WebSocketUpgrade},
+    handler::Handler,
     http::{HeaderMap, HeaderValue, Request, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -1322,7 +1323,6 @@ async fn delete_document(
                         .filter(household_members::left_at.is_null()),
                 ))
                 .for_update()
-                .of(source_documents::table)
                 .select((
                     source_documents::household_id,
                     source_documents::object_key,
@@ -2451,7 +2451,6 @@ async fn confirm_purchase_sources(
                         .filter(household_members::left_at.is_null()),
                 ))
                 .for_update()
-                .of(purchases::table)
                 .select((purchases::household_id, purchases::revision))
                 .first::<(uuid::Uuid, i64)>(conn)
                 .await?;
@@ -2652,7 +2651,8 @@ impl EventsStreamState {
 
     pub(crate) async fn next_event(&mut self) -> Option<Result<Event, Infallible>> {
         if self.pending.is_empty() {
-            match self.pool.get().await {
+            let pool = self.pool.clone();
+            match pool.get().await {
                 Ok(mut connection) => {
                     let events = load_event_batch(
                         &mut connection,

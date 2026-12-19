@@ -255,7 +255,7 @@ impl JwtAssertionVerifier {
 fn subject_from_claims(claims: &Map<String, Value>, claim: &str) -> Option<String> {
     let subject = match claims.get(claim)? {
         Value::String(value) => value.as_str(),
-        Value::Array(values) if values.len() == 1 => values.first()?.as_str(),
+        Value::Array(values) if values.len() == 1 => values.first()?.as_str()?,
         _ => return None,
     };
     ((1..=MAX_SUBJECT_BYTES).contains(&subject.len())
