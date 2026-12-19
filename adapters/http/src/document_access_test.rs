@@ -87,11 +87,9 @@ async fn household_member_cannot_read_another_households_document_header() {
 }
 
 #[tokio::test]
-async fn uploaded_documents_are_deduplicated_within_each_household_without_extraction_jobs() {
-    use diesel::QueryDsl;
+async fn uploaded_documents_are_deduplicated_within_each_household() {
     use evidence_application::RegisterDocumentCommand;
     use evidence_postgres::document_registration::register_document;
-    use horse_postgres_common::schema::public::extraction_jobs;
 
     let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
     horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
@@ -159,12 +157,6 @@ async fn uploaded_documents_are_deduplicated_within_each_household_without_extra
     assert_ne!(first.document_id, other.document_id);
 
     let mut conn = pool.get().await.unwrap();
-    let jobs: i64 = extraction_jobs::table
-        .count()
-        .get_result(&mut *conn)
-        .await
-        .unwrap();
-    assert_eq!(jobs, 0);
     assert!(
         load_document_header(&mut conn, member_a, first.document_id)
             .await

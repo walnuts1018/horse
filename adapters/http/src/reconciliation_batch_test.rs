@@ -5,8 +5,7 @@ use diesel_async::RunQueryDsl;
 use horse_postgres_common::{
     AsyncPgConnection,
     schema::public::{
-        extraction_jobs, household_members, households, members, source_documents,
-        source_observations,
+        household_members, households, members, source_documents, source_observations,
     },
 };
 use uuid::Uuid;
@@ -49,7 +48,7 @@ async fn insert_document(
     member_id: Uuid,
     document_id: Uuid,
     suffix: &str,
-) -> Uuid {
+) {
     diesel::insert_into(source_documents::table)
         .values((
             source_documents::id.eq(document_id),
@@ -66,18 +65,6 @@ async fn insert_document(
         .execute(conn)
         .await
         .unwrap();
-    let job_id = Uuid::now_v7();
-    diesel::insert_into(extraction_jobs::table)
-        .values((
-            extraction_jobs::id.eq(job_id),
-            extraction_jobs::household_id.eq(household_id),
-            extraction_jobs::source_document_id.eq(document_id),
-            extraction_jobs::idempotency_key.eq(format!("job-{suffix}")),
-        ))
-        .execute(conn)
-        .await
-        .unwrap();
-    job_id
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -85,7 +72,6 @@ async fn insert_observation(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
     document_id: Uuid,
-    job_id: Uuid,
     source_reference: &str,
     hash: &str,
     order_id: &str,
@@ -99,7 +85,6 @@ async fn insert_observation(
             source_observations::id.eq(Uuid::now_v7()),
             source_observations::household_id.eq(household_id),
             source_observations::source_document_id.eq(document_id),
-            source_observations::extraction_job_id.eq(job_id),
             source_observations::source_reference.eq(source_reference),
             source_observations::source_hash.eq(hash.to_owned()),
             source_observations::source_kind.eq("receipt"),
@@ -170,7 +155,7 @@ async fn batched_candidate_rows_keep_per_candidate_filters() {
             .execute(&mut *conn)
             .await
             .unwrap();
-        let incoming_job = insert_document(
+        insert_document(
             &mut conn,
             household_id,
             member_id,
@@ -178,7 +163,7 @@ async fn batched_candidate_rows_keep_per_candidate_filters() {
             "incoming",
         )
         .await;
-        let counterpart_job = insert_document(
+        insert_document(
             &mut conn,
             household_id,
             member_id,
@@ -186,14 +171,12 @@ async fn batched_candidate_rows_keep_per_candidate_filters() {
             "counterpart",
         )
         .await;
-        let far_job =
-            insert_document(&mut conn, household_id, member_id, far_document, "far").await;
+        insert_document(&mut conn, household_id, member_id, far_document, "far").await;
         // ハッシュ一致で拾われる行。
         insert_observation(
             &mut conn,
             household_id,
             counterpart_document,
-            counterpart_job,
             "a:1",
             &hash_one,
             "",
@@ -208,7 +191,6 @@ async fn batched_candidate_rows_keep_per_candidate_filters() {
             &mut conn,
             household_id,
             counterpart_document,
-            counterpart_job,
             "a:2",
             &hash_two,
             "",
@@ -223,7 +205,6 @@ async fn batched_candidate_rows_keep_per_candidate_filters() {
             &mut conn,
             household_id,
             far_document,
-            far_job,
             "c:1",
             &hash_three,
             "",
@@ -238,7 +219,6 @@ async fn batched_candidate_rows_keep_per_candidate_filters() {
             &mut conn,
             household_id,
             incoming_document,
-            incoming_job,
             "d:1",
             &hash_one,
             "",
@@ -253,7 +233,6 @@ async fn batched_candidate_rows_keep_per_candidate_filters() {
             &mut conn,
             household_id,
             counterpart_document,
-            counterpart_job,
             "a:3",
             &hash_five,
             "",
@@ -268,7 +247,6 @@ async fn batched_candidate_rows_keep_per_candidate_filters() {
             &mut conn,
             household_id,
             counterpart_document,
-            counterpart_job,
             "a:4",
             &hash_six,
             "order-1",
