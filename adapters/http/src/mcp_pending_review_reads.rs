@@ -1,5 +1,5 @@
 use bookkeeping_application::actual_settlement::ActualSettlement;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use cross_context_postgres::{
     pending_settlement::{PendingFilters as PendingQuery, pending_rows, pending_totals},
     settlement_query::live_outstanding,
