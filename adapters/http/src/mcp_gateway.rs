@@ -77,7 +77,12 @@ struct GatewayState {
 
 pub fn router(pool: PgPool, config: McpGatewayConfig, schema: horse_graphql_api::Schema) -> Router {
     let host = config.origin.host_str().expect("HTTPS URL has a host");
-    let service = super::tool_service_router(pool.clone(), schema, [host, &config.backend_host]);
+    let service = super::tool_service_router(
+        pool.clone(),
+        schema,
+        [host, &config.backend_host],
+        config.origin.clone(),
+    );
     service.route_layer(middleware::from_fn_with_state(
         GatewayState {
             pool,
@@ -206,6 +211,7 @@ mod tests {
             pool.clone(),
             schema,
             ["horse.example", "horse.internal"],
+            Url::parse("https://horse.example").unwrap(),
         )
         .route_layer(middleware::from_fn(move |request, next| {
             let pool = pool.clone();
