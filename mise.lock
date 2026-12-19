@@ -36,9 +36,9 @@ checksum = "sha256:4d8fda6d16c11531e2d0df6b0c6d954e48b0dd7637163f044c638309f7a86
 url = "https://release.ariga.io/atlas/atlas-windows-amd64-v1.3.4.exe"
 
 [[tools."cargo:diesel_cli"]]
-version = "2.3.14"
+version = "2.4.1"
 backend = "cargo:diesel_cli"
-specifiers = ["2.3.14"]
+specifiers = ["2.4.1"]
 
 [tools."cargo:diesel_cli".options]
 default-features = "false"
