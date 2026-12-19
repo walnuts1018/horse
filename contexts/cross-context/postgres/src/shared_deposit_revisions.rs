@@ -10,7 +10,6 @@ use horse_postgres_common::{PgPool, TOKYO_OFFSET, insert_ui_change};
 use household_postgres::household_access::{
     active_member_role, active_member_role_in_snapshot, lock_household_for_update,
 };
-use serde::Serialize;
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -29,7 +28,7 @@ impl From<diesel::result::Error> for Error {
     }
 }
 
-#[derive(Debug, QueryableByName, Serialize)]
+#[derive(Debug, QueryableByName)]
 pub struct SharedDeposit {
     #[diesel(sql_type = SqlUuid)]
     pub id: Uuid,
@@ -110,7 +109,6 @@ pub async fn search(pool: &PgPool, query: Search) -> Result<Vec<SharedDeposit>, 
         .await
 }
 
-#[derive(Clone)]
 pub struct Replacement {
     pub member_id: Uuid,
     pub amount_yen: i64,

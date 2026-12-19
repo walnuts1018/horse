@@ -204,7 +204,7 @@ pub(super) async fn execute(
                     if has_more {
                         records.pop();
                     }
-                    let next_cursor = has_more.then(|| records.last()).flatten().map(|record| {
+                    let next_cursor = records.last().filter(|_| has_more).map(|record| {
                         json!({
                             "transfer_id":record.id, "occurred_at":record.occurred_at
                         })
