@@ -11,7 +11,6 @@ pub mod financial_command_result;
 pub mod financial_mutations;
 pub mod funding_command_result;
 pub mod funding_mutation;
-pub mod home_summary_query;
 pub mod household_identity_query;
 pub mod ledger_query;
 pub mod ledger_query_port;

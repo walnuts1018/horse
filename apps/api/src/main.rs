@@ -102,11 +102,6 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                     pool.clone(),
                 ),
             ),
-            home_summary_query: Arc::new(
-                cross_context_postgres::home_summary_query::PostgresHomeSummaryQuery::new(
-                    pool.clone(),
-                ),
-            ),
             unmatched_observations_query: Arc::new(
                 cross_context_postgres::unmatched_observations_query_port::PostgresUnmatchedObservationsQuery::new(
                     pool.clone(),

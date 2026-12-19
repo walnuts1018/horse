@@ -1,7 +1,6 @@
 pub mod account_financial_mutations;
 pub mod financial_mutations;
 pub mod funding_mutation;
-pub mod home_summary_query;
 pub mod ledger_query;
 pub mod node_financial_batch;
 pub mod purchase_bulk_mutations;

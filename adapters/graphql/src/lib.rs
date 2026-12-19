@@ -78,8 +78,6 @@ pub struct Ports {
     >,
     pub subscription_query:
         std::sync::Arc<dyn cross_context_application::subscriptions::SubscriptionQuery>,
-    pub home_summary_query:
-        std::sync::Arc<dyn cross_context_application::home_summary_query::HomeSummaryQuery>,
     pub unmatched_observations_query: std::sync::Arc<
         dyn cross_context_application::unmatched_observations_query::UnmatchedObservationsQuery,
     >,
