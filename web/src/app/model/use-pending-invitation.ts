@@ -19,19 +19,39 @@ function subscribeToPendingInvitation(onStoreChange: () => void) {
 }
 
 function getPendingInvitationSnapshot() {
-  return (
-    new URLSearchParams(window.location.hash.slice(1)).get("invite") ??
-    window.sessionStorage.getItem(pendingInvitationStorageKey) ??
-    ""
-  );
+  const invite = new URLSearchParams(window.location.hash.slice(1)).get("invite");
+  if (invite) return invite;
+  try {
+    return window.sessionStorage.getItem(pendingInvitationStorageKey) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function getServerPendingInvitationSnapshot() {
   return "";
 }
 
+function stripInvitationHash() {
+  const hash = new URLSearchParams(window.location.hash.slice(1));
+  if (!hash.has("invite")) return;
+  hash.delete("invite");
+  const remaining = hash.toString();
+  const { pathname, search } = window.location;
+  window.history.replaceState(
+    window.history.state,
+    "",
+    `${pathname}${search}${remaining ? `#${remaining}` : ""}`,
+  );
+}
+
 function clearPendingInvitation() {
-  window.sessionStorage.removeItem(pendingInvitationStorageKey);
+  try {
+    window.sessionStorage.removeItem(pendingInvitationStorageKey);
+  } catch {
+    // 保存領域が使えない場合もURLの招待は閉じられる。
+  }
+  stripInvitationHash();
   window.dispatchEvent(new Event(pendingInvitationChangeEvent));
 }
 
@@ -55,8 +75,12 @@ export function usePendingInvitation({
   useEffect(() => {
     const inviteToken = new URLSearchParams(window.location.hash.slice(1)).get("invite");
     if (!inviteToken) return;
-    window.sessionStorage.setItem(pendingInvitationStorageKey, inviteToken);
-    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    try {
+      window.sessionStorage.setItem(pendingInvitationStorageKey, inviteToken);
+      stripInvitationHash();
+    } catch {
+      // 一時保存できなくても、同じページで確認できるよう招待をURLに残す。
+    }
   }, []);
 
   const dismissPendingInvitation = useCallback(() => {

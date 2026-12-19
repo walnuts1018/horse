@@ -211,9 +211,11 @@ export function App() {
       onAccepted: onInvitationAccepted,
       showNotice,
     });
+  const reopeningHousehold =
+    pathname === "/" && !pendingInvitation ? redirectHouseholdId : undefined;
   useEffect(() => {
-    if (redirectHouseholdId) navigateToHouseholdPage(redirectHouseholdId, "home", true);
-  }, [redirectHouseholdId, navigateToHouseholdPage]);
+    if (reopeningHousehold) navigateToHouseholdPage(reopeningHousehold, "home", true);
+  }, [reopeningHousehold, navigateToHouseholdPage]);
   const activeHousehold = household?.id === householdId ? household : null;
   useEffect(() => {
     if (
@@ -229,7 +231,7 @@ export function App() {
     writeOfflineDraftScope(
       viewer.id,
       activeHousehold.id,
-      window.localStorage,
+      undefined,
       activeHousehold.accounts.filter(({ poolId }) => Boolean(poolId)),
       activeHousehold.members.map(({ id, displayName: name }) => ({ id, name })),
     );
@@ -589,7 +591,7 @@ export function App() {
                 <Suspense
                   fallback={<LoadingState label={`${pageTitle(page)}を読み込んでいます`} />}
                 >
-                  {householdLoading ? (
+                  {householdLoading || reopeningHousehold ? (
                     <div className="loading-screen">
                       <span className="loading-dot" /> 家計簿を開いています
                     </div>

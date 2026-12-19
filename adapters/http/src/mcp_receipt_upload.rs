@@ -34,7 +34,7 @@ static UPLOADS: Semaphore = Semaphore::const_new(4);
 pub(super) fn tool() -> Tool {
     Tool::new(
         NAME,
-        "Request a one-time receipt upload. Send raw image bytes with the returned method and headers, then pass the returned document_id to register_evidence or create_purchase. Requires an HTTP-capable client. Do not include the upload credential in chat.",
+        "Request a one-time receipt upload. Send raw image bytes with the returned PUT URL and headers. A successful PUT returns JSON with document_id. Pass that ID to attach_purchase_evidence for an existing purchase or to create_purchase or register_evidence. Requires an HTTP-capable client. Do not include the upload credential in chat.",
         Arc::new(Map::from_iter([
             ("type".into(), json!("object")),
             ("required".into(), json!(["household_id", "file_name", "content_type", "byte_length"])),
@@ -123,6 +123,7 @@ pub(super) async fn prepare(
             "Content-Type": input.content_type,
         },
         "expires_at": expires_at,
+        "put_response": {"success_statuses": [200, 201], "document_id_field": "document_id"},
     })))
 }
 

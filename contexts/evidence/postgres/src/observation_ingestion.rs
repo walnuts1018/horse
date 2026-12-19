@@ -79,7 +79,11 @@ async fn require_document(
 }
 
 pub enum RegisterEvidence {
-    Uploaded(Uuid),
+    Uploaded {
+        document_id: Uuid,
+        title: Option<String>,
+        source_kind: Option<String>,
+    },
     Inline {
         source_kind: String,
         title: String,
@@ -88,18 +92,56 @@ pub enum RegisterEvidence {
     },
 }
 
+#[derive(QueryableByName)]
+pub struct RegisteredEvidence {
+    #[diesel(sql_type = SqlUuid)]
+    pub document_id: Uuid,
+    #[diesel(sql_type = Text)]
+    pub title: String,
+    #[diesel(sql_type = Text)]
+    pub source_kind: String,
+}
+
+const REGISTERED_EVIDENCE_COLUMNS: &str = "id AS document_id, COALESCE(metadata->>'evidenceTitle', original_filename) AS title, source_kind";
+
 pub async fn register_evidence(
     pool: &PgPool,
     principal: Principal<'_>,
     input: RegisterEvidence,
-) -> Result<(Uuid, bool), Error> {
+) -> Result<(RegisteredEvidence, bool), Error> {
     let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
     conn.transaction::<_, Error, _>(async move |conn| {
         authorize(conn, &principal).await?;
-        match input {
-            RegisterEvidence::Uploaded(document_id) => {
-                require_document(conn, principal.household_id, document_id).await?;
-                Ok((document_id, false))
+        let (document_id, created) = match input {
+            RegisterEvidence::Uploaded {
+                document_id,
+                title,
+                source_kind,
+            } => {
+                if title.is_some() || source_kind.is_some() {
+                    // 原本のファイル名は保存時の情報なので、表示名は別の値として保存する。
+                    let stored = sql_query(format!(
+                        "UPDATE source_documents
+                         SET source_kind = COALESCE($4, source_kind),
+                             metadata = metadata
+                                 || CASE WHEN $3::text IS NULL THEN '{}'::jsonb
+                                         ELSE jsonb_build_object('evidenceTitle', $3) END
+                                 || CASE WHEN $4::text IS DISTINCT FROM source_kind AND $4 IS NOT NULL
+                                              AND NOT (metadata ? 'uploadedSourceKind')
+                                         THEN jsonb_build_object('uploadedSourceKind', source_kind)
+                                         ELSE '{}'::jsonb END
+                         WHERE household_id = $1 AND id = $2
+                         RETURNING {REGISTERED_EVIDENCE_COLUMNS}",
+                    ))
+                    .bind::<SqlUuid, _>(principal.household_id)
+                    .bind::<SqlUuid, _>(document_id)
+                    .bind::<Nullable<Text>, _>(title)
+                    .bind::<Nullable<Text>, _>(source_kind)
+                    .get_result::<RegisteredEvidence>(conn)
+                    .await?;
+                    return Ok((stored, false));
+                }
+                (document_id, false)
             }
             RegisterEvidence::Inline {
                 source_kind,
@@ -125,9 +167,79 @@ pub async fn register_evidence(
                 )
                 .await
                 .map_err(Error::Document)?;
-                Ok((stored.document_id, !stored.duplicate))
+                (stored.document_id, !stored.duplicate)
             }
+        };
+        let stored = sql_query(format!(
+            "SELECT {REGISTERED_EVIDENCE_COLUMNS} FROM source_documents
+             WHERE household_id = $1 AND id = $2 FOR KEY SHARE",
+        ))
+        .bind::<SqlUuid, _>(principal.household_id)
+        .bind::<SqlUuid, _>(document_id)
+        .get_result::<RegisteredEvidence>(conn)
+        .await?;
+        Ok((stored, created))
+    })
+    .await
+}
+
+pub async fn attach_purchase_evidence(
+    pool: &PgPool,
+    principal: Principal<'_>,
+    purchase_id: Uuid,
+    document_id: Uuid,
+    rationale: Option<String>,
+) -> Result<(Uuid, bool), Error> {
+    let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
+    conn.transaction::<_, Error, _>(async move |conn| {
+        authorize(conn, &principal).await?;
+        let revision = lock_purchase(conn, principal.household_id, purchase_id).await?;
+        require_document(conn, principal.household_id, document_id).await?;
+
+        let existing = sql_query(
+            "SELECT id FROM evidence_links
+             WHERE household_id = $1 AND purchase_id = $2 AND source_document_id = $3
+               AND item_id IS NULL
+             ORDER BY created_at, id LIMIT 1",
+        )
+        .bind::<SqlUuid, _>(principal.household_id)
+        .bind::<SqlUuid, _>(purchase_id)
+        .bind::<SqlUuid, _>(document_id)
+        .get_result::<IdRow>(conn)
+        .await
+        .optional()?;
+        if let Some(existing) = existing {
+            return Ok((existing.id, false));
         }
+
+        let mut observation = json!({"origin": "mcp"});
+        if let Some(rationale) = rationale {
+            observation["rationale"] = json!(rationale);
+        }
+        let link_id = Uuid::now_v7();
+        sql_query(
+            "INSERT INTO evidence_links
+                (id, household_id, source_document_id, source_reference, entity_kind,
+                 entity_id, observation, created_by)
+             VALUES ($1, $2, $3, '', 'purchase', $4, $5, $6)",
+        )
+        .bind::<SqlUuid, _>(link_id)
+        .bind::<SqlUuid, _>(principal.household_id)
+        .bind::<SqlUuid, _>(document_id)
+        .bind::<SqlUuid, _>(purchase_id)
+        .bind::<Jsonb, _>(observation)
+        .bind::<SqlUuid, _>(principal.member_id)
+        .execute(conn)
+        .await?;
+        evidence_event(
+            conn,
+            &principal,
+            purchase_id,
+            revision,
+            "evidence.group_linked",
+        )
+        .await?;
+        Ok((link_id, true))
     })
     .await
 }

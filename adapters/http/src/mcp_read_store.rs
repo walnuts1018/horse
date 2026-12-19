@@ -382,6 +382,7 @@ pub(super) async fn purchase_context(
             SELECT jsonb_agg(jsonb_build_object(
                 'document_id', e.source_document_id, 'source_reference', e.source_reference,
                 'source_kind', d.source_kind, 'filename', d.original_filename,
+                'title', COALESCE(d.metadata->>'evidenceTitle', d.original_filename),
                 'rationale', e.observation->>'rationale', 'confidence', e.observation->>'confidence',
                 'memo', CASE WHEN memo.document_id IS NOT NULL THEN jsonb_build_object(
                     'text', memo.text, 'revision', memo.revision, 'maxLength', memo.max_length,

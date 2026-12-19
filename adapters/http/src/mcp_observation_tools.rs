@@ -20,6 +20,7 @@ use super::{HouseholdContext, VerifiedMcpActor};
 #[derive(Clone, Copy)]
 enum Operation {
     RegisterEvidence,
+    AttachPurchaseEvidence,
     RegisterObservations,
     List,
     Link,
@@ -29,8 +30,9 @@ enum Operation {
 
 pub(super) const LIST_NAME: &str = "list_unmatched_observations";
 
-const OPERATIONS: [Operation; 6] = [
+const OPERATIONS: [Operation; 7] = [
     Operation::RegisterEvidence,
+    Operation::AttachPurchaseEvidence,
     Operation::RegisterObservations,
     Operation::List,
     Operation::Link,
@@ -42,6 +44,7 @@ impl Operation {
     const fn name(self) -> &'static str {
         match self {
             Self::RegisterEvidence => "register_evidence",
+            Self::AttachPurchaseEvidence => "attach_purchase_evidence",
             Self::RegisterObservations => "register_observations",
             Self::List => LIST_NAME,
             Self::Link => "link_observation",
@@ -53,7 +56,10 @@ impl Operation {
     const fn description(self) -> &'static str {
         match self {
             Self::RegisterEvidence => {
-                "Record text, a URL reference, an external reference or a personal statement, or reuse an uploaded file. URLs are stored, not visited."
+                "Record text, a URL reference, an external reference or a personal statement, or reuse an uploaded file. URLs are stored, not visited. Returns the saved title and source_kind. Use attach_purchase_evidence to link the document to an existing purchase."
+            }
+            Self::AttachPurchaseEvidence => {
+                "Attach an existing document to a pending or confirmed purchase in the same household. Use the document_id from register_evidence or a successful receipt upload. Repeating the link returns the existing attachment. Purchase amounts, items, payer, and review status remain unchanged."
             }
             Self::RegisterObservations => {
                 "Register statement lines from one stable source namespace. An original document is optional; without one, Horse records the declared source. The same external line ID and data returns its existing association. This does not create or confirm a purchase."
@@ -92,6 +98,12 @@ impl Operation {
                     ]}),
                 );
                 required.push("evidence");
+            }
+            Self::AttachPurchaseEvidence => {
+                properties.insert("purchase_id".into(), bounded_text(128));
+                properties.insert("document_id".into(), uuid_schema());
+                properties.insert("rationale".into(), bounded_text(2000));
+                required.extend(["purchase_id", "document_id"]);
             }
             Self::RegisterObservations => {
                 properties.insert("source_kind".into(), source_kind_schema());
@@ -245,8 +257,7 @@ impl SourceKind {
 #[serde(deny_unknown_fields)]
 struct EvidenceArgs {
     household_id: Uuid,
-    #[serde(default)]
-    source_kind: SourceKind,
+    source_kind: Option<SourceKind>,
     title: Option<String>,
     agent_name: Option<String>,
     evidence: EvidenceInput,
@@ -268,7 +279,11 @@ impl EvidenceArgs {
         optional_text(self.agent_name.as_deref(), 120)?;
         let (label, contents) = match &self.evidence {
             EvidenceInput::File { document_id } => {
-                return Ok(RegisterEvidence::Uploaded(*document_id));
+                return Ok(RegisterEvidence::Uploaded {
+                    document_id: *document_id,
+                    title: self.title,
+                    source_kind: self.source_kind.map(|kind| kind.as_str().to_owned()),
+                });
             }
             EvidenceInput::Text { text } => {
                 text_block(text, 16_000)?;
@@ -291,10 +306,11 @@ impl EvidenceArgs {
         // 同じ文面でも申告した利用者が異なれば別の根拠なので、申告だけ登録者を重複判定に含める。
         let claimant =
             matches!(self.evidence, EvidenceInput::PersonalStatement { .. }).then_some(actor_id);
-        let canonical = json!([self.source_kind, self.evidence, claimant]);
+        let source_kind = self.source_kind.unwrap_or_default();
+        let canonical = json!([source_kind, self.evidence, claimant]);
         let hash = fingerprint(&canonical, b"horse:inline-evidence:v1\0")?;
         Ok(RegisterEvidence::Inline {
-            source_kind: self.source_kind.as_str().to_owned(),
+            source_kind: source_kind.as_str().to_owned(),
             title: self.title.unwrap_or_else(|| label.to_owned()),
             hash,
             content: json!({
@@ -304,6 +320,15 @@ impl EvidenceArgs {
             }),
         })
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachPurchaseEvidenceArgs {
+    household_id: Uuid,
+    purchase_id: String,
+    document_id: Uuid,
+    rationale: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -515,12 +540,35 @@ pub(super) async fn execute(
             let args: EvidenceArgs = decode(args)?;
             let principal = principal(caller, households, args.household_id)?;
             let evidence = args.storage(principal.member_id)?;
-            let (document_id, created) = storage::register_evidence(pool, principal, evidence)
+            let (stored, created) = storage::register_evidence(pool, principal, evidence)
                 .await
                 .map_err(storage_error)?;
             json!({
-                "document_id": document_id,
+                "document_id": stored.document_id,
                 "source_reference": "evidence",
+                "title": stored.title,
+                "source_kind": stored.source_kind,
+                "created": created,
+            })
+        }
+        Operation::AttachPurchaseEvidence => {
+            let args: AttachPurchaseEvidenceArgs = decode(args)?;
+            let principal = principal(caller, households, args.household_id)?;
+            let purchase_id = parse_purchase_id(&args.purchase_id)?;
+            optional_text(args.rationale.as_deref(), 2000)?;
+            let (link_id, created) = storage::attach_purchase_evidence(
+                pool,
+                principal,
+                purchase_id,
+                args.document_id,
+                args.rationale,
+            )
+            .await
+            .map_err(storage_error)?;
+            json!({
+                "purchase_id": horse_graphql_api::node_id::encode(horse_graphql_api::node_id::NodeKind::Purchase, purchase_id).as_str(),
+                "document_id": args.document_id,
+                "link_id": link_id,
                 "created": created,
             })
         }
@@ -546,16 +594,7 @@ pub(super) async fn execute(
         Operation::Link | Operation::Unlink => {
             let args: LinkArgs = decode(args)?;
             let principal = principal(caller, households, args.household_id)?;
-            let purchase_id = Uuid::parse_str(&args.purchase_id)
-                .ok()
-                .or_else(|| {
-                    horse_graphql_api::node_id::decode(
-                        &args.purchase_id,
-                        horse_graphql_api::node_id::NodeKind::Purchase,
-                    )
-                    .ok()
-                })
-                .ok_or_else(|| invalid("Use a purchase ID returned by Horse."))?;
+            let purchase_id = parse_purchase_id(&args.purchase_id)?;
             let action = if matches!(operation, Operation::Link) {
                 Action::Link(purchase_id)
             } else {
@@ -593,6 +632,18 @@ pub(super) async fn execute(
         }
     };
     Ok(CallToolResult::structured(result))
+}
+
+fn parse_purchase_id(id: &str) -> Result<Uuid, ErrorData> {
+    text_field(id, 128)?;
+    Uuid::parse_str(id)
+        .ok()
+        .or_else(|| {
+            horse_graphql_api::node_id::decode(id, horse_graphql_api::node_id::NodeKind::Purchase)
+                .ok()
+        })
+        .filter(|id| !id.is_nil())
+        .ok_or_else(|| invalid("Use a purchase ID returned by Horse."))
 }
 
 fn observation_change(

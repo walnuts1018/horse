@@ -8,8 +8,6 @@ export type OfflineDraftScope = {
   members?: Array<{ id: string; name: string }>;
 };
 
-type KeyValueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
 function isId(value: unknown): value is string {
   return (
     typeof value === "string" && value === value.trim() && value.length > 0 && value.length <= 200
@@ -60,9 +58,11 @@ export function parseOfflineDraftScope(value: string | null): OfflineDraftScope 
   }
 }
 
-export function readOfflineDraftScope(storage: KeyValueStorage = window.localStorage) {
+export function readOfflineDraftScope(storage?: Pick<Storage, "getItem">) {
   try {
-    return parseOfflineDraftScope(storage.getItem(offlineDraftScopeStorageKey));
+    return parseOfflineDraftScope(
+      (storage ?? window.localStorage).getItem(offlineDraftScopeStorageKey),
+    );
   } catch {
     return undefined;
   }
@@ -71,13 +71,13 @@ export function readOfflineDraftScope(storage: KeyValueStorage = window.localSto
 export function writeOfflineDraftScope(
   memberId: string,
   householdId: string,
-  storage: KeyValueStorage = window.localStorage,
+  storage: Pick<Storage, "setItem"> | undefined = undefined,
   accounts?: readonly { id: string; name: string }[],
   members?: readonly { id: string; name: string }[],
 ) {
   if (!isId(memberId) || !isId(householdId)) return false;
   try {
-    storage.setItem(
+    (storage ?? window.localStorage).setItem(
       offlineDraftScopeStorageKey,
       JSON.stringify({
         version: 1,
@@ -93,9 +93,9 @@ export function writeOfflineDraftScope(
   }
 }
 
-export function clearOfflineDraftScope(storage: KeyValueStorage = window.localStorage) {
+export function clearOfflineDraftScope(storage?: Pick<Storage, "removeItem">) {
   try {
-    storage.removeItem(offlineDraftScopeStorageKey);
+    (storage ?? window.localStorage).removeItem(offlineDraftScopeStorageKey);
   } catch {
     // Storageが利用できない場合はオフライン下書きを開かない。
   }

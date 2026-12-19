@@ -5,6 +5,7 @@ import type { AppPage } from "../app-page";
 import { readHousehold, readHouseholds } from "../../entities/household";
 import { ApiError, getViewer, type Household } from "../../shared/api";
 import { errorMessage, toError } from "../../shared/lib";
+import { chooseHousehold, readLastHousehold, rememberHousehold } from "./last-household";
 import { clearOfflineDraftScope } from "./offline-draft-scope";
 
 type Viewer = { id: string; displayName: string; email?: string };
@@ -24,6 +25,7 @@ export function useHouseholdSession({
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [households, setHouseholds] = useState<HouseholdSummary[]>([]);
   const [household, setHousehold] = useState<Household | null>(null);
+  const [preferredHousehold, setPreferredHousehold] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const sessionRequest = useRef<AbortController>(null);
@@ -49,33 +51,43 @@ export function useHouseholdSession({
     householdLoadErrorState && householdLoadErrorState.id === householdId
       ? householdLoadErrorState.message
       : "";
-  const redirectHouseholdId = householdId ? undefined : households[0]?.id;
+  const redirectHouseholdId =
+    !loading && viewer && !householdId
+      ? chooseHousehold(households, preferredHousehold)
+      : undefined;
   const householdUnavailable = Boolean(householdId && !hasRequestedHousehold);
 
-  const loadHousehold = useCallback((id: string, clearError = true) => {
-    const requestSequence = ++householdRequestSequence.current;
-    loadingHouseholdId.current = id;
-    if (clearError) setHouseholdLoadErrorState(null);
-    void readHousehold(id)
-      .then((data) => {
-        if (householdRequestSequence.current !== requestSequence) return;
-        loadingHouseholdId.current = undefined;
-        setHousehold(data);
-        setHouseholds((current) =>
-          current.map((item) => (item.id === data.id ? { ...item, name: data.name } : item)),
-        );
-        setHouseholdLoadErrorState(null);
-      })
-      .catch((reason: unknown) => {
-        if (householdRequestSequence.current !== requestSequence) return;
-        loadingHouseholdId.current = undefined;
-        setHouseholdLoadErrorState({
-          id,
-          message: errorMessage(reason) || "家計簿を読み込めませんでした",
+  const loadHousehold = useCallback(
+    (id: string, clearError = true) => {
+      const requestSequence = ++householdRequestSequence.current;
+      loadingHouseholdId.current = id;
+      if (clearError) setHouseholdLoadErrorState(null);
+      void readHousehold(id)
+        .then((data) => {
+          if (householdRequestSequence.current !== requestSequence) return;
+          loadingHouseholdId.current = undefined;
+          setHousehold(data);
+          if (viewer && getCurrentHouseholdId() === data.id) {
+            setPreferredHousehold(data.id);
+            rememberHousehold(viewer.id, data.id);
+          }
+          setHouseholds((current) =>
+            current.map((item) => (item.id === data.id ? { ...item, name: data.name } : item)),
+          );
+          setHouseholdLoadErrorState(null);
+        })
+        .catch((reason: unknown) => {
+          if (householdRequestSequence.current !== requestSequence) return;
+          loadingHouseholdId.current = undefined;
+          setHouseholdLoadErrorState({
+            id,
+            message: errorMessage(reason) || "家計簿を読み込めませんでした",
+          });
         });
-      });
-    return requestSequence;
-  }, []);
+      return requestSequence;
+    },
+    [getCurrentHouseholdId, viewer],
+  );
 
   const cancelHouseholdRequest = useCallback((requestSequence: number) => {
     if (householdRequestSequence.current !== requestSequence) return;
@@ -90,6 +102,7 @@ export function useHouseholdSession({
     void Promise.all([getViewer(), readHouseholds()])
       .then(([session, householdList]) => {
         if (request.signal.aborted) return;
+        setPreferredHousehold(readLastHousehold(session.id));
         setViewer(session);
         setHouseholds(householdList);
       })
@@ -183,18 +196,21 @@ export function useHouseholdSession({
     [households, household?.id, householdId, navigateToHouseholdPage, page, loadHousehold],
   );
 
-  const leaveHouseholdSession = useCallback((leftHouseholdId: string): string | undefined => {
-    householdRequestSequence.current++;
-    householdRefreshSequence.current++;
-    loadingHouseholdId.current = undefined;
-    clearOfflineDraftScope();
-    const remaining = householdsRef.current.filter((item) => item.id !== leftHouseholdId);
-    householdsRef.current = remaining;
-    setHouseholds(remaining);
-    setHousehold((current) => (current?.id === leftHouseholdId ? null : current));
-    setHouseholdLoadErrorState((current) => (current?.id === leftHouseholdId ? null : current));
-    return remaining[0]?.id;
-  }, []);
+  const leaveHouseholdSession = useCallback(
+    (leftHouseholdId: string): string | undefined => {
+      householdRequestSequence.current++;
+      householdRefreshSequence.current++;
+      loadingHouseholdId.current = undefined;
+      clearOfflineDraftScope();
+      const remaining = householdsRef.current.filter((item) => item.id !== leftHouseholdId);
+      householdsRef.current = remaining;
+      setHouseholds(remaining);
+      setHousehold((current) => (current?.id === leftHouseholdId ? null : current));
+      setHouseholdLoadErrorState((current) => (current?.id === leftHouseholdId ? null : current));
+      return chooseHousehold(remaining, preferredHousehold);
+    },
+    [preferredHousehold],
+  );
 
   return {
     viewer,

@@ -226,6 +226,48 @@ test("開けない家計簿リンクから別の家計簿に無断で移動し�
   await expect(page.getByRole("heading", { name: "帳簿" })).toBeVisible();
 });
 
+test("同じブラウザで開き直すと最後の家計簿に戻り、招待を先に確認できる", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const suffix = crypto.randomUUID().slice(0, 6);
+  const names = [`家計簿A ${suffix}`, `家計簿B ${suffix}`] as const;
+  const ids = [
+    await seedHousehold(page, request, baseURL!, names[0]),
+    await seedHousehold(page, request, baseURL!, names[1]),
+  ] as const;
+  const result = await request.post("/graphql", {
+    headers: { origin: baseURL!, cookie: `horse_session=${sessionToken}` },
+    data: { query: "{ households { id } }" },
+  });
+  const {
+    data: { households },
+  } = z
+    .object({ data: z.object({ households: z.array(z.object({ id: z.string() })) }) })
+    .parse(await result.json());
+  const chosen = households[0]?.id === ids[0] ? 1 : 0;
+  const previous = chosen === 0 ? 1 : 0;
+  await page.goto(`/households/${ids[previous]}`);
+  await expect(page.getByRole("heading", { name: names[previous], exact: true })).toBeVisible();
+  await page.goto(`/households/${ids[chosen]}`);
+  await expect(page.getByRole("heading", { name: names[chosen], exact: true })).toBeVisible();
+
+  const context = page.context();
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto("/");
+  await expect(reopened).toHaveURL(`/households/${ids[chosen]}`);
+  await expect(reopened.getByRole("heading", { name: names[chosen], exact: true })).toBeVisible();
+
+  await reopened.goto("/#invite=fixture-pending-invitation");
+  const invitation = reopened.getByRole("region", { name: "家計簿への招待" });
+  await expect(invitation).toBeVisible();
+  await expect(reopened).toHaveURL("/");
+  await invitation.getByRole("button", { name: "閉じる" }).click();
+  await expect(reopened).toHaveURL(`/households/${ids[chosen]}`);
+});
+
 test("セッション取得が一時的に失敗したときは再ログインを要求しない", async ({
   page,
   request,
