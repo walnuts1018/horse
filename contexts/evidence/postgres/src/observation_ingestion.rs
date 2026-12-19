@@ -124,12 +124,12 @@ pub async fn register_evidence(
                         "UPDATE source_documents
                          SET source_kind = COALESCE($4, source_kind),
                              metadata = metadata
-                                 || CASE WHEN $3::text IS NULL THEN '{}'::jsonb
+                                 || CASE WHEN $3::text IS NULL THEN '{{}}'::jsonb
                                          ELSE jsonb_build_object('evidenceTitle', $3) END
                                  || CASE WHEN $4::text IS DISTINCT FROM source_kind AND $4 IS NOT NULL
                                               AND NOT (metadata ? 'uploadedSourceKind')
                                          THEN jsonb_build_object('uploadedSourceKind', source_kind)
-                                         ELSE '{}'::jsonb END
+                                         ELSE '{{}}'::jsonb END
                          WHERE household_id = $1 AND id = $2
                          RETURNING {REGISTERED_EVIDENCE_COLUMNS}",
                     ))
