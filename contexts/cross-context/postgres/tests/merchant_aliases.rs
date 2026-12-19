@@ -115,6 +115,7 @@ async fn explicit_store_aliases_join_search_and_spending_without_rewriting_origi
                     minimum_amount: None,
                     maximum_amount: None,
                     amount_target: PurchaseAmountTarget::Purchase,
+                    highest_amount_first: false,
                 },
                 None,
                 None,
