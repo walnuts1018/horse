@@ -67,7 +67,7 @@ pub(super) const READ_TOOLS: [ReadTool; 8] = [
     },
     ReadTool {
         name: "list_pending_reviews",
-        description: "Count pending purchases, independently pending items in confirmed purchases, and pending transfers. Source group totals can overlap when evidence comes from multiple sources.",
+        description: "Count pending purchases and transfers. Source group totals can overlap when evidence comes from multiple sources.",
         parameters: ReadParameters::Pending,
     },
 ];

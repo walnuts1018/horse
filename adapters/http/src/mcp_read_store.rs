@@ -35,7 +35,7 @@ pub(super) async fn items(
                 WHERE hm.household_id = $1 AND hm.member_id = $2 AND hm.left_at IS NULL
             )
               AND strpos(lower(i.name), lower($3)) > 0
-              AND i.review_status <> 'rejected' AND p.review_status <> 'rejected'
+              AND p.review_status <> 'rejected'
         ), page AS (
             SELECT * FROM items
             WHERE $4 IS NULL OR (occurred_at, id) < (
@@ -101,7 +101,6 @@ pub(super) async fn pending(
     household: &HouseholdContext,
 ) -> Result<Value, ErrorData> {
     let mut conn = pool.get().await.map_err(query_error)?;
-    // 親の会計が未確認なら明細も会計の合計に含まれるため、明細単体の未確認は確認済み会計から集計する。
     sql_query(
         r"
         WITH allowed AS (
@@ -109,19 +108,13 @@ pub(super) async fn pending(
             WHERE household_id = $1 AND member_id = $2 AND left_at IS NULL
         ), pending AS (
             SELECT 'purchase'::text AS kind, p.id, p.id AS purchase_id, NULL::uuid AS transfer_id,
-                   NULL::uuid AS item_id, NULLIF(p.merchant, '') AS merchant,
+                   NULLIF(p.merchant, '') AS merchant,
                    COALESCE((SELECT sum(i.amount_yen) FROM purchase_items i
                              WHERE i.household_id = $1 AND i.purchase_id = p.id), 0) AS amount_yen
             FROM purchases p
             WHERE p.household_id = $1 AND p.review_status = 'pending' AND EXISTS (SELECT 1 FROM allowed)
             UNION ALL
-            SELECT 'purchase_item', i.id, p.id, NULL, i.id, NULLIF(p.merchant, ''), i.amount_yen
-            FROM purchase_items i
-            JOIN purchases p ON p.household_id = i.household_id AND p.id = i.purchase_id
-            WHERE i.household_id = $1 AND i.review_status = 'pending' AND p.review_status = 'confirmed'
-              AND EXISTS (SELECT 1 FROM allowed)
-            UNION ALL
-            SELECT 'transfer', t.id, NULL, t.id, NULL, NULL, t.amount_yen
+            SELECT 'transfer', t.id, NULL, t.id, NULL, t.amount_yen
             FROM transfers t
             WHERE t.household_id = $1 AND t.review_status = 'pending' AND EXISTS (SELECT 1 FROM allowed)
         ), groups AS (
@@ -133,8 +126,7 @@ pub(super) async fn pending(
                 JOIN (
                     SELECT e.source_document_id FROM evidence_links e
                     WHERE e.household_id = $1 AND (
-                        (e.purchase_id = k.purchase_id AND (k.item_id IS NULL OR e.item_id IS NULL OR e.item_id = k.item_id))
-                        OR e.transfer_id = k.transfer_id
+                        e.purchase_id = k.purchase_id OR e.transfer_id = k.transfer_id
                     )
                     UNION
                     SELECT c.source_document_id FROM source_confirmations c
@@ -313,4 +305,83 @@ async fn duplicate_candidates(
 fn query_error(error: impl std::fmt::Display) -> ErrorData {
     tracing::warn!(%error, "MCP household query failed");
     ErrorData::internal_error("The requested data could not be loaded.", None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diesel_async::SimpleAsyncConnection;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn item_search_and_pending_review_use_purchase_status() {
+        let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+        horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+        let pool = horse_postgres_common::connect(postgres.connection_url())
+            .await
+            .unwrap();
+        pool.get()
+            .await
+            .unwrap()
+            .batch_execute(
+                "INSERT INTO households (id, name) VALUES
+                    ('00000000-0000-0000-0000-000000000001', 'Fixture');
+                 INSERT INTO members (id, oidc_subject, display_name) VALUES
+                    ('00000000-0000-0000-0000-000000000002', 'fixture-member', 'Member'),
+                    ('00000000-0000-0000-0000-000000000003', 'fixture-outsider', 'Outsider');
+                 INSERT INTO household_members (household_id, member_id, role) VALUES
+                    ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'OWNER');
+                 INSERT INTO purchases (id, household_id, occurred_at, merchant, created_by, review_status, allocation_rule_version)
+                    SELECT uuid, '00000000-0000-0000-0000-000000000001', now(),
+                           'Fixture shop', '00000000-0000-0000-0000-000000000002', status, 0
+                    FROM (VALUES
+                        ('00000000-0000-0000-0000-000000000051'::uuid, 'pending'),
+                        ('00000000-0000-0000-0000-000000000052'::uuid, 'rejected')
+                    ) AS purchase(uuid, status);
+                 INSERT INTO purchase_items (id, household_id, purchase_id, name, amount_yen) VALUES
+                    ('00000000-0000-0000-0000-000000000061', '00000000-0000-0000-0000-000000000001',
+                     '00000000-0000-0000-0000-000000000051', 'Fixture first', 100),
+                    ('00000000-0000-0000-0000-000000000062', '00000000-0000-0000-0000-000000000001',
+                     '00000000-0000-0000-0000-000000000051', 'Fixture second', 200),
+                    ('00000000-0000-0000-0000-000000000063', '00000000-0000-0000-0000-000000000001',
+                     '00000000-0000-0000-0000-000000000052', 'Fixture rejected', 400);",
+            )
+            .await
+            .unwrap();
+
+        let mut household = HouseholdContext {
+            household_id: Uuid::from_u128(1),
+            actor_id: Uuid::from_u128(2),
+            name: "Fixture".into(),
+        };
+        let search = items(&pool, &household, "fixture", None, 50).await.unwrap();
+        let names: Vec<_> = search["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Fixture second", "Fixture first"]);
+
+        let pending_reviews = pending(&pool, &household).await.unwrap();
+        assert_eq!(
+            pending_reviews["totals"],
+            json!([{"kind": "purchase", "pending_count": 1, "total_yen": 300}])
+        );
+        assert_eq!(
+            pending_reviews["by_merchant_and_source"],
+            json!([{"kind": "purchase", "merchant": "Fixture shop", "source_kind": null,
+                    "pending_count": 1, "total_yen": 300}])
+        );
+
+        household.actor_id = Uuid::from_u128(3);
+        assert_eq!(
+            pending(&pool, &household).await.unwrap()["totals"],
+            json!([])
+        );
+        assert_eq!(
+            items(&pool, &household, "fixture", None, 50).await.unwrap()["items"],
+            json!([])
+        );
+    }
 }
