@@ -415,8 +415,10 @@ pub(super) async fn purchase_context(
                 SELECT q.id, q.proposed_by, m.display_name AS actor_name, q.created_at, q.base_revision,
                        q.reason, q.previous, q.proposed,
                        CASE WHEN q.approval IS NOT NULL THEN 'applied'
+                            WHEN q.superseded_by IS NOT NULL THEN 'superseded'
                             WHEN q.base_revision <> p.revision THEN 'stale' ELSE 'pending' END AS status,
-                       (q.approval IS NULL AND q.base_revision <> p.revision) AS stale
+                       q.superseded_by,
+                       (q.approval IS NULL AND q.superseded_by IS NULL AND q.base_revision <> p.revision) AS stale
                 FROM mcp_purchase_correction_proposals q
                 JOIN members m ON m.id = q.proposed_by
                 WHERE q.household_id = p.household_id AND q.purchase_id = p.id

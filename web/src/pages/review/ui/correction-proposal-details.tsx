@@ -8,8 +8,15 @@ import { formatYen } from "../../../shared/lib";
 const conflictLabels: Record<string, string> = {
   stale: "会計が更新されたため、最新の内容で提案し直してください。",
   already_applied: "すでに適用されています。",
+  superseded: "新しい提案に差し替えられました。新しい提案を選んでください。",
   multiple_proposals: "変更が重なる提案です。同じ会計から1件だけ選んでください。",
   unsupported_purchase: "この会計は訂正提案から変更できません。",
+  recorded_adjustments:
+    "調整履歴がある会計です。帳簿の「会計の訂正」で差額の訂正を確認してください。",
+  legacy_accounting:
+    "旧形式で計上した会計です。帳簿の「会計の訂正」で変更できる項目を確認してください。",
+  unknown_payer: "支払元を確定してから訂正してください。",
+  replacement_date: "会計日は一括置換できません。帳簿の「会計の訂正」で日付を確認してください。",
   invalid_proposal: "提案された変更の内容を確認してください。",
 };
 

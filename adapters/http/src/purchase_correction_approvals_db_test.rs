@@ -76,8 +76,12 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
         .await
         .unwrap()
     };
-    let first = record(purchase_a, Uuid::from_u128(0x40), "first".into(), 1_200).await;
-    let duplicate = record(purchase_a, Uuid::from_u128(0x40), "duplicate".into(), 1_300).await;
+    let previous = record(purchase_a, Uuid::from_u128(0x40), "first".into(), 1_300).await;
+    let first = record(purchase_a, Uuid::from_u128(0x40), "duplicate".into(), 1_200).await;
+    assert_eq!(
+        record(purchase_a, Uuid::from_u128(0x40), "first".into(), 1_300).await,
+        previous
+    );
     let second = record(purchase_b, Uuid::from_u128(0x50), "second".into(), 1_600).await;
     let actor_arg = |id| (id == actor.household_id).then_some(actor.member_id);
     let run_mcp = async |name, fields: Value| {
@@ -93,19 +97,14 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
 
     let conflict = run_mcp(
         PREVIEW,
-        json!({"household_id":actor.household_id,"proposal_ids":[first, duplicate]}),
+        json!({"household_id":actor.household_id,"proposal_ids":[first, previous]}),
     )
     .await
     .unwrap();
     assert!(conflict["preview_id"].is_null());
-    assert!(
-        conflict["conflicts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row["reason"] == "multiple_proposals")
-    );
-    assert_eq!(conflict["conflicts"].as_array().unwrap().len(), 2);
+    assert_eq!(conflict["conflicts"].as_array().unwrap().len(), 1);
+    assert_eq!(conflict["conflicts"][0]["proposal_id"], json!(previous));
+    assert_eq!(conflict["conflicts"][0]["reason"], "superseded");
 
     let request = json!({"household_id":actor.household_id,"proposal_ids":[second, first]});
     let preview = run_mcp(PREVIEW, request.clone()).await.unwrap();

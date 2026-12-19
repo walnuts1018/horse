@@ -26,7 +26,7 @@ use crate::{
     purchase_command_result::{
         PurchaseCommandResult, PurchaseCommandResultError, load_purchase_command_results_on,
     },
-    purchase_correction_approvals::eligible,
+    purchase_correction_approvals::{CorrectionBlock, eligible},
     schema::public::{categories, purchase_item_member_allocations, purchase_items, purchases},
 };
 
@@ -36,6 +36,7 @@ pub enum Error {
     Conflict,
     Invalid,
     CancellationUnavailable,
+    Blocked(CorrectionBlock),
     Persistence,
 }
 
@@ -262,7 +263,7 @@ pub async fn editable_purchase(
             let eligibility = eligible(conn, household, purchase).await?;
             Ok((record.status == "POSTED"
                 && record.review_status == ReviewStatus::Confirmed
-                && !eligibility.financial_history)
+                && eligibility.block().is_none())
                 .then_some(record))
         })
     })
@@ -280,11 +281,11 @@ pub async fn inspect(
     with_transaction(pool, move |conn| {
         Box::pin(async move {
             let household = authorize_purchase(conn, actor, purchase).await?;
-            if eligible(conn, household, purchase).await?.financial_history {
+            if let Some(reason) = eligible(conn, household, purchase).await?.block() {
                 return Err(reject(if patch.cancel == Some(true) {
                     Error::CancellationUnavailable
                 } else {
-                    Error::Invalid
+                    Error::Blocked(reason)
                 }));
             }
             let planned = plan(conn, household, purchase, revision, &patch, Utc::now()).await?;

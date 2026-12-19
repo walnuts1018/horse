@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, QueryableByName, sql_query,
     sql_types::{BigInt, Binary, Jsonb, Text, Uuid as SqlUuid},
@@ -11,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::schema::public::{categories, purchase_items, purchases};
+use crate::{
+    purchase_correction_approvals::{CorrectionBlock, eligible, replacement_block},
+    schema::public::{categories, purchase_items, purchases},
+};
 
 pub struct CorrectionProposalInput {
     pub household_id: Uuid,
@@ -30,6 +34,7 @@ pub struct CorrectionProposalInput {
 pub enum CorrectionProposalError {
     NotFound,
     InvalidReference,
+    Blocked(CorrectionBlock),
     Conflict,
     Persistence,
 }
@@ -321,17 +326,43 @@ async fn record_one(
             Err(conflict())
         };
     }
-    let (review_status, revision) = purchases::table
+    let (status, review_status, revision, occurred_at) = purchases::table
         .filter(purchases::household_id.eq(input.household_id))
         .filter(purchases::id.eq(input.purchase_id))
-        .for_share()
-        .select((purchases::review_status, purchases::revision))
-        .first::<(String, i64)>(conn)
+        .for_update()
+        .select((
+            purchases::status,
+            purchases::review_status,
+            purchases::revision,
+            purchases::occurred_at,
+        ))
+        .first::<(String, String, i64, DateTime<Utc>)>(conn)
         .await
         .optional()?
         .ok_or_else(not_found)?;
-    if review_status != "confirmed" || revision != input.expected_revision {
+    if status != "POSTED" || review_status != "confirmed" || revision != input.expected_revision {
         return Err(conflict());
+    }
+    let blocked = |reason| TransactionError::Workflow(CorrectionProposalError::Blocked(reason));
+    if let Some(reason) = eligible(conn, input.household_id, input.purchase_id).await?.block() {
+        return Err(blocked(reason));
+    }
+    if input.proposed.get("webPatch").is_none() {
+        let next = input
+            .proposed
+            .get("occurredAt")
+            .and_then(Value::as_str)
+            .and_then(|time| DateTime::parse_from_rfc3339(time).ok())
+            .map(|time| time.with_timezone(&Utc))
+            .ok_or_else(invalid)?;
+        let unknown_payer = input
+            .proposed
+            .pointer("/recording/payer/kind")
+            .and_then(Value::as_str)
+            == Some("UNKNOWN");
+        if let Some(reason) = replacement_block(occurred_at, next, unknown_payer, Utc::now()) {
+            return Err(blocked(reason));
+        }
     }
     let active = household_postgres::household_access::member_ids_for_household(
         conn,
@@ -398,6 +429,7 @@ async fn record_one(
     .bind::<SqlUuid, _>(input.purchase_id)
     .get_result::<Snapshot>(conn).await?.previous;
     let id = Uuid::now_v7();
+    let shared = input.proposed.get("webPatch").is_none();
     sql_query(
         "INSERT INTO mcp_purchase_correction_proposals
          (id, household_id, purchase_id, proposed_by, base_revision, idempotency_key, reason, previous, proposed)
@@ -413,6 +445,19 @@ async fn record_one(
     .bind::<Jsonb, _>(snapshot)
     .bind::<Jsonb, _>(input.proposed)
     .execute(conn).await?;
+    if shared {
+        sql_query(
+            "UPDATE mcp_purchase_correction_proposals
+             SET superseded_by = $3
+             WHERE household_id = $1 AND purchase_id = $2 AND id <> $3
+               AND approval IS NULL AND superseded_by IS NULL AND NOT (proposed ? 'webPatch')",
+        )
+        .bind::<SqlUuid, _>(input.household_id)
+        .bind::<SqlUuid, _>(input.purchase_id)
+        .bind::<SqlUuid, _>(id)
+        .execute(conn)
+        .await?;
+    }
     Ok(id)
 }
 

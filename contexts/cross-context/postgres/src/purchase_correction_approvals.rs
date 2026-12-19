@@ -82,6 +82,8 @@ struct Proposal {
     proposed: Value,
     #[diesel(sql_type = Bool)]
     applied: bool,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    superseded_by: Option<Uuid>,
     #[diesel(sql_type = Bool)]
     confirmed: bool,
     #[diesel(sql_type = Timestamptz)]
@@ -91,6 +93,8 @@ struct Proposal {
 fn proposal_status(row: &Proposal) -> &'static str {
     if row.applied {
         "applied"
+    } else if row.superseded_by.is_some() {
+        "superseded"
     } else if row.base_revision != row.current_revision || !row.confirmed {
         "stale"
     } else {
@@ -101,7 +105,7 @@ fn proposal_status(row: &Proposal) -> &'static str {
 const SELECT_PROPOSALS: &str = "
 SELECT q.id, q.proposed_by, q.purchase_id, q.base_revision, p.revision AS current_revision,
        p.merchant, p.occurred_at, q.reason, q.previous, q.proposed, q.created_at,
-       (q.approval IS NOT NULL) AS applied,
+       (q.approval IS NOT NULL) AS applied, q.superseded_by,
        (p.status = 'POSTED' AND p.review_status = 'confirmed') AS confirmed
 FROM mcp_purchase_correction_proposals q
 JOIN purchases p ON p.household_id = q.household_id AND p.id = q.purchase_id
@@ -124,6 +128,8 @@ pub struct ProposalView {
     previous: Value,
     proposed: Value,
     status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    superseded_by: Option<Uuid>,
     created_at: DateTime<Utc>,
 }
 
@@ -272,6 +278,7 @@ pub async fn list(
                             previous: row.previous,
                             proposed: row.proposed,
                             status,
+                            superseded_by: row.superseded_by,
                             created_at: row.created_at,
                         }
                     })
@@ -398,12 +405,86 @@ pub async fn apply(
     })).await.map_err(finish)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum CorrectionBlock {
+    RecordedAdjustments,
+    LegacyAccounting,
+    UnknownPayer,
+    ReplacementDate,
+}
+
+impl CorrectionBlock {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::RecordedAdjustments => "recorded_adjustments",
+            Self::LegacyAccounting => "legacy_accounting",
+            Self::UnknownPayer => "unknown_payer",
+            Self::ReplacementDate => "replacement_date",
+        }
+    }
+
+    pub fn japanese(self) -> &'static str {
+        match self {
+            Self::RecordedAdjustments => "調整履歴がある会計は置換できません。帳簿の「会計の訂正」で差額の訂正を確認してください。",
+            Self::LegacyAccounting => "旧形式で計上した会計は置換できません。帳簿の「会計の訂正」で利用できる変更を確認してください。",
+            Self::UnknownPayer => "支払元を確定してから訂正してください。",
+            Self::ReplacementDate => "一括置換で会計日を変更できません。帳簿の「会計の訂正」で日付を確認してください。",
+        }
+    }
+
+    pub fn english(self) -> &'static str {
+        match self {
+            Self::RecordedAdjustments => "This purchase has recorded adjustments, even when they net to zero. Do not replace it. Open the purchase correction form in the ledger to check whether a difference adjustment is available.",
+            Self::LegacyAccounting => "This purchase has legacy accounting records and cannot be replaced. Check the available changes in the purchase correction form in the ledger.",
+            Self::UnknownPayer => "Choose a known payer before proposing a replacement.",
+            Self::ReplacementDate => "Replacement proposals cannot change the Tokyo accounting date or use future times. Check the date in the purchase correction form in the ledger.",
+        }
+    }
+}
+
+pub(crate) fn replacement_block(
+    previous: DateTime<Utc>,
+    next: DateTime<Utc>,
+    unknown_payer: bool,
+    now: DateTime<Utc>,
+) -> Option<CorrectionBlock> {
+    if next > now
+        || previous > now
+        || next.with_timezone(&TOKYO_OFFSET).date_naive()
+            != previous.with_timezone(&TOKYO_OFFSET).date_naive()
+    {
+        Some(CorrectionBlock::ReplacementDate)
+    } else if unknown_payer {
+        Some(CorrectionBlock::UnknownPayer)
+    } else {
+        None
+    }
+}
+
 #[derive(QueryableByName)]
 pub(crate) struct SupportedPurchase {
     #[diesel(sql_type = BigInt)]
     pub(crate) total_yen: i64,
     #[diesel(sql_type = Bool)]
-    pub(crate) financial_history: bool,
+    legacy_accounting: bool,
+    #[diesel(sql_type = Bool)]
+    recorded_adjustments: bool,
+    #[diesel(sql_type = Bool)]
+    known_payer: bool,
+}
+
+impl SupportedPurchase {
+    pub(crate) fn block(&self) -> Option<CorrectionBlock> {
+        if self.recorded_adjustments {
+            Some(CorrectionBlock::RecordedAdjustments)
+        } else if self.legacy_accounting {
+            Some(CorrectionBlock::LegacyAccounting)
+        } else if !self.known_payer {
+            Some(CorrectionBlock::UnknownPayer)
+        } else {
+            None
+        }
+    }
 }
 
 pub(crate) async fn eligible(
@@ -415,12 +496,13 @@ pub(crate) async fn eligible(
         SELECT COALESCE((SELECT sum(i.amount_yen)::bigint FROM purchase_items i
                          WHERE i.household_id = $1 AND i.purchase_id = $2), 0) AS total_yen,
                (EXISTS(SELECT 1 FROM journals WHERE household_id = $1 AND source_id = $2)
-                OR EXISTS(SELECT 1 FROM recorded_purchase_adjustments WHERE household_id = $1 AND purchase_id = $2)
                 OR EXISTS(SELECT 1 FROM purchase_corrections WHERE household_id = $1 AND purchase_id = $2)
                 OR EXISTS(SELECT 1 FROM purchase_payments WHERE household_id = $1 AND purchase_id = $2)
                 OR EXISTS(SELECT 1 FROM purchase_allocations WHERE household_id = $1 AND purchase_id = $2)
-                OR NOT EXISTS(SELECT 1 FROM purchase_payers WHERE household_id = $1
-                              AND purchase_id = $2 AND kind IN ('MEMBER', 'SHARED'))) AS financial_history
+               ) AS legacy_accounting,
+               EXISTS(SELECT 1 FROM recorded_purchase_adjustments WHERE household_id = $1 AND purchase_id = $2) AS recorded_adjustments,
+               EXISTS(SELECT 1 FROM purchase_payers WHERE household_id = $1
+                      AND purchase_id = $2 AND kind IN ('MEMBER', 'SHARED')) AS known_payer
     ")
     .bind::<SqlUuid, _>(household)
     .bind::<SqlUuid, _>(purchase)
@@ -487,6 +569,7 @@ async fn evaluate(
     let mut seen = BTreeSet::new();
     let duplicate_targets = rows
         .iter()
+        .filter(|row| proposal_status(row) == "pending")
         .filter_map(|row| (!seen.insert(row.purchase_id)).then_some(row.purchase_id))
         .collect::<BTreeSet<_>>();
     let mut commands = Vec::new();
@@ -495,15 +578,14 @@ async fn evaluate(
         if row.proposed.get("webPatch").is_some() && row.proposed_by != actor.member_id {
             return Err(fail(Error::Forbidden));
         }
-        if row.applied || row.base_revision != row.current_revision || !row.confirmed {
-            summary.conflicts.push(conflict(
-                &row,
-                if row.applied {
-                    "already_applied"
-                } else {
-                    "stale"
-                },
-            ));
+        let unavailable = match proposal_status(&row) {
+            "applied" => Some("already_applied"),
+            "superseded" => Some("superseded"),
+            "stale" => Some("stale"),
+            _ => None,
+        };
+        if let Some(reason) = unavailable {
+            summary.conflicts.push(conflict(&row, reason));
             continue;
         }
         if duplicate_targets.contains(&row.purchase_id) {
@@ -511,10 +593,8 @@ async fn evaluate(
             continue;
         }
         let eligibility = eligible(conn, actor.household_id, row.purchase_id).await?;
-        if eligibility.financial_history {
-            summary
-                .conflicts
-                .push(conflict(&row, "unsupported_purchase"));
+        if let Some(reason) = eligibility.block() {
+            summary.conflicts.push(conflict(&row, reason.code()));
             continue;
         }
         if let Some(web_patch) = row.proposed.get("webPatch") {
@@ -565,16 +645,14 @@ async fn evaluate(
             continue;
         };
         let occurred_at = command.submitted.purchase.occurred_at.value();
-        if occurred_at > as_of
-            || row.occurred_at > as_of
-            || occurred_at.with_timezone(&TOKYO_OFFSET).date_naive()
-                != row.occurred_at.with_timezone(&TOKYO_OFFSET).date_naive()
-            || command.submitted.details.payer
-                == Some(bookkeeping_domain::purchase_payer::PurchasePayer::Unknown)
-        {
-            summary
-                .conflicts
-                .push(conflict(&row, "unsupported_purchase"));
+        if let Some(reason) = replacement_block(
+            row.occurred_at,
+            occurred_at,
+            command.submitted.details.payer
+                == Some(bookkeeping_domain::purchase_payer::PurchasePayer::Unknown),
+            as_of,
+        ) {
+            summary.conflicts.push(conflict(&row, reason.code()));
             continue;
         }
         let after_yen = command

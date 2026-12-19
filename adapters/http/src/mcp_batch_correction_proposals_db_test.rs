@@ -37,7 +37,9 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
          SELECT item::uuid, '00000000-0000-0000-0000-000000000001', purchase::uuid, 'Item', 900
          FROM (VALUES ('00000000-0000-0000-0000-000000000014','00000000-0000-0000-0000-000000000004'),
                       ('00000000-0000-0000-0000-000000000015','00000000-0000-0000-0000-000000000005'))
-            AS v(item,purchase);",
+            AS v(item,purchase);
+         INSERT INTO purchase_payers(purchase_id, household_id, kind)
+         SELECT id, household_id, 'SHARED' FROM purchases;",
     ).await.unwrap();
     let households = [HouseholdContext {
         household_id,
@@ -74,6 +76,31 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
         .as_object_mut()
         .unwrap()
         .remove("category_id");
+    conn.batch_execute(
+        "INSERT INTO recorded_purchase_adjustments (
+             id, operation_id, household_id, purchase_id, occurred_at, payer_kind,
+             amount_delta_yen, reason, created_by)
+         SELECT adjustment::uuid, adjustment::uuid, p.household_id, p.id, p.occurred_at,
+                'SHARED', delta, 'synthesized history', p.created_by
+         FROM purchases p CROSS JOIN
+            (VALUES ('00000000-0000-0000-0000-000000000060',100),
+                    ('00000000-0000-0000-0000-000000000061',-100)) AS a(adjustment, delta)
+         WHERE p.id = '00000000-0000-0000-0000-000000000005';",
+    ).await.unwrap();
+    let error = send(&input).await.unwrap_err();
+    assert_eq!(
+        error.data.unwrap(),
+        json!({"code":"recorded_adjustments","correction_index":1})
+    );
+    let count = sql_query("SELECT count(*) AS count FROM mcp_purchase_correction_proposals")
+        .get_result::<Count>(&mut *conn)
+        .await
+        .unwrap()
+        .count;
+    assert_eq!(count, 0);
+    conn.batch_execute("DELETE FROM recorded_purchase_adjustments")
+        .await
+        .unwrap();
     let result = send(&input).await.unwrap().structured_content.unwrap();
     assert_eq!(result["proposals"].as_array().unwrap().len(), 2);
     assert_eq!(result["applied"], false);

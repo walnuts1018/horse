@@ -17,7 +17,12 @@ import { formatWhen, PreviewDetails, ProposalVersions } from "./correction-propo
 
 import "./correction-proposals.css";
 
-const statusLabels = { pending: "未適用", stale: "会計が更新済み", applied: "適用済み" };
+const statusLabels = {
+  pending: "未適用",
+  stale: "会計が更新済み",
+  applied: "適用済み",
+  superseded: "新しい提案に差し替え済み",
+};
 type Attempt = { impact: CorrectionPreview; rows: CorrectionProposal[] };
 
 export function CorrectionProposalQueue({ household }: { household: Household }) {

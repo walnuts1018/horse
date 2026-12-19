@@ -579,6 +579,7 @@ fn proposal_tool_error(error: CorrectionProposalError, index: Option<usize>) -> 
             "CORRECTION_CONFLICT",
             "Check that the purchase is still confirmed at the expected revision and reuse the same idempotency key only with the same request.",
         ),
+        CorrectionProposalError::Blocked(reason) => (reason.code(), reason.english()),
         CorrectionProposalError::Persistence => {
             return ErrorData::internal_error("The correction proposal could not be saved.", None);
         }

@@ -155,6 +155,7 @@ pub(super) async fn draft(
             CorrectionProposalError::NotFound => selective::Error::NotFound,
             CorrectionProposalError::Conflict => selective::Error::Conflict,
             CorrectionProposalError::InvalidReference => selective::Error::Invalid,
+            CorrectionProposalError::Blocked(reason) => selective::Error::Blocked(reason),
             CorrectionProposalError::Persistence => selective::Error::Persistence,
         }),
     }
@@ -220,6 +221,7 @@ fn draft_error(error: selective::Error) -> Response {
             StatusCode::UNPROCESSABLE_ENTITY,
             "締め済みの期間、統合済みの会計、または旧方式の記録は取り消せません。",
         ),
+        selective::Error::Blocked(reason) => (StatusCode::CONFLICT, reason.japanese()),
         selective::Error::Persistence => (
             StatusCode::SERVICE_UNAVAILABLE,
             "訂正を処理できませんでした。",

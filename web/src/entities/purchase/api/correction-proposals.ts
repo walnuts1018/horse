@@ -9,7 +9,7 @@ const proposal = z.object({
   reason: z.string(),
   previous: z.unknown(),
   proposed: z.unknown(),
-  status: z.enum(["pending", "stale", "applied"]),
+  status: z.enum(["pending", "stale", "applied", "superseded"]),
   created_at: z.string(),
 });
 
