@@ -44,6 +44,7 @@ export function AnalysisControls({
             }}
           >
             <option value="annual">年次</option>
+            <option value={1}>1か月</option>
             <option value={3}>3か月</option>
             <option value={6}>6か月</option>
             <option value={12}>12か月</option>

@@ -32,7 +32,9 @@ export function useAnalysisPeriod(
   const period = filters.period ?? 6;
   const annual = period === "annual";
   const annualYear = filters.year ?? Number(currentMonth.slice(0, 4));
-  const months = annual ? monthRange(`${annualYear}-12`, 12) : monthRange(currentMonth, period);
+  const months = annual
+    ? monthRange(`${annualYear}-12`, 12)
+    : monthRange(period === 1 ? (filters.month ?? currentMonth) : currentMonth, period);
 
   return {
     annual,
