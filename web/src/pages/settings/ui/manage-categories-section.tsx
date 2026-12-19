@@ -55,9 +55,9 @@ export function ManageCategoriesSection({
                 maxLength={120}
                 disabled={disabled}
                 onChange={(event) => {
-                  const name = event.target.value;
-                  setCategoryNames((current) => ({ ...current, [category.id]: name }));
-                  if (name === category.name) onFormClean(`category:${category.id}`);
+                  const value = event.target.value;
+                  setCategoryNames((current) => ({ ...current, [category.id]: value }));
+                  if (value === category.name) onFormClean(`category:${category.id}`);
                   else onFormDirty(`category:${category.id}`);
                 }}
               />

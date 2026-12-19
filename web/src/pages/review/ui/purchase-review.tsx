@@ -475,7 +475,7 @@ function PurchaseReviewCard({
   const stale = conflict === purchase.revision;
   const decisionHintId = useId();
   const missingPayer = !canConfirmPurchase(purchase);
-  const editAvailable = Boolean(payer) || (purchase.status === "DRAFT" && missingPayer);
+  const editAvailable = Boolean(purchase.payer) || (purchase.status === "DRAFT" && missingPayer);
   const decisionHint =
     !submitting && !stale && !error
       ? memoEditor
