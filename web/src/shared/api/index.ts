@@ -272,5 +272,4 @@ export type {
   ReviewBatchMutation$variables,
 } from "./__generated__/ReviewBatchMutation.graphql";
 
-
 export { inlineEvidenceKinds, type PurchaseEvidence } from "./purchase-evidence";
