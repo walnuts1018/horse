@@ -56,7 +56,11 @@ test("全画面のストーリーがスマホ幅で横にはみ出さずに表�
       await expect(root.locator(":scope > *").first()).toBeVisible();
       await expect(page.locator(".sb-errordisplay")).toBeHidden();
       if (screen.id.endsWith("--narrow-filters")) {
-        await expect(root.getByRole("button", { name: "閉じる", exact: true })).toBeVisible();
+        const filters = page.getByRole("dialog", { name: "絞り込み" });
+        await expect(filters.getByRole("button", { name: "閉じる", exact: true })).toBeVisible();
+        await expect(filters.getByRole("button", { name: "適用", exact: true })).toBeInViewport({
+          ratio: 1,
+        });
       }
 
       const { contentWidth, viewportWidth } = await page.evaluate(() => ({
@@ -67,4 +71,39 @@ test("全画面のストーリーがスマホ幅で横にはみ出さずに表�
       expect.soft(errors).toEqual([]);
     });
   }
+});
+
+test("帳簿の絞り込みは一覧を動かさず、閉じると破棄され、適用すると反映される", async ({ page }) => {
+  const story = encodeURIComponent("画面-帳簿--purchases");
+  await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+  const trigger = page.getByRole("button", { name: "絞り込み", exact: true });
+  const dialog = page.getByRole("dialog", { name: "絞り込み" });
+  const activeFilters = page.locator('fieldset[aria-label="適用中の条件"]');
+  const purchaseList = page.locator(".ledger-list");
+  await expect(purchaseList).toBeVisible();
+  const initialY = (await purchaseList.boundingBox())?.y;
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "今月", exact: true }).click();
+  await expect(activeFilters).toHaveCount(0);
+  await expect.poll(async () => (await purchaseList.boundingBox())?.y).toBe(initialY);
+  await dialog.getByLabel("下限", { exact: true }).fill("1000");
+  await dialog.getByLabel("上限", { exact: true }).fill("500");
+  await expect(dialog.getByRole("button", { name: "適用", exact: true })).toBeDisabled();
+  await expect(dialog.getByText("上限は下限以上にしてください")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(activeFilters).toHaveCount(0);
+
+  await trigger.click();
+  await expect(dialog.getByRole("button", { name: "今月", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await dialog.getByRole("button", { name: "今月", exact: true }).click();
+  await dialog.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(activeFilters).toBeVisible();
+  await expect(trigger).toBeFocused();
 });

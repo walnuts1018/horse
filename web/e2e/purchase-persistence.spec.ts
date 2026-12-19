@@ -349,7 +349,11 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   await editedItem.press("Enter");
   await expect(page.getByText("保存済み", { exact: true })).toBeVisible();
   await page.reload();
-  const filtersButton = page.getByRole("button", { name: "絞り込み", exact: true });
+  const filtersButton = page.getByRole("button", {
+    name: "絞り込み",
+    exact: true,
+    includeHidden: true,
+  });
   await expect(page.getByLabel("開始月")).toBeHidden();
   await filtersButton.click();
   await page.getByRole("button", { name: "今月", exact: true }).click();
@@ -358,8 +362,12 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
     "aria-pressed",
     "true",
   );
+  await page
+    .getByRole("dialog", { name: "絞り込み" })
+    .getByRole("button", { name: "適用" })
+    .click();
+  await expect(page.getByRole("dialog", { name: "絞り込み" })).toBeHidden();
   await page.getByRole("button", { name: "条件をすべて解除" }).click();
-  await filtersButton.click();
   await page.getByRole("button", { name: "品目", exact: true }).click();
   await expect(page.getByText("青りんご", { exact: true })).toBeVisible();
   await expect(page.getByText("牛乳").first()).toBeVisible();
