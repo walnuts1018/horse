@@ -1,6 +1,8 @@
 import {
+  ApiError,
   inlineEvidenceKinds,
   isPurchaseEvidenceMemo,
+  isPurchaseEvidenceRationale,
   type PurchaseEvidence,
 } from "../../../shared/api";
 
@@ -40,6 +42,10 @@ function isPurchaseEvidence(value: unknown): value is PurchaseEvidence {
     typeof value.mimeType === "string" &&
     (!("filename" in value) || typeof value.filename === "string") &&
     (!("inline" in value) || value.inline === null || isInlineEvidence(value.inline)) &&
+    (!("linkId" in value) || typeof value.linkId === "string") &&
+    (!("rationale" in value) ||
+      value.rationale === null ||
+      isPurchaseEvidenceRationale(value.rationale)) &&
     (!("memo" in value) || value.memo === null || isPurchaseEvidenceMemo(value.memo)) &&
     (!("itemId" in value) || value.itemId === null || typeof value.itemId === "string") &&
     (!("region" in value) || value.region === null || isRegion(value.region))
@@ -72,4 +78,28 @@ function isRegion(value: unknown): value is NonNullable<PurchaseEvidence["region
     "right" in value &&
     typeof value.right === "number"
   );
+}
+
+export async function updateEvidenceRationale(
+  purchaseId: string,
+  linkId: string,
+  input: { text: string; expectedRevision: number },
+) {
+  const url = `/purchases/${encodeURIComponent(purchaseId)}/evidence/${encodeURIComponent(linkId)}/rationale`;
+  const response = await fetch(url, {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) {
+    const message =
+      response.status === 400
+        ? "関連付けの理由の文字数と入力内容を確認してください"
+        : "関連付けの理由を保存できませんでした";
+    throw new ApiError(message, undefined, response.status);
+  }
+  const payload: unknown = await response.json();
+  if (!isPurchaseEvidenceRationale(payload)) throw new Error("保存した理由を取得できませんでした");
+  return payload;
 }

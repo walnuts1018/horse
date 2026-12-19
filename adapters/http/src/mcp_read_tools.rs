@@ -61,7 +61,7 @@ pub(super) const READ_TOOLS: [ReadTool; 8] = [
     },
     ReadTool {
         name: "get_settlement",
-        description: "Read current unsettled balances, confirmed and pending effects, and amounts without an identified payer. Includes up to 25 recent shared deposits with notes. Optionally return a monthly view.",
+        description: "Read current unsettled balances, confirmed and pending effects, and amounts without an identified payer. Use shared_deposit_guidance for the default deposit plan when available; payment_guidance retains the existing personal transfer information. Includes up to 25 recent shared deposits with notes. Optionally return a monthly view.",
         parameters: ReadParameters::Settlement,
     },
     ReadTool {

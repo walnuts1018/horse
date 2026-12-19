@@ -1,6 +1,10 @@
 import { Link } from "@tanstack/react-router";
 
 import type { SettlementWithEvidence } from "../api/read-settlement";
+import type {
+  settlementDepositPlan,
+  sharedDepositDestination,
+} from "../model/settlement-deposit-plan";
 
 import { settlementDirections } from "../model/settlement-directions";
 import { formatSettlementYen } from "../model/settlement-view";
@@ -42,41 +46,88 @@ function DirectionalAmount({ amountYen }: { amountYen: number }) {
 export function SettlementActuals({
   settlement,
   householdId,
+  sharedDestination,
+  depositPlan,
+  canOpenDeposit,
+  pending,
+  onOpenDeposit,
 }: {
   settlement: SettlementWithEvidence | null;
-  householdId?: string;
+  householdId: string;
+  sharedDestination: ReturnType<typeof sharedDepositDestination> | null;
+  depositPlan: ReturnType<typeof settlementDepositPlan>;
+  canOpenDeposit: (memberId: string, amountYen: number) => boolean;
+  pending: boolean;
+  onOpenDeposit: (memberId: string, amountYen: number, trigger: HTMLButtonElement) => void;
 }) {
   const outstanding = settlement?.actuals;
   const directions =
     outstanding && settlementDirections(outstanding.members, outstanding.sharedCarryYen);
   const hasUnconfirmed = (outstanding?.unknownPayerYen ?? 0) > 0;
+  const shared = sharedDestination === "shared";
+  const credits = outstanding?.members.filter(({ netYen }) => netYen > 0) ?? [];
   return (
     <section className="panel settlement-statement" aria-labelledby="settlement-now">
       <div className="settlement-summary-heading">
         <h2 id="settlement-now">現在の未精算額</h2>
-        {directions?.isProposal && <span className="settlement-state">送金案</span>}
+        {!shared && directions?.isProposal && <span className="settlement-state">送金案</span>}
       </div>
       {outstanding && (
         <>
-          {directions ? (
-            directions.personal.length || directions.shared.length ? (
-              <>
-                {hasUnconfirmed && <p className="settlement-known-label">確認済みの取引</p>}
-                <DirectionRows
-                  label={directions.isProposal ? "メンバー間の送金案" : "メンバー間の未精算額"}
-                  rows={directions.personal}
-                />
-                <DirectionRows
-                  label={directions.isProposal ? "共用口座との送金案" : "共用口座との未精算額"}
-                  rows={directions.shared}
-                />
-              </>
-            ) : (
-              <p className="settlement-known-label">
-                {hasUnconfirmed ? "確認済みの取引に未精算額なし" : "未精算なし"}
-              </p>
-            )
-          ) : (
+          {shared ? (
+            <>
+              {depositPlan.every(({ amountYen }) => amountYen === 0) && (
+                <p className="settlement-known-label">
+                  {credits.length || depositPlan.length || hasUnconfirmed
+                    ? "確定分の入金は不要です。"
+                    : "未精算なし"}
+                </p>
+              )}
+              {depositPlan.length > 0 && (
+                <ul className="settlement-deposit-plan" aria-label="共用口座への入金の目安">
+                  {depositPlan.map(({ memberId, memberName, amountYen, pendingYen }) => (
+                    <li key={memberId}>
+                      <div>
+                        {amountYen > 0 && (
+                          <p className="settlement-plan-amount">
+                            {memberName}が共用口座へ{" "}
+                            <b className="settlement-number">{formatSettlementYen(amountYen)}</b>{" "}
+                            入金
+                          </p>
+                        )}
+                        {pendingYen !== null && (
+                          <small className="settlement-plan-outlook">
+                            {amountYen > 0
+                              ? "未確認分を含めると"
+                              : `${memberName}の未確認分を含めると`}{" "}
+                            {formatSettlementYen(pendingYen)}
+                          </small>
+                        )}
+                      </div>
+                      {amountYen > 0 && canOpenDeposit(memberId, amountYen) && (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          disabled={pending}
+                          aria-label={`${memberName}の入金を記録`}
+                          onClick={(event) =>
+                            onOpenDeposit(memberId, amountYen, event.currentTarget)
+                          }
+                        >
+                          入金を記録
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : directions?.personal.length ? (
+            <DirectionRows
+              label={directions.isProposal ? "メンバー間の送金案" : "メンバー間の未精算額"}
+              rows={directions.personal}
+            />
+          ) : outstanding.members.some(({ netYen }) => netYen !== 0) ? (
             <ul className="settlement-members" aria-label="メンバー別の未精算額">
               {outstanding.members.map(({ memberId, memberName, netYen }) => (
                 <li key={memberId} className="settlement-outstanding-row">
@@ -85,22 +136,54 @@ export function SettlementActuals({
                 </li>
               ))}
             </ul>
+          ) : (
+            <p className="settlement-known-label">
+              {hasUnconfirmed ? "確認済みの取引に未精算額なし" : "未精算なし"}
+            </p>
+          )}
+          {sharedDestination === "multiple" && (
+            <p className="settlement-known-label">
+              共用口座が複数あるため、入金先は自動で選びません。
+            </p>
           )}
           <dl className="settlement-breakdown">
             <div>
-              <dt>{outstanding.sharedCarryYen < 0 ? "共用の不足" : "共用の残り"}</dt>
+              <dt>
+                {outstanding.sharedCarryYen < 0
+                  ? "共用口座の不足（記録上）"
+                  : "共用口座の残り（記録上）"}
+              </dt>
               <dd>{formatSettlementYen(Math.abs(outstanding.sharedCarryYen))}</dd>
             </div>
             {outstanding.unknownPayerYen > 0 && (
               <div>
-                <dt>支払い元が未確認</dt>
+                <dt className="settlement-unallocated">支払い元未確認（精算対象外）</dt>
                 <dd>{formatSettlementYen(outstanding.unknownPayerYen)}</dd>
               </div>
             )}
           </dl>
+          {shared && !!directions?.personal.length && (
+            <details className="settlement-credit-detail">
+              <summary>個人に直接送る場合</summary>
+              <DirectionRows label="メンバー間の送金案" rows={directions.personal} />
+            </details>
+          )}
+          {shared && credits.length > 0 && (
+            <details className="settlement-credit-detail">
+              <summary>立替・過入金の差額</summary>
+              <ul className="settlement-members">
+                {credits.map(({ memberId, memberName, netYen }) => (
+                  <li key={memberId} className="settlement-outstanding-row">
+                    <b>{memberName || "元メンバー"}</b>
+                    <b className="settlement-number">{formatSettlementYen(netYen)}</b>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </>
       )}
-      {householdId && hasUnconfirmed && (
+      {(hasUnconfirmed || depositPlan.some(({ pendingYen }) => pendingYen !== null)) && (
         <Link
           className="text-button settlement-review-link"
           to="/households/$householdId/ledger"

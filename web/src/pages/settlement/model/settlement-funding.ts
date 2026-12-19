@@ -45,6 +45,7 @@ export function useSettlementFunding({
   const [entryOpen, setEntryOpen] = useState(false);
   const [entryError, setEntryError] = useState("");
   const inFlight = useRef(false);
+  const entryTrigger = useRef<HTMLButtonElement>(null);
   const memberId =
     draft.memberId || (household.members.length === 1 ? (household.members[0]?.id ?? "") : "");
   const amountYen = parseSettlementYen(draft.amount);
@@ -150,13 +151,9 @@ export function useSettlementFunding({
   };
 
   const record = async () => {
-    if (
-      formIssue ||
-      amountYen === null ||
-      occurredAt === null ||
-      date > formatTokyoDate(new Date().toISOString())
-    )
-      return;
+    const now = new Date().toISOString();
+    const currentDate = formatTokyoDate(now);
+    if (formIssue || amountYen === null || occurredAt === null || date > currentDate) return;
     try {
       if (getFundingIntent(household.id, memberId)) {
         setEntryError("先にこのメンバーの未送信の入金を再試行してください");
@@ -174,7 +171,7 @@ export function useSettlementFunding({
           householdId: household.id,
           memberId,
           amountYen,
-          occurredAt,
+          occurredAt: date === currentDate ? now : occurredAt,
           idempotencyKey,
         },
       },
@@ -191,8 +188,19 @@ export function useSettlementFunding({
     }
   };
 
+  const hasUnsavedFunding = Boolean(draft.amount || draft.memberId || draft.date);
+  const openSuggestedDeposit = (id: string, amount: number, trigger: HTMLButtonElement) => {
+    if (!isOpen || pendingFunding[id] || inFlight.current) return;
+    if (hasUnsavedFunding && draft.memberId !== id) return;
+    entryTrigger.current = trigger;
+    if (!hasUnsavedFunding) patchDraft({ memberId: id, amount: String(amount), date: null });
+    setEntryOpen(true);
+  };
+
   return {
     isOpen,
+    entryTrigger,
+    openSuggestedDeposit,
     date,
     maxDate: today,
     memberId,
@@ -201,7 +209,7 @@ export function useSettlementFunding({
     entryError,
     canSubmit: formIssue === null,
     formIssue,
-    hasUnsavedFunding: Boolean(draft.amount || draft.memberId || draft.date),
+    hasUnsavedFunding,
     pendingFunding,
     patchDraft,
     record,
