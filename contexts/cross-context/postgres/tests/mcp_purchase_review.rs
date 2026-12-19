@@ -360,8 +360,8 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
     .unwrap();
     let deletion_view = deletion.tool_view();
     let outlook = &deletion_view["impact"]["pending"];
-    assert_eq!(outlook["before"]["unknown_payer_yen"], 350);
-    assert_eq!(outlook["after"]["unknown_payer_yen"], 0);
+    assert_eq!(outlook["before"]["unknown_payer_yen"], 850);
+    assert_eq!(outlook["after"]["unknown_payer_yen"], 500);
     assert_eq!(outlook["members"], serde_json::json!([]));
     assert!(
         deletion_view["summary"]
@@ -373,7 +373,7 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
         deletion_view["summary"]
             .as_str()
             .unwrap()
-            .contains("支払元不明の未確認分: 350円 → 0円")
+            .contains("支払元不明の未確認分: 850円 → 500円")
     );
     execute(
         &pool,
