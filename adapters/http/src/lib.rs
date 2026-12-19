@@ -75,6 +75,10 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
                 .post(upload_document.layer(same_origin.clone()))
                 .layer(axum::extract::DefaultBodyLimit::max(42 << 20)),
         )
+        .route(
+            mcp::receipt_upload::PATH,
+            axum::routing::put(mcp::receipt_upload::upload),
+        )
         .route("/documents/{id}/content", get(document_content))
         .route(
             "/documents/{id}/memo",
