@@ -1,12 +1,12 @@
 use bookkeeping_application::actual_settlement::ActualSettlement;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use cross_context_postgres::{
     pending_settlement::{PendingFilters as PendingQuery, pending_rows, pending_totals},
     settlement_query::live_outstanding,
 };
 use diesel::{
     QueryableByName, sql_query,
-    sql_types::{Text, Uuid as SqlUuid},
+    sql_types::{Jsonb, Text, Timestamptz, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
 use horse_graphql_api::node_id::{NodeKind, encode};

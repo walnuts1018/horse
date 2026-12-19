@@ -424,7 +424,8 @@ pub(super) async fn execute(
         ReadParameters::Purchase => {
             let args: PurchaseArguments = arguments(input)?;
             let entry = household(args.household_id)?;
-            let purchase_id = match (args.purchase_id.as_deref(), args.idempotency_key.as_deref()) {
+            let input_ids = (args.purchase_id.as_deref(), args.idempotency_key.as_deref());
+            let requested_purchase_id = match input_ids {
                 (Some(id), None) if !id.is_empty() && id.len() <= 100 => id,
                 (None, Some(key)) if valid_purchase_registration_key(key) => {
                     let found = find_mcp_purchase_registration(
@@ -455,8 +456,8 @@ pub(super) async fn execute(
                     ));
                 }
             };
-            let canonical_id = decode(purchase_id, NodeKind::Purchase)
-                .or_else(|_| Uuid::parse_str(purchase_id))
+            let canonical_id = decode(requested_purchase_id, NodeKind::Purchase)
+                .or_else(|_| Uuid::parse_str(requested_purchase_id))
                 .map_err(|_| ErrorData::invalid_params("Use a valid purchase ID.", None))?;
             let data = query(
                 schema,
