@@ -9,6 +9,7 @@ use cross_context_application::{
 use cross_context_postgres::{
     financial_mutations::PostgresFinancialMutations,
     funding_mutation::PostgresFundingMutationHandler,
+    shared_deposit_revisions::{Change, Error, Replacement, Revise, Search, revise, search},
 };
 use diesel::{
     QueryableByName, sql_query,
@@ -159,7 +160,49 @@ async fn deposit_retries_are_exact_and_household_scoped_without_pool_setup() {
         ..transfer
     };
     let receipt = financial.record_transfer(transfer.clone()).await.unwrap();
-    assert_eq!(financial.record_transfer(transfer).await.unwrap(), receipt);
+    assert_eq!(
+        financial.record_transfer(transfer.clone()).await.unwrap(),
+        receipt
+    );
+    let gift = RecordTransferCommand {
+        kind: TransferKind::Gift,
+        amount_yen: 400,
+        idempotency_key: "actual-gift".into(),
+        request_fingerprint: [2; 32],
+        ..transfer.clone()
+    };
+    financial.record_transfer(gift).await.unwrap();
+    let opposite = RecordTransferCommand {
+        from_member_id: transfer.to_member_id,
+        to_member_id: transfer.from_member_id,
+        amount_yen: 700,
+        idempotency_key: "opposite-direction-settlement".into(),
+        request_fingerprint: [3; 32],
+        ..transfer.clone()
+    };
+    financial.record_transfer(opposite).await.unwrap();
+    let prior_gift_replayed_as_settlement = RecordTransferCommand {
+        idempotency_key: "actual-gift".into(),
+        amount_yen: 400,
+        ..transfer
+    };
+    assert_eq!(
+        financial
+            .record_transfer(prior_gift_replayed_as_settlement)
+            .await,
+        Err(FinancialMutationError::Conflict)
+    );
+    let outstanding = bookkeeping_postgres::settlement_query::live_outstanding(
+        &mut conn,
+        command.household_id,
+        "2026-12-19T00:00:00Z".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let sender = &outstanding.members[&command.member_id.to_string()];
+    let recipient = &outstanding.members[&Uuid::from_u128(0x12).to_string()];
+    assert_eq!((sender.settled_yen, recipient.settled_yen), (1800, -1800));
+    assert_eq!((sender.net_yen, recipient.net_yen), (4300, -1800));
     assert!(matches!(
         handler
             .record_shared_deposit(RecordSharedDeposit {
@@ -169,6 +212,151 @@ async fn deposit_retries_are_exact_and_household_scoped_without_pool_setup() {
             .await,
         Err(WorkflowFailure::Conflict)
     ));
+
+    let as_of = "2026-12-19T00:00:00Z".parse().unwrap();
+    let live_before = bookkeeping_postgres::settlement_query::live_outstanding(
+        &mut conn,
+        command.household_id,
+        as_of,
+    )
+    .await
+    .unwrap();
+    assert_eq!(live_before.shared_deposits_yen, 2500);
+    let listing = |include_cancelled| Search {
+        household_id: command.household_id,
+        actor_id: Uuid::from_u128(0x12),
+        member_id: None,
+        amount_yen: None,
+        from: None,
+        to: None,
+        include_cancelled,
+        before: None,
+        limit: 51,
+    };
+    assert_eq!(search(&pool, listing(false)).await.unwrap()[0].revision, 1);
+    assert!(matches!(
+        search(
+            &pool,
+            Search {
+                actor_id: Uuid::from_u128(0x11),
+                ..listing(false)
+            }
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+
+    let correction = || Revise {
+        household_id: command.household_id,
+        actor_id: Uuid::from_u128(0x12),
+        deposit_id: id,
+        expected_revision: 1,
+        idempotency_key: "correct-deposit".into(),
+        reason: "Actual transfer amount and sender".into(),
+        change: Change::Update(Replacement {
+            member_id: Uuid::from_u128(0x12),
+            amount_yen: 6000,
+            occurred_at: "2026-12-02T03:00:00Z".parse().unwrap(),
+            description: None,
+        }),
+    };
+    let (first, retry) = tokio::join!(revise(&pool, correction()), revise(&pool, correction()));
+    let first = first.unwrap();
+    let retry = retry.unwrap();
+    assert_ne!(first.replayed, retry.replayed);
+    assert_eq!(first.deposit.revision, 2);
+    assert_eq!(retry.deposit.revision, 2);
+    assert_eq!(first.deposit.description, None);
+    assert_eq!(
+        search(&pool, listing(false)).await.unwrap()[0].member_id,
+        Uuid::from_u128(0x12),
+    );
+    assert_eq!(
+        handler
+            .record_shared_deposit(command.clone())
+            .await
+            .unwrap(),
+        id
+    );
+    let live_corrected = bookkeeping_postgres::settlement_query::live_outstanding(
+        &mut conn,
+        command.household_id,
+        as_of,
+    )
+    .await
+    .unwrap();
+    assert_eq!(live_corrected.shared_deposits_yen, 6000);
+    assert_eq!(
+        live_corrected.members[&Uuid::from_u128(0x12).to_string()].shared_deposits_yen,
+        6000
+    );
+    assert!(matches!(
+        revise(
+            &pool,
+            Revise {
+                reason: "Different request".into(),
+                ..correction()
+            }
+        )
+        .await,
+        Err(Error::Conflict)
+    ));
+
+    let cancellation = || Revise {
+        expected_revision: 2,
+        idempotency_key: "cancel-deposit".into(),
+        reason: "Duplicate entry".into(),
+        change: Change::Cancel,
+        ..correction()
+    };
+    assert!(matches!(
+        revise(
+            &pool,
+            Revise {
+                expected_revision: 1,
+                ..cancellation()
+            }
+        )
+        .await,
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(
+        revise(
+            &pool,
+            Revise {
+                household_id: Uuid::from_u128(2),
+                actor_id: Uuid::from_u128(0x11),
+                ..cancellation()
+            }
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+    assert!(!revise(&pool, cancellation()).await.unwrap().replayed);
+    assert!(revise(&pool, cancellation()).await.unwrap().replayed);
+    assert!(search(&pool, listing(false)).await.unwrap().is_empty());
+    let cancelled = search(&pool, listing(true)).await.unwrap();
+    assert_eq!(cancelled[0].state, "cancelled");
+    assert_eq!(cancelled[0].revision, 3);
+    let live_cancelled = bookkeeping_postgres::settlement_query::live_outstanding(
+        &mut conn,
+        command.household_id,
+        as_of,
+    )
+    .await
+    .unwrap();
+    assert_eq!(live_cancelled.shared_deposits_yen, 0);
+    let audited: DepositCount = sql_query(
+        "SELECT count(*) AS records FROM household_events
+         WHERE household_id = $1 AND entity_id = $2
+           AND event_type IN ('funding.updated', 'funding.cancelled')",
+    )
+    .bind::<SqlUuid, _>(command.household_id)
+    .bind::<SqlUuid, _>(id)
+    .get_result(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(audited.records, 2);
 
     conn.batch_execute(
         "UPDATE accounting_periods

@@ -217,9 +217,18 @@ const withBalances = (amounts: readonly number[]) => ({
       ...line,
       amountDueYen: amounts[index] ?? line.amountDueYen,
     }));
+    const members = settlement.actuals.members.map((member, index) => ({
+      ...member,
+      netYen: -(amounts[index] ?? -member.netYen),
+    }));
     return {
       settlement: {
         ...settlement,
+        actuals: {
+          ...settlement.actuals,
+          members,
+          sharedCarryYen: members.reduce((sum, { netYen }) => sum + netYen, 0),
+        },
         lines,
         ...("pendingPreview" in settlement && {
           pendingPreview: { lines, differences: [] },
@@ -235,7 +244,7 @@ export const Paid: Story = {
   args: { household: { ...storyHousehold, id: "story-settlement-paid" } },
   parameters: { settlementBalances: [0, 0] },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByRole("list", { name: "メンバー別の未精算額" })).toBeVisible();
+    await expect(await canvas.findByText("未精算なし", { exact: true })).toBeVisible();
     await expect(canvas.queryByText("未確認を含む")).not.toBeInTheDocument();
     await expect(canvas.queryByLabelText("入金先")).not.toBeInTheDocument();
   },

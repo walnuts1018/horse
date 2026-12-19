@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use bookkeeping_application::actual_settlement::ActualSettlement;
 use chrono::{DateTime, Utc};
 use cross_context_postgres::{
@@ -12,11 +14,11 @@ use diesel_async::RunQueryDsl;
 use horse_graphql_api::node_id::{NodeKind, encode};
 use horse_postgres_common::{AsyncPgConnection, PgPool};
 use rmcp::ErrorData;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::HouseholdContext;
+use super::{HouseholdContext, read_contract::input_error};
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,9 +110,11 @@ impl From<diesel::result::Error> for ReadError {
 
 fn error(reason: ReadError) -> ErrorData {
     match reason {
-        ReadError::InvalidCursor => {
-            ErrorData::invalid_params("Use a cursor from the same pending review filters.", None)
-        }
+        ReadError::InvalidCursor => input_error(
+            "cursor",
+            "invalid_cursor",
+            "Use a cursor from the same pending review filters.",
+        ),
         ReadError::Unauthorized => ErrorData::invalid_params("Household is not available.", None),
         ReadError::Database(error) => {
             tracing::warn!(%error, "Failed to read MCP review amounts");
@@ -153,7 +157,7 @@ pub(super) async fn list_pending(
     if filters
         .merchant
         .as_ref()
-        .is_some_and(|v| v.is_empty() || v.len() > 200)
+        .is_some_and(|v| v.is_empty() || v.chars().count() > 200)
         || filters
             .minimum_amount_yen
             .zip(filters.maximum_amount_yen)
@@ -200,6 +204,7 @@ pub(super) async fn list_pending(
                 "occurred_at": row.occurred_at, "amount_yen": row.amount_yen,
                 "reason": row.reason, "source_kinds": row.sources,
                 "item_count": row.item_count, "uncategorized_item_count": row.uncategorized_item_count,
+                "has_missing_burden": row.has_missing_burden,
             })).collect::<Vec<_>>(),
         }))
     }).await.map_err(error)
@@ -229,6 +234,7 @@ pub(super) async fn get_settlement(
             "as_of": as_of,
             "recent_shared_deposits": deposits,
             "confirmed": actuals_json(&confirmed, &names),
+            "payment_guidance": payment_guidance(&confirmed, &names, rows.len()),
             "pending": {
                 "count": rows.len(),
                 "total_yen": totals.total_yen,
@@ -243,7 +249,7 @@ pub(super) async fn get_settlement(
 async fn names(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
-) -> Result<std::collections::BTreeMap<String, String>, diesel::result::Error> {
+) -> Result<BTreeMap<String, String>, diesel::result::Error> {
     Ok(sql_query(
         "SELECT m.id, m.display_name AS name FROM members m
         JOIN household_members hm ON m.id = hm.member_id WHERE hm.household_id = $1",
@@ -256,17 +262,12 @@ async fn names(
     .collect())
 }
 
-fn actuals_json(
-    actuals: &ActualSettlement,
-    names: &std::collections::BTreeMap<String, String>,
-) -> Value {
+fn actuals_json(actuals: &ActualSettlement, names: &BTreeMap<String, String>) -> Value {
     let members = actuals
         .members
         .iter()
         .map(|(id, amounts)| {
-            let member_id = Uuid::parse_str(id)
-                .map(|uuid| encode(NodeKind::Member, uuid).to_string())
-                .unwrap_or_else(|_| id.clone());
+            let member_id = public_member_id(id);
             json!({
                 "member_id": member_id, "member_name": names.get(id),
                 "personal_payments_yen": amounts.personal_payments_yen,
@@ -292,9 +293,9 @@ async fn recent_shared_deposits(
     sql_query(
         "SELECT COALESCE(jsonb_agg(to_jsonb(recent) ORDER BY occurred_at DESC, deposit_id DESC), '[]') AS deposits
         FROM (
-            SELECT id AS deposit_id, member_id, amount_yen, occurred_at, description
-            FROM shared_deposits
-            WHERE household_id = $1 AND occurred_at < $2
+            SELECT id AS deposit_id, revision, member_id, amount_yen, occurred_at, description
+            FROM current_shared_deposits
+            WHERE household_id = $1 AND state = 'active' AND occurred_at < $2
             ORDER BY occurred_at DESC, id DESC LIMIT 25
         ) recent",
     )
@@ -302,5 +303,210 @@ async fn recent_shared_deposits(
     .bind::<Timestamptz, _>(as_of)
     .get_result::<RecentSharedDeposits>(conn)
     .await
-    .map(|result| result.deposits)
+    .map(|result| {
+        let mut deposits = result.deposits;
+        if let Some(rows) = deposits.as_array_mut() {
+            for row in rows {
+                if let Some(id) = row.get("member_id").and_then(Value::as_str) {
+                    row["member_id"] = Value::String(public_member_id(id));
+                }
+            }
+        }
+        deposits
+    })
+}
+
+fn public_member_id(id: &str) -> String {
+    Uuid::parse_str(id).map_or_else(
+        |_| id.to_owned(),
+        |uuid| encode(NodeKind::Member, uuid).to_string(),
+    )
+}
+
+#[derive(Serialize)]
+struct DirectedBalance<'a> {
+    member_id: String,
+    member_name: &'a str,
+    amount_yen: u64,
+}
+
+fn payment_guidance(
+    confirmed: &ActualSettlement,
+    names: &BTreeMap<String, String>,
+    pending_count: usize,
+) -> Value {
+    let mut payers = Vec::new();
+    let mut recipients = Vec::new();
+    for (id, balance) in &confirmed.members {
+        let side = match balance.net_yen.cmp(&0) {
+            std::cmp::Ordering::Less => &mut payers,
+            std::cmp::Ordering::Equal => continue,
+            std::cmp::Ordering::Greater => &mut recipients,
+        };
+        side.push(DirectedBalance {
+            member_id: public_member_id(id),
+            member_name: names.get(id).map_or("元メンバー", String::as_str),
+            amount_yen: balance.net_yen.unsigned_abs(),
+        });
+    }
+    let total = |rows: &[DirectedBalance<'_>]| {
+        rows.iter()
+            .map(|row| u128::from(row.amount_yen))
+            .sum::<u128>()
+    };
+    // 残りの共用資金や支払い元が未確認の取引があると、メンバー別の差額だけでは送金先を決められない。
+    let complete = confirmed.shared_carry_yen == 0
+        && confirmed.unknown_payer_yen == 0
+        && total(&payers) == total(&recipients);
+    let transfers = match (complete, payers.as_slice(), recipients.as_slice()) {
+        (true, [payer], recipients) => recipients
+            .iter()
+            .map(|recipient| (payer, recipient, recipient.amount_yen))
+            .collect::<Vec<_>>(),
+        (true, payers, [recipient]) => payers
+            .iter()
+            .map(|payer| (payer, recipient, payer.amount_yen))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut sentences = Vec::new();
+    if !transfers.is_empty() {
+        for (from, to, amount) in &transfers {
+            sentences.push(format!(
+                "確定分の精算は{}から{}へ{amount}円です。",
+                from.member_name, to.member_name,
+            ));
+        }
+    } else {
+        for (rows, direction) in [(&payers, "支払う"), (&recipients, "受け取る")] {
+            for row in rows {
+                sentences.push(format!(
+                    "{}は{}円を{direction}側です。",
+                    row.member_name, row.amount_yen
+                ));
+            }
+        }
+        if !payers.is_empty() || !recipients.is_empty() {
+            sentences.push("集計額だけでは送金先を一意に決められません。".into());
+        } else if complete {
+            sentences.push("確定分に未精算額はありません。".into());
+        }
+    }
+    match confirmed.shared_carry_yen.cmp(&0) {
+        std::cmp::Ordering::Less => sentences.push(format!(
+            "共用には{}円の不足があります。",
+            confirmed.shared_carry_yen.unsigned_abs(),
+        )),
+        std::cmp::Ordering::Greater => sentences.push(format!(
+            "共用には{}円が残っています。",
+            confirmed.shared_carry_yen,
+        )),
+        std::cmp::Ordering::Equal => {}
+    }
+    if confirmed.unknown_payer_yen != 0 {
+        sentences.push(format!(
+            "確定分のうち、支払い元が未確認の{}円は送金額に含めていません。",
+            confirmed.unknown_payer_yen,
+        ));
+    }
+    if pending_count != 0 {
+        sentences.push(format!(
+            "確認待ちの取引{pending_count}件は送金額に含めていません。"
+        ));
+    }
+    json!({
+        "summary": sentences.concat(),
+        "pay": payers,
+        "receive": recipients,
+        "transfers": transfers.into_iter().map(|(from, to, amount)| json!({
+            "from_member_id": from.member_id, "from_member_name": from.member_name,
+            "to_member_id": to.member_id, "to_member_name": to.member_name,
+            "amount_yen": amount,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bookkeeping_application::actual_settlement::MemberActuals;
+
+    #[test]
+    fn payment_guidance_names_the_parties_and_keeps_pending_purchases_separate() {
+        let a = Uuid::from_u128(1).to_string();
+        let b = Uuid::from_u128(2).to_string();
+        let c = Uuid::from_u128(3).to_string();
+        let names = BTreeMap::from([
+            (a.clone(), "あゆ".into()),
+            (b.clone(), "りょうた".into()),
+            (c.clone(), "もう一人".into()),
+        ]);
+        let mut confirmed = ActualSettlement::default();
+        for (id, net_yen) in [(&a, 400), (&b, -600), (&c, 200)] {
+            confirmed.members.insert(
+                id.clone(),
+                MemberActuals {
+                    net_yen,
+                    ..Default::default()
+                },
+            );
+        }
+        let guidance = payment_guidance(&confirmed, &names, 1);
+        assert_eq!(
+            guidance["transfers"][0]["from_member_id"],
+            public_member_id(&b)
+        );
+        assert_eq!(
+            guidance["transfers"][0]["to_member_id"],
+            public_member_id(&a)
+        );
+        assert_eq!(guidance["transfers"][0]["amount_yen"], 400);
+        assert_eq!(guidance["transfers"][1]["amount_yen"], 200);
+        assert!(
+            guidance["summary"]
+                .as_str()
+                .unwrap()
+                .contains("りょうたからあゆへ400円")
+        );
+        assert!(
+            guidance["summary"]
+                .as_str()
+                .unwrap()
+                .contains("確認待ちの取引1件")
+        );
+
+        confirmed.shared_carry_yen = -100;
+        confirmed.unknown_payer_yen = 50;
+        confirmed.members.get_mut(&b).unwrap().net_yen = -700;
+        let guidance = payment_guidance(&confirmed, &names, 0);
+        assert_eq!(guidance["transfers"], json!([]));
+        assert_eq!(guidance["pay"][0]["amount_yen"], 700);
+        assert!(
+            guidance["summary"]
+                .as_str()
+                .unwrap()
+                .contains("共用には100円の不足")
+        );
+        assert!(
+            guidance["summary"]
+                .as_str()
+                .unwrap()
+                .contains("支払い元が未確認の50円")
+        );
+
+        confirmed.shared_carry_yen = 0;
+        confirmed.unknown_payer_yen = 0;
+        confirmed.members.get_mut(&b).unwrap().net_yen = -400;
+        confirmed.members.insert(
+            Uuid::from_u128(4).to_string(),
+            MemberActuals {
+                net_yen: -200,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            payment_guidance(&confirmed, &names, 0)["transfers"],
+            json!([])
+        );
+    }
 }

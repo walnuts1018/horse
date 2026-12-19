@@ -47,3 +47,4 @@ pub mod unmatched_observations_query;
 pub mod unmatched_observations_query_port;
 
 mod shared_deposit;
+pub mod shared_deposit_revisions;

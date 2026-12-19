@@ -5,7 +5,10 @@ use bookkeeping_application::{
     purchase_mutations::{ReviewPurchaseCommand, ReviewPurchaseDecision, ReviewPurchaseRejection},
     workflow_failure::WorkflowFailure,
 };
-use bookkeeping_postgres::settlement_query::live_outstanding;
+use bookkeeping_postgres::{
+    pending_settlement::{PendingFilters, PendingTotals, pending_rows, pending_totals},
+    settlement_query::live_outstanding,
+};
 use chrono::{DateTime, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, QueryableByName, sql_query,
@@ -119,6 +122,42 @@ struct ReviewImpact {
     shared_after_yen: i64,
     unknown_before_yen: i64,
     unknown_after_yen: i64,
+    #[serde(default)]
+    pending: Option<PendingImpact>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingImpact {
+    members: Vec<MemberImpact>,
+    before: PendingImpactTotals,
+    after: PendingImpactTotals,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingImpactTotals {
+    count: usize,
+    total_yen: i64,
+    shared_expenses_yen: i64,
+    unknown_payer_yen: i64,
+    missing_burden_count: usize,
+}
+
+struct SettlementSnapshot {
+    confirmed: ActualSettlement,
+    pending: PendingTotals,
+    pending_count: usize,
+}
+
+impl SettlementSnapshot {
+    fn pending_totals(&self) -> PendingImpactTotals {
+        PendingImpactTotals {
+            count: self.pending_count,
+            total_yen: self.pending.total_yen,
+            shared_expenses_yen: self.pending.known.shared_expenses_yen,
+            unknown_payer_yen: self.pending.unknown,
+            missing_burden_count: self.pending.missing,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -550,9 +589,7 @@ async fn apply_and_measure(
     targets: &[ReviewTarget],
 ) -> Result<ReviewImpact, TxError> {
     let as_of = Utc::now();
-    let before = live_outstanding(conn, actor.household_id, as_of)
-        .await
-        .map_err(|_| rejected(McpReviewError::Persistence))?;
+    let before = settlement_snapshot(conn, actor.household_id, as_of).await?;
     let commands = targets
         .iter()
         .map(|target| {
@@ -597,10 +634,26 @@ async fn apply_and_measure(
                 .map_err(map_purchase_review_error)?;
         }
     }
-    let after = live_outstanding(conn, actor.household_id, as_of)
+    let after = settlement_snapshot(conn, actor.household_id, as_of).await?;
+    impact(conn, actor.household_id, &before, &after).await
+}
+
+async fn settlement_snapshot(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    as_of: DateTime<Utc>,
+) -> Result<SettlementSnapshot, TxError> {
+    let confirmed = live_outstanding(conn, household_id, as_of)
         .await
         .map_err(|_| rejected(McpReviewError::Persistence))?;
-    impact(conn, actor.household_id, &before, &after).await
+    // 日付が未来の買い物も確認一覧から処理できるため、未確認分は取引日で切り捨てない。
+    let rows = pending_rows(conn, household_id, &PendingFilters::default(), None).await?;
+    let pending = pending_totals(&rows).map_err(|_| rejected(McpReviewError::Persistence))?;
+    Ok(SettlementSnapshot {
+        confirmed,
+        pending,
+        pending_count: rows.len(),
+    })
 }
 
 fn map_purchase_review_error(
@@ -632,8 +685,8 @@ struct NamedMember {
 async fn impact(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
-    before: &ActualSettlement,
-    after: &ActualSettlement,
+    before: &SettlementSnapshot,
+    after: &SettlementSnapshot,
 ) -> Result<ReviewImpact, TxError> {
     let names = sql_query(
         "SELECT m.id, m.display_name AS name FROM members m
@@ -645,7 +698,26 @@ async fn impact(
     .into_iter()
     .map(|row| (row.id.to_string(), row.name))
     .collect::<BTreeMap<_, _>>();
-    let members = before
+    Ok(ReviewImpact {
+        members: member_impact(&before.confirmed, &after.confirmed, &names),
+        shared_before_yen: before.confirmed.shared_carry_yen,
+        shared_after_yen: after.confirmed.shared_carry_yen,
+        unknown_before_yen: before.confirmed.unknown_payer_yen,
+        unknown_after_yen: after.confirmed.unknown_payer_yen,
+        pending: Some(PendingImpact {
+            members: member_impact(&before.pending.known, &after.pending.known, &names),
+            before: before.pending_totals(),
+            after: after.pending_totals(),
+        }),
+    })
+}
+
+fn member_impact(
+    before: &ActualSettlement,
+    after: &ActualSettlement,
+    names: &BTreeMap<String, String>,
+) -> Vec<MemberImpact> {
+    before
         .members
         .keys()
         .chain(after.members.keys())
@@ -660,14 +732,7 @@ async fn impact(
             before_yen: before.members.get(id).map_or(0, |line| line.net_yen),
             after_yen: after.members.get(id).map_or(0, |line| line.net_yen),
         })
-        .collect();
-    Ok(ReviewImpact {
-        members,
-        shared_before_yen: before.shared_carry_yen,
-        shared_after_yen: after.shared_carry_yen,
-        unknown_before_yen: before.unknown_payer_yen,
-        unknown_after_yen: after.unknown_payer_yen,
-    })
+        .collect()
 }
 
 fn encode_json<T: Serialize>(data: T) -> Result<serde_json::Value, TxError> {
@@ -703,20 +768,80 @@ fn render_summary(preview: &ReviewPreview) -> String {
             );
         }
     }
-    for member in &preview.impact.members {
+    let impact = &preview.impact;
+    let confirmed_changes = impact
+        .members
+        .iter()
+        .filter(|member| member.before_yen != member.after_yen);
+    if confirmed_changes.clone().next().is_none()
+        && impact.shared_before_yen == impact.shared_after_yen
+        && impact.unknown_before_yen == impact.unknown_after_yen
+    {
+        summary.push_str("\n確定済みの精算: 変更なし");
+    } else {
+        summary.push_str("\n確定済みの精算");
+        for member in confirmed_changes {
+            let _ = write!(
+                summary,
+                "\n{:?}の未精算額: {}円 → {}円",
+                member.member_name, member.before_yen, member.after_yen
+            );
+        }
+        if impact.shared_before_yen != impact.shared_after_yen {
+            let _ = write!(
+                summary,
+                "\n共用口座の余り: {}円 → {}円",
+                impact.shared_before_yen, impact.shared_after_yen
+            );
+        }
+        if impact.unknown_before_yen != impact.unknown_after_yen {
+            let _ = write!(
+                summary,
+                "\n支払元不明: {}円 → {}円",
+                impact.unknown_before_yen, impact.unknown_after_yen
+            );
+        }
+    }
+
+    if let Some(pending) = &impact.pending {
+        let (before, after) = (&pending.before, &pending.after);
         let _ = write!(
             summary,
-            "\n{:?}の未精算額: {}円 → {}円",
-            member.member_name, member.before_yen, member.after_yen
+            "\n未確認の見込み: {}件・{}円 → {}件・{}円",
+            before.count, before.total_yen, after.count, after.total_yen
         );
+        for member in pending
+            .members
+            .iter()
+            .filter(|member| member.before_yen != member.after_yen)
+        {
+            let _ = write!(
+                summary,
+                "\n{:?}の見込み差引: {}円 → {}円",
+                member.member_name, member.before_yen, member.after_yen
+            );
+        }
+        if before.shared_expenses_yen != after.shared_expenses_yen {
+            let _ = write!(
+                summary,
+                "\n共用口座払いの見込み: {}円 → {}円",
+                before.shared_expenses_yen, after.shared_expenses_yen
+            );
+        }
+        if before.unknown_payer_yen != 0 || after.unknown_payer_yen != 0 {
+            let _ = write!(
+                summary,
+                "\n支払元不明の未確認分: {}円 → {}円",
+                before.unknown_payer_yen, after.unknown_payer_yen
+            );
+        }
+        if before.missing_burden_count != 0 || after.missing_burden_count != 0 {
+            let _ = write!(
+                summary,
+                "\n負担未設定: {}件 → {}件",
+                before.missing_burden_count, after.missing_burden_count
+            );
+        }
     }
-    let _ = write!(
-        summary,
-        "\n共用口座の余り: {}円 → {}円\n支払い元未確認: {}円 → {}円",
-        preview.impact.shared_before_yen,
-        preview.impact.shared_after_yen,
-        preview.impact.unknown_before_yen,
-        preview.impact.unknown_after_yen
-    );
     summary
 }

@@ -96,6 +96,35 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
         Err(McpReviewError::ConflictingPreview)
     ));
 
+    let rejection = preview(
+        &pool,
+        PreviewRequest {
+            action: McpPurchaseReviewAction::Reject,
+            ..request()
+        },
+    )
+    .await
+    .unwrap();
+    let rejection_view = rejection.tool_view();
+    assert_eq!(rejection_view["impact"]["members"], serde_json::json!([]));
+    assert_eq!(
+        rejection_view["impact"]["pending"]["before"]["total_yen"],
+        900
+    );
+    assert_eq!(rejection_view["impact"]["pending"]["after"]["total_yen"], 0);
+    assert!(
+        rejection_view["summary"]
+            .as_str()
+            .unwrap()
+            .contains("確定済みの精算: 変更なし")
+    );
+    assert!(
+        rejection_view["summary"]
+            .as_str()
+            .unwrap()
+            .contains("\"Member\"の見込み差引: -900円 → 0円")
+    );
+
     let original = preview(&pool, request()).await.unwrap();
     let execution = |from: &ReviewPreview| {
         let arguments = from.execution_arguments(household);
@@ -124,6 +153,8 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
         .to_owned();
     assert!(summary.contains("900円"));
     assert!(summary.contains("Member"));
+    assert!(summary.contains("未確認の見込み: 1件・900円 → 0件・0円"));
+    assert!(summary.contains("\"Member\"の未精算額: 0円 → -900円"));
     let mut forged_summary = execution(&original);
     forged_summary.summary = "変更はありません".into();
     assert!(matches!(
@@ -189,6 +220,44 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
         revision: 2,
         ..target
     };
+    let fresh = preview(
+        &pool,
+        PreviewRequest {
+            purchases: vec![new_target],
+            ..request()
+        },
+    )
+    .await
+    .unwrap();
+    conn.batch_execute(
+        "INSERT INTO purchases (id, household_id, occurred_at, merchant, status, allocation_rule_version, created_by, review_status)
+         VALUES ('00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000001',
+                 '2099-01-01T00:00:00Z', 'Another unreviewed purchase', 'DRAFT', 0,
+                 '00000000-0000-0000-0000-000000000002', 'pending');
+         INSERT INTO purchase_items (id, household_id, purchase_id, name, amount_yen)
+         VALUES ('00000000-0000-0000-0000-000000000031', '00000000-0000-0000-0000-000000000001',
+                 '00000000-0000-0000-0000-000000000030', 'Unassigned item', 500);",
+    ).await.unwrap();
+    assert!(matches!(
+        execute(
+            &pool,
+            ExecuteRequest {
+                purchases: vec![new_target],
+                ..execution(&fresh)
+            }
+        )
+        .await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    assert_eq!(
+        purchases::table
+            .find(purchase)
+            .select(purchases::review_status)
+            .first::<String>(&mut conn)
+            .await
+            .unwrap(),
+        "pending",
+    );
     let fresh = preview(
         &pool,
         PreviewRequest {
@@ -289,6 +358,23 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
     )
     .await
     .unwrap();
+    let deletion_view = deletion.tool_view();
+    let outlook = &deletion_view["impact"]["pending"];
+    assert_eq!(outlook["before"]["unknown_payer_yen"], 350);
+    assert_eq!(outlook["after"]["unknown_payer_yen"], 0);
+    assert_eq!(outlook["members"], serde_json::json!([]));
+    assert!(
+        deletion_view["summary"]
+            .as_str()
+            .unwrap()
+            .contains("確定済みの精算: 変更なし")
+    );
+    assert!(
+        deletion_view["summary"]
+            .as_str()
+            .unwrap()
+            .contains("支払元不明の未確認分: 350円 → 0円")
+    );
     execute(
         &pool,
         ExecuteRequest {

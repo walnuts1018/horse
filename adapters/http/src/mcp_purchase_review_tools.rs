@@ -89,7 +89,7 @@ pub(super) fn tool(name: &str) -> Option<Tool> {
     }
     let description = match action {
         None => {
-            "Preview the count, price, and exact unsettled balance changes for purchase review. Batches over 25 are only available when confirming purchases with a recorded payer. No purchases are changed. Show the returned summary and require approval in the MCP client before passing execution_arguments to the specified review tool."
+            "Preview the count, total, and separate changes to confirmed settlement and pending purchases, including pending amounts with an unknown payer. Batches over 25 are only available when confirming purchases with a recorded payer. No purchases are changed. Show the returned summary and require approval in the MCP client before passing execution_arguments to the specified review tool."
         }
         Some(McpPurchaseReviewAction::Confirm) => {
             "Confirm the pending purchases in a fresh review preview. This changes unsettled amounts. Require explicit user approval in the MCP client, then copy execution_arguments exactly (purchase IDs and revisions, or selection_fingerprint for a large batch)."

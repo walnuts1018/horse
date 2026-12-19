@@ -59,7 +59,18 @@
 }
 
 .settlement-outstanding-row {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+}
+
+.settlement-outstanding-row > .settlement-number {
+  overflow-wrap: anywhere;
+  text-align: end;
+  white-space: normal;
+}
+
+.settlement-known-label {
+  margin-block: 0.75rem;
+  font-size: 0.875rem;
 }
 
 .settlement-disclosure-row {

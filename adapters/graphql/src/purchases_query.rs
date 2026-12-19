@@ -259,6 +259,10 @@ fn decode_node_id(value: &ID, expected_kind: &str) -> Result<Uuid> {
         .map_err(|()| async_graphql::Error::new("invalid node ID"))
 }
 
+pub fn is_purchase_cursor(value: &str) -> bool {
+    decode_purchase_cursor(value).is_ok()
+}
+
 fn decode_purchase_cursor(
     value: &str,
 ) -> Result<bookkeeping_application::purchase_search_query::PurchaseSearchCursor> {

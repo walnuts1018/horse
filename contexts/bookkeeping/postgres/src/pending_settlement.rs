@@ -4,7 +4,7 @@ use bookkeeping_application::actual_settlement::{
 use chrono::{DateTime, Utc};
 use diesel::{
     QueryableByName, sql_query,
-    sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
+    sql_types::{BigInt, Bool, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
 };
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use serde_json::Value;
@@ -41,6 +41,8 @@ pub struct PendingRow {
     pub item_count: i64,
     #[diesel(sql_type = BigInt)]
     pub uncategorized_item_count: i64,
+    #[diesel(sql_type = Bool)]
+    pub has_missing_burden: bool,
     #[diesel(sql_type = Jsonb)]
     pub burdens: Value,
     #[diesel(sql_type = Jsonb)]
@@ -81,7 +83,7 @@ pub async fn pending_rows(
                    COALESCE(p.kind, 'LEGACY') AS payer_kind, p.member_id AS payer_member_id,
                    p.amount_yen, p.item_count, p.uncategorized_item_count, COALESCE(b.burdens, '[]'::jsonb) AS burdens,
                    COALESCE(l.payments, '[]'::jsonb) AS legacy_payments,
-                   COALESCE(e.sources, '[]'::jsonb) AS sources,
+                   COALESCE(e.sources, '[]'::jsonb) AS sources, allocation_check.has_missing_burden,
                    CASE
                        WHEN p.kind = 'UNKNOWN' OR (
                            p.kind IS NULL AND (
@@ -89,15 +91,7 @@ pub async fn pending_rows(
                                OR coalesce(l.all_payers_known, false) IS FALSE
                            )
                        ) THEN 'unknown_payer'
-                       WHEN p.item_count = 0 OR EXISTS (
-                           SELECT 1 FROM purchase_items i
-                           WHERE i.household_id = $1 AND i.purchase_id = p.id
-                             AND i.amount_yen IS DISTINCT FROM (
-                                 SELECT sum(a.amount_yen) FROM purchase_item_member_allocations a
-                                 WHERE a.household_id = i.household_id AND a.purchase_id = i.purchase_id
-                                   AND a.item_id = i.id
-                             )
-                       ) THEN 'missing_burden'
+                       WHEN p.item_count = 0 OR allocation_check.has_missing_burden THEN 'missing_burden'
                        ELSE 'needs_review'
                    END AS reason
             FROM candidate p
@@ -120,6 +114,20 @@ pub async fn pending_rows(
                     GROUP BY member_id
                 ) a
             ) b ON true
+            CROSS JOIN LATERAL (
+                SELECT EXISTS (
+                    SELECT 1 FROM purchase_items i
+                    WHERE i.household_id = $1 AND i.purchase_id = p.id
+                      AND i.amount_yen IS DISTINCT FROM coalesce(
+                          (SELECT sum(a.amount_yen) FROM purchase_item_member_allocations a
+                           WHERE a.household_id = $1 AND a.purchase_id = p.id AND a.item_id = i.id),
+                          CASE WHEN p.kind IS NULL THEN
+                              (SELECT sum(a.amount_yen) FROM purchase_member_burdens a
+                               WHERE a.household_id = $1 AND a.purchase_id = p.id AND a.item_id = i.id)
+                          END
+                      )
+                ) AS has_missing_burden
+            ) allocation_check
             LEFT JOIN LATERAL (
                 SELECT sum(amount_yen)::bigint AS payment_total,
                        bool_and(coalesce(settlement_policy IN ('BALANCE_TO_STANDARD', 'REIMBURSE_PERSONAL')
@@ -151,9 +159,10 @@ pub async fn pending_rows(
             ) e ON true
         )
         SELECT purchase_id, revision, merchant, occurred_at, payer_kind, payer_member_id,
-               amount_yen, item_count, uncategorized_item_count, burdens, legacy_payments, sources, reason
+               amount_yen, item_count, uncategorized_item_count, has_missing_burden, burdens, legacy_payments, sources, reason
         FROM review
         WHERE ($6 IS NULL OR reason = $6
+               OR ($6 = 'missing_burden' AND has_missing_burden)
                OR ($6 = 'no_items' AND item_count = 0)
                OR ($6 = 'uncategorized_items' AND uncategorized_item_count > 0))
           AND ($7 IS NULL OR sources ? $7)
@@ -189,6 +198,9 @@ pub fn pending_totals(
         total_yen = total_yen
             .checked_add(row.amount_yen)
             .ok_or(SettlementQueryPersistenceError::NumericOutOfRange)?;
+        if row.has_missing_burden || row.reason == "missing_burden" {
+            missing += 1;
+        }
         match row.reason.as_str() {
             "unknown_payer" => {
                 let amount = row
@@ -199,7 +211,7 @@ pub fn pending_totals(
                     .checked_add(amount)
                     .ok_or(SettlementQueryPersistenceError::NumericOutOfRange)?;
             }
-            "missing_burden" => missing += 1,
+            "missing_burden" => {}
             _ => {
                 type SavedPayment = (Option<String>, Option<String>, i64);
                 let payments_yen = match (row.payer_kind.as_str(), row.payer_member_id) {

@@ -118,6 +118,10 @@ const CUSTOM_DATASETS: &[(&str, &str)] = &[
         "SELECT to_jsonb(t) - 'idempotency_key' AS record FROM shared_deposits t WHERE household_id = $1",
     ),
     (
+        "shared_deposit_revisions",
+        "SELECT to_jsonb(t) - 'idempotency_key' AS record FROM shared_deposit_revisions t WHERE household_id = $1",
+    ),
+    (
         "source_observation_actions",
         "SELECT jsonb_build_object(
                     'id', action.id,

@@ -14,6 +14,7 @@ use super::{
     HouseholdContext,
     pending_purchase_tool::valid_purchase_registration_key,
     pending_review_reads::{self, PendingFilters},
+    read_contract::{ResponseFormat, arguments, check_fields, input_error, use_alias},
 };
 
 #[path = "mcp_read_store.rs"]
@@ -45,12 +46,12 @@ pub(super) const READ_TOOLS: [ReadTool; 8] = [
     },
     ReadTool {
         name: "search_purchases",
-        description: "Search purchases with line items, evidence and confidence, and confirmation in a household visible to this user. Use a next-page cursor from the previous result to continue.",
+        description: "Recommended: set response_format to snake_case. Filter purchases by query, and use limit and the previous page_info.next_cursor as cursor. The response includes purchases, total_count, and page_info.",
         parameters: ReadParameters::Purchases,
     },
     ReadTool {
         name: "get_purchase",
-        description: "Read a purchase by purchase_id, or recover the ID of your own MCP purchase by the original idempotency_key after an ambiguous failure. A not_found registration does not prove the original request is no longer in progress.",
+        description: "Recommended: set response_format to snake_case to read a purchase by purchase_id. You can also recover the ID of your own MCP purchase by the original idempotency_key after an ambiguous failure. A not_found registration does not prove the original request is no longer in progress.",
         parameters: ReadParameters::Purchase,
     },
     ReadTool {
@@ -65,7 +66,7 @@ pub(super) const READ_TOOLS: [ReadTool; 8] = [
     },
     ReadTool {
         name: "search_items",
-        description: "Find line items by a literal, case-insensitive partial name and read their categories and allocations.",
+        description: "Recommended: set response_format to snake_case. Search for a literal, case-insensitive item name using query. Set limit and pass page_info.next_cursor unchanged as cursor.",
         parameters: ReadParameters::Items,
     },
     ReadTool {
@@ -75,7 +76,7 @@ pub(super) const READ_TOOLS: [ReadTool; 8] = [
     },
     ReadTool {
         name: "list_pending_reviews",
-        description: "List pending purchases by shop, evidence source, reason and amount. Returns total count, amount and estimated unsettled effect for all matches.",
+        description: "Recommended: set response_format to snake_case. Filter pending purchases with filters, and paginate using limit and page_info.next_cursor as cursor. Total count, amount and unsettled impact cover all matches.",
         parameters: ReadParameters::Pending,
     },
 ];
@@ -85,25 +86,33 @@ impl ReadParameters {
         let household = json!({ "type": "string", "format": "uuid" });
         let cursor = json!({ "type": "string", "maxLength": 2048 });
         let page_size = json!({ "type": "integer", "minimum": 1, "maximum": 25, "default": 10 });
+        let uuid_cursor = json!({"type":"string","format":"uuid"});
+        let response_format = json!({"type":"string","enum":["snake_case","legacy"],"default":"legacy",
+            "description":"Recommended: snake_case for consistent MCP keys and page_info. Omit only to keep the previous response shape."});
         let (properties, required) = match self {
             Self::Context => (json!({ "household_id": household }), json!([])),
             Self::Purchases => (
                 json!({
                     "household_id": household,
-                    "search": { "type": "string", "maxLength": 200 },
+                    "query": { "type": "string", "maxLength": 200 },
+                    "search": { "type": "string", "maxLength": 200, "deprecated": true, "description": "Use query instead." },
                     "from": { "type": "string", "format": "date-time" },
                     "to": { "type": "string", "format": "date-time" },
                     "minimum_amount_yen": { "type": "integer", "minimum": 0 },
                     "maximum_amount_yen": { "type": "integer", "minimum": 0 },
                     "review_status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "REJECTED"] },
-                    "after": cursor,
-                    "first": page_size,
+                    "cursor": cursor,
+                    "limit": page_size,
+                    "after": deprecated(cursor, "Use cursor instead."),
+                    "first": deprecated(page_size, "Use limit instead."),
+                    "response_format": response_format,
                 }),
                 json!(["household_id"]),
             ),
             Self::Purchase => (
                 json!({
                     "household_id": household,
+                    "response_format": response_format,
                     "purchase_id": { "type": "string", "maxLength": 100, "description": "Purchase ID returned by create_purchase or search_purchases. Do not supply idempotency_key as well." },
                     "idempotency_key": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Exact idempotency_key originally supplied to create_purchase, when its resulting purchase_id is unknown." },
                 }),
@@ -116,11 +125,15 @@ impl ReadParameters {
             Self::Items => (
                 json!({
                     "household_id": household,
-                    "name": { "type": "string", "minLength": 1, "maxLength": 200 },
-                    "after": { "type": "string", "format": "uuid" },
-                    "first": page_size,
+                    "query": { "type": "string", "minLength": 1, "maxLength": 200 },
+                    "name": { "type": "string", "minLength": 1, "maxLength": 200, "deprecated": true, "description": "Use query instead." },
+                    "cursor": uuid_cursor,
+                    "limit": page_size,
+                    "after": deprecated(uuid_cursor, "Use cursor instead."),
+                    "first": deprecated(page_size, "Use limit instead."),
+                    "response_format": response_format,
                 }),
-                json!(["household_id", "name"]),
+                json!(["household_id"]),
             ),
             Self::DuplicateCandidates => (
                 json!({
@@ -134,8 +147,12 @@ impl ReadParameters {
             ),
             Self::Pending => (
                 json!({
-                    "household_id": household, "first": page_size,
-                    "after": { "type": "string", "format": "uuid" },
+                    "household_id": household,
+                    "cursor": uuid_cursor,
+                    "limit": page_size,
+                    "after": deprecated(uuid_cursor, "Use cursor instead."),
+                    "first": deprecated(page_size, "Use limit instead."),
+                    "response_format": response_format,
                     "filters": { "type": "object", "additionalProperties": false, "properties": {
                         "merchant": { "type": "string", "minLength": 1, "maxLength": 200 },
                         "source_kind": { "enum": ["receipt", "order", "email", "card", "bank"] },
@@ -168,8 +185,75 @@ impl ReadParameters {
                 ]),
             );
         }
+        if matches!(self, Self::Items) {
+            schema.insert(
+                "oneOf".to_owned(),
+                json!([{"required":["query"]}, {"required":["name"]}]),
+            );
+        }
+        let mut excludes = Vec::new();
+        if matches!(self, Self::Purchases | Self::Items | Self::Pending) {
+            excludes.push(json!({"not":{"required":["limit","first"]}}));
+            excludes.push(json!({"not":{"required":["cursor","after"]}}));
+        }
+        if matches!(self, Self::Purchases) {
+            excludes.push(json!({"not":{"required":["query","search"]}}));
+        }
+        if !excludes.is_empty() {
+            schema.insert("allOf".to_owned(), json!(excludes));
+        }
         schema
     }
+}
+
+fn deprecated(mut field: Value, hint: &'static str) -> Value {
+    field["deprecated"] = json!(true);
+    field["description"] = json!(hint);
+    field
+}
+
+fn prepared_arguments(
+    parameters: ReadParameters,
+    mut input: Map<String, Value>,
+    schema: &Value,
+) -> Result<Value, ErrorData> {
+    let hint = match parameters {
+        ReadParameters::Purchases | ReadParameters::Items => {
+            "Use query for text, limit for page size, and cursor for the previous page's next_cursor."
+        }
+        ReadParameters::Pending => {
+            "Use filters for search conditions, limit for page size, and cursor for the previous page's next_cursor."
+        }
+        ReadParameters::Purchase => {
+            "Use purchase_id or idempotency_key, with optional response_format."
+        }
+        _ => "Use only fields shown in the tool schema.",
+    };
+    match parameters {
+        ReadParameters::Purchases => {
+            use_alias(&mut input, "query", "search", "Use query without search.")?
+        }
+        ReadParameters::Items => {
+            use_alias(&mut input, "query", "name", "Use query without name.")?;
+            if !input.contains_key("query") {
+                return Err(input_error(
+                    "query",
+                    "required",
+                    "Provide an item name as query.",
+                ));
+            }
+        }
+        _ => {}
+    }
+    if matches!(
+        parameters,
+        ReadParameters::Purchases | ReadParameters::Items | ReadParameters::Pending
+    ) {
+        use_alias(&mut input, "limit", "first", "Use limit without first.")?;
+        use_alias(&mut input, "cursor", "after", "Use cursor without after.")?;
+    }
+    check_fields(&input, schema, "", hint)?;
+    Ok(Value::Object(input))
 }
 
 #[derive(Default, Deserialize)]
@@ -184,20 +268,24 @@ struct PurchaseArguments {
     household_id: Uuid,
     purchase_id: Option<String>,
     idempotency_key: Option<String>,
+    #[serde(default)]
+    response_format: ResponseFormat,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SearchArguments {
     household_id: Uuid,
-    search: Option<String>,
+    query: Option<String>,
     from: Option<chrono::DateTime<chrono::Utc>>,
     to: Option<chrono::DateTime<chrono::Utc>>,
     minimum_amount_yen: Option<i64>,
     maximum_amount_yen: Option<i64>,
     review_status: Option<ReviewStatus>,
-    after: Option<String>,
-    first: Option<u8>,
+    cursor: Option<String>,
+    limit: Option<i64>,
+    #[serde(default)]
+    response_format: ResponseFormat,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -227,9 +315,11 @@ struct SettlementArguments {
 #[serde(deny_unknown_fields)]
 struct ItemArguments {
     household_id: Uuid,
-    name: String,
-    after: Option<Uuid>,
-    first: Option<u8>,
+    query: String,
+    cursor: Option<Uuid>,
+    limit: Option<i64>,
+    #[serde(default)]
+    response_format: ResponseFormat,
 }
 
 #[derive(Deserialize)]
@@ -246,9 +336,11 @@ struct DuplicateArguments {
 #[serde(deny_unknown_fields)]
 struct PendingArguments {
     household_id: Uuid,
-    first: Option<u8>,
-    after: Option<Uuid>,
+    limit: Option<i64>,
+    cursor: Option<Uuid>,
     filters: Option<PendingFilters>,
+    #[serde(default)]
+    response_format: ResponseFormat,
 }
 
 const HOUSEHOLD_QUERY: &str = "query($id: ID!) {
@@ -327,7 +419,8 @@ pub(super) async fn execute(
     parameters: ReadParameters,
     input: Option<Map<String, Value>>,
 ) -> Result<CallToolResult, ErrorData> {
-    let input = Value::Object(input.unwrap_or_default());
+    let input_schema = Value::Object(parameters.input_schema());
+    let input = prepared_arguments(parameters, input.unwrap_or_default(), &input_schema)?;
     let household = |id| {
         households.iter().find(|entry| entry.household_id == id).ok_or_else(|| {
             ErrorData::invalid_params("household_id is not available to this user. Call get_household_context without arguments.", Some(json!({ "code": "HOUSEHOLD_UNAVAILABLE" })))
@@ -336,7 +429,7 @@ pub(super) async fn execute(
 
     let payload = match parameters {
         ReadParameters::Context => {
-            let args: ContextArguments = arguments(input)?;
+            let args: ContextArguments = arguments(input, &input_schema)?;
             let Some(id) = args.household_id else {
                 return Ok(CallToolResult::structured(
                     json!({ "households": households }),
@@ -365,26 +458,39 @@ pub(super) async fn execute(
                     "payment_hints": context["payment_hints"] })
         }
         ReadParameters::Purchases => {
-            let args: SearchArguments = arguments(input)?;
+            let args: SearchArguments = arguments(input, &input_schema)?;
             if args
-                .search
+                .query
                 .as_ref()
                 .is_some_and(|value| value.chars().count() > 200)
-                || args.from.zip(args.to).is_some_and(|(from, to)| from >= to)
-                || args.minimum_amount_yen.is_some_and(|value| value < 0)
-                || args.maximum_amount_yen.is_some_and(|value| value < 0)
-                || args
-                    .minimum_amount_yen
-                    .zip(args.maximum_amount_yen)
-                    .is_some_and(|(min, max)| min > max)
             {
-                return Err(ErrorData::invalid_params(
-                    "Check search length, date order, and non-negative minimum and maximum amounts.",
-                    None,
+                return Err(input_error(
+                    "query",
+                    "out_of_range",
+                    "Use at most 200 characters.",
                 ));
             }
+            if args.from.zip(args.to).is_some_and(|(from, to)| from >= to) {
+                return Err(input_error(
+                    "to",
+                    "out_of_order",
+                    "Use a time later than from.",
+                ));
+            }
+            validate_amount(args.minimum_amount_yen, args.maximum_amount_yen, false)?;
             let entry = household(args.household_id)?;
-            let first = page_limit(args.first, args.after.as_deref())?;
+            let first = read_page_limit(args.limit, args.cursor.as_deref())?;
+            if args
+                .cursor
+                .as_deref()
+                .is_some_and(|value| !horse_graphql_api::purchases_query::is_purchase_cursor(value))
+            {
+                return Err(input_error(
+                    "cursor",
+                    "invalid_cursor",
+                    "Use the cursor from the same search.",
+                ));
+            }
             let data = query(
                 schema,
                 entry,
@@ -392,14 +498,14 @@ pub(super) async fn execute(
                 json!({
                     "filter": {
                         "householdId": encode_household_id(args.household_id).as_str(),
-                        "search": args.search,
+                        "search": args.query,
                         "from": args.from.map(|date| date.to_rfc3339()),
                         "to": args.to.map(|date| date.to_rfc3339()),
                         "minimumAmount": args.minimum_amount_yen,
                         "maximumAmount": args.maximum_amount_yen,
                         "reviewStatus": args.review_status,
                     },
-                    "after": args.after,
+                    "after": args.cursor,
                     "first": first,
                 }),
             )
@@ -419,10 +525,10 @@ pub(super) async fn execute(
                     }
                 }
             }
-            json!({ "purchases": result })
+            args.response_format.purchases(result)?
         }
         ReadParameters::Purchase => {
-            let args: PurchaseArguments = arguments(input)?;
+            let args: PurchaseArguments = arguments(input, &input_schema)?;
             let entry = household(args.household_id)?;
             let input_ids = (args.purchase_id.as_deref(), args.idempotency_key.as_deref());
             let requested_purchase_id = match input_ids {
@@ -479,10 +585,10 @@ pub(super) async fn execute(
                 let context = store::purchase_context(pool, entry, &[id]).await?;
                 attach_purchase_context(&mut result, &context[id.to_string()]);
             }
-            json!({ "purchase": result })
+            args.response_format.purchase(result)?
         }
         ReadParameters::Observations => {
-            let args: PageArguments = arguments(input)?;
+            let args: PageArguments = arguments(input, &input_schema)?;
             let entry = household(args.household_id)?;
             let first = page_limit(args.first, args.after.as_deref())?;
             let data = query(
@@ -499,48 +605,83 @@ pub(super) async fn execute(
             json!({ "observations": data["unmatchedObservations"] })
         }
         ReadParameters::Items => {
-            let args: ItemArguments = arguments(input)?;
+            let args: ItemArguments = arguments(input, &input_schema)?;
             let entry = household(args.household_id)?;
-            let name = search_term(&args.name)?;
-            let first = i64::from(page_limit(args.first, None)?);
-            store::items(pool, entry, name, args.after, first).await?
+            let name = args.query.trim();
+            if name.is_empty() || name.chars().count() > 200 {
+                return Err(input_error(
+                    "query",
+                    "out_of_range",
+                    "Use an item name between 1 and 200 characters.",
+                ));
+            }
+            let first = i64::from(read_page_limit(args.limit, None)?);
+            args.response_format.page(
+                store::items(pool, entry, name, args.cursor, first).await?,
+                "has_next_page",
+            )?
         }
         ReadParameters::DuplicateCandidates => {
-            let args: DuplicateArguments = arguments(input)?;
+            let args: DuplicateArguments = arguments(input, &input_schema)?;
             let entry = household(args.household_id)?;
-            let merchant = search_term(&args.merchant)?;
+            let merchant = args.merchant.trim();
+            if merchant.is_empty() || merchant.chars().count() > 200 {
+                return Err(input_error(
+                    "merchant",
+                    "out_of_range",
+                    "Use a shop name between 1 and 200 characters.",
+                ));
+            }
             let first = i64::from(page_limit(args.first, None)?);
             if args.amount_yen < 0 {
-                return Err(ErrorData::invalid_params(
-                    "amount_yen must be non-negative.",
-                    None,
+                return Err(input_error(
+                    "amount_yen",
+                    "out_of_range",
+                    "Use a non-negative amount.",
                 ));
             }
             store::duplicates(pool, entry, args.date, args.amount_yen, merchant, first).await?
         }
         ReadParameters::Pending => {
-            let args: PendingArguments = arguments(input)?;
-            let first = usize::from(page_limit(args.first, None)?);
-            pending_review_reads::list_pending(
-                pool,
-                household(args.household_id)?,
-                args.filters.unwrap_or_default(),
-                first,
-                args.after,
-            )
-            .await?
+            let args: PendingArguments = arguments(input, &input_schema)?;
+            let first = usize::from(read_page_limit(args.limit, None)?);
+            let filters = args.filters.unwrap_or_default();
+            if filters
+                .merchant
+                .as_ref()
+                .is_some_and(|name| name.is_empty() || name.chars().count() > 200)
+            {
+                return Err(input_error(
+                    "filters.merchant",
+                    "out_of_range",
+                    "Use a shop name between 1 and 200 characters.",
+                ));
+            }
+            validate_amount(filters.minimum_amount_yen, filters.maximum_amount_yen, true)?;
+            args.response_format.page(
+                pending_review_reads::list_pending(
+                    pool,
+                    household(args.household_id)?,
+                    filters,
+                    first,
+                    args.cursor,
+                )
+                .await?,
+                "has_more",
+            )?
         }
         ReadParameters::Settlement => {
-            let args: SettlementArguments = arguments(input)?;
+            let args: SettlementArguments = arguments(input, &input_schema)?;
             let entry = household(args.household_id)?;
             if args.period.as_ref().is_some_and(|period| {
                 period.len() != 7
                     || chrono::NaiveDate::parse_from_str(&format!("{period}-01"), "%Y-%m-%d")
                         .is_err()
             }) {
-                return Err(ErrorData::invalid_params(
-                    "period must be a month in YYYY-MM format.",
-                    None,
+                return Err(input_error(
+                    "period",
+                    "invalid_type_or_format",
+                    "Use an existing month in YYYY-MM format.",
                 ));
             }
             let current = pending_review_reads::get_settlement(pool, entry).await?;
@@ -572,21 +713,54 @@ fn attach_purchase_context(purchase: &mut Value, context: &Value) {
     }
 }
 
-fn search_term(value: &str) -> Result<&str, ErrorData> {
-    let value = value.trim();
-    if value.is_empty() || value.chars().count() > 200 {
-        return Err(ErrorData::invalid_params(
-            "Use a search term between 1 and 200 characters.",
-            None,
+fn read_page_limit(limit: Option<i64>, cursor: Option<&str>) -> Result<u8, ErrorData> {
+    let limit = limit.unwrap_or(10);
+    if !(1..=25).contains(&limit) {
+        return Err(input_error(
+            "limit",
+            "out_of_range",
+            "Use a page size between 1 and 25.",
         ));
     }
-    Ok(value)
+    if cursor.is_some_and(|value| value.is_empty() || value.len() > 2048) {
+        return Err(input_error(
+            "cursor",
+            "invalid_cursor",
+            "Use the cursor from the preceding page.",
+        ));
+    }
+    u8::try_from(limit)
+        .map_err(|_| input_error("limit", "out_of_range", "Use a page size between 1 and 25."))
 }
 
-fn arguments<T: serde::de::DeserializeOwned>(input: Value) -> Result<T, ErrorData> {
-    serde_json::from_value(input).map_err(|_| {
-        ErrorData::invalid_params("Arguments do not match this tool's input schema.", None)
-    })
+fn validate_amount(min: Option<i64>, max: Option<i64>, pending: bool) -> Result<(), ErrorData> {
+    if !pending && min.is_some_and(|value| value < 0) {
+        return Err(input_error(
+            "minimum_amount_yen",
+            "out_of_range",
+            "Use a non-negative amount.",
+        ));
+    }
+    if !pending && max.is_some_and(|value| value < 0) {
+        return Err(input_error(
+            "maximum_amount_yen",
+            "out_of_range",
+            "Use a non-negative amount.",
+        ));
+    }
+    if min.zip(max).is_some_and(|(min, max)| min > max) {
+        let field = if pending {
+            "filters.maximum_amount_yen"
+        } else {
+            "maximum_amount_yen"
+        };
+        return Err(input_error(
+            field,
+            "out_of_order",
+            "Use an amount at least as large as the minimum.",
+        ));
+    }
+    Ok(())
 }
 
 fn page_limit(first: Option<u8>, cursor: Option<&str>) -> Result<u8, ErrorData> {
@@ -624,4 +798,109 @@ async fn query(
         .data
         .into_json()
         .map_err(|_| ErrorData::internal_error("The response could not be encoded.", None))
+}
+
+#[cfg(test)]
+mod read_contract_tests {
+    use super::*;
+
+    const HOUSEHOLD: &str = "01933452-0b05-7613-96d8-7ab289000003";
+    const CURSOR: &str = "01933452-0b05-7613-96d8-7ab289000004";
+
+    fn parse<T: serde::de::DeserializeOwned>(
+        parameters: ReadParameters,
+        input: Value,
+    ) -> Result<T, ErrorData> {
+        let schema = Value::Object(parameters.input_schema());
+        let input = prepared_arguments(parameters, input.as_object().unwrap().clone(), &schema)?;
+        arguments(input, &schema)
+    }
+
+    #[test]
+    fn old_and_recommended_fields_keep_identical_search_arguments() {
+        let legacy: ItemArguments = parse(
+            ReadParameters::Items,
+            json!({
+                "household_id":HOUSEHOLD,"name":"牛乳","first":2,"after":CURSOR
+            }),
+        )
+        .unwrap();
+        let canonical: ItemArguments = parse(ReadParameters::Items, json!({
+            "household_id":HOUSEHOLD,"query":"牛乳","limit":2,"cursor":CURSOR,"response_format":"snake_case"
+        })).unwrap();
+        assert_eq!(legacy.query, canonical.query);
+        assert_eq!(legacy.limit, canonical.limit);
+        assert_eq!(legacy.cursor, canonical.cursor);
+        assert!(matches!(legacy.response_format, ResponseFormat::Legacy));
+        assert!(matches!(
+            canonical.response_format,
+            ResponseFormat::SnakeCase
+        ));
+
+        let purchase: SearchArguments = parse(
+            ReadParameters::Purchases,
+            json!({
+                "household_id":HOUSEHOLD,"search":"牛乳","first":2,"after":"existing-opaque-cursor"
+            }),
+        )
+        .unwrap();
+        assert_eq!(purchase.query.as_deref(), Some("牛乳"));
+        assert_eq!(purchase.cursor.as_deref(), Some("existing-opaque-cursor"));
+
+        let pending: PendingArguments = parse(ReadParameters::Pending, json!({
+            "household_id":HOUSEHOLD,"first":2,"after":CURSOR,"filters":{"reason":"uncategorized_items"}
+        })).unwrap();
+        assert_eq!(pending.cursor, canonical.cursor);
+        assert_eq!(pending.limit, canonical.limit);
+        assert!(pending.filters.unwrap().reason.is_some());
+    }
+
+    #[test]
+    fn errors_reference_known_fields_without_echoing_values_or_unknown_keys() {
+        let secret = "mock-session-credential-do-not-include";
+        let Err(error) = parse::<PendingArguments>(
+            ReadParameters::Pending,
+            json!({
+                "household_id":HOUSEHOLD,"filters":{"reason":secret}
+            }),
+        ) else {
+            panic!("invalid filter was accepted")
+        };
+        assert_eq!(error.data.as_ref().unwrap()["field"], "filters.reason");
+        assert!(!serde_json::to_string(&error).unwrap().contains(secret));
+
+        let Err(error) = parse::<ItemArguments>(
+            ReadParameters::Items,
+            json!({
+                "household_id":HOUSEHOLD,"query":"牛乳",(secret):secret
+            }),
+        ) else {
+            panic!("extra key was accepted")
+        };
+        assert_eq!(error.data.as_ref().unwrap()["field"], "arguments");
+        assert!(error.message.contains("Use query"));
+        assert!(!serde_json::to_string(&error).unwrap().contains(secret));
+
+        let Err(error) = parse::<ItemArguments>(
+            ReadParameters::Items,
+            json!({
+                "household_id":HOUSEHOLD,"query":secret,"name":"牛乳"
+            }),
+        ) else {
+            panic!("both aliases were accepted")
+        };
+        assert_eq!(error.data.as_ref().unwrap()["field"], "query");
+        assert!(!serde_json::to_string(&error).unwrap().contains(secret));
+
+        let Err(error) = parse::<SearchArguments>(
+            ReadParameters::Purchases,
+            json!({
+                "household_id":HOUSEHOLD,"first":secret
+            }),
+        ) else {
+            panic!("invalid limit was accepted")
+        };
+        assert_eq!(error.data.as_ref().unwrap()["field"], "limit");
+        assert!(!serde_json::to_string(&error).unwrap().contains(secret));
+    }
 }

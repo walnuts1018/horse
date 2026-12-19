@@ -273,7 +273,7 @@ async fn load_actuals_through(
            AND entry.from_member_id IS NOT NULL AND pool.kind = 'SHARED'
          UNION ALL
          SELECT occurred_at, member_id, amount_yen, true AS direct
-         FROM shared_deposits WHERE household_id = $1 AND occurred_at < $2",
+         FROM current_shared_deposits WHERE household_id = $1 AND state = 'active' AND occurred_at < $2",
     )
     .bind::<SqlUuid, _>(household_id)
     .bind::<Timestamptz, _>(end)

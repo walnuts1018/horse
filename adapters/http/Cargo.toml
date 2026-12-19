@@ -20,6 +20,7 @@ household-postgres = { path = "../../contexts/household/postgres" }
 evidence-application = { path = "../../contexts/evidence/application" }
 evidence-postgres = { path = "../../contexts/evidence/postgres" }
 futures-util = { workspace = true }
+heck = "0.5"
 hex = { workspace = true }
 horse-graphql-api = { path = "../graphql" }
 horse-object-storage = { path = "../object-storage" }
@@ -29,6 +30,7 @@ reqwest = { workspace = true }
 rmcp = { version = "3.16", default-features = false, features = ["transport-streamable-http-server"] }
 serde_json = { workspace = true }
 serde = { workspace = true }
+serde_path_to_error = "0.1"
 sha2 = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }

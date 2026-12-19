@@ -68,7 +68,11 @@ export function useSettlementPeriod(householdId: string, refreshLedger: () => vo
     const disconnect = subscribeHouseholdEvents(householdId, {
       onConnect: () => schedule(true),
       onEvent: (type) => {
-        const activity = type === "funding.recorded" || type === "transfer.recorded";
+        const activity =
+          type === "funding.recorded" ||
+          type === "funding.updated" ||
+          type === "funding.cancelled" ||
+          type === "transfer.recorded";
         if (activity || type.startsWith("purchase.") || type.startsWith("household.member.")) {
           schedule(activity);
         }

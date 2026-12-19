@@ -94,10 +94,10 @@ impl ManagementTool {
                 false,
             ),
             Self::Transfer => (
-                "Record money that was already transferred. Does not move money or schedule a payment. Confirm the household, participants, actual timestamp, yen amount, and whether this was a shared deposit, personal transfer, or settlement transfer. Personal transfers do not reduce settlement balances; settlement transfers do. Reuse the same idempotency_key for the same real transfer.",
+                "Record money that was already transferred. Does not move money or schedule a payment. Confirm the household, participants, actual timestamp, yen amount, and whether this was a shared deposit, a settlement transfer, or a gift. Settlement transfers affect unsettled balances. Gifts do not. personal_transfer is an alias for settlement_transfer. Reuse the same idempotency_key for the same real transfer.",
                 json!({
                     "household_id": uuid,
-                    "kind":{"type":"string","enum":["shared_deposit","personal_transfer","settlement_transfer"]},
+                    "kind":{"type":"string","enum":["shared_deposit","settlement_transfer","gift","personal_transfer"],"description":"Use settlement_transfer for personal payments toward household settlement. personal_transfer is a compatibility alias. Use gift only for transfers that should not affect settlement."},
                     "from_member_id":node,
                     "to_member_id":node,
                     "amount_yen":{"type":"integer","minimum":1,"maximum":bookkeeping_domain::MAX_YEN},
@@ -207,8 +207,9 @@ struct BurdenDefaultsArgs {
 #[serde(rename_all = "snake_case")]
 enum TransferKind {
     SharedDeposit,
-    PersonalTransfer,
+    #[serde(alias = "personal_transfer")]
     SettlementTransfer,
+    Gift,
 }
 
 #[derive(Deserialize)]
@@ -631,9 +632,9 @@ fn transfer_input(
                 }),
             ))
         }
-        TransferKind::PersonalTransfer | TransferKind::SettlementTransfer => {
+        TransferKind::SettlementTransfer | TransferKind::Gift => {
             let to = member_id(args.to_member_id.as_deref().ok_or_else(|| {
-                invalid("A personal or settlement transfer needs a receiving member.")
+                invalid("A settlement transfer or gift needs a receiving member.")
             })?)?;
             if from == to {
                 return Err(invalid(
@@ -641,7 +642,7 @@ fn transfer_input(
                 ));
             }
             let (kind, label) = match args.kind {
-                TransferKind::PersonalTransfer => ("GIFT", "個人間送金"),
+                TransferKind::Gift => ("GIFT", "贈与"),
                 TransferKind::SettlementTransfer => ("ADVANCE", "精算"),
                 TransferKind::SharedDeposit => unreachable!(),
             };
@@ -682,7 +683,7 @@ mod tests {
             description: Some("  共用口座への入金  ".to_owned()),
             ..transfer(TransferKind::SharedDeposit, None)
         };
-        let personal = transfer(TransferKind::PersonalTransfer, Some(&other_member));
+        let gift = transfer(TransferKind::Gift, Some(&other_member));
         let settlement = transfer(TransferKind::SettlementTransfer, Some(&other_member));
         let now = "2026-12-19T00:00:00Z".parse().unwrap();
         let (operation, input) = transfer_input(&deposit, now).unwrap();
@@ -691,11 +692,37 @@ mod tests {
         assert_eq!(input["description"], "共用口座への入金");
         assert_eq!(transfer_input(&deposit, now).unwrap().1, input);
         assert!(input.get("poolId").is_none());
-        assert_eq!(transfer_input(&personal, now).unwrap().1["kind"], "GIFT");
+        assert_eq!(transfer_input(&gift, now).unwrap().1["kind"], "GIFT");
         assert_eq!(
             transfer_input(&settlement, now).unwrap().1["kind"],
             "ADVANCE"
         );
+    }
+
+    #[test]
+    fn personal_transfer_and_settlement_transfer_have_one_canonical_payload() {
+        let from = Uuid::from_u128(2);
+        let to = Uuid::from_u128(3);
+        let fixture = |kind| {
+            serde_json::from_value::<TransferArgs>(json!({
+                "household_id": Uuid::from_u128(1),
+                "kind": kind,
+                "from_member_id": from,
+                "to_member_id": to,
+                "amount_yen": 100,
+                "occurred_at": "2026-12-18T03:00:00Z",
+                "idempotency_key": "the-same-transfer",
+            }))
+            .unwrap()
+        };
+        let legacy = fixture("personal_transfer");
+        let canonical = fixture("settlement_transfer");
+        let now = "2026-12-19T00:00:00Z".parse().unwrap();
+        assert_eq!(json!(legacy.kind), "settlement_transfer");
+        let legacy_input = transfer_input(&legacy, now).unwrap();
+        let canonical_input = transfer_input(&canonical, now).unwrap();
+        assert_eq!(legacy_input, canonical_input);
+        assert_eq!(canonical_input.1["kind"], "ADVANCE");
     }
 
     #[test]
@@ -712,7 +739,7 @@ mod tests {
             )
             .is_err()
         );
-        assert!(transfer_input(&transfer(TransferKind::PersonalTransfer, None), now).is_err());
+        assert!(transfer_input(&transfer(TransferKind::Gift, None), now).is_err());
         let deposit = transfer(TransferKind::SharedDeposit, None);
         assert!(transfer_input(&deposit, "2026-12-17T00:00:00Z".parse().unwrap()).is_err());
         assert!(

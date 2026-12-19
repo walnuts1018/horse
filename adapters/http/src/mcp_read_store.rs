@@ -9,7 +9,7 @@ use rmcp::ErrorData;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::super::HouseholdContext;
+use super::super::{HouseholdContext, read_contract::input_error};
 
 #[derive(QueryableByName)]
 struct ResultJson {
@@ -86,9 +86,10 @@ pub(super) async fn items(
         .and_then(|map| map.remove("valid_cursor"))
         != Some(Value::Bool(true))
     {
-        return Err(ErrorData::invalid_params(
+        return Err(input_error(
+            "cursor",
+            "invalid_cursor",
             "Use a cursor from the same item search.",
-            None,
         ));
     }
     if payload["has_next_page"] != true {
@@ -555,6 +556,9 @@ mod tests {
             encode(NodeKind::Purchase, Uuid::from_u128(0x51)).to_string()
         );
         assert_eq!(pending_reviews["purchases"][0]["merchant"], "Fixture shop");
+        assert_eq!(pending_reviews["purchases"][0]["reason"], "unknown_payer");
+        assert_eq!(pending_reviews["purchases"][0]["has_missing_burden"], true);
+        assert_eq!(pending_reviews["missing_burden_count"], 1);
         assert_eq!(pending_reviews["purchases"][0]["item_count"], 2);
         assert_eq!(
             pending_reviews["purchases"][0]["uncategorized_item_count"],
@@ -563,6 +567,7 @@ mod tests {
         for (reason, expected) in [
             (PendingReason::UncategorizedItems, 1),
             (PendingReason::NoItems, 0),
+            (PendingReason::MissingBurden, 1),
         ] {
             let filtered = list_pending(
                 &pool,

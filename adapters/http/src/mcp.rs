@@ -37,10 +37,14 @@ mod pending_purchase_tool;
 mod pending_review_reads;
 #[path = "mcp_purchase_values.rs"]
 mod purchase_values;
+#[path = "mcp_read_contract.rs"]
+mod read_contract;
 #[path = "mcp_read_tools.rs"]
 mod read_tools;
 #[path = "mcp_purchase_review_tools.rs"]
 mod review_tools;
+#[path = "mcp_transfer_revisions.rs"]
+mod transfer_revisions;
 #[path = "mcp_update_purchase.rs"]
 mod update_purchase_tool;
 
@@ -147,6 +151,16 @@ impl ServerHandler for Horse {
             .await?
             .into());
         }
+        if transfer_revisions::contains(&request.name) {
+            return Ok(transfer_revisions::execute(
+                &self.pool,
+                &households.0,
+                &request.name,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
         if let Some(tool) = management_tools::ManagementTool::ALL
             .into_iter()
             .find(|tool| tool.name() == request.name)
@@ -186,6 +200,7 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .chain(review_tools::tools())
         .chain(std::iter::once(update_purchase_tool::tool()))
         .chain(observation_tools::tools())
+        .chain(transfer_revisions::tools())
         .chain(
             management_tools::ManagementTool::ALL
                 .into_iter()
