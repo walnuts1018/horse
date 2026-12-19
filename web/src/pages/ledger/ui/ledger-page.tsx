@@ -326,7 +326,7 @@ export function LedgerPage({
               onApplied={() => {
                 setMergedPurchase(selectionKey);
                 purchaseBulkEdit.clearSelection();
-                void refresh();
+                refresh();
               }}
             />
           ) : null

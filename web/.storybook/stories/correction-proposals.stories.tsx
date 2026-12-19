@@ -45,6 +45,19 @@ function CorrectionStory() {
   );
 }
 
+async function readSelection(request: Request) {
+  const input: unknown = await request.json();
+  if (typeof input !== "object" || input === null || !("proposal_ids" in input)) return null;
+  const { proposal_ids: proposalIds } = input;
+  if (
+    !Array.isArray(proposalIds) ||
+    !proposalIds.every((value: unknown) => typeof value === "string")
+  )
+    return null;
+  const previewId = "preview_id" in input ? input.preview_id : undefined;
+  return { proposalIds, previewId };
+}
+
 const meta = {
   title: "画面/訂正提案",
   component: CorrectionStory,
@@ -65,19 +78,18 @@ const meta = {
     const originalFetch = globalThis.fetch;
     const mock: typeof fetch = async (resource, options) => {
       const url = new URL(resource instanceof Request ? resource.url : resource, location.href);
-      if (
-        url.origin !== location.origin ||
-        !url.pathname.startsWith("/purchases/correction-proposals/")
-      )
+      const prefix = "/purchases/correction-proposals/";
+      if (url.origin !== location.origin || !url.pathname.startsWith(prefix))
         return originalFetch(resource, options);
-      switch (url.pathname.split("/").at(-1)) {
+      switch (url.pathname.slice(prefix.length)) {
         case "list":
           return Response.json({ proposals, next_cursor: null });
         case "preview": {
-          const input = JSON.parse(String(options?.body ?? "{}")) as { proposal_ids: string[] };
+          const selection = await readSelection(new Request(resource, options));
+          if (!selection) return new Response(null, { status: 400 });
           const conflicts =
-            input.proposal_ids.length > 1
-              ? input.proposal_ids.map((proposal_id) => ({
+            selection.proposalIds.length > 1
+              ? selection.proposalIds.map((proposal_id) => ({
                   proposal_id,
                   purchase_id: first.purchase_id,
                   reason: "multiple_proposals",
@@ -91,7 +103,7 @@ const meta = {
               ? []
               : [
                   {
-                    proposal_ids: input.proposal_ids,
+                    proposal_ids: selection.proposalIds,
                     purchase_id: first.purchase_id,
                     merchant: first.merchant,
                     before_yen: 200,
@@ -105,19 +117,16 @@ const meta = {
           });
         }
         case "apply": {
-          const input = JSON.parse(String(options?.body ?? "{}")) as {
-            proposal_ids: string[];
-            preview_id: string;
-          };
-          if (input.preview_id !== "preview-1" || input.proposal_ids.length !== 1)
+          const selection = await readSelection(new Request(resource, options));
+          if (selection?.previewId !== "preview-1" || selection.proposalIds.length !== 1)
             return new Response(null, { status: 409 });
-          const [approved] = input.proposal_ids;
+          const [approved] = selection.proposalIds;
           proposals = proposals.map((row) => ({
             ...row,
             status: row.id === approved ? "applied" : "stale",
           }));
           return Response.json({
-            preview_id: input.preview_id,
+            preview_id: selection.previewId,
             expires_at: null,
             conflicts: [],
             changes: [],
