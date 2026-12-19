@@ -67,6 +67,8 @@ for (const width of [320, 390, 1280]) {
     expect(await legend.evaluate((node) => node.scrollHeight)).toBeGreaterThan(
       await legend.evaluate((node) => node.clientHeight),
     );
+    expect((await donut.boundingBox())?.y).toBe(donutStart?.y);
+    expect((await trend.boundingBox())?.y).toBe(trendStart?.y);
     await selectPrevious.click();
     await expect(page.getByText("この月の支出はありません")).toBeVisible();
     expect((await donut.boundingBox())?.y).toBe(donutStart?.y);
