@@ -1,14 +1,13 @@
 import type { ProductSuggestion } from "../../../entities/product";
 import type { Purchase } from "../../../shared/api";
 
-export type ProductSuggestionResponse<
-  T extends { matchedName: string } = { matchedName: string },
-> = {
-  householdId: string;
-  query: string;
-  merchant: string | null;
-  suggestions: T[];
-} | null;
+export type ProductSuggestionResponse<T extends { matchedName: string } = { matchedName: string }> =
+  {
+    householdId: string;
+    query: string;
+    merchant: string | null;
+    suggestions: T[];
+  } | null;
 
 export type PurchaseEntrySuggestion =
   | {
