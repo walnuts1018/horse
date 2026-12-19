@@ -469,7 +469,7 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
             .await
             .unwrap();
     }
-    let newer_purchase = all.rows.first().unwrap().id;
+    let newer_purchase = all.rows[0].id;
     {
         let conn = &mut *pool.get().await.unwrap();
         diesel::update(purchases::table)
