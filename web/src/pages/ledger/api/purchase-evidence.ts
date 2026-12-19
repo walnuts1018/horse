@@ -1,4 +1,8 @@
-import { inlineEvidenceKinds, type PurchaseEvidence } from "../../../shared/api";
+import {
+  inlineEvidenceKinds,
+  isPurchaseEvidenceMemo,
+  type PurchaseEvidence,
+} from "../../../shared/api";
 
 export type { PurchaseEvidence } from "../../../shared/api";
 
@@ -8,6 +12,7 @@ export async function readPurchaseEvidence(
 ): Promise<PurchaseEvidence[]> {
   const response = await fetch(`/purchases/${encodeURIComponent(purchaseId)}/evidence`, {
     credentials: "include",
+    cache: "no-store",
     signal,
   });
   if (!response.ok) throw new Error(`添付を取得できませんでした (${response.status})`);
@@ -35,6 +40,7 @@ function isPurchaseEvidence(value: unknown): value is PurchaseEvidence {
     typeof value.mimeType === "string" &&
     (!("filename" in value) || typeof value.filename === "string") &&
     (!("inline" in value) || value.inline === null || isInlineEvidence(value.inline)) &&
+    (!("memo" in value) || value.memo === null || isPurchaseEvidenceMemo(value.memo)) &&
     (!("itemId" in value) || value.itemId === null || typeof value.itemId === "string") &&
     (!("region" in value) || value.region === null || isRegion(value.region))
   );

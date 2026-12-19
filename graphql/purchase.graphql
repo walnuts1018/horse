@@ -61,6 +61,11 @@ enum PurchasePendingReason {
   NEEDS_REVIEW
 }
 
+enum PurchaseSpendingScope {
+  CONFIRMED
+  INCLUDING_PENDING
+}
+
 input PurchaseFilter {
   householdId: ID! @nodeID(of: "Household")
   ownConfirmedManual: Boolean
@@ -69,6 +74,7 @@ input PurchaseFilter {
   origin: PurchaseOrigin
   status: PurchaseStatus
   reviewStatus: ReviewPurchaseStatus
+  spendingScope: PurchaseSpendingScope
   hasEvidence: Boolean
   search: String
   categoryId: ID @nodeID(of: "Category")

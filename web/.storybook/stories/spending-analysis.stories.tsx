@@ -1,0 +1,87 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+
+import { useState } from "react";
+
+import { SpendingAnalysis, SpendingCharts } from "../../src/pages/analysis";
+import { StorySurface } from "./fixtures";
+
+const meta = { title: "画面/支出分析", component: SpendingAnalysis } satisfies Meta<
+  typeof SpendingAnalysis
+>;
+export default meta;
+type Story = StoryObj;
+
+const householdId = "story-household";
+const longName = "長いカテゴリ名でも明細の金額と割合を読み取れるか確認するためのカテゴリ";
+const january = "2027-01";
+const december = "2026-12";
+const months = ["2026-08", "2026-09", "2026-10", "2026-11", december, january];
+const rows = [
+  {
+    period: january,
+    categoryId: "food",
+    categoryName: "食費",
+    amountYen: 5_400,
+    expenseYen: 6_000,
+    refundYen: 600,
+  },
+  {
+    period: january,
+    categoryId: "long",
+    categoryName: longName,
+    amountYen: 2_000,
+    expenseYen: 2_000,
+    refundYen: 0,
+  },
+  {
+    period: january,
+    categoryId: "zero",
+    categoryName: "0円の品目",
+    amountYen: 0,
+    expenseYen: 0,
+    refundYen: 0,
+  },
+  {
+    period: december,
+    categoryId: null,
+    categoryName: null,
+    amountYen: -1_200,
+    expenseYen: 0,
+    refundYen: 1_200,
+  },
+];
+const pendingRows = [
+  ...rows,
+  {
+    period: january,
+    categoryId: null,
+    categoryName: null,
+    amountYen: 2_000,
+    expenseYen: 2_000,
+    refundYen: 0,
+  },
+];
+
+function Screen() {
+  const [selection, setSelection] = useState({ month: january, includePending: false });
+  return (
+    <SpendingAnalysis {...selection} onSelection={setSelection}>
+      <SpendingCharts
+        {...selection}
+        householdId={householdId}
+        months={months}
+        onSelection={setSelection}
+        rows={selection.includePending ? pendingRows : rows}
+        pendingWithoutItemsCount={selection.includePending && selection.month === january ? 1 : 0}
+      />
+    </SpendingAnalysis>
+  );
+}
+
+export const Monthly: Story = {
+  render: () => (
+    <StorySurface>
+      <Screen />
+    </StorySurface>
+  ),
+};

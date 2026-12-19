@@ -12,11 +12,12 @@ async function graphql<T>(
   query: string,
   dataSchema: z.ZodType<T>,
   variables: Record<string, unknown> = {},
+  token = sessionToken,
 ) {
   const response = await request.post("/graphql", {
     headers: {
       origin: "http://127.0.0.1:3000",
-      cookie: `horse_session=${sessionToken}`,
+      cookie: `horse_session=${token}`,
     },
     data: { query, variables },
   });
@@ -31,7 +32,7 @@ async function createAuthenticatedHousehold(
   request: APIRequestContext,
   baseURL: string,
   name: string,
-  memberNames: string[],
+  withPartner = false,
 ) {
   await page.context().addCookies([
     {
@@ -66,10 +67,47 @@ async function createAuthenticatedHousehold(
         message: z.string().optional(),
       }),
     }),
-    { input: { name, memberNames } },
+    { input: { name, memberNames: [] } },
   );
   const householdId = householdData.createHousehold.result?.id;
   expect(householdId).toBeTruthy();
+  if (withPartner) {
+    const invitation = await graphql(
+      request,
+      `
+        mutation ($input: CreateHouseholdInvitationInput!) {
+          createHouseholdInvitation(input: $input) {
+            ... on CreateHouseholdInvitationSuccess {
+              result {
+                token
+              }
+            }
+          }
+        }
+      `,
+      z.object({
+        createHouseholdInvitation: z.object({ result: z.object({ token: z.string() }) }),
+      }),
+      { input: { householdId, expiresAt: new Date(Date.now() + 3_600_000).toISOString() } },
+    );
+    await graphql(
+      request,
+      `
+        mutation ($input: AcceptHouseholdInvitationInput!) {
+          acceptHouseholdInvitation(input: $input) {
+            __typename
+          }
+        }
+      `,
+      z.object({
+        acceptHouseholdInvitation: z.object({
+          __typename: z.literal("AcceptHouseholdInvitationSuccess"),
+        }),
+      }),
+      { input: { token: invitation.createHouseholdInvitation.result.token } },
+      "horse-e2e-partner-session-token",
+    );
+  }
   return householdId!;
 }
 
@@ -139,9 +177,7 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
       ?.fields?.map((field) => field.name),
   ).toContain("denominatorYen");
 
-  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "E2E家計", [
-    "本人",
-  ]);
+  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "E2E家計", true);
   const inviteResult = await graphql(
     request,
     `
@@ -388,14 +424,8 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
   expect(failedGraphqlRequests).toEqual([]);
 });
 
-test("ホームの月支出から当月の買い物に絞り込む", async ({ page, request, baseURL }) => {
-  const householdId = await createAuthenticatedHousehold(
-    page,
-    request,
-    baseURL!,
-    "月支出の家計簿",
-    [],
-  );
+test("ホームの月支出から分析へ移り、カテゴリ別の帳簿を開く", async ({ page, request, baseURL }) => {
+  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "月支出の家計簿");
   const occurredAt = new Date();
   const monthParts = new Intl.DateTimeFormat("ja-JP", {
     timeZone: "Asia/Tokyo",
@@ -426,20 +456,37 @@ test("ホームの月支出から当月の買い物に絞り込む", async ({ pa
   await expect(page.getByText("先月だけのE2E店舗", { exact: true })).toBeVisible();
   await page.goto(`/households/${householdId}`);
   await expect(page.getByText("おかえりなさい")).toHaveCount(0);
-  await expect(
-    page.getByRole("navigation").getByRole("link", { name: "分析", exact: true }),
-  ).toHaveCount(0);
   await page
     .getByRole("region", { name: "今月の家計" })
     .getByRole("link", { name: /月の支出/ })
     .click();
   await expect(page).toHaveURL(
     (url) =>
+      url.pathname === `/households/${householdId}/analysis` &&
+      url.searchParams.get("month") === currentTokyoMonth,
+  );
+  await expect(page.getByRole("heading", { name: "分析", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "確定のみ" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page
+    .getByRole("region", { name: "カテゴリ別" })
+    .getByRole("link", { name: /^未分類/ })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
       url.pathname === `/households/${householdId}/ledger` &&
       url.searchParams.get("fromMonth") === currentTokyoMonth &&
-      url.searchParams.get("toMonth") === currentTokyoMonth,
+      url.searchParams.get("toMonth") === currentTokyoMonth &&
+      url.searchParams.get("categoryFilter") === "__uncategorized" &&
+      url.searchParams.get("spendingScope") === "CONFIRMED",
   );
   await expect(page.getByRole("heading", { name: "帳簿", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "表示" }).getByRole("button")).toHaveText([
+    "購入",
+    "品目",
+  ]);
   await expect(
     page.getByRole("button", { name: `開始: ${currentTokyoMonth}を解除` }),
   ).toBeVisible();
@@ -462,6 +509,8 @@ test("ホームの月支出から当月の買い物に絞り込む", async ({ pa
   await row.click();
   await expect(page).toHaveURL(listUrl);
   await page.goBack();
+  await expect(page).toHaveURL((url) => url.pathname === `/households/${householdId}/analysis`);
+  await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/households/${householdId}/?$`));
 
   await page.goto(detailUrl);
@@ -471,9 +520,13 @@ test("ホームの月支出から当月の買い物に絞り込む", async ({ pa
 });
 
 test("精算で贈与を記録し、贈与の取引として保存する", async ({ page, request, baseURL }) => {
-  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "送金の家計簿", [
-    "受取人",
-  ]);
+  const householdId = await createAuthenticatedHousehold(
+    page,
+    request,
+    baseURL!,
+    "送金の家計簿",
+    true,
+  );
   await page.goto(`/households/${householdId}/settlement`);
   await expect(page.getByRole("heading", { name: "精算", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "送金を記録", exact: true }).click();
@@ -549,7 +602,7 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
     request,
     baseURL!,
     "はじめての家計簿",
-    ["共同"],
+    true,
   );
   const homeUrl = `/households/${householdId}`;
   await page.goto(homeUrl);
@@ -573,9 +626,11 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   await page.getByRole("button", { name: /値引きの負担割合/ }).click();
   await page.getByRole("button", { name: "円額を指定" }).click();
   await page.getByLabel("E2E Testerの負担額", { exact: true }).fill("0");
-  await page.getByLabel("共同の負担額", { exact: true }).fill("30");
+  await page.getByLabel("E2E Partnerの負担額", { exact: true }).fill("30");
   await page.getByRole("button", { name: "適用", exact: true }).click();
-  await expect(page.getByRole("button", { name: /値引きの負担割合.*共同.*30/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /値引きの負担割合.*E2E Partner.*30/ }),
+  ).toBeVisible();
   await page.getByLabel("品名", { exact: true }).first().fill("試供品");
   await page.getByLabel("金額", { exact: true }).first().fill("0");
   const payer = page.getByLabel("支払い元", { exact: true });

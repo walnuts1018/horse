@@ -346,7 +346,7 @@ struct PendingArguments {
 const HOUSEHOLD_QUERY: &str = "query($id: ID!) {
     household(id: $id) {
         name
-        members { id displayName role }
+        members { id displayName role loginLinked }
         accounts { id name kind poolId }
         pools { __typename id name fundingShares { memberId weight } }
         categories { id name parentId archived }

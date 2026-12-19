@@ -7,6 +7,7 @@ use uuid::Uuid;
 pub struct HouseholdMemberReadModel {
     pub id: Uuid,
     pub display_name: String,
+    pub login_linked: bool,
     pub role: String,
 }
 

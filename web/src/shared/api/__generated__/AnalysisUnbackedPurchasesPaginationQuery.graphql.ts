@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<1835272bdc66a123b07b6ad613860a8c>>
+ * @generated SignedSource<<bbcac45703dd2866f558c754c4032663>>
  * @lightSyntaxTransform
  */
 
@@ -13,6 +13,7 @@ export type PurchaseAmountTarget = "ITEM" | "PURCHASE" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
 export type PurchasePayerKind = "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
 export type PurchasePendingReason = "MISSING_ALLOCATION" | "NEEDS_REVIEW" | "UNKNOWN_PAYER" | "%future added value";
+export type PurchaseSpendingScope = "CONFIRMED" | "INCLUDING_PENDING" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
 export type ReviewPurchaseStatus = "CONFIRMED" | "DELETED" | "PENDING" | "REJECTED" | "%future added value";
 export type SourceKind = "BANK" | "CARD" | "EMAIL" | "ORDER" | "RECEIPT" | "%future added value";
@@ -35,6 +36,7 @@ export type PurchaseFilter = {
   reviewStatus?: ReviewPurchaseStatus | null | undefined;
   search?: string | null | undefined;
   sourceKind?: SourceKind | null | undefined;
+  spendingScope?: PurchaseSpendingScope | null | undefined;
   status?: PurchaseStatus | null | undefined;
   tagId?: string | null | undefined;
   to?: string | null | undefined;

@@ -13,6 +13,7 @@ pub struct PurchaseSearchFilter {
     pub origin: Option<String>,
     pub status: Option<String>,
     pub review_status: Option<ReviewStatus>,
+    pub spending_scope: Option<PurchaseSpendingScope>,
     pub has_evidence: Option<bool>,
     pub search: Option<String>,
     pub category_id: Option<Uuid>,
@@ -27,6 +28,12 @@ pub struct PurchaseSearchFilter {
     pub minimum_amount: Option<i64>,
     pub maximum_amount: Option<i64>,
     pub amount_target: PurchaseAmountTarget,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PurchaseSpendingScope {
+    Confirmed,
+    IncludingPending,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -285,7 +285,12 @@ export type LoanBalance = {
   repaidYen: number;
   balanceYen: number;
 };
-export type Member = { id: string; displayName: string; role: "OWNER" | "MEMBER" };
+export type Member = {
+  id: string;
+  displayName: string;
+  loginLinked?: boolean | null;
+  role: "OWNER" | "MEMBER";
+};
 export type Household = {
   id: string;
   name: string;

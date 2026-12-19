@@ -39,6 +39,7 @@ export type LedgerSearch = {
   tagFilter: string;
   originFilter: Purchase["origin"] | "";
   reviewStatusFilter: PurchaseReviewStatus | "";
+  spendingScope?: "CONFIRMED" | "INCLUDING_PENDING" | "";
   evidenceFilter: "true" | "false" | "";
   observationSourceFilter: SourceKind | "";
   observationStateFilter: UnmatchedObservationState | "";
@@ -93,6 +94,7 @@ export const defaultLedgerSearch: LedgerSearch = {
   tagFilter: "",
   originFilter: "",
   reviewStatusFilter: "",
+  spendingScope: "",
   evidenceFilter: "",
   observationSourceFilter: "",
   observationStateFilter: "UNMATCHED",
@@ -170,6 +172,10 @@ export function parseLedgerSearch(search: Record<string, unknown>): LedgerSearch
       search.reviewStatusFilter === "REJECTED"
         ? search.reviewStatusFilter
         : "",
+    spendingScope:
+      search.spendingScope === "CONFIRMED" || search.spendingScope === "INCLUDING_PENDING"
+        ? search.spendingScope
+        : "",
     evidenceFilter:
       search.evidenceFilter === "true" || search.evidenceFilter === "false"
         ? search.evidenceFilter
@@ -222,6 +228,7 @@ export function serializeLedgerSearch(filters: LedgerSearch): Omit<
     result.originFilter = filters.originFilter;
   if (filters.reviewStatusFilter !== defaultLedgerSearch.reviewStatusFilter)
     result.reviewStatusFilter = filters.reviewStatusFilter;
+  if (filters.spendingScope) result.spendingScope = filters.spendingScope;
   if (filters.evidenceFilter !== defaultLedgerSearch.evidenceFilter)
     result.evidenceFilter = filters.evidenceFilter;
   if (filters.observationSourceFilter !== defaultLedgerSearch.observationSourceFilter)

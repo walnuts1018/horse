@@ -1358,7 +1358,6 @@ a {
 
 /* Mobile Controls */
 .mobile-dock,
-.menu-toggle,
 .close-menu,
 .sidebar-scrim {
   display: none;
@@ -1407,8 +1406,7 @@ a {
     opacity: 0;
   }
 
-  .close-menu,
-  .menu-toggle {
+  .close-menu {
     display: inline-grid;
   }
 
@@ -1438,11 +1436,6 @@ a {
     display: grid;
     grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr);
     gap: 6px;
-  }
-
-  .topbar .menu-toggle {
-    grid-area: 1 / 1;
-    justify-self: start;
   }
 
   .topbar .crumb {
@@ -1549,11 +1542,6 @@ a {
     display: flex;
     align-items: center;
     justify-content: space-around;
-  }
-
-  .mobile-dock[hidden],
-  .app-shell:has(.sidebar-scrim) .mobile-dock {
-    display: none;
   }
 
   .mobile-dock :is(button, a) {

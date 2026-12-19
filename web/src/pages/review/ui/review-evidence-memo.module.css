@@ -1,0 +1,39 @@
+.memo {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.5rem;
+}
+
+.memo > button {
+  justify-self: start;
+}
+
+.memo textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+  scroll-margin-block: 0.5rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 0.5rem;
+}
+
+.conflict {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.625rem;
+  border-inline-start: 2px solid var(--line-strong);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

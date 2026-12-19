@@ -389,6 +389,7 @@ fn member_projection(
     Ok(MemberProjection {
         id: value.id,
         display_name: value.display_name,
+        login_linked: None,
         role,
     }
     .into())
@@ -442,6 +443,7 @@ impl TryFrom<FundingLedgerEntryProjection> for FundingLedgerEntry {
         let member = MemberProjection {
             id: value.member.id,
             display_name: value.member.display_name,
+            login_linked: None,
             role,
         }
         .into();

@@ -5,7 +5,8 @@ use bookkeeping_application::{
 };
 use bookkeeping_domain::close_period::ClosePeriodError;
 use cross_context_application::settlement_workflow::{
-    CloseSettlementCommand, LoanBalanceProjection, SettlementQueryFailure, SettlementWorkflow,
+    CloseSettlementCommand, LoanBalanceProjection, SettlementActivityFailure,
+    SettlementActivityPage, SettlementActivityQuery, SettlementQueryFailure, SettlementWorkflow,
 };
 use horse_postgres_common::PgPool;
 use uuid::Uuid;
@@ -75,6 +76,13 @@ impl SettlementWorkflow for PostgresSettlementWorkflow {
         queries: Vec<GetSettlementQuery>,
     ) -> Result<Vec<SettlementQueryResult>, String> {
         get_many(&self.pool, &queries).await
+    }
+
+    async fn activity(
+        &self,
+        query: SettlementActivityQuery,
+    ) -> Result<SettlementActivityPage, SettlementActivityFailure> {
+        crate::settlement_activity::load(&self.pool, query).await
     }
 
     async fn loan_balances(

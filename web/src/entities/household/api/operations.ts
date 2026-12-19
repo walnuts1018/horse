@@ -9,6 +9,7 @@ export const householdQuery = graphql`
       members {
         id
         displayName
+        loginLinked
         role
       }
       pools {

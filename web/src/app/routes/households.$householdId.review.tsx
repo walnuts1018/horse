@@ -53,9 +53,6 @@ function HouseholdReview() {
           to="/households/$householdId/review"
           params={{ householdId }}
           search={{ tab }}
-          aria-current={search.tab === tab ? "page" : undefined}
-          activeOptions={{ includeSearch: false }}
-          activeProps={{ "aria-current": undefined }}
         >
           {tabLabels[tab]}
         </Link>

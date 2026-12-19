@@ -2,14 +2,18 @@ use bookkeeping_domain::review::ReviewStatus;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
-use diesel::{ExpressionMethods, JoinOnDsl, QueryDsl};
+use diesel::{
+    ExpressionMethods, JoinOnDsl, QueryDsl, QueryableByName, sql_query,
+    sql_types::{BigInt, Bool, Nullable, Text, Timestamptz, Uuid as SqlUuid},
+};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
 
 use crate::{PgPool, schema::public};
 use bookkeeping_application::monthly_spending_query::{
     MonthlyCategorySpendingProjection, MonthlyMemberSpendingProjection,
-    MonthlyMemberSpendingReportProjection, MonthlySpendingQuery, MonthlySpendingQueryError,
+    MonthlyMemberSpendingReportProjection, MonthlySpendingCoverageProjection, MonthlySpendingQuery,
+    MonthlySpendingQueryError,
 };
 
 pub struct PostgresMonthlySpendingQuery {
@@ -29,6 +33,7 @@ impl MonthlySpendingQuery for PostgresMonthlySpendingQuery {
         household_id: Uuid,
         from: &'a str,
         to: &'a str,
+        include_pending: bool,
     ) -> std::pin::Pin<
         Box<
             dyn std::future::Future<
@@ -41,9 +46,39 @@ impl MonthlySpendingQuery for PostgresMonthlySpendingQuery {
         >,
     > {
         Box::pin(async move {
-            monthly_category_spending(&self.pool, actor_id, household_id, from, to).await
+            monthly_category_spending_scoped(
+                &self.pool,
+                actor_id,
+                household_id,
+                from,
+                to,
+                include_pending,
+            )
+            .await
         })
     }
+    fn monthly_spending_coverage<'a>(
+        &'a self,
+        actor_id: Uuid,
+        household_id: Uuid,
+        from: &'a str,
+        to: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<
+                        Vec<MonthlySpendingCoverageProjection>,
+                        MonthlySpendingQueryError,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            monthly_spending_coverage(&self.pool, actor_id, household_id, from, to).await
+        })
+    }
+
     fn monthly_member_spending<'a>(
         &'a self,
         actor_id: Uuid,
@@ -67,8 +102,23 @@ impl MonthlySpendingQuery for PostgresMonthlySpendingQuery {
     }
 }
 
-type PurchaseFact = (DateTime<Utc>, Option<Uuid>, i64);
 type MemberFact = (DateTime<Utc>, Uuid, i64);
+
+#[derive(QueryableByName)]
+struct CategorySpendingRow {
+    #[diesel(sql_type = Text)]
+    period: String,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    category_id: Option<Uuid>,
+    #[diesel(sql_type = Nullable<Text>)]
+    category_name: Option<String>,
+    #[diesel(sql_type = BigInt)]
+    amount_yen: i64,
+    #[diesel(sql_type = BigInt)]
+    expense_yen: i64,
+    #[diesel(sql_type = BigInt)]
+    refund_yen: i64,
+}
 
 pub async fn monthly_category_spending(
     pool: &PgPool,
@@ -77,158 +127,95 @@ pub async fn monthly_category_spending(
     from: &str,
     to: &str,
 ) -> Result<Vec<MonthlyCategorySpendingProjection>, MonthlySpendingQueryError> {
+    monthly_category_spending_scoped(pool, actor_id, household_id, from, to, false).await
+}
+
+pub async fn monthly_category_spending_scoped(
+    pool: &PgPool,
+    actor_id: Uuid,
+    household_id: Uuid,
+    from: &str,
+    to: &str,
+    include_pending: bool,
+) -> Result<Vec<MonthlyCategorySpendingProjection>, MonthlySpendingQueryError> {
     let (start, end) = period_range(from, to)?;
     let mut conn = pool
         .get()
         .await
         .map_err(|error| MonthlySpendingQueryError::Infrastructure(error.to_string()))?;
     require_member(&mut conn, actor_id, household_id).await?;
-
-    use public::{
-        categories, purchase_corrections, purchase_items, purchases,
-        recorded_purchase_adjustments as adjustments,
-    };
-    let items = purchase_items::table
-        .inner_join(purchases::table.on(purchases::id.eq(purchase_items::purchase_id)))
-        .filter(purchases::household_id.eq(household_id))
-        .filter(purchases::occurred_at.ge(start))
-        .filter(purchases::occurred_at.lt(end))
-        .filter(purchases::status.eq("POSTED"))
-        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
-        .select((
-            purchases::occurred_at,
-            purchase_items::category_id,
-            purchase_items::amount_yen,
-        ))
-        .load::<PurchaseFact>(&mut conn)
-        .await
-        .map_err(infrastructure)?;
-    let corrections = purchase_corrections::table
-        .inner_join(purchases::table.on(purchases::id.eq(purchase_corrections::purchase_id)))
-        .filter(purchases::household_id.eq(household_id))
-        .filter(purchases::occurred_at.ge(start))
-        .filter(purchases::occurred_at.lt(end))
-        .filter(purchases::status.eq("POSTED"))
-        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
-        .select((
-            purchases::occurred_at,
-            purchase_corrections::item_id,
-            purchase_corrections::amount_delta_yen,
-        ))
-        .load::<(DateTime<Utc>, Option<Uuid>, i64)>(&mut conn)
-        .await
-        .map_err(infrastructure)?;
-
-    let recorded_adjustments = adjustments::table
-        .inner_join(purchases::table.on(purchases::id.eq(adjustments::purchase_id)))
-        .filter(adjustments::household_id.eq(household_id))
-        .filter(purchases::occurred_at.ge(start))
-        .filter(purchases::occurred_at.lt(end))
-        .select((
-            purchases::occurred_at,
-            adjustments::purchase_id,
-            adjustments::amount_delta_yen,
-        ))
-        .load::<(DateTime<Utc>, Uuid, i64)>(&mut conn)
-        .await
-        .map_err(infrastructure)?;
-    let recorded_categories = if recorded_adjustments.is_empty() {
-        BTreeMap::new()
-    } else {
-        let purchase_ids = recorded_adjustments
-            .iter()
-            .map(|(_, purchase_id, _)| *purchase_id)
-            .collect::<BTreeSet<_>>();
-        purchase_items::table
-            .filter(purchase_items::household_id.eq(household_id))
-            .filter(purchase_items::purchase_id.eq_any(purchase_ids))
-            .select((purchase_items::purchase_id, purchase_items::category_id))
-            .distinct()
-            .load::<(Uuid, Option<Uuid>)>(&mut conn)
-            .await
-            .map_err(infrastructure)?
-            .into_iter()
-            .fold(BTreeMap::new(), |mut categories, (purchase, category)| {
-                categories
-                    .entry(purchase)
-                    .and_modify(|value| {
-                        if *value != category {
-                            *value = None;
-                        }
-                    })
-                    .or_insert(category);
-                categories
-            })
-    };
-
-    let corrected_item_ids = corrections
-        .iter()
-        .filter_map(|(_, item_id, _)| *item_id)
-        .collect::<BTreeSet<_>>();
-    let corrected_categories = if corrected_item_ids.is_empty() {
-        BTreeMap::new()
-    } else {
-        purchase_items::table
-            .filter(purchase_items::household_id.eq(household_id))
-            .filter(purchase_items::id.eq_any(corrected_item_ids))
-            .select((purchase_items::id, purchase_items::category_id))
-            .load::<(Uuid, Option<Uuid>)>(&mut conn)
-            .await
-            .map_err(infrastructure)?
-            .into_iter()
-            .collect::<BTreeMap<_, _>>()
-    };
-    let mut totals = BTreeMap::<(String, Option<Uuid>), i64>::new();
-    for (occurred_at, category_id, amount) in items {
-        add_amount(
-            &mut totals,
-            (period_string(occurred_at), category_id),
-            amount,
-        )?;
-    }
-    for (occurred_at, item_id, amount) in corrections {
-        let category_id = item_id.and_then(|id| corrected_categories.get(&id).copied().flatten());
-        add_amount(
-            &mut totals,
-            (period_string(occurred_at), category_id),
-            amount,
-        )?;
-    }
-    for (occurred_at, purchase_id, amount) in recorded_adjustments {
-        let category_id = recorded_categories.get(&purchase_id).copied().flatten();
-        add_amount(
-            &mut totals,
-            (period_string(occurred_at), category_id),
-            amount,
-        )?;
-    }
-    let category_ids = totals
-        .keys()
-        .filter_map(|(_, id)| *id)
-        .collect::<BTreeSet<_>>();
-    let names = if category_ids.is_empty() {
-        BTreeMap::new()
-    } else {
-        categories::table
-            .filter(categories::household_id.eq(household_id))
-            .filter(categories::id.eq_any(category_ids))
-            .select((categories::id, categories::name))
-            .load::<(Uuid, String)>(&mut conn)
-            .await
-            .map_err(infrastructure)?
-            .into_iter()
-            .collect::<BTreeMap<_, _>>()
-    };
-    Ok(totals
+    let rows = sql_query(
+        "SELECT to_char(f.occurred_at AT TIME ZONE interval '9 hours', 'YYYY-MM') AS period,
+                f.category_id, c.name AS category_name,
+                sum(f.amount_yen)::bigint AS amount_yen,
+                coalesce(sum(f.amount_yen) FILTER (WHERE f.amount_yen > 0), 0)::bigint AS expense_yen,
+                coalesce(-sum(f.amount_yen) FILTER (WHERE f.amount_yen < 0), 0)::bigint AS refund_yen
+         FROM category_spending_facts f
+         LEFT JOIN categories c ON c.household_id = f.household_id AND c.id = f.category_id
+         WHERE f.household_id = $1 AND f.occurred_at >= $2 AND f.occurred_at < $3
+           AND ($4 OR NOT f.pending)
+         GROUP BY 1, f.category_id, c.name",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<Timestamptz, _>(start)
+    .bind::<Timestamptz, _>(end)
+    .bind::<Bool, _>(include_pending)
+    .load::<CategorySpendingRow>(&mut conn)
+    .await.map_err(infrastructure)?;
+    Ok(rows
         .into_iter()
-        .map(
-            |((period, category_id), amount_yen)| MonthlyCategorySpendingProjection {
-                period,
-                category_name: category_id.and_then(|id| names.get(&id).cloned()),
-                category_id,
-                amount_yen,
-            },
-        )
+        .map(|row| MonthlyCategorySpendingProjection {
+            period: row.period,
+            category_id: row.category_id,
+            category_name: row.category_name,
+            amount_yen: row.amount_yen,
+            expense_yen: row.expense_yen,
+            refund_yen: row.refund_yen,
+        })
+        .collect())
+}
+
+#[derive(QueryableByName)]
+struct SpendingCoverageRow {
+    #[diesel(sql_type = Text)]
+    period: String,
+    #[diesel(sql_type = BigInt)]
+    pending_without_items_count: i64,
+}
+
+pub async fn monthly_spending_coverage(
+    pool: &PgPool,
+    actor_id: Uuid,
+    household_id: Uuid,
+    from: &str,
+    to: &str,
+) -> Result<Vec<MonthlySpendingCoverageProjection>, MonthlySpendingQueryError> {
+    let (start, end) = period_range(from, to)?;
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| MonthlySpendingQueryError::Infrastructure(error.to_string()))?;
+    require_member(&mut conn, actor_id, household_id).await?;
+    let rows = sql_query(
+        "SELECT to_char(p.occurred_at AT TIME ZONE interval '9 hours', 'YYYY-MM') AS period,
+                count(*) AS pending_without_items_count
+         FROM purchases p
+         WHERE p.household_id = $1 AND p.occurred_at >= $2 AND p.occurred_at < $3
+           AND p.review_status = 'pending' AND p.status IN ('DRAFT', 'POSTED')
+           AND NOT EXISTS (SELECT 1 FROM purchase_items i WHERE i.household_id = p.household_id AND i.purchase_id = p.id)
+         GROUP BY 1 ORDER BY 1",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<Timestamptz, _>(start)
+    .bind::<Timestamptz, _>(end)
+    .load::<SpendingCoverageRow>(&mut conn)
+    .await.map_err(infrastructure)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| MonthlySpendingCoverageProjection {
+            period: row.period,
+            pending_without_items_count: row.pending_without_items_count,
+        })
         .collect())
 }
 

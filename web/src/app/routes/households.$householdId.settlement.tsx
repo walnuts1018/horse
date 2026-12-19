@@ -1,9 +1,19 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { SettlementPage } from "../../pages/settlement";
 import { useHouseholdRouteContext } from "../household-route-context";
 
 export const Route = createFileRoute("/households/$householdId/settlement")({
+  beforeLoad: ({ location, params }) => {
+    if (["month", "period", "date"].some((key) => key in location.search)) {
+      throw redirect({
+        to: "/households/$householdId/settlement",
+        params,
+        search: {},
+        replace: true,
+      });
+    }
+  },
   component: HouseholdSettlement,
 });
 

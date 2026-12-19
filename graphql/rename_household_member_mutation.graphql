@@ -1,0 +1,21 @@
+extend type Mutation {
+  renameHouseholdMember(input: RenameHouseholdMemberInput!): RenameHouseholdMemberResult!
+}
+
+input RenameHouseholdMemberInput {
+  householdId: ID! @nodeID(of: "Household")
+  displayName: String!
+}
+
+union RenameHouseholdMemberResult = RenameHouseholdMemberSuccess | RenameHouseholdMemberUserError
+
+type RenameHouseholdMemberSuccess {
+  householdId: ID!
+  memberId: ID!
+  displayName: String!
+}
+
+type RenameHouseholdMemberUserError implements MutationError {
+  code: MutationErrorCode!
+  message: String!
+}

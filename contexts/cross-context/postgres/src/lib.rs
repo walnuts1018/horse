@@ -38,6 +38,7 @@ pub mod purchase_review;
 pub mod purchase_search_query;
 pub mod recorded_purchase_adjustment;
 pub mod reference_data;
+mod settlement_activity;
 pub mod settlement_workflow;
 pub mod simple_purchase;
 pub mod statement_link_mutations;

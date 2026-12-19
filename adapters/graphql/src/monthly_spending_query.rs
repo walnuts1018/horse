@@ -10,6 +10,14 @@ pub struct MonthlyCategorySpending {
     pub category_id: Option<ID>,
     pub category_name: Option<String>,
     pub amount_yen: Long,
+    pub expense_yen: Long,
+    pub refund_yen: Long,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct MonthlySpendingCoverage {
+    pub period: YearMonth,
+    pub pending_without_items_count: Long,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -31,12 +39,19 @@ pub async fn graphql_monthly_category_spending(
     household_id: ID,
     from: YearMonth,
     to: YearMonth,
+    include_pending: bool,
 ) -> Result<Vec<MonthlyCategorySpending>> {
     let actor = crate::actor(ctx)?;
     let household_id = crate::decode_household_id(&household_id)?;
     let rows = ctx
         .data::<std::sync::Arc<dyn MonthlySpendingQuery>>()?
-        .monthly_category_spending(actor.0, household_id, from.as_str(), to.as_str())
+        .monthly_category_spending(
+            actor.0,
+            household_id,
+            from.as_str(),
+            to.as_str(),
+            include_pending,
+        )
         .await
         .map_err(map_query_error)?;
     let mut rows = rows;
@@ -62,6 +77,34 @@ pub async fn graphql_monthly_category_spending(
                     .map_err(|_| crate::internal_error("invalid category node ID"))?,
                 category_name: row.category_name,
                 amount_yen: Long(row.amount_yen),
+                expense_yen: Long(row.expense_yen),
+                refund_yen: Long(row.refund_yen),
+            })
+        })
+        .collect()
+}
+
+pub async fn graphql_monthly_spending_coverage(
+    ctx: &Context<'_>,
+    household_id: ID,
+    from: YearMonth,
+    to: YearMonth,
+) -> Result<Vec<MonthlySpendingCoverage>> {
+    let actor = crate::actor(ctx)?;
+    let household_id = crate::decode_household_id(&household_id)?;
+    let rows = ctx
+        .data::<std::sync::Arc<dyn MonthlySpendingQuery>>()?
+        .monthly_spending_coverage(actor.0, household_id, from.as_str(), to.as_str())
+        .await
+        .map_err(map_query_error)?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(MonthlySpendingCoverage {
+                period: YearMonth::from_naive_date(
+                    chrono::NaiveDate::parse_from_str(&format!("{}-01", row.period), "%Y-%m-%d")
+                        .map_err(crate::internal_error)?,
+                ),
+                pending_without_items_count: Long(row.pending_without_items_count),
             })
         })
         .collect()

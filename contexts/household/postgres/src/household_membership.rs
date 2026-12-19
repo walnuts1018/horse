@@ -1,21 +1,19 @@
 use chrono::Utc;
 use diesel::{
-    BoolExpressionMethods, ExpressionMethods, OptionalExtension, QueryDsl, dsl::now,
-    result::Error as DieselError,
+    BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl,
+    TextExpressionMethods, dsl::now, result::Error as DieselError,
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use horse_household_change::UiChangeDescriptor;
 use household_application::membership::{
-    AddHouseholdMemberCommand, AddedHouseholdMember, DeleteHouseholdCommand,
-    DeleteHouseholdDecision, DeleteHouseholdOperations, HouseholdMembershipHandler,
-    LeaveHouseholdCommand, MembershipChange, MembershipChangeDecision, MembershipError,
-    MembershipFacts, MembershipHandlerError, RemoveHouseholdMemberCommand, RenameHouseholdCommand,
-    RenamedHousehold, TransferHouseholdOwnerOperations, TransferOwnerCommand,
+    DeleteHouseholdCommand, DeleteHouseholdDecision, DeleteHouseholdOperations,
+    HouseholdMembershipHandler, LeaveHouseholdCommand, MembershipChange, MembershipChangeDecision,
+    MembershipError, MembershipFacts, MembershipHandlerError, RemoveHouseholdMemberCommand,
+    RenameHouseholdCommand, RenameHouseholdMemberCommand, RenamedHousehold, RenamedHouseholdMember,
+    TransferHouseholdOwnerOperations, TransferOwnerCommand,
 };
 use household_application::workflow_failure::WorkflowFailure;
-use household_domain::membership::{
-    ActorId, HouseholdId, decide_add_household_member, decide_rename_household,
-};
+use household_domain::membership::{ActorId, HouseholdId, decide_rename_household};
 use std::future::Future;
 use std::pin::Pin;
 use uuid::Uuid;
@@ -89,14 +87,16 @@ impl HouseholdMembershipHandler for PostgresHouseholdMembership {
         })
     }
 
-    fn add_member<'a>(
+    fn rename_member<'a>(
         &'a self,
-        command: AddHouseholdMemberCommand,
+        command: RenameHouseholdMemberCommand,
     ) -> Pin<
-        Box<dyn Future<Output = Result<AddedHouseholdMember, MembershipHandlerError>> + Send + 'a>,
+        Box<
+            dyn Future<Output = Result<RenamedHouseholdMember, MembershipHandlerError>> + Send + 'a,
+        >,
     > {
         Box::pin(async move {
-            add_household_member_inner(&self.pool, command)
+            rename_household_member_inner(&self.pool, command)
                 .await
                 .map_err(|error| to_handler_error(map_workflow_failure(error)))
         })
@@ -197,6 +197,8 @@ impl<'a> PostgresMembershipOperations<'a> {
             .await
             .optional()?;
         let owner_count = members::table
+            .inner_join(public::members::table.on(members::member_id.eq(public::members::id)))
+            .filter(public::members::oidc_subject.not_like("invite:%"))
             .filter(members::household_id.eq(household_id))
             .filter(members::left_at.is_null())
             .filter(members::role.eq("OWNER"))
@@ -262,6 +264,16 @@ impl<'a> PostgresMembershipOperations<'a> {
             MembershipChange::TransferOwner {
                 new_owner_was_owner,
             } => {
+                let linked = diesel::select(diesel::dsl::exists(
+                    public::members::table
+                        .filter(public::members::id.eq(member_id))
+                        .filter(public::members::oidc_subject.not_like("invite:%")),
+                ))
+                .get_result::<bool>(&mut *self.conn)
+                .await?;
+                if !linked {
+                    return Err(HouseholdMembershipError::Conflict);
+                }
                 diesel::update(
                     members::table
                         .filter(members::household_id.eq(household_id))
@@ -511,57 +523,57 @@ async fn load_locked_actor_role(
         .map_err(Into::into)
 }
 
-async fn add_household_member_inner(
+async fn rename_household_member_inner(
     pool: &PgPool,
-    command: AddHouseholdMemberCommand,
-) -> Result<AddedHouseholdMember, HouseholdMembershipError> {
+    command: RenameHouseholdMemberCommand,
+) -> Result<RenamedHouseholdMember, HouseholdMembershipError> {
     let household_uuid = parse_uuid(&command.household_id, "household_id")?;
     let actor_uuid = parse_uuid(&command.actor_id, "actor_id")?;
+    let member_uuid = parse_uuid(&command.member_id, "member_id")?;
+    let display_name = command.display_name.trim();
+    if display_name.is_empty()
+        || display_name.chars().count() > 120
+        || display_name.chars().any(char::is_control)
+    {
+        return Err(MembershipError::InvalidName.into());
+    }
     let mut pooled = pool
         .get()
         .await
         .map_err(|error| HouseholdMembershipError::Pool(error.to_string()))?;
     (*pooled)
-        .transaction::<AddedHouseholdMember, HouseholdMembershipError, _>(async |conn| {
-            use public::{household_members as members, members as people};
+        .transaction::<RenamedHouseholdMember, HouseholdMembershipError, _>(async |conn| {
+            use public::household_members as members;
             let actor_role = load_locked_actor_role(conn, household_uuid, actor_uuid).await?;
-            let decision = decide_add_household_member(
-                ActorId::from(actor_uuid),
-                HouseholdId::from(household_uuid),
-                &command.display_name,
-                actor_role.as_deref(),
-            )?;
-            let member_id = Uuid::new_v4();
-            let subject = format!("invite:{member_id}");
-            diesel::insert_into(people::table)
-                .values((
-                    people::id.eq(member_id),
-                    people::oidc_subject.eq(subject),
-                    people::display_name.eq(&decision.display_name),
-                    people::created_at.eq(now),
-                ))
-                .execute(&mut *conn)
-                .await?;
-            diesel::insert_into(members::table)
-                .values((
-                    members::household_id.eq(household_uuid),
-                    members::member_id.eq(member_id),
-                    members::role.eq("MEMBER"),
-                ))
-                .execute(&mut *conn)
-                .await?;
+            if !(actor_role.as_deref() == Some("OWNER")
+                || (actor_uuid == member_uuid && actor_role.is_some()))
+            {
+                return Err(MembershipError::Forbidden.into());
+            }
+            let changed = diesel::update(
+                members::table
+                    .filter(members::household_id.eq(household_uuid))
+                    .filter(members::member_id.eq(member_uuid))
+                    .filter(members::left_at.is_null()),
+            )
+            .set(members::display_name_override.eq(display_name))
+            .execute(&mut *conn)
+            .await?;
+            if changed != 1 {
+                return Err(HouseholdMembershipError::MemberNotFound);
+            }
             record_change(
                 conn,
                 household_uuid,
-                member_id,
+                member_uuid,
                 actor_uuid,
-                household_application::ui_changes::member_added(),
+                UiChangeDescriptor::new("household.member.renamed", "member", ["members"]),
             )
             .await?;
-            Ok(AddedHouseholdMember {
+            Ok(RenamedHouseholdMember {
                 household_id: household_uuid.to_string(),
-                member_id: member_id.to_string(),
-                display_name: decision.display_name,
+                member_id: member_uuid.to_string(),
+                display_name: display_name.to_owned(),
             })
         })
         .await

@@ -232,3 +232,31 @@ export const Reconnect: Story = {
 export const WithDeleted: Story = { args: { initiallyDeleted: true } };
 
 export const WithEvidence: Story = { args: { withEvidence: true } };
+
+export const WithEditableMemo: Story = {
+  args: { withEvidence: true },
+  beforeEach: () =>
+    mockStoryApi({
+      http: (request) => {
+        if (new URL(request.url).pathname !== "/documents/note/memo" || request.method !== "PUT")
+          return undefined;
+        return request.json().then((input: unknown) => {
+          if (
+            !input ||
+            typeof input !== "object" ||
+            !("expectedRevision" in input) ||
+            !("text" in input) ||
+            typeof input.text !== "string"
+          )
+            return new Response(null, { status: 400 });
+          if (input.expectedRevision !== 2) return new Response(null, { status: 409 });
+          return Response.json({
+            text: input.text,
+            revision: 3,
+            editable: true,
+            maxLength: 16_000,
+          });
+        });
+      },
+    }),
+};

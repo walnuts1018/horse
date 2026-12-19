@@ -76,6 +76,12 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
                 .layer(axum::extract::DefaultBodyLimit::max(42 << 20)),
         )
         .route("/documents/{id}/content", get(document_content))
+        .route(
+            "/documents/{id}/memo",
+            axum::routing::put(update_document_memo)
+                .layer(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
+        )
         .route("/documents/{id}/matches", get(document_matches))
         .route(
             "/documents/{id}",
@@ -1567,6 +1573,53 @@ fn build_document_content_response(data: Vec<u8>, mime_type: &str) -> Response {
     response
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DocumentMemoInput {
+    expected_revision: i32,
+    text: String,
+}
+
+async fn update_document_memo(
+    State(state): State<ApiState>,
+    Path(document_id): Path<uuid::Uuid>,
+    SessionPrincipal(principal): SessionPrincipal,
+    body: Result<Json<DocumentMemoInput>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    use evidence_postgres::document_memos::{Actor, Error, Update, update};
+
+    let Ok(Json(body)) = body else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let result = update(
+        &state.pool,
+        None,
+        Actor {
+            member_id: principal.member_id,
+            subject: &principal.subject,
+        },
+        vec![Update {
+            document_id,
+            expected_revision: body.expected_revision,
+            text: body.text,
+        }],
+    )
+    .await;
+    match result {
+        Ok(mut memos) => match memos.remove(&document_id) {
+            Some(memo) => Json(memo.json()).into_response(),
+            None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        },
+        Err(Error::Invalid) => StatusCode::BAD_REQUEST.into_response(),
+        Err(Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(Error::Conflict) => StatusCode::CONFLICT.into_response(),
+        Err(error) => {
+            tracing::warn!(?error, "Evidence memo update failed");
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+    }
+}
+
 async fn read_purchase_evidence(
     State(state): State<ApiState>,
     Path(raw_purchase_id): Path<String>,
@@ -1653,6 +1706,21 @@ async fn purchase_evidence_representation(
         .await;
     match rows {
         Ok(rows) => {
+            let document_ids = rows.iter().map(|row| row.0).collect::<Vec<_>>();
+            let memos = match evidence_postgres::document_memos::read(
+                &mut pooled,
+                household_id,
+                principal.member_id,
+                &document_ids,
+            )
+            .await
+            {
+                Ok(memos) => memos,
+                Err(error) => {
+                    tracing::warn!(?error, "Evidence memo lookup failed");
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+            };
             let evidence = rows
                 .into_iter()
                 .map(
@@ -1675,6 +1743,7 @@ async fn purchase_evidence_representation(
                         }
                         json!({
                             "documentId": document_id,
+                            "memo": memos.get(&document_id).map(evidence_postgres::document_memos::Memo::json),
                             "itemId": item_id.map(|id| encode_relay_uuid("PurchaseItem", id)),
                             "sourceKind": source_kind,
                             "mimeType": mime_type,

@@ -41,6 +41,7 @@ type Options = {
   to?: string;
   origin?: PurchaseOrigin;
   reviewStatus?: PurchaseReviewStatus;
+  spendingScope?: "CONFIRMED" | "INCLUDING_PENDING";
   hasEvidence?: boolean;
   search?: string;
   categoryId?: string;
@@ -102,6 +103,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         to: options.to,
         origin: options.origin,
         reviewStatus: options.reviewStatus,
+        spendingScope: options.spendingScope,
         hasEvidence: options.hasEvidence,
         search: options.search,
         categoryId: options.categoryId,
@@ -127,6 +129,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       options.sourceKind,
       options.pendingReason,
       options.reviewStatus,
+      options.spendingScope,
       options.hasEvidence,
       options.search,
       options.categoryId,
@@ -152,7 +155,8 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         Boolean(options.payerMemberId) ||
         Boolean(options.allocationMemberId) ||
         options.sourceKind != null ||
-        options.pendingReason != null,
+        options.pendingReason != null ||
+        options.spendingScope != null,
       paymentAccountId: options.paymentAccountId,
       poolId: options.poolId,
       reviewStatus: options.reviewStatus,
@@ -176,6 +180,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       options.paymentAccountId,
       options.poolId,
       options.reviewStatus,
+      options.spendingScope,
       options.search,
       options.tagId,
       options.to,

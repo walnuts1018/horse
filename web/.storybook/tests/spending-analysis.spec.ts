@@ -1,0 +1,39 @@
+import { expect, test } from "@playwright/test";
+
+test("支出の割合、負の金額、未確認と帳簿の絞り込み", async ({ page }) => {
+  await page.goto("/iframe.html?id=画面-支出分析--monthly&viewMode=story");
+  await expect(page.getByRole("heading", { name: "分析", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "確定のみ" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const food = page.getByRole("link", { name: /^食費/ });
+  await expect(food).toContainText("75%");
+  await expect(food).toContainText("マイナス");
+  await expect(food).toHaveAttribute(
+    "href",
+    /fromMonth=2027-01.*categoryFilter=food.*spendingScope=CONFIRMED/,
+  );
+  await expect(page.getByRole("link", { name: /^長いカテゴリ/ })).toContainText("25%");
+  await expect(page.locator(".spending-stack a[title^='未分類']")).toHaveAttribute(
+    "href",
+    /fromMonth=2026-12.*categoryFilter=__uncategorized.*spendingScope=CONFIRMED/,
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(0);
+
+  await page.getByRole("button", { name: "未確認を含む" }).click();
+  await expect(food).toContainText("60%");
+  await expect(page.getByText("品目なしの未確認 1件")).toBeVisible();
+  await expect(page.getByRole("link", { name: /^未分類/ })).toHaveAttribute(
+    "href",
+    /categoryFilter=__uncategorized.*spendingScope=INCLUDING_PENDING/,
+  );
+  await page.getByRole("button", { name: "前月", exact: true }).click();
+  await expect(page.getByText("2026年12月", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^未分類/ })).toContainText("—");
+  await expect(page.getByRole("link", { name: /^未分類/ })).toContainText("1,200");
+  await page.getByRole("button", { name: "翌月", exact: true }).click();
+  await expect(page.getByText("2027年1月", { exact: true })).toBeVisible();
+});

@@ -8,7 +8,7 @@ import {
 import { useCallback, useLayoutEffect, useRef } from "react";
 
 import { useConfirm } from "../../shared/ui";
-import { isAppPage, type AppPage } from "../app-page";
+import { householdPagePaths, isAppPage, type AppPage } from "../app-page";
 import { hasSameNavigationTarget, type UnsavedChangesRegistry } from "../household-route-context";
 
 export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesRegistry) {
@@ -42,17 +42,8 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
 
   const navigateToHouseholdPage = useCallback(
     (id: string, nextPage: AppPage, replace = false, ignoreBlocker = false) => {
-      const toByPage = {
-        home: "/households/$householdId",
-        ledger: "/households/$householdId/ledger",
-        new: "/households/$householdId/new",
-        draft: "/households/$householdId/new",
-        settlement: "/households/$householdId/settlement",
-        review: "/households/$householdId/review",
-        settings: "/households/$householdId/settings",
-      } as const;
       void navigate({
-        to: toByPage[nextPage],
+        to: householdPagePaths[nextPage],
         params: { householdId: id },
         replace,
         ignoreBlocker,

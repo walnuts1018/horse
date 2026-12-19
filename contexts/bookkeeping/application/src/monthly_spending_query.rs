@@ -15,6 +15,14 @@ pub struct MonthlyCategorySpendingProjection {
     pub category_id: Option<Uuid>,
     pub category_name: Option<String>,
     pub amount_yen: i64,
+    pub expense_yen: i64,
+    pub refund_yen: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MonthlySpendingCoverageProjection {
+    pub period: String,
+    pub pending_without_items_count: i64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -38,11 +46,30 @@ pub trait MonthlySpendingQuery: Send + Sync {
         household_id: Uuid,
         from: &'a str,
         to: &'a str,
+        include_pending: bool,
     ) -> Pin<
         Box<
             dyn Future<
                     Output = Result<
                         Vec<MonthlyCategorySpendingProjection>,
+                        MonthlySpendingQueryError,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    >;
+
+    fn monthly_spending_coverage<'a>(
+        &'a self,
+        actor_id: Uuid,
+        household_id: Uuid,
+        from: &'a str,
+        to: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<
+                    Output = Result<
+                        Vec<MonthlySpendingCoverageProjection>,
                         MonthlySpendingQueryError,
                     >,
                 > + Send

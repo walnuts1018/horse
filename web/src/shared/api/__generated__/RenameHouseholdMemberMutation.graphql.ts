@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<416a9a1af0505ae89019aaee93ef1758>>
+ * @generated SignedSource<<758390fd4bd4f3e416796089236cf924>>
  * @lightSyntaxTransform
  */
 
@@ -9,15 +9,15 @@
 
 import type { ConcreteRequest } from 'relay-runtime';
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
-export type AddHouseholdMemberInput = {
+export type RenameHouseholdMemberInput = {
   displayName: string;
   householdId: string;
 };
-export type AddHouseholdMemberMutation$variables = {
-  input: AddHouseholdMemberInput;
+export type RenameHouseholdMemberMutation$variables = {
+  input: RenameHouseholdMemberInput;
 };
-export type AddHouseholdMemberMutation$data = {
-  readonly addHouseholdMember: {
+export type RenameHouseholdMemberMutation$data = {
+  readonly renameHouseholdMember: {
     readonly __typename: string;
     readonly code?: MutationErrorCode;
     readonly displayName?: string;
@@ -26,9 +26,9 @@ export type AddHouseholdMemberMutation$data = {
     readonly message?: string;
   };
 };
-export type AddHouseholdMemberMutation = {
-  response: AddHouseholdMemberMutation$data;
-  variables: AddHouseholdMemberMutation$variables;
+export type RenameHouseholdMemberMutation = {
+  response: RenameHouseholdMemberMutation$data;
+  variables: RenameHouseholdMemberMutation$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -51,7 +51,7 @@ v1 = [
     ],
     "concreteType": null,
     "kind": "LinkedField",
-    "name": "addHouseholdMember",
+    "name": "renameHouseholdMember",
     "plural": false,
     "selections": [
       {
@@ -86,7 +86,7 @@ v1 = [
             "storageKey": null
           }
         ],
-        "type": "AddHouseholdMemberSuccess",
+        "type": "RenameHouseholdMemberSuccess",
         "abstractKey": null
       },
       {
@@ -119,7 +119,7 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
-    "name": "AddHouseholdMemberMutation",
+    "name": "RenameHouseholdMemberMutation",
     "selections": (v1/*:: as any*/),
     "type": "Mutation",
     "abstractKey": null
@@ -128,20 +128,20 @@ return {
   "operation": {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
-    "name": "AddHouseholdMemberMutation",
+    "name": "RenameHouseholdMemberMutation",
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "7cbbbfad24f6392d86fee8c1147fa935",
+    "cacheID": "031caa37d71942d11f681a3006072844",
     "id": null,
     "metadata": {},
-    "name": "AddHouseholdMemberMutation",
+    "name": "RenameHouseholdMemberMutation",
     "operationKind": "mutation",
-    "text": "mutation AddHouseholdMemberMutation(\n  $input: AddHouseholdMemberInput!\n) {\n  addHouseholdMember(input: $input) {\n    __typename\n    ... on AddHouseholdMemberSuccess {\n      householdId\n      memberId\n      displayName\n    }\n    ... on MutationError {\n      __isMutationError: __typename\n      code\n      message\n    }\n  }\n}\n"
+    "text": "mutation RenameHouseholdMemberMutation(\n  $input: RenameHouseholdMemberInput!\n) {\n  renameHouseholdMember(input: $input) {\n    __typename\n    ... on RenameHouseholdMemberSuccess {\n      householdId\n      memberId\n      displayName\n    }\n    ... on MutationError {\n      __isMutationError: __typename\n      code\n      message\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "08bb774e2e4f98fccbb4a8a55bed71af";
+(node as any).hash = "0b637387bb98ac62c69e41d82d430c26";
 
 export default node;

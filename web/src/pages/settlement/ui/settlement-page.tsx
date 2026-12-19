@@ -3,12 +3,11 @@ import { useEffect, useState } from "react";
 
 import type { Household } from "../../../shared/api";
 
-import { useHouseholdLedger } from "../../../entities/ledger";
-
 import "./settlement-page.css";
+import { useSettlementActivity } from "../model/settlement-activity";
 import { useSettlementFunding } from "../model/settlement-funding";
 import { useSettlementLoanState } from "../model/settlement-loan-state";
-import { useSettlementPeriod } from "../model/settlement-period";
+import { useSettlementOverview } from "../model/settlement-overview";
 import { useSettlementTransfer } from "../model/settlement-transfer";
 import { parseSettlementYen } from "../model/settlement-view";
 import { SettlementActuals } from "./settlement-actuals";
@@ -16,7 +15,6 @@ import { SettlementDeposits } from "./settlement-deposits";
 import { SettlementFeedback } from "./settlement-feedback";
 import { SettlementLedger } from "./settlement-ledger";
 import { SettlementLoans } from "./settlement-loans";
-import { SettlementPeriodPicker } from "./settlement-period-picker";
 import { SettlementTransferForm } from "./settlement-transfer-form";
 
 export function SettlementPage({
@@ -29,20 +27,11 @@ export function SettlementPage({
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [pending, setPending] = useState(false);
-  const {
-    entries,
-    hasNextPage: ledgerHasNextPage,
-    loadingMore: ledgerLoadingMore,
-    moreError: ledgerMoreError,
-    loadMore: loadMoreLedger,
-    refresh: refreshLedger,
-  } = useHouseholdLedger(household.id);
-  const periodState = useSettlementPeriod(household.id, refreshLedger);
-  const { load, loadError, period, setPeriod, settlement, currentSettlement } = periodState;
+  const { refresh: refreshActivity, ...activity } = useSettlementActivity(household.id);
+  const { load, loadError, settlement } = useSettlementOverview(household.id, refreshActivity);
   const loanState = useSettlementLoanState({ setSuccess, reload: load });
   const funding = useSettlementFunding({
     household,
-    period,
     settlement,
     setPending,
     setError,
@@ -76,14 +65,6 @@ export function SettlementPage({
     <>
       <div className="page-heading">
         <h1>精算</h1>
-        <SettlementPeriodPicker
-          period={period}
-          onChange={(nextPeriod) => {
-            setPeriod(nextPeriod);
-            funding.setEntryOpen(false);
-            funding.patchDraft({ date: null });
-          }}
-        />
       </div>
       <SettlementFeedback
         error={error}
@@ -91,17 +72,8 @@ export function SettlementPage({
         loadError={loadError}
         onRetryLoad={() => void load()}
       />
-      <SettlementActuals
-        settlement={settlement}
-        currentSettlement={currentSettlement}
-        householdId={household.id}
-      />
-      <SettlementDeposits
-        household={household}
-        funding={funding}
-        pending={pending}
-        settlement={settlement}
-      />
+      <SettlementActuals settlement={settlement} householdId={household.id} />
+      <SettlementDeposits household={household} funding={funding} pending={pending} />
       <div className="settlement-panel">
         <div className="settlement-actions">
           <button
@@ -181,14 +153,7 @@ export function SettlementPage({
         onRecorded={loanState.onRepaymentRecorded}
         onUnsavedChanges={loanState.setHasUnsavedRepayment}
       />
-      <SettlementLedger
-        household={household}
-        entries={entries}
-        error={ledgerMoreError}
-        hasNextPage={ledgerHasNextPage}
-        loadingMore={ledgerLoadingMore}
-        onLoadMore={loadMoreLedger}
-      />
+      <SettlementLedger {...activity} />
     </>
   );
 }

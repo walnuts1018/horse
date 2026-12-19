@@ -23,6 +23,8 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
+#[path = "mcp_evidence_memos.rs"]
+mod evidence_memos;
 #[path = "mcp_gateway.rs"]
 pub(crate) mod gateway;
 #[path = "mcp_jwt_assertion.rs"]
@@ -117,6 +119,21 @@ impl ServerHandler for Horse {
             .await?
             .into());
         }
+        if evidence_memos::contains(&request.name) {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(evidence_memos::execute(
+                &self.pool,
+                actor,
+                &households.0,
+                &request.name,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
         if pending_purchase_tool::contains(&request.name) {
             let actor = parts
                 .extensions
@@ -197,6 +214,7 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .filter(|tool| tool.name != observation_tools::LIST_NAME)
         .map(mcp_tool)
         .chain(pending_purchase_tool::tools())
+        .chain(evidence_memos::tools())
         .chain(review_tools::tools())
         .chain(std::iter::once(update_purchase_tool::tool()))
         .chain(observation_tools::tools())

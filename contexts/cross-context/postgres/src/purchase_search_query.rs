@@ -4,8 +4,9 @@ use diesel::pg::Pg;
 use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, NullableExpressionMethods,
     OptionalExtension, PgTextExpressionMethods, QueryDsl,
-    dsl::{exists, max},
+    dsl::{exists, max, sql},
     result::Error as DieselError,
+    sql_types::{Bool, Nullable, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
 use std::collections::HashMap;
@@ -19,7 +20,7 @@ use bookkeeping_application::purchase_search_query::{
     PurchaseSearchCursor as ApplicationCursor, PurchaseSearchFilter as ApplicationFilter,
     PurchaseSearchPage as ApplicationPage, PurchaseSearchQuery as ApplicationQuery,
     PurchaseSearchQueryError as ApplicationError, PurchaseSearchRow as ApplicationRow,
-    PurchaseSourceKind,
+    PurchaseSourceKind, PurchaseSpendingScope,
 };
 
 use crate::purchase_command_result::{PurchaseCommandResult, PurchaseCommandResultError};
@@ -33,6 +34,7 @@ pub struct PurchaseSearchFilter {
     pub origin: Option<String>,
     pub status: Option<String>,
     pub review_status: Option<ReviewStatus>,
+    pub spending_scope: Option<PurchaseSpendingScope>,
     pub has_evidence: Option<bool>,
     pub search: Option<String>,
     pub category_id: Option<Uuid>,
@@ -121,6 +123,7 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
                 origin: filter.origin,
                 status: filter.status,
                 review_status: filter.review_status,
+                spending_scope: filter.spending_scope,
                 has_evidence: filter.has_evidence,
                 search: filter.search,
                 category_id: filter.category_id,
@@ -542,13 +545,30 @@ async fn purchases(
         .map(escape_like_pattern)
         .map(|value| format!("%{value}%"));
     let item_target = filter.amount_target == PurchaseAmountTarget::Item;
-    let has_item_constraints = filter.category_id.is_some()
-        || filter.uncategorized
-        || filter.tag_id.is_some()
+    let other_item_constraints = filter.tag_id.is_some()
         || filter.pool_id.is_some()
         || filter.allocation_member_id.is_some()
         || (item_target && (filter.minimum_amount.is_some() || filter.maximum_amount.is_some()))
         || (item_target && search.is_some());
+    if let Some(scope) = filter.spending_scope {
+        query = query.filter(
+            sql::<Bool>(
+                "EXISTS (SELECT 1 FROM category_spending_facts fact
+             WHERE fact.household_id = purchases.household_id AND fact.purchase_id = purchases.id
+             AND (",
+            )
+            .bind::<Bool, _>(scope == PurchaseSpendingScope::IncludingPending)
+            .sql(" OR NOT fact.pending) AND (NOT ")
+            .bind::<Bool, _>(filter.category_id.is_some() || filter.uncategorized)
+            .sql(" OR fact.category_id IS NOT DISTINCT FROM ")
+            .bind::<Nullable<SqlUuid>, _>(filter.category_id)
+            .sql("))"),
+        );
+    }
+    // 集計から開いた帳簿では、品目がなく訂正額だけが分類に含まれる会計も表示する。
+    let has_item_constraints = other_item_constraints
+        || (filter.spending_scope.is_none()
+            && (filter.category_id.is_some() || filter.uncategorized));
     if has_item_constraints {
         let mut items = purchase_items::table
             .inner_join(purchases::table.on(purchases::id.eq(purchase_items::purchase_id)))

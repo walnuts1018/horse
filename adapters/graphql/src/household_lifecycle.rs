@@ -221,13 +221,20 @@ pub async fn create_household(
     input: CreateHouseholdInput,
 ) -> Result<CreateHouseholdResult> {
     let actor = crate::actor(ctx)?;
+    if !input.member_names.is_empty() {
+        return Ok(CreateHouseholdUserError {
+            code: MutationErrorCode::BadInput,
+            message: "家計簿を作成してから、招待リンクでメンバーを追加してください。".into(),
+        }
+        .into());
+    }
     let store = ctx.data::<Arc<dyn household_application::ports::HouseholdStore>>()?;
     match household_application::create_household::create_household(
         store.as_ref(),
         CreateHouseholdCommand {
             actor_id: CreateHouseholdActorId::from(actor.0),
             name: input.name,
-            member_names: input.member_names,
+            member_names: Vec::new(),
         },
     )
     .await
@@ -471,6 +478,7 @@ pub(crate) fn map_household(value: HouseholdReadModel) -> Result<Household> {
             Ok(MemberProjection {
                 id: member.id,
                 display_name: member.display_name,
+                login_linked: Some(member.login_linked),
                 role,
             }
             .into())

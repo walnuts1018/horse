@@ -32,6 +32,7 @@ const selectionFilterKeys = [
   "tagFilter",
   "originFilter",
   "reviewStatusFilter",
+  "spendingScope",
   "evidenceFilter",
   "observationSourceFilter",
   "observationStateFilter",
@@ -80,6 +81,7 @@ export function LedgerFilters({
     tagFilter,
     originFilter,
     reviewStatusFilter,
+    spendingScope,
     evidenceFilter,
     observationSourceFilter,
     observationStateFilter,
@@ -155,7 +157,6 @@ export function LedgerFilters({
   const displayModes = [
     { value: "purchases", label: "購入" },
     { value: "items", label: "品目" },
-    { value: "observations", label: "照合" },
   ] as const;
   const monthPresets: { key: LedgerMonthPreset; label: string }[] = [
     { key: "thisMonth", label: "今月" },
@@ -215,7 +216,11 @@ export function LedgerFilters({
       const originName = { AI: "AI入力", MANUAL: "手入力", UNKNOWN: "不明" }[originFilter];
       addActiveFilter(`入力元: ${originName}`, { originFilter: "" });
     }
-    if (reviewStatusFilter) {
+    if (spendingScope) {
+      addActiveFilter(spendingScope === "CONFIRMED" ? "確定のみ" : "未確認を含む", {
+        spendingScope: "",
+      });
+    } else if (reviewStatusFilter) {
       const statusName = {
         PENDING: "未確認",
         CONFIRMED: "確定",
@@ -264,11 +269,7 @@ export function LedgerFilters({
               aria-pressed={displayedMode === value}
               onClick={() => {
                 if (displayedMode === value) return;
-                if (value === "observations") {
-                  updateFilters({ recordMode: value });
-                } else {
-                  updateFilters({ recordMode: "purchases", viewMode: value });
-                }
+                updateFilters({ recordMode: "purchases", viewMode: value });
               }}
             >
               {label}
@@ -386,18 +387,44 @@ export function LedgerFilters({
                           <label className={styles.field}>
                             <span>確認状態</span>
                             <select
-                              value={draft.reviewStatusFilter}
+                              value={
+                                draft.spendingScope
+                                  ? `scope:${draft.spendingScope}`
+                                  : draft.reviewStatusFilter
+                              }
                               onChange={(event) => {
                                 const status = event.target.value;
                                 if (
+                                  status === "scope:CONFIRMED" ||
+                                  status === "scope:INCLUDING_PENDING"
+                                ) {
+                                  stageFilters({
+                                    spendingScope:
+                                      status === "scope:CONFIRMED"
+                                        ? "CONFIRMED"
+                                        : "INCLUDING_PENDING",
+                                    reviewStatusFilter: "",
+                                    purchaseId: "",
+                                  });
+                                } else if (
                                   status === "" ||
                                   isOneOf(status, ["PENDING", "CONFIRMED", "REJECTED"])
                                 ) {
-                                  stageFilters({ reviewStatusFilter: status, purchaseId: "" });
+                                  stageFilters({
+                                    reviewStatusFilter: status,
+                                    spendingScope: "",
+                                    purchaseId: "",
+                                  });
                                 }
                               }}
                             >
                               <option value="">通常の一覧</option>
+                              {draft.spendingScope && (
+                                <>
+                                  <option value="scope:CONFIRMED">確定のみ</option>
+                                  <option value="scope:INCLUDING_PENDING">未確認を含む</option>
+                                </>
+                              )}
                               <option value="PENDING">未確認</option>
                               <option value="CONFIRMED">確定</option>
                               <option value="REJECTED">却下</option>
@@ -692,6 +719,7 @@ export function LedgerFilters({
                 tagFilter: "",
                 originFilter: "",
                 reviewStatusFilter: "",
+                spendingScope: "",
                 evidenceFilter: "",
                 minimumAmount: "",
                 maximumAmount: "",

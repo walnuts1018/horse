@@ -3,6 +3,13 @@ type MonthlyCategorySpending {
   categoryId: ID
   categoryName: String
   amountYen: Long!
+  expenseYen: Long!
+  refundYen: Long!
+}
+
+type MonthlySpendingCoverage {
+  period: YearMonth!
+  pendingWithoutItemsCount: Long!
 }
 
 extend type Query {
@@ -10,5 +17,11 @@ extend type Query {
     householdId: ID! @nodeID(of: "Household")
     from: YearMonth!
     to: YearMonth!
+    includePending: Boolean! = false
   ): [MonthlyCategorySpending!]!
+  monthlySpendingCoverage(
+    householdId: ID! @nodeID(of: "Household")
+    from: YearMonth!
+    to: YearMonth!
+  ): [MonthlySpendingCoverage!]!
 }

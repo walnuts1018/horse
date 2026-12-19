@@ -27,7 +27,6 @@ const emptyDraft: FundingDraft = { memberId: "", amount: "", date: null };
 export function useSettlementFunding({
   household,
   settlement,
-  period,
   setPending,
   setError,
   setSuccess,
@@ -35,7 +34,6 @@ export function useSettlementFunding({
 }: {
   household: Household;
   settlement: Settlement | null;
-  period: string;
   setPending: (pending: boolean) => void;
   setError: (error: string) => void;
   setSuccess: (success: string) => void;
@@ -50,13 +48,12 @@ export function useSettlementFunding({
   const memberId =
     draft.memberId || (household.members.length === 1 ? (household.members[0]?.id ?? "") : "");
   const amountYen = parseSettlementYen(draft.amount);
-  const isOpen = settlement?.__typename === "OpenSettlement" && period <= today.slice(0, 7);
-  const date = draft.date ?? (today.startsWith(period + "-") ? today : "");
+  const isOpen = settlement?.__typename === "OpenSettlement";
+  const date = draft.date ?? today;
   const occurredAt = parseTokyoDateTimeLocal(`${date}T12:00`);
   const canSubmit =
     isOpen &&
     occurredAt !== null &&
-    date.startsWith(period + "-") &&
     date <= today &&
     formatTokyoDate(occurredAt) === date &&
     household.members.some(({ id }) => id === memberId) &&

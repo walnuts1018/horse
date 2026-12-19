@@ -244,6 +244,7 @@ pub mod public {
             role -> Text,
             joined_at -> Timestamptz,
             left_at -> Nullable<Timestamptz>,
+            display_name_override -> Nullable<Text>,
         }
     }
 

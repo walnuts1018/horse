@@ -29,6 +29,108 @@ pub enum SettlementQueryFailure {
     Infrastructure(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityKind {
+    SharedDeposit,
+    SettlementTransfer,
+    Gift,
+    Loan,
+    Repayment,
+}
+
+impl ActivityKind {
+    pub fn from_key(key: &str) -> Option<Self> {
+        [
+            Self::SharedDeposit,
+            Self::SettlementTransfer,
+            Self::Gift,
+            Self::Loan,
+            Self::Repayment,
+        ]
+        .into_iter()
+        .find(|kind| kind.key() == key)
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::SharedDeposit => "SHARED_DEPOSIT",
+            Self::SettlementTransfer => "SETTLEMENT_TRANSFER",
+            Self::Gift => "GIFT",
+            Self::Loan => "LOAN",
+            Self::Repayment => "REPAYMENT",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivitySource {
+    Deposit,
+    LegacyFunding,
+    Transfer,
+}
+
+impl ActivitySource {
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Self::Deposit, Self::LegacyFunding, Self::Transfer]
+            .into_iter()
+            .find(|source| source.key() == key)
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Deposit => "deposit",
+            Self::LegacyFunding => "legacy_funding",
+            Self::Transfer => "transfer",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActivityPosition {
+    pub occurred_at: DateTime<Utc>,
+    pub id: Uuid,
+    pub source: ActivitySource,
+}
+
+pub struct SettlementActivityQuery {
+    pub actor_id: Uuid,
+    pub household_id: Uuid,
+    pub kinds: Vec<ActivityKind>,
+    pub member_id: Option<Uuid>,
+    pub include_cancelled: bool,
+    pub after: Option<ActivityPosition>,
+    pub first: u16,
+}
+
+#[derive(Debug)]
+pub struct SettlementActivityRow {
+    pub position: ActivityPosition,
+    pub kind: ActivityKind,
+    pub amount_yen: i64,
+    pub from_member_id: Uuid,
+    pub from_member_name: String,
+    pub to_member_id: Option<Uuid>,
+    pub to_member_name: Option<String>,
+    pub description: Option<String>,
+    pub cancelled: bool,
+    pub revision: i64,
+    pub editable: bool,
+    pub affects_settlement: bool,
+}
+
+#[derive(Debug)]
+pub struct SettlementActivityPage {
+    pub rows: Vec<SettlementActivityRow>,
+    pub has_next_page: bool,
+}
+
+#[derive(Debug)]
+pub enum SettlementActivityFailure {
+    NotFound,
+    InvalidInput,
+    Infrastructure(String),
+}
+
 #[async_trait]
 pub trait SettlementWorkflow: Send + Sync {
     async fn close(
@@ -49,6 +151,11 @@ pub trait SettlementWorkflow: Send + Sync {
         &self,
         queries: Vec<GetSettlementQuery>,
     ) -> Result<Vec<SettlementQueryResult>, String>;
+
+    async fn activity(
+        &self,
+        query: SettlementActivityQuery,
+    ) -> Result<SettlementActivityPage, SettlementActivityFailure>;
 
     async fn loan_balances(
         &self,

@@ -113,9 +113,9 @@ export function HomePage({
       <section className="home-metrics" aria-label="今月の家計">
         <Link
           className="home-metric"
-          to="/households/$householdId/ledger"
+          to="/households/$householdId/analysis"
           params={{ householdId: household.id }}
-          search={{ fromMonth: currentMonth, toMonth: currentMonth }}
+          search={{ month: currentMonth }}
         >
           <span>{Number(currentMonth.slice(5))}月の支出</span>
           <strong>{formatYen(monthTotal)}</strong>

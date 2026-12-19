@@ -23,6 +23,7 @@ export function mapHousehold(record: HouseholdRecord): Household {
     members: record.members.map((member) => ({
       id: member.id,
       displayName: member.displayName,
+      loginLinked: member.loginLinked,
       role: mapMemberRole(member.role),
     })),
     pools,

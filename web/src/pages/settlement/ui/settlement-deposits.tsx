@@ -3,7 +3,6 @@ import { Plus, X } from "lucide-react";
 import { useRef } from "react";
 
 import type { Household } from "../../../shared/api";
-import type { SettlementWithEvidence } from "../api/read-settlement";
 import type { useSettlementFunding } from "../model/settlement-funding";
 
 import { japanMonth } from "../../../shared/lib";
@@ -19,12 +18,10 @@ export function SettlementDeposits({
   household,
   funding,
   pending,
-  settlement,
 }: {
   household: Household;
   funding: ReturnType<typeof useSettlementFunding>;
   pending: boolean;
-  settlement: Pick<SettlementWithEvidence, "actuals" | "period"> | null;
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   const retries = household.members.flatMap((member) => {
@@ -32,9 +29,8 @@ export function SettlementDeposits({
     return intent ? [{ member, intent }] : [];
   });
   const canStart = funding.isOpen && household.members.length > 0;
-  const actuals = settlement?.actuals.members ?? [];
   const allMembersHaveRetries = retries.length >= household.members.length;
-  if (!canStart && !retries.length && !funding.entryOpen && !actuals.length) return null;
+  if (!canStart && !retries.length && !funding.entryOpen) return null;
 
   return (
     <section className="panel settlement-deposits" aria-labelledby="settlement-deposits">
@@ -102,7 +98,6 @@ export function SettlementDeposits({
                   <input
                     type="date"
                     required
-                    min={`${settlement?.period ?? funding.maxDate.slice(0, 7)}-01`}
                     max={funding.maxDate}
                     value={funding.date}
                     disabled={pending}
@@ -142,16 +137,6 @@ export function SettlementDeposits({
           </Dialog.Portal>
         </Dialog.Root>
       </div>
-      {actuals.length > 0 && (
-        <dl className="settlement-deposit-actuals" aria-label="メンバー別の入金実績">
-          {actuals.map(({ memberId, memberName, sharedDepositsYen }) => (
-            <div key={memberId}>
-              <dt>{memberName}</dt>
-              <dd className="settlement-number">{formatSettlementYen(sharedDepositsYen)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
       {retries.length > 0 && (
         <ul className="settlement-retries" aria-label="未送信の入金">
           {retries.map(({ member, intent }) => (

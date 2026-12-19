@@ -8,7 +8,7 @@ describe("mapHousehold", () => {
       id: "household-1",
       name: "家計簿",
       revision: 1,
-      members: [{ id: "member-1", displayName: "A", role: "OWNER" }],
+      members: [{ id: "member-1", displayName: "A", loginLinked: true, role: "OWNER" }],
       pools: [
         {
           __typename: "SharedPool",

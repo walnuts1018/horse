@@ -1,0 +1,315 @@
+.spending-analysis {
+  display: grid;
+  min-width: 0;
+  gap: 1.25rem;
+}
+
+.spending-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+}
+
+.spending-heading h1,
+.spending-card-heading h2 {
+  margin: 0;
+}
+
+.spending-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.spending-month,
+.spending-scope {
+  align-items: center;
+  display: inline-grid;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background-color: var(--surface);
+}
+
+.spending-month {
+  grid-template-columns: 44px minmax(7.7rem, 1fr) 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.spending-month button {
+  block-size: 44px;
+}
+
+.spending-scope {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-inline: 0.2rem;
+}
+
+.spending-scope button,
+.spending-trend-list button {
+  min-height: 44px;
+  color: var(--text-secondary);
+  background-color: transparent;
+  border: 0;
+  border-radius: 0.55rem;
+  padding-inline: 0.65rem;
+  font-size: 0.875rem;
+}
+
+.spending-scope button[aria-pressed="true"],
+.spending-trend-list button[aria-current="date"] {
+  color: var(--accent-dark);
+  background-color: var(--accent-wash);
+  font-weight: 700;
+}
+
+.spending-cards {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.spending-card {
+  min-width: 0;
+  padding: clamp(0.85rem, 3vw, 1.5rem);
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
+
+.spending-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-block-end: 1rem;
+}
+
+.spending-card-heading h2 {
+  font-size: 1.125rem;
+}
+
+.spending-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.9rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.spending-totals b {
+  color: var(--ink);
+}
+
+.spending-month-breakdown {
+  display: grid;
+  place-items: center center;
+  gap: 0.85rem 1.5rem;
+}
+
+.spending-donut {
+  position: relative;
+  width: clamp(10rem, 54vw, 15rem);
+  max-width: 100%;
+  aspect-ratio: 1;
+}
+
+.spending-donut svg {
+  display: block;
+  width: 100%;
+}
+
+.spending-donut svg circle {
+  fill: none;
+  stroke-width: 17px;
+}
+
+.spending-donut-track {
+  stroke: var(--surface-subtle);
+}
+
+.spending-donut-segment {
+  stroke: var(--spending-color);
+  cursor: pointer;
+}
+
+.spending-donut-total {
+  position: absolute;
+  inset: 21%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.15rem;
+  text-align: center;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.spending-donut-total span {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.spending-donut-total strong {
+  overflow-wrap: anywhere;
+  font-size: clamp(1rem, 5vw, 1.5rem);
+  line-height: 1.15;
+}
+
+.spending-legend {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spending-legend li + li {
+  border-block-start: 1px solid var(--line);
+}
+
+.spending-category {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto;
+  min-height: 48px;
+  align-items: center;
+  gap: 0.45rem;
+  padding-block: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 4px;
+}
+
+.spending-category:hover {
+  color: var(--accent-dark);
+  background-color: var(--surface-tint);
+}
+
+.spending-category-name {
+  overflow-wrap: anywhere;
+}
+
+.spending-category-values {
+  display: grid;
+  min-width: 0;
+  max-inline-size: 8.5rem;
+  grid-template-columns: minmax(0, auto) auto;
+  gap: 0.12rem 0.4rem;
+  place-items: baseline end;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.spending-category-values span,
+.spending-category-values small {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.spending-category-values small {
+  grid-column: 1 / -1;
+}
+
+.spending-swatch {
+  inline-size: 0.7rem;
+  block-size: 0.7rem;
+  border-radius: 2px;
+  background-color: var(--spending-color);
+}
+
+.spending-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.spending-trend-list {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  list-style: none;
+  gap: clamp(0.08rem, 0.85vw, 0.55rem);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.spending-trend-list li {
+  min-width: 0;
+  text-align: center;
+}
+
+.spending-trend-list button {
+  width: 100%;
+  padding-inline: 0.05rem;
+}
+
+.spending-trajectories {
+  display: grid;
+  block-size: 9.5rem;
+  grid-template-rows: minmax(0, var(--spending-positive)) 1px minmax(0, var(--spending-negative));
+  margin-block-end: 0.4rem;
+}
+
+.spending-stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: min(62%, 3.4rem);
+  justify-self: center;
+}
+
+.spending-stack a {
+  flex-shrink: 0;
+  background-color: var(--spending-color);
+}
+
+.spending-stack a:hover {
+  filter: brightness(0.84);
+}
+
+.spending-stack-positive {
+  flex-direction: column-reverse;
+}
+
+.spending-stack-negative a {
+  background-image: repeating-linear-gradient(130deg, transparent 0 3px, rgb(0 0 0 / 0.25) 3px 5px);
+}
+
+.spending-baseline {
+  background-color: var(--line);
+}
+
+.spending-loading {
+  display: grid;
+  min-block-size: 17rem;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+}
+
+@media (width >= 42rem) {
+  .spending-month-breakdown {
+    grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr);
+  }
+}
+
+@media (width <= 24rem) {
+  .spending-controls,
+  .spending-month,
+  .spending-scope {
+    width: 100%;
+  }
+
+  .spending-category-values {
+    max-inline-size: 6.5rem;
+  }
+}

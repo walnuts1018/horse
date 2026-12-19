@@ -20,6 +20,12 @@ pub enum PurchasePendingReason {
     NeedsReview,
 }
 
+#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
+pub enum PurchaseSpendingScope {
+    Confirmed,
+    IncludingPending,
+}
+
 #[derive(Clone, Debug, InputObject)]
 pub struct PurchaseFilter {
     household_id: ID,
@@ -29,6 +35,7 @@ pub struct PurchaseFilter {
     origin: Option<purchase_mutations::PurchaseOrigin>,
     status: Option<purchase_mutations::PurchaseStatus>,
     review_status: Option<purchase_mutations::ReviewPurchaseStatus>,
+    spending_scope: Option<PurchaseSpendingScope>,
     has_evidence: Option<bool>,
     search: Option<String>,
     category_id: Option<ID>,
@@ -167,6 +174,10 @@ pub async fn graphql_purchases(
                 purchase_mutations::PurchaseStatus::Closed => "CLOSED",
             }.to_owned()),
             review_status: filter.review_status.map(Into::into),
+            spending_scope: filter.spending_scope.map(|scope| match scope {
+                PurchaseSpendingScope::Confirmed => search::PurchaseSpendingScope::Confirmed,
+                PurchaseSpendingScope::IncludingPending => search::PurchaseSpendingScope::IncludingPending,
+            }),
             has_evidence: filter.has_evidence,
             search: filter.search.clone(),
             category_id,

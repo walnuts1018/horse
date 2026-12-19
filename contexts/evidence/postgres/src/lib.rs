@@ -1,5 +1,6 @@
 pub use horse_postgres_common::{AsyncPgConnection, PgPool, schema};
 
+pub mod document_memos;
 pub mod document_registration;
 pub mod observation_ingestion;
 pub mod observation_node_batch_query;

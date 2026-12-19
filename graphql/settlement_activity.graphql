@@ -1,0 +1,50 @@
+enum SettlementActivityKind {
+  SHARED_DEPOSIT
+  SETTLEMENT_TRANSFER
+  GIFT
+  LOAN
+  REPAYMENT
+}
+
+enum SettlementActivityState {
+  ACTIVE
+  CANCELLED
+}
+
+type SettlementActivity {
+  id: ID!
+  recordId: ID!
+  kind: SettlementActivityKind!
+  occurredAt: DateTime!
+  amountYen: Long!
+  fromMemberId: ID!
+  fromMemberName: String!
+  toMemberId: ID
+  toMemberName: String
+  description: String
+  state: SettlementActivityState!
+  revision: Long!
+  editable: Boolean!
+  affectsSettlement: Boolean!
+}
+
+type SettlementActivityEdge {
+  cursor: String!
+  node: SettlementActivity!
+}
+
+type SettlementActivityConnection {
+  edges: [SettlementActivityEdge!]!
+  pageInfo: PageInfo!
+}
+
+extend type Query {
+  settlementActivity(
+    householdId: ID! @nodeID(of: "Household")
+    first: Int
+    after: String
+    kinds: [SettlementActivityKind!]
+    memberId: ID @nodeID(of: "Member")
+    includeCancelled: Boolean! = true
+  ): SettlementActivityConnection!
+}

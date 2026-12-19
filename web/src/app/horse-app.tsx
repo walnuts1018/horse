@@ -10,6 +10,7 @@ import {
   Home,
   LogOut,
   Menu,
+  PieChart,
   Settings2,
   X,
   WifiOff,
@@ -24,13 +25,12 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import type { AppPage } from "./app-page";
-
 import { createHousehold, isValidHouseholdName } from "../entities/household";
 import { useCreateAndPostPurchase } from "../entities/purchase";
 import { HorseSignIn, HouseholdSelection } from "../pages/access";
 import { errorMessage, usePurchaseOutbox } from "../shared/lib";
 import { LoadingState, Notice, useConfirm, type NoticeKind } from "../shared/ui";
+import { householdPagePaths, type AppPage } from "./app-page";
 import { GraphQLErrorBoundary } from "./graphql-error-boundary";
 import { createUnsavedChangesRegistry, householdRouteContext } from "./household-route-context";
 import { clearOfflineDraftScope, writeOfflineDraftScope } from "./model/offline-draft-scope";
@@ -45,22 +45,48 @@ import { useUnsavedChanges } from "./model/use-unsaved-changes";
 
 export { shouldAutoNavigateAfterPurchase };
 
-const navigationItems = {
-  home: { label: "ホーム", icon: Home, to: "/households/$householdId" },
-  review: { label: "確認", icon: ClipboardCheck, to: "/households/$householdId/review" },
-  ledger: { label: "帳簿", icon: BookOpen, to: "/households/$householdId/ledger" },
-  settlement: { label: "精算", icon: ArrowLeftRight, to: "/households/$householdId/settlement" },
-  settings: { label: "設定", icon: Settings2, to: "/households/$householdId/settings" },
-} as const;
-
-type NavigationPage = keyof typeof navigationItems;
-const navigationPages = [
-  "home",
-  "review",
-  "ledger",
-  "settlement",
-  "settings",
-] satisfies NavigationPage[];
+const navigationItems = [
+  { page: "home", label: "ホーム", icon: Home, to: householdPagePaths.home, mobile: "dock" },
+  {
+    page: "review",
+    label: "確認",
+    icon: ClipboardCheck,
+    to: householdPagePaths.review,
+    mobile: "dock",
+  },
+  {
+    page: "ledger",
+    label: "帳簿",
+    icon: BookOpen,
+    to: householdPagePaths.ledger,
+    mobile: "dock",
+  },
+  {
+    page: "settlement",
+    label: "精算",
+    icon: ArrowLeftRight,
+    to: householdPagePaths.settlement,
+    mobile: "dock",
+  },
+  {
+    page: "analysis",
+    label: "分析",
+    icon: PieChart,
+    to: householdPagePaths.analysis,
+    mobile: "menu",
+  },
+  {
+    page: "settings",
+    label: "設定",
+    icon: Settings2,
+    to: householdPagePaths.settings,
+    mobile: "menu",
+  },
+] as const;
+type NavigationItem = (typeof navigationItems)[number];
+const dockItems = navigationItems.filter(({ mobile }) => mobile === "dock");
+const mobileMenuItems = navigationItems.filter(({ mobile }) => mobile === "menu");
+const isMobileMenuPage = (page: AppPage) => mobileMenuItems.some((item) => item.page === page);
 
 const mobileViewportQuery =
   "(width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse)";
@@ -108,20 +134,13 @@ export function App() {
   const [householdMenu, setHouseholdMenu] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newHouseholdName, setNewHouseholdName] = useState("");
-  const [newMemberNames, setNewMemberNames] = useState("");
   const [creatingHousehold, setCreatingHousehold] = useState(false);
   const [createError, setCreateError] = useState("");
   const createHouseholdInFlight = useRef(false);
   const createHouseholdCompleted = useRef(false);
   const householdSwitchRef = useRef<HTMLButtonElement>(null);
   const newHouseholdNameRef = useRef<HTMLInputElement>(null);
-  const parsedMemberNames = newMemberNames
-    .split(/[,、\n]/)
-    .map((name) => name.trim())
-    .filter(Boolean);
   const invalidHouseholdName = !!newHouseholdName.trim() && !isValidHouseholdName(newHouseholdName);
-  const invalidMemberNames =
-    parsedMemberNames.length > 12 || parsedMemberNames.some((name) => !isValidHouseholdName(name));
   const [notice, setNotice] = useState<{ message: string; kind: NoticeKind } | null>(null);
   const noticeTimeout = useRef<number | undefined>(undefined);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -304,12 +323,10 @@ export function App() {
     setCreateOpen(false);
     setCreateError("");
     setNewHouseholdName("");
-    setNewMemberNames("");
   };
   const createFromMenu = async () => {
     const name = newHouseholdName.trim();
-    if (createHouseholdInFlight.current || !isValidHouseholdName(name) || invalidMemberNames)
-      return;
+    if (createHouseholdInFlight.current || !isValidHouseholdName(name)) return;
     const previousHouseholdId = getCurrentHouseholdId();
     const previousPage = getCurrentPage();
     const dirtyIds = new Set(unsavedChangesRegistry.getDirtyIds());
@@ -326,7 +343,7 @@ export function App() {
     setCreatingHousehold(true);
     setCreateError("");
     try {
-      const created = await createHousehold({ name, memberNames: parsedMemberNames });
+      const created = await createHousehold({ name, memberNames: [] });
       addHouseholdToMenu(created);
       createHouseholdCompleted.current = true;
       closeCreateHousehold();
@@ -459,8 +476,13 @@ export function App() {
         )}
       </div>
       <nav className="main-nav" aria-label="メニュー">
-        {navigationPages.map((item) => (
-          <NavItem key={item} item={item} active={page === item} householdId={householdId} />
+        {navigationItems.map((item) => (
+          <NavItem
+            key={item.page}
+            item={item}
+            active={page === item.page}
+            householdId={householdId}
+          />
         ))}
       </nav>
       <div className="sidebar-bottom">{profile}</div>
@@ -485,7 +507,7 @@ export function App() {
               finalFocus={mobileMenuPathname && mobileMenuPathname !== pathname ? false : undefined}
             >
               <div className="sidebar-top">
-                <Dialog.Title className="drawer-title">アカウント</Dialog.Title>
+                <Dialog.Title className="drawer-title">メニュー</Dialog.Title>
                 <Dialog.Close
                   className="icon-button close-menu"
                   render={<button type="button" aria-label="メニューを閉じる" />}
@@ -493,6 +515,17 @@ export function App() {
                   <X size={19} aria-hidden="true" />
                 </Dialog.Close>
               </div>
+              <nav className="main-nav" aria-label="その他の画面">
+                {mobileMenuItems.map((item) => (
+                  <NavItem
+                    key={item.page}
+                    item={item}
+                    active={page === item.page}
+                    householdId={householdId}
+                    onClick={page === item.page ? () => setMobileMenuPathname(null) : undefined}
+                  />
+                ))}
+              </nav>
               <div className="sidebar-bottom">{profile}</div>
             </Dialog.Popup>
           </Dialog.Portal>
@@ -501,14 +534,6 @@ export function App() {
         )}
         <main className="main-area" id="main-content" ref={mainContentRef} tabIndex={-1}>
           <header className="topbar">
-            {page === "settings" && (
-              <Dialog.Trigger
-                className="icon-button menu-toggle"
-                render={<button type="button" aria-label="アカウントメニューを開く" />}
-              >
-                <Menu size={20} aria-hidden="true" />
-              </Dialog.Trigger>
-            )}
             <div className="crumb">
               <b>{pageTitle(page)}</b>
             </div>
@@ -602,27 +627,31 @@ export function App() {
         </main>
         {notice && <Notice message={notice.message} kind={notice.kind} />}
         {activeHousehold && householdId && (
-          <nav
-            className="mobile-dock"
-            aria-label="モバイルメニュー"
-            hidden={isMobileViewport === true && mobileMenu}
-          >
-            {navigationPages.map((item) => {
-              const { icon: Icon, label, to } = navigationItems[item];
-              const active = page === item;
+          <nav className="mobile-dock" aria-label="モバイルメニュー">
+            {dockItems.map((item) => {
+              const { icon: Icon, label, to } = item;
+              const active = page === item.page;
               return (
                 <Link
-                  key={item}
+                  key={item.page}
                   className={active ? "dock-active" : undefined}
                   aria-current={active ? "page" : undefined}
                   to={to}
                   params={{ householdId }}
+                  activeOptions={{ exact: true }}
                 >
                   <Icon aria-hidden="true" />
                   <span>{label}</span>
                 </Link>
               );
             })}
+            <Dialog.Trigger
+              className={isMobileMenuPage(page) ? "dock-active" : undefined}
+              render={<button type="button" aria-label="メニューを開く" />}
+            >
+              <Menu aria-hidden="true" />
+              <span>メニュー</span>
+            </Dialog.Trigger>
           </nav>
         )}
         <Dialog.Root
@@ -676,30 +705,6 @@ export function App() {
                     <small id="new-household-name-error">家計簿名が長すぎます</small>
                   )}
                 </div>
-                <div className="field-group">
-                  <label htmlFor="new-household-members">一緒に使うメンバー名（任意）</label>
-                  <input
-                    id="new-household-members"
-                    aria-invalid={invalidMemberNames}
-                    aria-describedby={
-                      invalidMemberNames ? "new-household-members-error" : undefined
-                    }
-                    value={newMemberNames}
-                    onChange={(event) => {
-                      setNewMemberNames(event.currentTarget.value);
-                      setCreateError("");
-                    }}
-                    placeholder="例: パートナー（カンマ区切りで複数可）"
-                    disabled={creatingHousehold}
-                  />
-                </div>
-                {invalidMemberNames && (
-                  <small id="new-household-members-error">
-                    {parsedMemberNames.length > 12
-                      ? "メンバーは12人までです"
-                      : "長すぎるメンバー名があります"}
-                  </small>
-                )}
                 {createError && (
                   <p className="inline-error" role="alert">
                     <span>!</span>
@@ -718,11 +723,7 @@ export function App() {
                   <button
                     className="button button-primary"
                     type="submit"
-                    disabled={
-                      creatingHousehold ||
-                      !isValidHouseholdName(newHouseholdName) ||
-                      invalidMemberNames
-                    }
+                    disabled={creatingHousehold || !isValidHouseholdName(newHouseholdName)}
                   >
                     {creatingHousehold ? "作成中…" : "作成する"}
                   </button>
@@ -740,12 +741,14 @@ function NavItem({
   item,
   active,
   householdId,
+  onClick,
 }: {
-  item: NavigationPage;
+  item: NavigationItem;
   active: boolean;
   householdId: string | undefined;
+  onClick?: () => void;
 }) {
-  const { label, icon: Icon, to } = navigationItems[item];
+  const { label, icon: Icon, to } = item;
   const content = (
     <>
       <Icon aria-hidden="true" />
@@ -764,7 +767,9 @@ function NavItem({
       className={active ? "nav-item nav-active" : "nav-item"}
       to={to}
       params={{ householdId }}
+      activeOptions={{ exact: true }}
       aria-current={active ? "page" : undefined}
+      onClick={onClick}
     >
       {content}
     </Link>
@@ -774,5 +779,5 @@ function NavItem({
 function pageTitle(page: AppPage) {
   if (page === "new") return "買い物を追加";
   if (page === "draft") return "共有下書き";
-  return navigationItems[page].label;
+  return navigationItems.find((item) => item.page === page)?.label ?? "家計簿";
 }

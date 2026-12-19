@@ -118,15 +118,24 @@ async fn load_household_inner(
         .filter(household_members::household_id.eq(household_id))
         .filter(household_members::left_at.is_null())
         .order_by(household_members::joined_at.asc())
-        .select((members::id, members::display_name, household_members::role))
-        .load::<(Uuid, String, String)>(&mut *conn)
+        .select((
+            members::id,
+            members::display_name,
+            household_members::role,
+            household_members::display_name_override,
+            members::oidc_subject,
+        ))
+        .load::<(Uuid, String, String, Option<String>, String)>(&mut *conn)
         .await?
         .into_iter()
-        .map(|(id, display_name, role)| HouseholdMemberReadModel {
-            id,
-            display_name,
-            role,
-        })
+        .map(
+            |(id, display_name, role, display_name_override, subject)| HouseholdMemberReadModel {
+                id,
+                display_name: display_name_override.unwrap_or(display_name),
+                login_linked: !subject.starts_with("invite:"),
+                role,
+            },
+        )
         .collect();
 
     let account_rows = accounts::table

@@ -2,8 +2,8 @@ use std::{future::Future, pin::Pin};
 
 use household_domain::membership::{self, ActorId, HouseholdId, MemberId};
 pub use household_domain::membership::{
-    AddHouseholdMemberDecision, DeleteHouseholdDecision, MembershipChange,
-    MembershipChangeDecision, MembershipError, MembershipFacts, RenameHouseholdDecision,
+    DeleteHouseholdDecision, MembershipChange, MembershipChangeDecision, MembershipError,
+    MembershipFacts, RenameHouseholdDecision,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,14 +27,15 @@ pub struct TransferOwnerCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AddHouseholdMemberCommand {
+pub struct RenameHouseholdMemberCommand {
     pub actor_id: String,
     pub household_id: String,
+    pub member_id: String,
     pub display_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AddedHouseholdMember {
+pub struct RenamedHouseholdMember {
     pub household_id: String,
     pub member_id: String,
     pub display_name: String,
@@ -86,11 +87,13 @@ pub trait HouseholdMembershipHandler: Send + Sync {
         command: TransferOwnerCommand,
     ) -> Pin<Box<dyn Future<Output = Result<String, MembershipHandlerError>> + Send + 'a>>;
 
-    fn add_member<'a>(
+    fn rename_member<'a>(
         &'a self,
-        command: AddHouseholdMemberCommand,
+        command: RenameHouseholdMemberCommand,
     ) -> Pin<
-        Box<dyn Future<Output = Result<AddedHouseholdMember, MembershipHandlerError>> + Send + 'a>,
+        Box<
+            dyn Future<Output = Result<RenamedHouseholdMember, MembershipHandlerError>> + Send + 'a,
+        >,
     >;
 
     fn rename_household<'a>(

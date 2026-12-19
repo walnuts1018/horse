@@ -26,8 +26,8 @@ export const storyHousehold: Household = {
   name: "うちの家計",
   revision: 1,
   members: [
-    { id: storyViewerId, displayName: "花子", role: "OWNER" },
-    { id: storyOtherMemberId, displayName: "太郎", role: "MEMBER" },
+    { id: storyViewerId, displayName: "花子", loginLinked: true, role: "OWNER" },
+    { id: storyOtherMemberId, displayName: "太郎", loginLinked: true, role: "MEMBER" },
   ],
   pools: [
     {

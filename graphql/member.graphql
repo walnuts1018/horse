@@ -6,5 +6,6 @@ enum MemberRole {
 type Member implements Node {
   id: ID!
   displayName: String!
+  loginLinked: Boolean
   role: MemberRole!
 }

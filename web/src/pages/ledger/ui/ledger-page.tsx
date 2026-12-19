@@ -83,6 +83,7 @@ export function LedgerPage({
     tagFilter: rawTagFilter,
     originFilter,
     reviewStatusFilter,
+    spendingScope,
     evidenceFilter,
     observationSourceFilter,
     observationStateFilter,
@@ -101,6 +102,7 @@ export function LedgerPage({
   const categoryFilter =
     rawCategoryFilter &&
     rawCategoryFilter !== "__uncategorized" &&
+    !spendingScope &&
     !household.categories.some((category) => category.id === rawCategoryFilter)
       ? ""
       : rawCategoryFilter;
@@ -152,6 +154,7 @@ export function LedgerPage({
     tagFilter ||
     originFilter ||
     reviewStatusFilter ||
+    spendingScope ||
     evidenceFilter ||
     minimumAmount ||
     maximumAmount,
@@ -174,7 +177,9 @@ export function LedgerPage({
     from: fromMonth ? `${fromMonth}-01T00:00:00+09:00` : undefined,
     to: toMonth ? `${nextMonth(toMonth)}-01T00:00:00+09:00` : undefined,
     origin: recordMode === "purchases" ? originFilter || undefined : undefined,
-    reviewStatus: recordMode === "purchases" ? reviewStatusFilter || undefined : undefined,
+    reviewStatus:
+      recordMode === "purchases" && !spendingScope ? reviewStatusFilter || undefined : undefined,
+    spendingScope: recordMode === "purchases" ? spendingScope || undefined : undefined,
     hasEvidence:
       recordMode === "purchases" && evidenceFilter !== "" ? evidenceFilter === "true" : undefined,
     search: recordMode === "purchases" ? search || undefined : undefined,
@@ -215,6 +220,7 @@ export function LedgerPage({
     tagFilter,
     originFilter,
     reviewStatusFilter,
+    spendingScope,
     evidenceFilter,
     observationSourceFilter,
     observationStateFilter,

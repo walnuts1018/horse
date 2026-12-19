@@ -1,4 +1,3 @@
-import { Plus } from "lucide-react";
 import { useRef, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
@@ -6,7 +5,7 @@ import type { Household } from "../../../shared/api";
 import { isValidHouseholdName } from "../../../entities/household";
 import { ConfirmDialog } from "../../../shared/ui";
 import {
-  addHouseholdMember,
+  renameHouseholdMember,
   leaveHousehold,
   removeHouseholdMember,
   renameHousehold,
@@ -48,7 +47,7 @@ export function SettingsMembersSection({
   const pendingRef = useRef(false);
   const [nameDraft, setNameDraft] = useState(householdName);
   const [prevHouseholdName, setPrevHouseholdName] = useState(householdName);
-  const [newMemberName, setNewMemberName] = useState("");
+  const [memberEdit, setMemberEdit] = useState<{ id: string; name: string } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<
     | { kind: "remove"; memberId: string }
     | { kind: "leave" }
@@ -62,7 +61,6 @@ export function SettingsMembersSection({
   }
 
   const invalidHouseholdName = !!nameDraft.trim() && !isValidHouseholdName(nameDraft);
-  const invalidMemberName = !!newMemberName.trim() && !isValidHouseholdName(newMemberName);
   const begin = (trackPending = false) => {
     if (disabled || pendingRef.current) return false;
     pendingRef.current = true;
@@ -101,18 +99,21 @@ export function SettingsMembersSection({
     }
   };
 
-  const handleAddMember = async (event: SubmitEvent<HTMLFormElement>) => {
+  const handleRenameMember = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const trimmed = newMemberName.trim();
-    if (!isValidHouseholdName(trimmed) || !begin(true)) return;
+    if (!memberEdit || !isValidHouseholdName(memberEdit.name) || !begin(true)) return;
     try {
-      const added = await addHouseholdMember({ householdId, displayName: trimmed });
-      setNewMemberName("");
-      onFormClean("add-household-member");
-      onNotice(`${added.displayName}を追加しました`, "success");
+      await renameHouseholdMember({
+        householdId,
+        memberId: memberEdit.id,
+        displayName: memberEdit.name.trim(),
+      });
+      setMemberEdit(null);
+      onFormClean("member-display-name");
+      onNotice("表示名を変更しました", "success");
       await refresh();
     } catch (error) {
-      onNotice(error instanceof Error ? error.message : "メンバーを追加できませんでした", "error");
+      onNotice(error instanceof Error ? error.message : "表示名を変更できませんでした", "error");
     } finally {
       finish();
     }
@@ -221,45 +222,26 @@ export function SettingsMembersSection({
         <h2>メンバー</h2>
         <span className="count-badge">{members.length}</span>
       </div>
-      {isOwner && (
-        <form
-          className={styles.memberActionForm}
-          data-unsaved-id="add-household-member"
-          onSubmit={(event) => void handleAddMember(event)}
-        >
-          <label>
-            新しいメンバー名
-            <input
-              value={newMemberName}
-              onChange={(event) => setNewMemberName(event.currentTarget.value)}
-              placeholder="例: パートナー"
-              disabled={disabled || pending}
-              aria-invalid={invalidMemberName}
-              aria-describedby={invalidMemberName ? "settings-member-name-error" : undefined}
-              required
-            />
-          </label>
-          <button
-            type="submit"
-            className="button button-primary"
-            disabled={disabled || pending || !isValidHouseholdName(newMemberName)}
-          >
-            <Plus size={16} aria-hidden="true" />
-            メンバーを追加
-          </button>
-          {invalidMemberName && (
-            <small id="settings-member-name-error">メンバー名が長すぎます</small>
-          )}
-        </form>
-      )}
       {members.map((member) => (
         <div className={styles.settingRow} key={member.id}>
           <div className="profile-avatar">{member.displayName.slice(0, 1)}</div>
           <div className={styles.memberIdentity}>
             <b>{member.displayName}</b>
             <small>{member.role === "OWNER" ? "オーナー" : "メンバー"}</small>
+            {member.loginLinked === false && <small>ログイン未連携</small>}
           </div>
           <div className={styles.memberActions}>
+            {(isOwner || member.id === viewerId) && memberEdit === null && (
+              <button
+                className="button button-outline"
+                type="button"
+                aria-label={`${member.displayName}の表示名を変更`}
+                disabled={disabled || pending}
+                onClick={() => setMemberEdit({ id: member.id, name: member.displayName })}
+              >
+                表示名を変更
+              </button>
+            )}
             {member.id === viewerId ? (
               <button
                 className="button button-outline"
@@ -271,20 +253,22 @@ export function SettingsMembersSection({
               </button>
             ) : isOwner ? (
               <>
-                <button
-                  className="button button-outline"
-                  type="button"
-                  disabled={disabled || pending}
-                  onClick={() =>
-                    setPendingConfirm({
-                      kind: "transfer",
-                      memberId: member.id,
-                      displayName: member.displayName,
-                    })
-                  }
-                >
-                  オーナーを移譲
-                </button>
+                {member.loginLinked === true && (
+                  <button
+                    className="button button-outline"
+                    type="button"
+                    disabled={disabled || pending}
+                    onClick={() =>
+                      setPendingConfirm({
+                        kind: "transfer",
+                        memberId: member.id,
+                        displayName: member.displayName,
+                      })
+                    }
+                  >
+                    オーナーを移譲
+                  </button>
+                )}
                 <button
                   className="button button-danger-outline"
                   type="button"
@@ -296,6 +280,48 @@ export function SettingsMembersSection({
               </>
             ) : null}
           </div>
+          {memberEdit?.id === member.id && (
+            <form
+              className={styles.memberActionForm}
+              data-unsaved-id="member-display-name"
+              onSubmit={(event) => void handleRenameMember(event)}
+            >
+              <label>
+                表示名
+                <input
+                  value={memberEdit.name}
+                  onChange={(event) =>
+                    setMemberEdit({ id: member.id, name: event.currentTarget.value })
+                  }
+                  disabled={disabled || pending}
+                  required
+                />
+              </label>
+              <button
+                type="submit"
+                className="button button-primary"
+                disabled={
+                  disabled ||
+                  pending ||
+                  !isValidHouseholdName(memberEdit.name) ||
+                  memberEdit.name.trim() === member.displayName
+                }
+              >
+                保存
+              </button>
+              <button
+                type="button"
+                className="button button-outline"
+                disabled={pending}
+                onClick={() => {
+                  setMemberEdit(null);
+                  onFormClean("member-display-name");
+                }}
+              >
+                取消
+              </button>
+            </form>
+          )}
         </div>
       ))}
       <ConfirmDialog

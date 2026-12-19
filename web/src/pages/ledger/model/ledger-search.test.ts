@@ -54,6 +54,7 @@ const arbitrarySearch = fc.record({
     fc.constantFrom("PENDING", "CONFIRMED", "REJECTED"),
     arbitraryUnknown,
   ),
+  spendingScope: fc.oneof(fc.constantFrom("CONFIRMED", "INCLUDING_PENDING"), arbitraryUnknown),
   evidenceFilter: fc.oneof(fc.constantFrom("true", "false"), arbitraryUnknown),
   observationSourceFilter: fc.oneof(
     fc.constantFrom("RECEIPT", "ORDER", "EMAIL", "CARD", "BANK"),

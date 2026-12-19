@@ -174,3 +174,86 @@ test("添付のアクセスが失効すると、取得済みの本文を表示�
   await expect(page.getByText("非公開メモ", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "編集", exact: true })).toBeDisabled();
 });
+
+test("根拠メモの版が競合しても自分の入力と原本を保ち、最新版を見て再保存できる", async ({
+  page,
+}) => {
+  let serverMemo = { text: "編集前の根拠", revision: 1, editable: true, maxLength: 16_000 };
+  await page.route("**/purchases/large/evidence", (route) =>
+    route.fulfill({
+      json: {
+        evidence: [
+          {
+            documentId: "note",
+            mimeType: "text/plain",
+            sourceKind: "other",
+            inline: { kind: "text", text: "原本のテキスト" },
+            memo: serverMemo,
+          },
+          {
+            documentId: "receipt",
+            mimeType: "application/pdf",
+            sourceKind: "other",
+            filename: "領収書.pdf",
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(
+    "/iframe.html?id=" + encodeURIComponent("画面-確認--with-editable-memo") + "&viewMode=story",
+  );
+  const attachment = page.getByRole("region", { name: "レシート・添付" });
+  const edit = attachment.getByRole("button", { name: "メモを編集" });
+  await expect(edit).toHaveCount(1);
+  await edit.focus();
+  await page.keyboard.press("Enter");
+  const draft = attachment.getByRole("textbox", { name: "根拠メモ" });
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("編集前の根拠");
+  await draft.fill("保存したい根拠メモ");
+  serverMemo = { ...serverMemo, text: "別の端末で保存した根拠", revision: 2 };
+  await attachment.getByRole("button", { name: "メモを保存", exact: true }).click();
+  await expect(attachment.getByText("別の端末で保存した根拠", { exact: true })).toBeVisible();
+  await expect(draft).toHaveValue("保存したい根拠メモ");
+  await expect(page.getByRole("button", { name: "確定", exact: true })).toBeDisabled();
+  await attachment.getByRole("button", { name: "入力した内容で保存" }).click();
+  await expect(attachment.getByText("保存したい根拠メモ", { exact: true })).toBeVisible();
+  await expect(edit).toBeFocused();
+  await expect(attachment.getByRole("link", { name: "領収書.pdfを開く" })).toHaveAttribute(
+    "href",
+    "/documents/receipt/content",
+  );
+  expect(await page.locator("html").evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+});
+
+test("確認画面を開いたまま別の端末で更新された根拠メモを編集開始時に取得する", async ({ page }) => {
+  let memo = { text: "開いた時のメモ", revision: 1, editable: true, maxLength: 16_000 };
+  await page.route("**/purchases/large/evidence", (route) =>
+    route.fulfill({
+      json: {
+        evidence: [
+          {
+            documentId: "note",
+            mimeType: "text/plain",
+            sourceKind: "other",
+            inline: { kind: "text", text: "原本のテキスト" },
+            memo,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(
+    "/iframe.html?id=" + encodeURIComponent("画面-確認--with-editable-memo") + "&viewMode=story",
+  );
+  const attachment = page.getByRole("region", { name: "レシート・添付" });
+  await expect(attachment.getByText("開いた時のメモ", { exact: true })).toBeVisible();
+  memo = { ...memo, text: "他の端末で更新されたメモ", revision: 2 };
+  await attachment.getByRole("button", { name: "メモを編集" }).click();
+  await expect(attachment.getByRole("textbox", { name: "根拠メモ" })).toHaveValue(
+    "他の端末で更新されたメモ",
+  );
+});

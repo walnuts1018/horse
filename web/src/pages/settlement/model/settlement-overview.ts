@@ -1,27 +1,25 @@
 import { startTransition, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { subscribeHouseholdEvents } from "../../../shared/api";
-import { errorMessage, japanMonth } from "../../../shared/lib";
+import { errorMessage, formatTokyoDate } from "../../../shared/lib";
 import { readSettlement, type SettlementWithEvidence } from "../api/read-settlement";
 
 export type SettlementSnapshot = {
   householdId: string;
-  period: string;
   value: SettlementWithEvidence;
 };
 
-export function useSettlementPeriod(householdId: string, refreshLedger: () => void) {
-  const [period, setPeriod] = useState(() => japanMonth(new Date()));
+export function useSettlementOverview(householdId: string, refreshHistory: () => void) {
   const [snapshot, setSnapshot] = useState<SettlementSnapshot | null>(null);
   const [loadError, setLoadError] = useState("");
   const loadRequest = useRef(0);
-  const currentSettlement = snapshot?.householdId === householdId ? snapshot.value : null;
-  const settlement = snapshot?.period === period ? currentSettlement : null;
+  const settlement = snapshot?.householdId === householdId ? snapshot.value : null;
 
   const inFlight = useRef(new Map<string, Promise<void>>());
   const load = useCallback(
     (refreshActivity = true) => {
       const request = ++loadRequest.current;
+      const period = formatTokyoDate(new Date().toISOString()).slice(0, 7);
       const key = `${householdId}:${period}`;
       const previous = inFlight.current.get(key) ?? Promise.resolve();
       // Relayは同じ変数の進行中クエリを共有するため、その結果を更新後の取得に再利用しない。
@@ -29,9 +27,9 @@ export function useSettlementPeriod(householdId: string, refreshLedger: () => vo
         if (request !== loadRequest.current) return;
         setLoadError("");
         try {
-          if (refreshActivity) startTransition(refreshLedger);
+          if (refreshActivity) startTransition(refreshHistory);
           const value = await readSettlement(householdId, period);
-          if (request === loadRequest.current) setSnapshot({ householdId, period, value });
+          if (request === loadRequest.current) setSnapshot({ householdId, value });
         } catch (reason) {
           if (request === loadRequest.current) setLoadError(errorMessage(reason));
         }
@@ -42,13 +40,12 @@ export function useSettlementPeriod(householdId: string, refreshLedger: () => vo
       });
       return completed;
     },
-    [householdId, period, refreshLedger],
+    [householdId, refreshHistory],
   );
 
   const refreshOnActivity = useEffectEvent((activity: boolean) => void load(activity));
 
   useEffect(() => {
-    // 初回と月切替では精算を取り直し、変更のない記録一覧には再取得をかけない。
     void load(false);
   }, [load]);
 
@@ -97,5 +94,5 @@ export function useSettlementPeriod(householdId: string, refreshLedger: () => vo
     };
   }, [householdId]);
 
-  return { load, loadError, period, setPeriod, settlement, currentSettlement };
+  return { load, loadError, settlement };
 }

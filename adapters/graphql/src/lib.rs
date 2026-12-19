@@ -44,6 +44,7 @@ pub mod purchase_edit_mutations;
 pub mod purchase_mutations;
 pub mod purchases_query;
 pub mod scalars;
+mod settlement_activity;
 pub mod settlement_mutations;
 pub mod shared_purchase_draft;
 pub mod statement_link_mutations;
@@ -361,6 +362,29 @@ impl QueryRoot {
             .ok_or_else(|| Error::new("not found"))
     }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn settlement_activity(
+        &self,
+        ctx: &Context<'_>,
+        household_id: ID,
+        first: Option<i32>,
+        after: Option<String>,
+        kinds: Option<Vec<settlement_activity::SettlementActivityKind>>,
+        member_id: Option<ID>,
+        #[graphql(default = true)] include_cancelled: bool,
+    ) -> Result<settlement_activity::SettlementActivityConnection> {
+        settlement_activity::query(
+            ctx,
+            household_id,
+            first,
+            after,
+            kinds,
+            member_id,
+            include_cancelled,
+        )
+        .await
+    }
+
     async fn loan_balances(
         &self,
         ctx: &Context<'_>,
@@ -379,8 +403,26 @@ impl QueryRoot {
         household_id: ID,
         from: policy_mutations::YearMonth,
         to: policy_mutations::YearMonth,
+        #[graphql(default)] include_pending: bool,
     ) -> Result<Vec<monthly_spending_query::MonthlyCategorySpending>> {
-        monthly_spending_query::graphql_monthly_category_spending(ctx, household_id, from, to).await
+        monthly_spending_query::graphql_monthly_category_spending(
+            ctx,
+            household_id,
+            from,
+            to,
+            include_pending,
+        )
+        .await
+    }
+
+    async fn monthly_spending_coverage(
+        &self,
+        ctx: &Context<'_>,
+        household_id: ID,
+        from: policy_mutations::YearMonth,
+        to: policy_mutations::YearMonth,
+    ) -> Result<Vec<monthly_spending_query::MonthlySpendingCoverage>> {
+        monthly_spending_query::graphql_monthly_spending_coverage(ctx, household_id, from, to).await
     }
 
     async fn monthly_member_spending(
@@ -846,6 +888,13 @@ impl MutationRoot {
         input: household_membership::AddHouseholdMemberInput,
     ) -> Result<household_membership::AddHouseholdMemberResult> {
         household_membership::add_household_member(ctx, input).await
+    }
+    async fn rename_household_member(
+        &self,
+        ctx: &Context<'_>,
+        input: household_membership::RenameHouseholdMemberInput,
+    ) -> Result<household_membership::RenameHouseholdMemberResult> {
+        household_membership::rename_household_member(ctx, input).await
     }
 
     async fn rename_household(

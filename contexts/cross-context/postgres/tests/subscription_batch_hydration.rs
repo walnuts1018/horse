@@ -226,6 +226,7 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
         origin: None,
         status: None,
         review_status: None,
+        spending_scope: None,
         has_evidence: None,
         search: None,
         category_id: None,

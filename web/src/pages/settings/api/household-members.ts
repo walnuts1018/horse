@@ -3,7 +3,7 @@ import { graphql } from "react-relay";
 import {
   assertGraphQLMutationSuccess,
   commitGraphQLMutation,
-  type AddHouseholdMemberMutation$data,
+  type RenameHouseholdMemberMutation$data,
   type DeleteHouseholdMutation$data,
   type LeaveHouseholdMutation$data,
   type RemoveHouseholdMemberMutation$data,
@@ -31,9 +31,9 @@ type TransferHouseholdOwnerOperation = {
   variables: { input: { householdId: string; newOwnerId: string } };
 };
 
-type AddHouseholdMemberOperation = {
-  response: AddHouseholdMemberMutation$data;
-  variables: { input: { householdId: string; displayName: string } };
+type RenameHouseholdMemberOperation = {
+  response: RenameHouseholdMemberMutation$data;
+  variables: { input: { householdId: string; memberId: string; displayName: string } };
 };
 
 type RenameHouseholdOperation = {
@@ -107,27 +107,28 @@ export function transferHouseholdOwner(input: {
   );
 }
 
-export function addHouseholdMember(input: {
+export function renameHouseholdMember(input: {
   householdId: string;
+  memberId: string;
   displayName: string;
 }): Promise<{ memberId: string; displayName: string }> {
   return commitGraphQLMutation<
-    AddHouseholdMemberOperation,
+    RenameHouseholdMemberOperation,
     { memberId: string; displayName: string }
-  >(addHouseholdMemberMutation, { input }, (response) => {
-    const payload = response.addHouseholdMember;
+  >(renameHouseholdMemberMutation, { input }, (response) => {
+    const payload = response.renameHouseholdMember;
     assertGraphQLMutationSuccess(
       payload,
-      "AddHouseholdMemberSuccess",
-      "メンバーを追加できませんでした",
-      "未対応のメンバー追加結果です",
+      "RenameHouseholdMemberSuccess",
+      "表示名を変更できませんでした",
+      "未対応の表示名の変更結果です",
     );
     if (
-      payload.__typename !== "AddHouseholdMemberSuccess" ||
+      payload.__typename !== "RenameHouseholdMemberSuccess" ||
       !payload.memberId ||
       !payload.displayName
     ) {
-      throw new Error("メンバーを追加できませんでした");
+      throw new Error("表示名を変更できませんでした");
     }
     return {
       memberId: payload.memberId,
@@ -204,11 +205,11 @@ export const transferHouseholdOwnerMutation = graphql`
   }
 `;
 
-export const addHouseholdMemberMutation = graphql`
-  mutation AddHouseholdMemberMutation($input: AddHouseholdMemberInput!) {
-    addHouseholdMember(input: $input) {
+export const renameHouseholdMemberMutation = graphql`
+  mutation RenameHouseholdMemberMutation($input: RenameHouseholdMemberInput!) {
+    renameHouseholdMember(input: $input) {
       __typename
-      ... on AddHouseholdMemberSuccess {
+      ... on RenameHouseholdMemberSuccess {
         householdId
         memberId
         displayName

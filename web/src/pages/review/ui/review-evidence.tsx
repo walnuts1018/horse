@@ -1,4 +1,6 @@
-import type { Purchase, PurchaseEvidence } from "../../../shared/api";
+import type { Purchase, PurchaseEvidence, PurchaseEvidenceMemo } from "../../../shared/api";
+
+import { ReviewEvidenceMemo } from "./review-evidence-memo";
 
 const inlineLabel = {
   text: "メモ",
@@ -33,9 +35,17 @@ function inference(observation: unknown) {
 export function ReviewEvidence({
   entries,
   items,
+  memoActions,
 }: {
   entries: readonly PurchaseEvidence[];
   items: Purchase["items"];
+  memoActions: {
+    editingId: string | null;
+    disabled: boolean;
+    onEditingChange: (id: string | null) => void;
+    onSaved: (id: string, memo: PurchaseEvidenceMemo) => Promise<void>;
+    readLatest: (id: string) => Promise<PurchaseEvidenceMemo | null>;
+  };
 }) {
   const documents = new Map<string, PurchaseEvidence[]>();
   for (const entry of entries) {
@@ -50,6 +60,9 @@ export function ReviewEvidence({
     const first = links[0];
     if (!first) return null;
     const { filename, inline, mimeType } = first;
+    const memo =
+      inline?.kind === "text" || inline?.kind === "personal_statement" ? first.memo : null;
+    const label = inline ? inlineLabel[inline.kind] : "メモ";
     const title = filename || `添付 ${index + 1}`;
     const content = `/documents/${encodeURIComponent(id)}/content`;
     const targets = [...new Set(links.map(({ itemId }) => targetName(itemId)))];
@@ -57,14 +70,33 @@ export function ReviewEvidence({
       links.flatMap(({ itemId, observation }) => {
         const reason = inference(observation);
         if (!reason) return [];
-        const label = targets.length > 1 ? `${targetName(itemId)}: ${reason.label}` : reason.label;
-        return [[JSON.stringify([itemId, reason]), { label, text: reason.text }] as const];
+        const reasonLabel =
+          targets.length > 1 ? `${targetName(itemId)}: ${reason.label}` : reason.label;
+        return [
+          [JSON.stringify([itemId, reason]), { label: reasonLabel, text: reason.text }] as const,
+        ];
       }),
     );
     return (
       <article className="review-evidence" key={id}>
-        {inline ? (
-          <EvidenceText label={inlineLabel[inline.kind]} text={inline.text} />
+        {memo ? (
+          <ReviewEvidenceMemo
+            documentId={id}
+            label={label}
+            memo={memo}
+            editing={memoActions.editingId === id}
+            disabled={
+              memoActions.disabled ||
+              (memoActions.editingId !== null && memoActions.editingId !== id)
+            }
+            onEditingChange={(editing) => memoActions.onEditingChange(editing ? id : null)}
+            onSaved={(saved) => memoActions.onSaved(id, saved)}
+            readLatest={() => memoActions.readLatest(id)}
+          >
+            <EvidenceText label={label} text={memo.text} />
+          </ReviewEvidenceMemo>
+        ) : inline ? (
+          <EvidenceText label={label} text={inline.text} />
         ) : (
           <>
             <a href={content} target="_blank" rel="noreferrer">
@@ -88,12 +120,12 @@ export function ReviewEvidence({
 
 function EvidenceText({ label, text }: { label: string; text: string }) {
   return text.length > 320 ? (
-    <details>
+    <details className="review-evidence-copy">
       <summary>{label}</summary>
       <p>{text}</p>
     </details>
   ) : (
-    <div>
+    <div className="review-evidence-copy">
       <strong>{label}</strong>
       <p>{text}</p>
     </div>

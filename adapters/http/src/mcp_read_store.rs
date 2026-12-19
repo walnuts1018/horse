@@ -381,12 +381,17 @@ pub(super) async fn purchase_context(
             SELECT jsonb_agg(jsonb_build_object(
                 'document_id', e.source_document_id, 'source_reference', e.source_reference,
                 'source_kind', d.source_kind, 'filename', d.original_filename,
-                'rationale', e.observation->>'rationale', 'confidence', e.observation->>'confidence'
+                'rationale', e.observation->>'rationale', 'confidence', e.observation->>'confidence',
+                'memo', CASE WHEN memo.document_id IS NOT NULL THEN jsonb_build_object(
+                    'text', memo.text, 'revision', memo.revision, 'maxLength', memo.max_length,
+                    'editable', memo.kind = 'text' OR memo.created_by = $2
+                ) ELSE NULL END
             ) ORDER BY e.created_at DESC, e.id) AS rows,
                 (array_agg(e.observation->>'agentDisplayName' ORDER BY e.created_at, e.id)
                     FILTER (WHERE e.observation->>'agentDisplayName' IS NOT NULL))[1] AS agent_display_name
             FROM evidence_links e
             JOIN source_documents d ON d.household_id = e.household_id AND d.id = e.source_document_id
+            LEFT JOIN source_document_memos memo ON memo.household_id = d.household_id AND memo.document_id = d.id
             WHERE e.household_id = p.household_id AND e.purchase_id = p.id
         ) evidence ON true
         LEFT JOIN LATERAL (

@@ -11,6 +11,7 @@ pub enum MemberRole {
 pub struct Member {
     pub(crate) id: ID,
     display_name: String,
+    login_linked: Option<bool>,
     role: MemberRole,
 }
 
@@ -101,6 +102,7 @@ impl Pool {
 pub struct MemberProjection {
     pub id: Uuid,
     pub display_name: String,
+    pub login_linked: Option<bool>,
     pub role: MemberRole,
 }
 
@@ -109,6 +111,7 @@ impl From<MemberProjection> for Member {
         Self {
             id: encode_node_id("Member", value.id),
             display_name: value.display_name,
+            login_linked: value.login_linked,
             role: value.role,
         }
     }

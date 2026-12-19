@@ -204,29 +204,6 @@ details[open] > .settlement-disclosure-row > svg {
   font-size: 0.875rem;
 }
 
-.settlement-deposit-actuals {
-  margin: 0.625rem 0 0;
-}
-
-.settlement-deposit-actuals > div {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.5rem;
-  padding-block: 0.5rem;
-  border-block-start: 1px solid var(--line);
-}
-
-.settlement-deposit-actuals dt {
-  overflow-wrap: anywhere;
-}
-
-.settlement-deposit-actuals dd {
-  flex: none;
-  margin: 0;
-  font-weight: 600;
-}
-
 .settlement-deposits .settlement-retries {
   margin-block-start: 0.625rem;
 }
@@ -582,4 +559,70 @@ details[open] > .settlement-disclosure-row > svg {
 
 .ledger-panel {
   padding: 7px 17px;
+}
+
+.settlement-activity {
+  display: grid;
+  gap: 0.75rem;
+  padding: clamp(0.875rem, 2vw, 1.125rem);
+}
+
+.settlement-activity h2,
+.settlement-activity h3,
+.settlement-activity p,
+.settlement-activity ul {
+  margin: 0;
+}
+
+.settlement-activity h2 {
+  font-size: 1.05rem;
+}
+
+.settlement-activity h3 {
+  padding-block: 0.375rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.settlement-activity ul {
+  padding: 0;
+  list-style: none;
+}
+
+.settlement-activity-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.625rem;
+  padding-block: 0.75rem;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.settlement-activity-detail {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.125rem;
+  overflow-wrap: anywhere;
+}
+
+.settlement-activity-title {
+  display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+}
+
+.settlement-activity-title time,
+.settlement-activity-description {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.settlement-activity-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
 }

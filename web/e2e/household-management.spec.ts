@@ -19,9 +19,9 @@ async function openHouseholdMenu(page: Page, name: string) {
 }
 
 function navPositions(nav: Locator) {
-  return nav.getByRole("link").evaluateAll((links) =>
-    links.map((link) => {
-      const { x, y } = link.getBoundingClientRect();
+  return nav.locator("a, button").evaluateAll((controls) =>
+    controls.map((control) => {
+      const { x, y } = control.getBoundingClientRect();
       return { x, y };
     }),
   );
@@ -84,13 +84,14 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(category).toBeVisible();
 
   const dock = page.getByRole("navigation", { name: "モバイルメニュー" });
-  await expect(dock.getByRole("link")).toHaveText(["ホーム", "確認", "帳簿", "精算", "設定"]);
+  await expect(dock.getByRole("link")).toHaveText(["ホーム", "確認", "帳簿", "精算"]);
+  await expect(dock.locator("[aria-current=page]")).toHaveCount(0);
   const dockPositions = await navPositions(dock);
-  await page.getByRole("button", { name: "アカウントメニューを開く" }).click();
-  const drawer = page.getByRole("dialog", { name: "アカウント", exact: true });
-  await expect(drawer.getByRole("link")).toHaveCount(0);
+  await page.getByRole("button", { name: "メニューを開く" }).click();
+  const drawer = page.getByRole("dialog", { name: "メニュー", exact: true });
+  await expect(drawer.getByRole("link")).toHaveText(["分析", "設定"]);
+  await expect(drawer.getByRole("link", { name: "設定" })).toHaveAttribute("aria-current", "page");
   await expect(drawer.getByRole("button", { name: "ログアウト" })).toBeVisible();
-  await expect(dock).toBeHidden();
   await drawer.getByRole("button", { name: "メニューを閉じる" }).click();
   await expect(dock).toBeVisible();
   const membersTab = page.getByRole("tab", { name: "メンバー", exact: true });
@@ -272,6 +273,17 @@ test("旧分析と証憑のリンクから期間や証憑条件を失わず移�
   expect(review.get("tab")).toBe("documents");
   expect(review.get("sourceKind")).toBe("RECEIPT");
   expect(review.get("store")).toBe("invoice");
+
+  const reviewTabs = page.getByRole("navigation", { name: "確認の種類" });
+  const currentTab = reviewTabs.locator('[aria-current="page"]');
+  await expect(currentTab).toHaveText("添付");
+  const purchasesTab = reviewTabs.getByRole("link", { name: "取引", exact: true });
+  await purchasesTab.focus();
+  await page.keyboard.press("Enter");
+  await expect(currentTab).toHaveText("取引");
+  await page.goBack();
+  await expect(currentTab).toHaveText("添付");
+  await expect(page).toHaveURL((url) => url.searchParams.get("store") === "invoice");
 });
 
 test("設定から所有している家計簿のCSVとJSONを書き出せる", async ({ page, request, baseURL }) => {
@@ -290,4 +302,39 @@ test("設定から所有している家計簿のCSVとJSONを書き出せる", a
   const csv = page.waitForEvent("download");
   await page.getByRole("link", { name: "CSVを書き出す" }).click();
   expect((await csv).suggestedFilename()).toBe("horse.csv");
+});
+
+test("有効期間の変更は新しく発行する招待にだけ適用される", async ({ page, request, baseURL }) => {
+  const id = await seedHousehold(page, request, baseURL!, "招待の家計簿");
+  await page.goto(`/households/${id}/settings?tab=members`);
+
+  const form = page.getByRole("form", { name: "新しい招待リンク" });
+  const expiry = form.getByRole("combobox", { name: "有効期間" });
+  const issue = form.getByRole("button", { name: "招待リンクを発行" });
+  const issued = page.getByRole("region", { name: "発行済みの招待リンク" });
+  const rows = issued.getByRole("listitem");
+  await expiry.selectOption("1");
+  await issue.click();
+
+  await expect(rows).toHaveCount(1);
+  const previousExpiry = await rows.first().locator("time").getAttribute("datetime");
+  expect(previousExpiry).not.toBeNull();
+
+  await expiry.selectOption("30");
+  await expect(rows.first().locator("time")).toHaveAttribute("datetime", previousExpiry!);
+  await issue.click();
+  await expect(rows).toHaveCount(2);
+
+  const old = rows.filter({ has: page.locator(`time[datetime="${previousExpiry}"]`) });
+  const newest = rows.filter({ has: page.getByRole("button", { name: "リンクをコピー" }) });
+  await expect(old).toHaveCount(1);
+  await expect(old.getByRole("button", { name: "リンクをコピー" })).toHaveCount(0);
+  await expect(newest.getByRole("textbox", { name: "招待リンク" })).toHaveAttribute("readonly", "");
+  const newExpiry = await newest.locator("time").getAttribute("datetime");
+  expect(Date.parse(newExpiry!) - Date.parse(previousExpiry!)).toBeGreaterThan(28 * 86_400_000);
+
+  await old.getByRole("button", { name: "失効", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "失効する" }).click();
+  await expect(old.getByRole("button", { name: "失効", exact: true })).toHaveCount(0);
+  await expect(newest.getByRole("button", { name: "リンクをコピー" })).toBeVisible();
 });

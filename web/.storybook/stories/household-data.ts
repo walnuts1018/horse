@@ -106,7 +106,9 @@ const purchases = ({ filter }: Record<string, unknown>) => {
         (!conditions.categoryId ||
           entry.items.some((item) => item.categoryId === conditions.categoryId)),
     )
-    .map((entry) => ({ ...entry, householdId: conditions.householdId ?? storyHousehold.id }));
+    .map((entry) =>
+      Object.assign(entry, { householdId: conditions.householdId ?? storyHousehold.id }),
+    );
   return { purchases: { ...pageConnection(matches), syncCursor: "story-cursor" } };
 };
 
@@ -167,6 +169,58 @@ export const householdGraphql = {
   HouseholdLedgerQuery: ledger,
   HouseholdLedgerPaginationQuery: ledger,
   LoanBalancesQuery: () => ({ loanBalances: pageConnection([storyLoan]) }),
+  SettlementActivityQuery: ({ after }: Record<string, unknown>) => {
+    const fromMember = { fromMemberName: "太郎", toMemberName: null };
+    const settlement = {
+      id: "activity-settlement",
+      kind: "SETTLEMENT_TRANSFER",
+      state: "ACTIVE",
+      amountYen: 600,
+      occurredAt: "2026-12-18T03:00:00Z",
+      fromMemberName: "太郎",
+      toMemberName: "花子",
+      description: null,
+      affectsSettlement: true,
+    };
+    const records = after
+      ? [
+          {
+            ...settlement,
+            id: "activity-loan",
+            kind: "LOAN",
+            amountYen: 2000,
+            occurredAt: "2026-10-01T01:00:00Z",
+            affectsSettlement: false,
+          },
+        ]
+      : [
+          settlement,
+          {
+            ...settlement,
+            ...fromMember,
+            id: "activity-shared",
+            kind: "SHARED_DEPOSIT",
+            amountYen: 2100,
+            occurredAt: "2026-11-30T15:00:00Z",
+            description: "共用口座",
+          },
+          {
+            ...settlement,
+            id: "activity-cancelled",
+            kind: "GIFT",
+            state: "CANCELLED",
+            amountYen: 400,
+            occurredAt: "2026-11-30T14:59:00Z",
+            affectsSettlement: false,
+          },
+        ];
+    return {
+      settlementActivity: {
+        edges: records.map((node) => ({ node, cursor: node.id })),
+        pageInfo: { endCursor: records.at(-1)?.id ?? null, hasNextPage: !after },
+      },
+    };
+  },
   SettlementQuery: (variables: Record<string, unknown>) => {
     const period = String(variables.period);
     const lines = storyLines.map(({ memberId, memberName, due, prior }) => ({

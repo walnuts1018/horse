@@ -70,7 +70,7 @@ export type { LeaveHouseholdMutation$data } from "./__generated__/LeaveHousehold
 export type { DeleteHouseholdMutation$data } from "./__generated__/DeleteHouseholdMutation.graphql";
 export type { TransferHouseholdOwnerMutation$data } from "./__generated__/TransferHouseholdOwnerMutation.graphql";
 export type { RemoveHouseholdMemberMutation$data } from "./__generated__/RemoveHouseholdMemberMutation.graphql";
-export type { AddHouseholdMemberMutation$data } from "./__generated__/AddHouseholdMemberMutation.graphql";
+export type { RenameHouseholdMemberMutation$data } from "./__generated__/RenameHouseholdMemberMutation.graphql";
 export type { RenameHouseholdMutation$data } from "./__generated__/RenameHouseholdMutation.graphql";
 export type { ArchiveBudgetMutation } from "./__generated__/ArchiveBudgetMutation.graphql";
 export type { CreateBudgetMutation } from "./__generated__/CreateBudgetMutation.graphql";
@@ -167,6 +167,10 @@ export type {
   AnalysisDashboardQuery$data,
 } from "./__generated__/AnalysisDashboardQuery.graphql";
 export type {
+  SpendingAnalysisQuery,
+  SpendingAnalysisQuery$variables,
+} from "./__generated__/SpendingAnalysisQuery.graphql";
+export type {
   AnalysisEvidenceQuery,
   AnalysisEvidenceQuery$data,
 } from "./__generated__/AnalysisEvidenceQuery.graphql";
@@ -219,6 +223,7 @@ export type {
   SettlementQuery,
   SettlementQuery$data,
 } from "./__generated__/SettlementQuery.graphql";
+export type { SettlementActivityQuery } from "./__generated__/SettlementActivityQuery.graphql";
 export type { CreateSharedPurchaseDraftMutation } from "./__generated__/CreateSharedPurchaseDraftMutation.graphql";
 export type { UpdateSharedPurchaseDraftMutation } from "./__generated__/UpdateSharedPurchaseDraftMutation.graphql";
 export type { SharedPurchaseDraftChangesSubscription } from "./__generated__/SharedPurchaseDraftChangesSubscription.graphql";
@@ -272,4 +277,9 @@ export type {
   ReviewBatchMutation$variables,
 } from "./__generated__/ReviewBatchMutation.graphql";
 
-export { inlineEvidenceKinds, type PurchaseEvidence } from "./purchase-evidence";
+export {
+  inlineEvidenceKinds,
+  isPurchaseEvidenceMemo,
+  type PurchaseEvidence,
+  type PurchaseEvidenceMemo,
+} from "./purchase-evidence";

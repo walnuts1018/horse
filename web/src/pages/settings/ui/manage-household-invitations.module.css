@@ -1,0 +1,59 @@
+.issueForm,
+.issuedLinks {
+  min-inline-size: 0;
+}
+
+.issueForm {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-tint);
+}
+
+.issueForm h3,
+.issuedLinks h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+.issueForm button,
+.issuedLinks button {
+  min-block-size: 2.75rem;
+}
+
+.issuedLinks {
+  display: grid;
+  gap: 0.5rem;
+  margin-block-start: 1rem;
+}
+
+.issuedRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issuedEntry {
+  min-inline-size: 0;
+}
+
+.issuedEntry + .issuedEntry {
+  border-block-start: 1px solid var(--line);
+}
+
+.issuedEntry > .issuedSummary {
+  border-block-end: 0;
+}
+
+.shareableLink input {
+  min-block-size: 2.75rem;
+}
+
+@media (width <= 360px) {
+  .issueForm button {
+    inline-size: 100%;
+  }
+}
