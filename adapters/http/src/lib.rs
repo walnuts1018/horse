@@ -1710,7 +1710,7 @@ async fn purchase_evidence_representation(
             let memos = match evidence_postgres::document_memos::read(
                 &mut pooled,
                 household_id,
-                principal.member_id,
+                member_id,
                 &document_ids,
             )
             .await
