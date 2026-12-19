@@ -69,10 +69,25 @@ export function LedgerFilters({
     }
     onFiltersChange(updates);
   };
-  const [searchInput, setSearchInput] = useState({ source: filters.search, value: filters.search });
-  const searchDraft = searchInput.source === filters.search ? searchInput.value : filters.search;
+  const [searchInput, setSearchInput] = useState({
+    source: filters.search,
+    value: filters.search,
+    submitted: null as string | null,
+  });
+  const localNavigation = searchInput.submitted === filters.search;
+  if (searchInput.source !== filters.search) {
+    setSearchInput({
+      source: filters.search,
+      value: localNavigation ? searchInput.value : filters.search,
+      submitted: null,
+    });
+  }
+  const searchDraft =
+    searchInput.source === filters.search || localNavigation ? searchInput.value : filters.search;
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSearch = useRef<string | null>(null);
+  const submittedSearch = useRef<string | null>(null);
+  const searchComposing = useRef(false);
   const {
     recordMode,
     viewMode,
@@ -98,10 +113,13 @@ export function LedgerFilters({
   } = filters;
 
   useEffect(() => {
-    if (pendingSearch.current !== search) {
-      pendingSearch.current = null;
-      if (searchTimer.current) clearTimeout(searchTimer.current);
-    }
+    const localNavigation = submittedSearch.current === search;
+    submittedSearch.current = null;
+    if (localNavigation) return;
+    pendingSearch.current = null;
+    searchComposing.current = false;
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = null;
   }, [search]);
 
   useEffect(
@@ -111,31 +129,37 @@ export function LedgerFilters({
     [],
   );
 
+  const commitSearch = (value: string) => {
+    if (value === search) return;
+    submittedSearch.current = value;
+    setSearchInput((current) => ({ ...current, submitted: value }));
+    updateFilters({ search: value });
+  };
+
   const flushSearch = () => {
+    if (searchComposing.current) return;
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = null;
     const nextSearch = pendingSearch.current;
     pendingSearch.current = null;
-    if (nextSearch !== null && nextSearch !== search) updateFilters({ search: nextSearch });
+    if (nextSearch !== null) commitSearch(nextSearch);
   };
 
   const resetSearchDraft = () => {
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = null;
     pendingSearch.current = null;
-    setSearchInput({ source: "", value: "" });
+    submittedSearch.current = "";
+    searchComposing.current = false;
+    setSearchInput({ source: search, value: "", submitted: "" });
   };
 
   const changeSearch = (value: string) => {
-    setSearchInput({ source: search, value });
+    setSearchInput((current) => ({ ...current, value }));
+    if (searchComposing.current) return;
     pendingSearch.current = value;
     if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => {
-      searchTimer.current = null;
-      const nextSearch = pendingSearch.current;
-      pendingSearch.current = null;
-      if (nextSearch !== null) updateFilters({ search: nextSearch });
-    }, 300);
+    searchTimer.current = setTimeout(flushSearch, 300);
   };
 
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -284,9 +308,24 @@ export function LedgerFilters({
               <input
                 value={searchDraft}
                 onChange={(event) => changeSearch(event.target.value)}
+                onCompositionStart={() => {
+                  searchComposing.current = true;
+                  if (searchTimer.current) clearTimeout(searchTimer.current);
+                  searchTimer.current = null;
+                  pendingSearch.current = null;
+                }}
+                onCompositionEnd={(event) => {
+                  if (!searchComposing.current) return;
+                  searchComposing.current = false;
+                  changeSearch(event.currentTarget.value);
+                }}
                 onBlur={flushSearch}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  if (
+                    event.key === "Enter" &&
+                    !searchComposing.current &&
+                    !event.nativeEvent.isComposing
+                  ) {
                     event.preventDefault();
                     flushSearch();
                   }

@@ -668,3 +668,59 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   await expect(firstPurchase).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
+
+test("帳簿検索は変換中に更新せず、結果を待つ間も入力欄と一覧を残す", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "検索の家計簿", true);
+  await page.goto(`/households/${householdId}`);
+  await page.getByRole("link", { name: "帳簿", exact: true }).click();
+  const searchInput = page.getByRole("searchbox", { name: "店名・品名で検索" });
+  const oldResults = page.getByText("まだ買い物が記録されていません");
+  await expect(oldResults).toBeVisible();
+  let releaseSearch: () => void = () => undefined;
+  const holdSearch = new Promise<void>((resolve) => {
+    releaseSearch = resolve;
+  });
+  let submitted = 0;
+  await page.route("**/graphql", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes("query PurchasesQuery") && body.includes('"search":')) {
+      submitted += 1;
+      if (body.includes("牛乳")) await holdSearch;
+    }
+    await route.continue();
+  });
+  await page.clock.install();
+  await searchInput.focus();
+  await searchInput.evaluate((input) => input.setAttribute("data-e2e-preserved", "yes"));
+  await searchInput.dispatchEvent("compositionstart");
+  await searchInput.fill("ぎゅうにゅう");
+  await page.clock.runFor(400);
+  expect(submitted).toBe(0);
+  await searchInput.fill("牛乳");
+  await searchInput.dispatchEvent("compositionend", { data: "牛乳" });
+  try {
+    await page.clock.runFor(400);
+    await expect.poll(() => submitted).toBe(1);
+    await expect(searchInput).toHaveValue("牛乳");
+    await expect(searchInput).toBeFocused();
+    await expect(searchInput).toHaveAttribute("data-e2e-preserved", "yes");
+    await expect(oldResults).toBeVisible();
+  } finally {
+    releaseSearch();
+  }
+  await expect(page.getByText("条件に一致する買い物がありません")).toBeVisible();
+  await searchInput.fill("milk");
+  await page.clock.runFor(400);
+  await expect(page).toHaveURL(/search=milk/);
+  await expect(searchInput).toHaveAttribute("data-e2e-preserved", "yes");
+  await expect(searchInput).toBeFocused();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "検索の家計簿" })).toBeVisible();
+  await page.goForward();
+  await expect(searchInput).toHaveValue("milk");
+});

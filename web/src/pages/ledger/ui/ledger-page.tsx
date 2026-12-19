@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import type { LedgerSelectionMode, LedgerSelectionTarget } from "../model/ledger-selection-mode";
 
@@ -145,8 +145,11 @@ export function LedgerPage({
     [filters, categoryFilter, poolFilter, accountFilter, tagFilter, activePayer, activeAllocation],
   );
   const updateFilters = (updates: Partial<LedgerSearch>) => onFiltersChange(updates);
+  // URLの検索語を先に反映し、新しいRelay結果を待つ間は直前の帳簿を残す。
+  const deferredSearch = useDeferredValue(search);
+  const searchUpdating = recordMode === "purchases" && search !== deferredSearch;
   const filtersActive = Boolean(
-    search ||
+    deferredSearch ||
     fromMonth ||
     toMonth ||
     categoryFilter ||
@@ -188,7 +191,7 @@ export function LedgerPage({
     spendingScope: recordMode === "purchases" ? spendingScope || undefined : undefined,
     hasEvidence:
       recordMode === "purchases" && evidenceFilter !== "" ? evidenceFilter === "true" : undefined,
-    search: recordMode === "purchases" ? search || undefined : undefined,
+    search: recordMode === "purchases" ? deferredSearch || undefined : undefined,
     ...(recordMode === "purchases" && {
       payerKind,
       payerMemberId,
@@ -336,13 +339,15 @@ export function LedgerPage({
         filters={effectiveFilters}
         tags={tags}
         recordCount={
-          recordMode === "observations"
-            ? ""
-            : viewMode === "items"
-              ? `${filteredItems.length}品目${purchases.length < totalCount ? "（読み込み済み）" : ""}`
-              : purchases.length < totalCount
-                ? `${purchases.length} / ${totalCount}件`
-                : `${totalCount}件`
+          searchUpdating
+            ? "検索中…"
+            : recordMode === "observations"
+              ? ""
+              : viewMode === "items"
+                ? `${filteredItems.length}品目${purchases.length < totalCount ? "（読み込み済み）" : ""}`
+                : purchases.length < totalCount
+                  ? `${purchases.length} / ${totalCount}件`
+                  : `${totalCount}件`
         }
         onFiltersChange={onFiltersChange}
         onViewModeChange={changeViewMode}
@@ -406,74 +411,76 @@ export function LedgerPage({
           </div>
         </section>
       )}
-      <SwipeTabPanel
-        tabs={ledgerViewTabs}
-        activeTab={viewMode}
-        enabled={recordMode === "purchases"}
-        onTabChange={changeViewMode}
-      >
-        {recordMode === "observations" && (
-          <ObservationLedgerData
-            household={household}
-            from={fromMonth || undefined}
-            to={toMonth || undefined}
-            sourceKind={observationSourceFilter || undefined}
-            state={observationStateFilter || undefined}
-            onUnsavedChanges={(dirty) => reportDirtySource("observations", dirty)}
-          />
-        )}
-        {recordMode === "purchases" && viewMode === "items" && (
-          <LedgerItemsList
-            {...selectionProps}
-            household={household}
-            purchases={purchases}
-            editor={purchaseEditor}
-            bulkEdit={ledgerItemBulkEdit}
-            loadingMore={loadingMore}
-            moreError={moreError ?? ""}
+      <div aria-busy={searchUpdating} inert={searchUpdating}>
+        <SwipeTabPanel
+          tabs={ledgerViewTabs}
+          activeTab={viewMode}
+          enabled={recordMode === "purchases"}
+          onTabChange={changeViewMode}
+        >
+          {recordMode === "observations" && (
+            <ObservationLedgerData
+              household={household}
+              from={fromMonth || undefined}
+              to={toMonth || undefined}
+              sourceKind={observationSourceFilter || undefined}
+              state={observationStateFilter || undefined}
+              onUnsavedChanges={(dirty) => reportDirtySource("observations", dirty)}
+            />
+          )}
+          {recordMode === "purchases" && viewMode === "items" && (
+            <LedgerItemsList
+              {...selectionProps}
+              household={household}
+              purchases={purchases}
+              editor={purchaseEditor}
+              bulkEdit={ledgerItemBulkEdit}
+              loadingMore={loadingMore}
+              moreError={moreError ?? ""}
+              hasNextPage={hasNextPage}
+              updateFilters={updateFilters}
+              setHighlightedEvidenceItem={setHighlightedEvidenceItem}
+            />
+          )}
+          {recordMode === "purchases" && viewMode === "purchases" && (
+            <LedgerPurchasesList
+              {...selectionProps}
+              household={household}
+              purchases={purchases}
+              filters={filters}
+              onFiltersChange={onFiltersChange}
+              purchaseBulkEdit={purchaseBulkEdit}
+              ledgerItemBulkEdit={ledgerItemBulkEdit}
+              purchaseEditor={purchaseEditor}
+              correctionPages={correctionPages}
+              loadCorrections={loadCorrections}
+              refresh={refresh}
+              refreshError={refreshError}
+              refreshing={refreshing}
+              subscriptionError={subscriptionError}
+              retrySubscription={retrySubscription}
+              highlightedEvidenceItem={highlightedEvidenceItem}
+              setHighlightedEvidenceItem={setHighlightedEvidenceItem}
+              filtersActive={filtersActive}
+              loadingMore={loadingMore}
+              moreError={moreError ?? ""}
+              hasNextPage={hasNextPage}
+              onAdd={onAdd}
+              onUnsavedChanges={reportRecordedPurchaseDirty}
+            />
+          )}
+        </SwipeTabPanel>
+        {recordMode === "purchases" && (
+          <LedgerConnectionFooter
             hasNextPage={hasNextPage}
-            updateFilters={updateFilters}
-            setHighlightedEvidenceItem={setHighlightedEvidenceItem}
-          />
-        )}
-        {recordMode === "purchases" && viewMode === "purchases" && (
-          <LedgerPurchasesList
-            {...selectionProps}
-            household={household}
-            purchases={purchases}
-            filters={filters}
-            onFiltersChange={onFiltersChange}
-            purchaseBulkEdit={purchaseBulkEdit}
-            ledgerItemBulkEdit={ledgerItemBulkEdit}
-            purchaseEditor={purchaseEditor}
-            correctionPages={correctionPages}
-            loadCorrections={loadCorrections}
+            cursor={pageCursor}
+            busy={loadingMore || refreshing || searchUpdating}
+            error={moreError ?? ""}
+            loadMore={loadMore}
             refresh={refresh}
-            refreshError={refreshError}
-            refreshing={refreshing}
-            subscriptionError={subscriptionError}
-            retrySubscription={retrySubscription}
-            highlightedEvidenceItem={highlightedEvidenceItem}
-            setHighlightedEvidenceItem={setHighlightedEvidenceItem}
-            filtersActive={filtersActive}
-            loadingMore={loadingMore}
-            moreError={moreError ?? ""}
-            hasNextPage={hasNextPage}
-            onAdd={onAdd}
-            onUnsavedChanges={reportRecordedPurchaseDirty}
           />
         )}
-      </SwipeTabPanel>
-      {recordMode === "purchases" && (
-        <LedgerConnectionFooter
-          hasNextPage={hasNextPage}
-          cursor={pageCursor}
-          busy={loadingMore || refreshing}
-          error={moreError ?? ""}
-          loadMore={loadMore}
-          refresh={refresh}
-        />
-      )}
+      </div>
     </>
   );
 }

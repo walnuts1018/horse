@@ -42,6 +42,7 @@ function HouseholdLedger() {
 
   const changeFilters = (updates: Partial<LedgerSearch>) => {
     const onlySelection = Object.keys(updates).length === 1 && "purchaseId" in updates;
+    const onlySearch = Object.keys(updates).length === 1 && "search" in updates;
     const opening = onlySelection && Boolean(updates.purchaseId);
     const listKey = JSON.stringify([
       householdId,
@@ -55,7 +56,7 @@ function HouseholdLedger() {
     const push = opening && !filters.purchaseId;
     void navigate({
       replace: !push,
-      resetScroll: !onlySelection,
+      resetScroll: !onlySelection && !onlySearch,
       search: (previous) => serializeLedgerSearch({ ...parseLedgerSearch(previous), ...updates }),
       state: (previous) => ({
         ...previous,
