@@ -344,7 +344,10 @@ async fn record_one(
         return Err(conflict());
     }
     let blocked = |reason| TransactionError::Workflow(CorrectionProposalError::Blocked(reason));
-    if let Some(reason) = eligible(conn, input.household_id, input.purchase_id).await?.block() {
+    if let Some(reason) = eligible(conn, input.household_id, input.purchase_id)
+        .await?
+        .block()
+    {
         return Err(blocked(reason));
     }
     if input.proposed.get("webPatch").is_none() {

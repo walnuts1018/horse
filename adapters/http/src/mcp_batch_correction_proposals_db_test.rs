@@ -86,7 +86,9 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
             (VALUES ('00000000-0000-0000-0000-000000000060',100),
                     ('00000000-0000-0000-0000-000000000061',-100)) AS a(adjustment, delta)
          WHERE p.id = '00000000-0000-0000-0000-000000000005';",
-    ).await.unwrap();
+    )
+    .await
+    .unwrap();
     let error = send(&input).await.unwrap_err();
     assert_eq!(
         error.data.unwrap(),

@@ -264,7 +264,7 @@ pub async fn editable_purchase(
             Ok((record.status == "POSTED"
                 && record.review_status == ReviewStatus::Confirmed
                 && eligibility.block().is_none())
-                .then_some(record))
+            .then_some(record))
         })
     })
     .await

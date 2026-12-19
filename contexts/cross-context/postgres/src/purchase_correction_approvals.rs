@@ -425,19 +425,31 @@ impl CorrectionBlock {
 
     pub fn japanese(self) -> &'static str {
         match self {
-            Self::RecordedAdjustments => "調整履歴がある会計は置換できません。帳簿の「会計の訂正」で差額の訂正を確認してください。",
-            Self::LegacyAccounting => "旧形式で計上した会計は置換できません。帳簿の「会計の訂正」で利用できる変更を確認してください。",
+            Self::RecordedAdjustments => {
+                "調整履歴がある会計は置換できません。帳簿の「会計の訂正」で差額の訂正を確認してください。"
+            }
+            Self::LegacyAccounting => {
+                "旧形式で計上した会計は置換できません。帳簿の「会計の訂正」で利用できる変更を確認してください。"
+            }
             Self::UnknownPayer => "支払元を確定してから訂正してください。",
-            Self::ReplacementDate => "一括置換で会計日を変更できません。帳簿の「会計の訂正」で日付を確認してください。",
+            Self::ReplacementDate => {
+                "一括置換で会計日を変更できません。帳簿の「会計の訂正」で日付を確認してください。"
+            }
         }
     }
 
     pub fn english(self) -> &'static str {
         match self {
-            Self::RecordedAdjustments => "This purchase has recorded adjustments, even when they net to zero. Do not replace it. Open the purchase correction form in the ledger to check whether a difference adjustment is available.",
-            Self::LegacyAccounting => "This purchase has legacy accounting records and cannot be replaced. Check the available changes in the purchase correction form in the ledger.",
+            Self::RecordedAdjustments => {
+                "This purchase has recorded adjustments, even when they net to zero. Do not replace it. Open the purchase correction form in the ledger to check whether a difference adjustment is available."
+            }
+            Self::LegacyAccounting => {
+                "This purchase has legacy accounting records and cannot be replaced. Check the available changes in the purchase correction form in the ledger."
+            }
             Self::UnknownPayer => "Choose a known payer before proposing a replacement.",
-            Self::ReplacementDate => "Replacement proposals cannot change the Tokyo accounting date or use future times. Check the date in the purchase correction form in the ledger.",
+            Self::ReplacementDate => {
+                "Replacement proposals cannot change the Tokyo accounting date or use future times. Check the date in the purchase correction form in the ledger."
+            }
         }
     }
 }
