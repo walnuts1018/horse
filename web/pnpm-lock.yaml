@@ -24,7 +24,7 @@ importers:
         specifier: ^1.170.1
         version: 1.170.1(@types/react@19.3.3)(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.5.0)(supports-color@10.2.2)(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0))
       graphql:
-        specifier: ^17.0.2
+        specifier: ^17.1.0
         version: 17.1.0
       idb:
         specifier: ^8.0.4
