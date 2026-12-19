@@ -286,6 +286,13 @@ export function App() {
       : pendingOutboxCount > 0
         ? `送信待ち ${pendingOutboxCount}件`
         : "";
+  const SyncIcon = !outbox.online ? WifiOff : failedOutboxCount > 0 ? AlertCircle : CloudUpload;
+  const syncPillContent = (
+    <>
+      <SyncIcon size={16} aria-hidden="true" />
+      <span>{syncLabel}</span>
+    </>
+  );
   const confirm = useConfirm();
   const logout = async () => {
     const dirtyIds = unsavedChangesRegistry.getDirtyIds();
