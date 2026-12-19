@@ -79,7 +79,7 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/documents/{id}/memo",
             axum::routing::put(update_document_memo)
-                .layer(same_origin.clone())
+                .layer::<_, Infallible>(same_origin.clone())
                 .layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
         )
         .route("/documents/{id}/matches", get(document_matches))
