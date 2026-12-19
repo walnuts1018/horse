@@ -312,16 +312,7 @@ pub(crate) fn encode_node_id(document_id: Uuid, reference: &str) -> Result<ID> {
     Ok(ID(URL_SAFE_NO_PAD.encode(bytes)))
 }
 pub(crate) fn parse_source_kind(value: &str) -> Result<SourceKind> {
-    match value.to_ascii_uppercase().as_str() {
-        "RECEIPT" => Ok(SourceKind::Receipt),
-        "ORDER" => Ok(SourceKind::Order),
-        "EMAIL" => Ok(SourceKind::Email),
-        "CARD" => Ok(SourceKind::Card),
-        "BANK" => Ok(SourceKind::Bank),
-        other => Err(crate::internal_error(format!(
-            "unknown observation source kind {other}"
-        ))),
-    }
+    SourceKind::try_from(value).map_err(crate::internal_error)
 }
 fn map_error(error: UnmatchedObservationsQueryError) -> Error {
     use UnmatchedObservationsQueryError as E;

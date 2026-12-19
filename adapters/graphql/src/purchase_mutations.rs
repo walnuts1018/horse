@@ -199,6 +199,21 @@ pub enum SourceKind {
     Card,
     Bank,
 }
+
+impl TryFrom<&str> for SourceKind {
+    type Error = &'static str;
+
+    fn try_from(value: &str) -> std::result::Result<Self, Self::Error> {
+        match value.to_ascii_lowercase().as_str() {
+            "receipt" => Ok(Self::Receipt),
+            "order" => Ok(Self::Order),
+            "email" => Ok(Self::Email),
+            "card" => Ok(Self::Card),
+            "bank" => Ok(Self::Bank),
+            _ => Err("invalid source kind"),
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
 pub enum PurchaseStatus {
     Draft,
@@ -1443,14 +1458,7 @@ impl TryFrom<bookkeeping_application::purchase_search_query::PurchaseProjection>
         let source_kinds = value
             .source_kinds
             .iter()
-            .map(|kind| match kind.as_str() {
-                "RECEIPT" => Ok(SourceKind::Receipt),
-                "ORDER" => Ok(SourceKind::Order),
-                "EMAIL" => Ok(SourceKind::Email),
-                "CARD" => Ok(SourceKind::Card),
-                "BANK" => Ok(SourceKind::Bank),
-                _ => Err("invalid source kind"),
-            })
+            .map(|kind| SourceKind::try_from(kind.as_str()))
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let items = value
             .items
@@ -1749,5 +1757,57 @@ impl From<PurchaseMutationUserError> for PostPurchaseResult {
             code: value.code,
             message: value.message,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PurchaseObject, SourceKind};
+    use bookkeeping_application::purchase_search_query::PurchaseProjection;
+    use bookkeeping_domain::review::ReviewStatus;
+    use chrono::{DateTime, Utc};
+    use uuid::Uuid;
+
+    #[test]
+    fn purchase_projection_accepts_source_document_kinds_from_postgres() {
+        let now = DateTime::<Utc>::UNIX_EPOCH;
+        let purchase = PurchaseObject::try_from(PurchaseProjection {
+            id: Uuid::nil(),
+            household_id: Uuid::nil(),
+            occurred_at: now,
+            date_precision: "DATE_ONLY".into(),
+            merchant: "Fixture shop".into(),
+            origin: "MANUAL".into(),
+            status: "DRAFT".into(),
+            review_status: ReviewStatus::Pending,
+            revision: 1,
+            created_at: now,
+            updated_at: now,
+            has_evidence: true,
+            source_kinds: ["bank", "card", "email", "order", "receipt"]
+                .map(String::from)
+                .to_vec(),
+            total_yen: 100,
+            correction_amount_yen: 0,
+            correction_count: 0,
+            remaining_refundable_amount_yen: 100,
+            items: Vec::new(),
+            payments: Vec::new(),
+            payer: None,
+            recorded_adjustments: Vec::new(),
+        })
+        .unwrap();
+
+        assert!(purchase.has_evidence);
+        assert_eq!(
+            purchase.source_kinds,
+            [
+                SourceKind::Bank,
+                SourceKind::Card,
+                SourceKind::Email,
+                SourceKind::Order,
+                SourceKind::Receipt,
+            ]
+        );
     }
 }
