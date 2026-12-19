@@ -35,15 +35,42 @@ struct EmailKeyring {
 }
 
 #[derive(Debug)]
-pub struct StoreError(&'static str);
+pub enum StoreError {
+    /// 設定や入力が不正で、再試行しても成功しない。
+    Invalid(&'static str),
+    /// 外部ストレージや暗号処理が失敗した。原因を失わないよう元のエラーを保持する。
+    Storage {
+        operation: &'static str,
+        source: Box<dyn Error + Send + Sync>,
+    },
+}
 
-impl fmt::Display for StoreError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
+impl StoreError {
+    fn storage(operation: &'static str, source: impl Error + Send + Sync + 'static) -> Self {
+        Self::Storage {
+            operation,
+            source: Box::new(source),
+        }
     }
 }
 
-impl Error for StoreError {}
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(message) => f.write_str(message),
+            Self::Storage { operation, source } => write!(f, "{operation}: {source}"),
+        }
+    }
+}
+
+impl Error for StoreError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Storage { source, .. } => Some(source.as_ref()),
+            Self::Invalid(_) => None,
+        }
+    }
+}
 
 impl ObjectStore {
     pub async fn from_env() -> Result<Self, Box<dyn Error + Send + Sync>> {
@@ -56,13 +83,13 @@ impl ObjectStore {
             || url.username() != ""
             || url.password().is_some()
         {
-            return Err(StoreError("invalid S3 endpoint").into());
+            return Err(StoreError::Invalid("invalid S3 endpoint").into());
         }
         let bucket = required_env("S3_BUCKET")?;
         let access_key = env::var("S3_ACCESS_KEY_ID").unwrap_or_default();
         let secret_key = env::var("S3_SECRET_ACCESS_KEY").unwrap_or_default();
         if access_key.is_empty() != secret_key.is_empty() {
-            return Err(StoreError("incomplete S3 credentials").into());
+            return Err(StoreError::Invalid("incomplete S3 credentials").into());
         }
         let region = RegionProviderChain::default_provider().or_else("us-east-1");
         let config_builder = aws_config::defaults(BehaviorVersion::latest()).region(region);
@@ -102,18 +129,18 @@ impl ObjectStore {
         data: &[u8],
     ) -> Result<(String, String), StoreError> {
         if data.is_empty() || data.len() > MAX_DOCUMENT_BYTES {
-            return Err(StoreError("invalid document size"));
+            return Err(StoreError::Invalid("invalid document size"));
         }
         let hash = hex::encode(Sha256::digest(data));
         let (object_key, stored_data, checksum_kind, checksum) = if mime_type == "message/rfc822" {
             let key_id = self
                 .active_email_key_id
                 .as_deref()
-                .ok_or(StoreError("email encryption key is unavailable"))?;
+                .ok_or(StoreError::Invalid("email encryption key is unavailable"))?;
             let key = self
                 .email_keys
                 .get(key_id)
-                .ok_or(StoreError("email encryption key is unavailable"))?;
+                .ok_or(StoreError::Invalid("email encryption key is unavailable"))?;
             let fingerprint = email_fingerprint(key, data)?;
             let object_key = new_original_key(
                 household_id,
@@ -142,23 +169,24 @@ impl ObjectStore {
             .send()
             .await;
         if let Err(put_error) = result {
-            // 既存オブジェクトとの同一性で回復できる場合があるため、元の失敗理由を残したうえで確認する。
+            // オブジェクトキーは毎回新規生成するため、既存オブジェクトを読んで回復できる状況はない。
+            // 元の失敗理由を失わずに呼び出し元へ返す。
             tracing::warn!(
                 error = %put_error,
                 object_key = %object_key,
                 "storing original document failed"
             );
-            let existing = self.get(&object_key, mime_type).await;
-            if !existing.is_ok_and(|document| document.data.as_slice() == data) {
-                return Err(StoreError("store original document failed"));
-            }
+            return Err(StoreError::storage(
+                "store original document failed",
+                put_error,
+            ));
         }
         Ok((object_key, hash))
     }
 
     pub async fn delete(&self, object_key: &str) -> Result<(), StoreError> {
         if object_key.is_empty() {
-            return Err(StoreError("invalid original document key"));
+            return Err(StoreError::Invalid("invalid original document key"));
         }
         self.client
             .delete_object()
@@ -166,7 +194,7 @@ impl ObjectStore {
             .key(object_key)
             .send()
             .await
-            .map_err(|_| StoreError("delete original document failed"))?;
+            .map_err(|error| StoreError::storage("delete original document failed", error))?;
         Ok(())
     }
 
@@ -178,44 +206,45 @@ impl ObjectStore {
             .key(object_key)
             .send()
             .await
-            .map_err(|_| StoreError("load original document failed"))?;
+            .map_err(|error| StoreError::storage("load original document failed", error))?;
         let encrypted = object_key.contains("/originals/app-aesgcm-v")
             || object_key.contains("/originals/sse-v1/");
         let max_stored = MAX_DOCUMENT_BYTES + if encrypted { 28 } else { 0 };
         let content_length = object.content_length().unwrap_or_default();
         if content_length <= 0 || content_length as usize > max_stored {
-            return Err(StoreError("invalid original document"));
+            return Err(StoreError::Invalid("invalid original document"));
         }
         let mut data = Vec::with_capacity(content_length as usize);
         let mut body = object.body;
         while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(|_| StoreError("read original document failed"))?;
+            let chunk = chunk
+                .map_err(|error| StoreError::storage("read original document failed", error))?;
             if data.len().saturating_add(chunk.len()) > max_stored {
-                return Err(StoreError("original document exceeds limit"));
+                return Err(StoreError::Invalid("original document exceeds limit"));
             }
             data.extend_from_slice(&chunk);
         }
         if data.is_empty() {
-            return Err(StoreError("original document exceeds limit"));
+            return Err(StoreError::Invalid("original document exceeds limit"));
         }
         // 原本以外のキー形式は検証できないため、素通しせず拒否する。
         let original_key = original_key(object_key)?;
         if let Some(suffix) = original_key.strip_prefix(EMAIL_V2_PREFIX) {
             let (key_id, fingerprint_path) = suffix
                 .split_once('/')
-                .ok_or(StoreError("decrypt original document failed"))?;
+                .ok_or(StoreError::Invalid("decrypt original document failed"))?;
             let key = self
                 .email_keys
                 .get(key_id)
-                .ok_or(StoreError("decrypt original document failed"))?;
+                .ok_or(StoreError::Invalid("decrypt original document failed"))?;
             data = decrypt_email_body(key, object_key, &data)?;
             let expected = hex::decode(object_digest(fingerprint_path))
-                .map_err(|_| StoreError("original document fingerprint mismatch"))?;
+                .map_err(|_| StoreError::Invalid("original document fingerprint mismatch"))?;
             let mut fingerprint = email_fingerprint_mac(key)?;
             fingerprint.update(&data);
             fingerprint
                 .verify_slice(&expected)
-                .map_err(|_| StoreError("original document fingerprint mismatch"))?;
+                .map_err(|_| StoreError::Invalid("original document fingerprint mismatch"))?;
         } else if let Some(hash_path) = original_key.strip_prefix(EMAIL_V1_PREFIX) {
             let mut decrypted = None;
             for key in self.email_keys.values() {
@@ -224,7 +253,7 @@ impl ObjectStore {
                     break;
                 }
             }
-            data = decrypted.ok_or(StoreError("decrypt original document failed"))?;
+            data = decrypted.ok_or(StoreError::Invalid("decrypt original document failed"))?;
             verify_object_hash(hash_path, &data)?;
         } else if let Some(key) = original_key.strip_prefix("sse-v1/") {
             verify_object_hash(key, &data)?;
@@ -232,7 +261,7 @@ impl ObjectStore {
             verify_object_hash(original_key, &data)?;
         }
         if data.is_empty() || data.len() > MAX_DOCUMENT_BYTES {
-            return Err(StoreError("invalid original document"));
+            return Err(StoreError::Invalid("invalid original document"));
         }
         Ok(Document {
             mime_type: mime_type.to_owned(),
@@ -245,7 +274,7 @@ fn original_key(object_key: &str) -> Result<&str, StoreError> {
     object_key
         .split_once("/originals/")
         .map(|(_, key)| key)
-        .ok_or(StoreError("invalid original document key"))
+        .ok_or(StoreError::Invalid("invalid original document key"))
 }
 
 fn new_original_key(household_id: Uuid, digest_path: &str) -> String {
@@ -265,15 +294,15 @@ fn parse_email_keys(configuration: &str) -> Result<EmailKeyring, StoreError> {
     for entry in configuration.split(',') {
         let (key_id, encoded_key) = entry
             .split_once(':')
-            .ok_or(StoreError("invalid email encryption keyring"))?;
+            .ok_or(StoreError::Invalid("invalid email encryption keyring"))?;
         if !valid_key_id(key_id) || keys.contains_key(key_id) {
-            return Err(StoreError("invalid email encryption keyring"));
+            return Err(StoreError::Invalid("invalid email encryption keyring"));
         }
         let key = STANDARD
             .decode(encoded_key)
-            .map_err(|_| StoreError("invalid email encryption keyring"))?;
+            .map_err(|_| StoreError::Invalid("invalid email encryption keyring"))?;
         if key.len() != 32 {
-            return Err(StoreError("invalid email encryption keyring"));
+            return Err(StoreError::Invalid("invalid email encryption keyring"));
         }
         if active_key_id.is_none() {
             active_key_id = Some(key_id.to_owned());
@@ -292,7 +321,7 @@ fn encrypt_email_body(
     plaintext: &[u8],
 ) -> Result<Vec<u8>, StoreError> {
     let cipher = Aes256Gcm::new_from_slice(key)
-        .map_err(|_| StoreError("encrypt original document failed"))?;
+        .map_err(|_| StoreError::Invalid("encrypt original document failed"))?;
     let nonce = Nonce::generate();
     let encrypted = cipher
         .encrypt(
@@ -302,7 +331,7 @@ fn encrypt_email_body(
                 aad: object_key.as_bytes(),
             },
         )
-        .map_err(|_| StoreError("encrypt original document failed"))?;
+        .map_err(|_| StoreError::Invalid("encrypt original document failed"))?;
     let mut output = Vec::with_capacity(nonce.len() + encrypted.len());
     output.extend_from_slice(&nonce);
     output.extend_from_slice(&encrypted);
@@ -311,11 +340,11 @@ fn encrypt_email_body(
 
 fn email_fingerprint_mac(key: &[u8]) -> Result<Hmac<Sha256>, StoreError> {
     let mut derivation = <Hmac<Sha256> as hmac::digest::KeyInit>::new_from_slice(key)
-        .map_err(|_| StoreError("fingerprint original document failed"))?;
+        .map_err(|_| StoreError::Invalid("fingerprint original document failed"))?;
     derivation.update(b"horse/email-object-fingerprint-key/v1");
     let derived = derivation.finalize().into_bytes();
     <Hmac<Sha256> as hmac::digest::KeyInit>::new_from_slice(&derived)
-        .map_err(|_| StoreError("fingerprint original document failed"))
+        .map_err(|_| StoreError::Invalid("fingerprint original document failed"))
 }
 
 fn email_fingerprint(key: &[u8], plaintext: &[u8]) -> Result<String, StoreError> {
@@ -338,12 +367,12 @@ fn decrypt_email_body(
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, StoreError> {
     if ciphertext.len() < 28 {
-        return Err(StoreError("encrypted email body is truncated"));
+        return Err(StoreError::Invalid("encrypted email body is truncated"));
     }
     let cipher = Aes256Gcm::new_from_slice(key)
-        .map_err(|_| StoreError("decrypt original document failed"))?;
+        .map_err(|_| StoreError::Invalid("decrypt original document failed"))?;
     let nonce = Nonce::try_from(&ciphertext[..12])
-        .map_err(|_| StoreError("decrypt original document failed"))?;
+        .map_err(|_| StoreError::Invalid("decrypt original document failed"))?;
     cipher
         .decrypt(
             &nonce,
@@ -352,18 +381,18 @@ fn decrypt_email_body(
                 aad: object_key.as_bytes(),
             },
         )
-        .map_err(|_| StoreError("decrypt original document failed"))
+        .map_err(|_| StoreError::Invalid("decrypt original document failed"))
 }
 
 fn verify_object_hash(object_key: &str, data: &[u8]) -> Result<(), StoreError> {
     let expected = hex::decode(object_digest(object_key))
-        .map_err(|_| StoreError("invalid object digest format"))?;
+        .map_err(|_| StoreError::Invalid("invalid object digest format"))?;
     if expected.len() != 32 {
-        return Err(StoreError("invalid object digest format"));
+        return Err(StoreError::Invalid("invalid object digest format"));
     }
     let actual = Sha256::digest(data);
     if actual.as_slice().ct_eq(&expected).unwrap_u8() != 1 {
-        return Err(StoreError("original document hash mismatch"));
+        return Err(StoreError::Invalid("original document hash mismatch"));
     }
     Ok(())
 }
@@ -375,7 +404,7 @@ fn object_digest(path: &str) -> &str {
 fn required_env(name: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
     let value = std::env::var(name)?;
     if value.trim().is_empty() {
-        return Err(StoreError("required worker configuration is empty").into());
+        return Err(StoreError::Invalid("required worker configuration is empty").into());
     }
     Ok(value)
 }
@@ -409,6 +438,17 @@ mod tests {
         assert!(verify_object_hash("abc", data).is_err());
         assert!(verify_object_hash(&format!("{hash}00"), data).is_err());
         assert!(verify_object_hash(&"z".repeat(64), data).is_err());
+    }
+
+    #[test]
+    fn storage_errors_keep_the_underlying_reason() {
+        let error = StoreError::storage(
+            "load original document failed",
+            std::io::Error::other("connection refused"),
+        );
+        assert!(error.to_string().contains("connection refused"));
+        assert!(error.source().is_some());
+        assert!(StoreError::Invalid("invalid key").source().is_none());
     }
 
     #[test]
