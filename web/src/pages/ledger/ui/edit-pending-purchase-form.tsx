@@ -173,7 +173,11 @@ export function EditPendingPurchaseForm({
         </label>
         <label>
           支払元
-          <select value={payerId} onChange={(event) => setPayerId(event.currentTarget.value)}>
+          <select
+            aria-label="支払元"
+            value={payerId}
+            onChange={(event) => setPayerId(event.currentTarget.value)}
+          >
             <option value="">未確認</option>
             {household.members.map((member) => (
               <option key={member.id} value={member.id}>
