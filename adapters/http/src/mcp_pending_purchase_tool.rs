@@ -172,7 +172,7 @@ fn tool(name: &'static str) -> Tool {
                     }
                 }
             },
-            "document_id": {"type": "string", "format": "uuid", "description": "Optional document_id returned by register_evidence. It must belong to this household."},
+            "document_id": {"type": "string", "format": "uuid", "description": "Optional document_id returned by receipt upload or register_evidence. It must belong to this household."},
             "source_reference": {"type": "string", "minLength": 1, "maxLength": 256},
             "rationale": {"type": "string", "minLength": 1, "maxLength": 2000},
             "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
@@ -190,7 +190,7 @@ fn tool(name: &'static str) -> Tool {
         if name == LEGACY_NAME {
             "Deprecated alias for create_purchase. Same inputs and result; creates an unconfirmed purchase."
         } else {
-            "Create a purchase awaiting human review. Check find_duplicate_candidates first. Attach a document_id returned by register_evidence when available; no attachment is required. This tool never confirms the purchase."
+            "Create a purchase awaiting human review. Check find_duplicate_candidates first. Attach a document_id returned by receipt upload or register_evidence when available; no attachment is required. This tool never confirms the purchase."
         },
         Arc::new(schema),
     )

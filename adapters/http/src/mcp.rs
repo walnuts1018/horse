@@ -43,6 +43,8 @@ mod purchase_values;
 mod read_contract;
 #[path = "mcp_read_tools.rs"]
 mod read_tools;
+#[path = "mcp_receipt_upload.rs"]
+pub(crate) mod receipt_upload;
 #[path = "mcp_purchase_review_tools.rs"]
 mod review_tools;
 #[path = "mcp_transfer_revisions.rs"]
@@ -53,6 +55,7 @@ mod update_purchase_tool;
 struct Horse {
     schema: horse_graphql_api::Schema,
     pool: PgPool,
+    public_origin: url::Url,
 }
 
 #[derive(Clone, Serialize)]
@@ -129,6 +132,21 @@ impl ServerHandler for Horse {
                 actor,
                 &households.0,
                 &request.name,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+        if request.name == receipt_upload::NAME {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(receipt_upload::prepare(
+                &self.pool,
+                &self.public_origin,
+                actor,
+                &households.0,
                 request.arguments,
             )
             .await?
@@ -215,6 +233,7 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .map(mcp_tool)
         .chain(pending_purchase_tool::tools())
         .chain(evidence_memos::tools())
+        .chain(std::iter::once(receipt_upload::tool()))
         .chain(review_tools::tools())
         .chain(std::iter::once(update_purchase_tool::tool()))
         .chain(observation_tools::tools())
@@ -243,6 +262,7 @@ fn tool_service_router(
     pool: PgPool,
     schema: horse_graphql_api::Schema,
     hosts: [&str; 2],
+    public_origin: url::Url,
 ) -> Router {
     let allowed_hosts = hosts.map(|host| host.trim_start_matches('[').trim_end_matches(']'));
     let config = StreamableHttpServerConfig::default()
@@ -256,6 +276,7 @@ fn tool_service_router(
             Ok(Horse {
                 schema: schema.clone(),
                 pool: pool.clone(),
+                public_origin: public_origin.clone(),
             })
         },
         Arc::new(NeverSessionManager::default()),
