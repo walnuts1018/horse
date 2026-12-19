@@ -4,7 +4,7 @@ use bookkeeping_application::{
 };
 use bookkeeping_domain::review::ReviewStatus;
 use cross_context_postgres::mcp_purchase_correction_proposals::{
-    CorrectionProposalInput, record as record_proposal,
+    CorrectionProposalError, CorrectionProposalInput, record as record_proposal,
 };
 use cross_context_postgres::mcp_purchase_reviews::{
     ExecuteRequest, McpPurchaseReviewAction, McpReviewError, PreviewRequest, ReviewActor,
@@ -305,11 +305,33 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
         expected_revision: 3,
         idempotency_key: "correct-market-1".to_owned(),
         reason: "New receipt".to_owned(),
-        proposed: serde_json::json!({"merchant": "Proposed market"}),
-        member_ids: vec![],
+        proposed: serde_json::json!({
+            "merchant": "Proposed market",
+            "occurredAt": "2026-01-01T00:00:00+00:00",
+            "datePrecision": "DATE_TIME",
+            "recording": {
+                "payer": {"kind": "MEMBER", "memberId": "TWVtYmVyOgAAAAAAAAAAAAAAAAAAAAI"},
+                "memberAllocations": [{"memberId": "TWVtYmVyOgAAAAAAAAAAAAAAAAAAAAM", "weight": 1}]
+            },
+            "items": [{
+                "id": "UHVyY2hhc2VJdGVtOgAAAAAAAAAAAAAAAAAAAAU",
+                "value": {"name": "Item", "amountYen": 900}
+            }]
+        }),
+        member_ids: vec![owner, member],
         category_ids: vec![],
-        item_ids: vec![],
+        item_ids: vec![ids(5)],
     };
+    let mut missing_time = proposal();
+    missing_time
+        .proposed
+        .as_object_mut()
+        .unwrap()
+        .remove("occurredAt");
+    assert!(matches!(
+        record_proposal(&pool, missing_time).await,
+        Err(CorrectionProposalError::InvalidReference)
+    ));
     let proposal_id = record_proposal(&pool, proposal()).await.unwrap();
     assert_eq!(
         record_proposal(&pool, proposal()).await.unwrap(),
