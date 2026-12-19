@@ -14,7 +14,7 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { name: "theme-color", content: "#efebe2" },
+      { name: "theme-color", content: "#f0f2f4" },
       { title: "horse | 家計簿" },
     ],
     links: [

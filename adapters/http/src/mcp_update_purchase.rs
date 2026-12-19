@@ -2,7 +2,10 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use async_graphql::{Request, Variables};
 use cross_context_postgres::{
-    mcp_purchase_correction_proposals::{CorrectionProposalError, CorrectionProposalInput, record},
+    mcp_purchase_correction_proposals::{
+        BatchProposal, CorrectionProposalError, CorrectionProposalInput, MAX_BATCH_PROPOSALS,
+        ProposalActor, find_batch, record, record_batch,
+    },
     purchase_command_result::{
         PurchaseCommandResult, PurchaseCommandResultError, load_purchase_command_result,
     },
@@ -18,6 +21,7 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
@@ -29,6 +33,7 @@ use super::{
 };
 
 pub(super) const NAME: &str = "update_purchase";
+pub(super) const BATCH_NAME: &str = "propose_purchase_corrections";
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,12 +88,12 @@ struct Input {
     idempotency_key: String,
 }
 
-pub(super) fn tool() -> Tool {
+fn update_schema() -> Value {
     let weights = json!({"type":"array","maxItems":100,"items":{
         "type":"object","additionalProperties":false,"required":["member_id","weight"],
         "properties":{"member_id":{"type":"string"},"weight":{"type":"integer","minimum":1,"maximum":2147483647}}
     }});
-    let schema = json!({
+    json!({
         "type":"object","additionalProperties":false,
         "required":["household_id","purchase_id","expected_revision","intent","payer","items","idempotency_key"],
         "not":{"required":["occurred_on","occurred_at"]},
@@ -117,7 +122,11 @@ pub(super) fn tool() -> Tool {
             "reason":{"type":"string","maxLength":2000,"description":"Required when proposing a correction to a confirmed purchase."},
             "idempotency_key":{"type":"string","minLength":1,"maxLength":200}
         }
-    });
+    })
+}
+
+pub(super) fn tool() -> Tool {
+    let schema = update_schema();
     Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. Preserve item IDs for existing lines and supply all items.",
         Arc::new(schema.as_object().expect("schema is an object").clone()))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(true).idempotent(true).open_world(false))
@@ -345,44 +354,237 @@ pub(super) async fn run(
             ))
         }
         Intent::ProposeCorrection => {
-            let reason = input
-                .reason
-                .filter(|reason| text(reason, 1, 2000))
-                .ok_or_else(bad_input)?;
             let id = record(
                 pool,
-                CorrectionProposalInput {
-                    household_id: input.household_id,
-                    actor_id: actor.actor_id,
-                    purchase_id,
-                    expected_revision: i64::from(input.expected_revision),
-                    idempotency_key: input.idempotency_key,
-                    reason,
-                    proposed: validated.fields,
-                    member_ids: validated.members.into_iter().collect(),
-                    category_ids: validated.categories.into_iter().collect(),
-                    item_ids: validated.items.into_iter().collect(),
-                },
+                proposal(input, actor.actor_id, purchase_id, validated)?,
             )
             .await
-            .map_err(|error| match error {
-                CorrectionProposalError::Conflict => ErrorData::invalid_params(
-                    "Reload the confirmed purchase before proposing a correction.",
-                    None,
-                ),
-                CorrectionProposalError::InvalidReference => bad_input(),
-                CorrectionProposalError::NotFound => {
-                    ErrorData::invalid_params("The purchase is unavailable.", None)
-                }
-                CorrectionProposalError::Persistence => {
-                    ErrorData::internal_error("The correction proposal could not be saved.", None)
-                }
-            })?;
+            .map_err(|error| proposal_tool_error(error, None))?;
             Ok(CallToolResult::structured(
                 json!({"purchase_id":encode(NodeKind::Purchase, purchase_id).as_str(),"proposal_id":id,"applied":false}),
             ))
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchInput {
+    household_id: String,
+    idempotency_key: String,
+    corrections: Vec<Map<String, Value>>,
+}
+
+fn proposal(
+    input: Input,
+    actor_id: Uuid,
+    purchase_id: Uuid,
+    validated: Validated,
+) -> Result<CorrectionProposalInput, ErrorData> {
+    let reason = input
+        .reason
+        .filter(|reason| text(reason, 1, 2000))
+        .ok_or_else(bad_input)?;
+    Ok(CorrectionProposalInput {
+        household_id: input.household_id,
+        actor_id,
+        purchase_id,
+        expected_revision: i64::from(input.expected_revision),
+        idempotency_key: input.idempotency_key,
+        reason,
+        proposed: validated.fields,
+        member_ids: validated.members.into_iter().collect(),
+        category_ids: validated.categories.into_iter().collect(),
+        item_ids: validated.items.into_iter().collect(),
+    })
+}
+
+pub(super) fn batch_tool() -> Tool {
+    let mut entry = update_schema();
+    let entry_properties = entry["properties"]
+        .as_object_mut()
+        .expect("operation properties");
+    for key in ["household_id", "intent", "idempotency_key"] {
+        entry_properties.remove(key);
+    }
+    entry["required"] = json!([
+        "purchase_id",
+        "expected_revision",
+        "payer",
+        "items",
+        "reason"
+    ]);
+    Tool::new(
+        BATCH_NAME,
+        "Create up to 100 proposals for distinct confirmed purchases in one household. Each correction uses the same replacement fields as update_purchase with propose_correction, but household and idempotency key are shared by the batch. If any purchase, revision, or reference is invalid nothing is created. This never edits or approves purchases, including zero-net changes.",
+        Arc::new(Map::from_iter([
+            ("type".into(), json!("object")),
+            ("additionalProperties".into(), json!(false)),
+            ("required".into(), json!(["household_id","idempotency_key","corrections"])),
+            ("properties".into(), json!({
+                "household_id":{"type":"string","minLength":1,"maxLength":128},
+                "idempotency_key":{"type":"string","minLength":1,"maxLength":200},
+                "corrections":{"type":"array","minItems":1,"maxItems":MAX_BATCH_PROPOSALS,"items":entry}
+            })),
+        ])),
+    )
+    .with_annotations(ToolAnnotations::new().read_only(false).destructive(false).idempotent(true).open_world(false))
+    .with_meta(MetaObject(Map::from_iter([("securitySchemes".into(),json!([{"type":"oauth2","scopes":[]}]))])))
+}
+
+pub(super) async fn propose_batch(
+    pool: &PgPool,
+    households: &[HouseholdContext],
+    arguments: Option<Map<String, Value>>,
+) -> Result<CallToolResult, ErrorData> {
+    let batch = serde_json::from_value::<BatchInput>(Value::Object(arguments.unwrap_or_default()))
+        .map_err(|_| bad_input())?;
+    if !text(&batch.idempotency_key, 1, 200)
+        || !(1..=MAX_BATCH_PROPOSALS).contains(&batch.corrections.len())
+    {
+        return Err(bad_input());
+    }
+    let household_id = canonical(&batch.household_id, NodeKind::Household)?;
+    let member_id = households
+        .iter()
+        .find(|row| row.household_id == household_id)
+        .map(|row| row.actor_id)
+        .ok_or_else(|| proposal_tool_error(CorrectionProposalError::NotFound, None))?;
+    let actor = ProposalActor {
+        household_id,
+        member_id,
+    };
+    let raw = Value::Array(
+        batch
+            .corrections
+            .iter()
+            .cloned()
+            .map(Value::Object)
+            .collect(),
+    );
+    let fingerprint: [u8; 32] = Sha256::digest(
+        serde_json::to_vec(&ordered_json(raw))
+            .map_err(|_| proposal_tool_error(CorrectionProposalError::Persistence, None))?,
+    )
+    .into();
+    if let Some(previous) = find_batch(pool, actor, batch.idempotency_key.clone(), fingerprint)
+        .await
+        .map_err(|error| proposal_tool_error(error, None))?
+    {
+        return Ok(batch_result(previous));
+    }
+    let mut requests = Vec::with_capacity(batch.corrections.len());
+    let mut purchase_ids = BTreeSet::new();
+    for (index, mut values) in batch.corrections.into_iter().enumerate() {
+        for (key, value) in [
+            ("household_id", json!(household_id)),
+            ("intent", json!("propose_correction")),
+            ("idempotency_key", json!(&batch.idempotency_key)),
+        ] {
+            if values.insert(key.into(), value).is_some() {
+                return Err(proposal_tool_error(
+                    CorrectionProposalError::InvalidReference,
+                    Some(index),
+                ));
+            }
+        }
+        let invalid =
+            || proposal_tool_error(CorrectionProposalError::InvalidReference, Some(index));
+        let input: Input = serde_json::from_value(Value::Object(values)).map_err(|_| invalid())?;
+        let purchase_id =
+            canonical(&input.purchase_id, NodeKind::Purchase).map_err(|_| invalid())?;
+        if !purchase_ids.insert(purchase_id) {
+            return Err(invalid());
+        }
+        let previous = load_purchase_command_result(pool, household_id, purchase_id)
+            .await
+            .map_err(|error| {
+                proposal_tool_error(
+                    match error {
+                        PurchaseCommandResultError::PurchaseNotFound => {
+                            CorrectionProposalError::NotFound
+                        }
+                        _ => CorrectionProposalError::Persistence,
+                    },
+                    Some(index),
+                )
+            })?;
+        if previous.revision != i64::from(input.expected_revision) {
+            return Err(proposal_tool_error(
+                CorrectionProposalError::Conflict,
+                Some(index),
+            ));
+        }
+        let validated = validate(&input, &previous).map_err(|_| invalid())?;
+        requests.push(proposal(input, member_id, purchase_id, validated).map_err(|_| invalid())?);
+    }
+    match record_batch(
+        pool,
+        actor,
+        batch.idempotency_key.clone(),
+        fingerprint,
+        requests,
+    )
+    .await
+    {
+        Ok(proposed) => Ok(batch_result(proposed)),
+        Err(error) => {
+            if error.index.is_none()
+                && matches!(&error.error, CorrectionProposalError::Conflict)
+                && let Some(saved) = find_batch(pool, actor, batch.idempotency_key, fingerprint)
+                    .await
+                    .map_err(|error| proposal_tool_error(error, None))?
+            {
+                return Ok(batch_result(saved));
+            }
+            Err(proposal_tool_error(error.error, error.index))
+        }
+    }
+}
+
+fn ordered_json(value: Value) -> Value {
+    match value {
+        Value::Object(mut values) => {
+            values.sort_keys();
+            for value in values.values_mut() {
+                *value = ordered_json(value.take());
+            }
+            Value::Object(values)
+        }
+        Value::Array(rows) => Value::Array(rows.into_iter().map(ordered_json).collect()),
+        value => value,
+    }
+}
+
+fn batch_result(proposals: Vec<BatchProposal>) -> CallToolResult {
+    CallToolResult::structured(json!({
+        "proposals":proposals.into_iter().map(|proposal| json!({
+            "purchase_id":encode(NodeKind::Purchase,proposal.purchase_id).as_str(),
+            "proposal_id":proposal.proposal_id,
+        })).collect::<Vec<_>>(),
+        "applied":false,
+    }))
+}
+
+fn proposal_tool_error(error: CorrectionProposalError, index: Option<usize>) -> ErrorData {
+    let (code, message) = match error {
+        CorrectionProposalError::NotFound => {
+            ("UNAVAILABLE", "The purchase or household is unavailable.")
+        }
+        CorrectionProposalError::InvalidReference => (
+            "INVALID_CORRECTION",
+            "Check the purchase fields, item IDs, and allocations.",
+        ),
+        CorrectionProposalError::Conflict => (
+            "CORRECTION_CONFLICT",
+            "Check that the purchase is still confirmed at the expected revision and reuse the same idempotency key only with the same request.",
+        ),
+        CorrectionProposalError::Persistence => {
+            return ErrorData::internal_error("The correction proposal could not be saved.", None);
+        }
+    };
+    let detail = json!({"code":code,"correction_index":index});
+    ErrorData::invalid_params(message, Some(detail))
 }
 
 fn bad_input() -> ErrorData {
@@ -468,3 +670,7 @@ mod tests {
         assert!(validate(&serde_json::from_value(payload).unwrap(), &existing).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "mcp_batch_correction_proposals_db_test.rs"]
+mod batch_tests;

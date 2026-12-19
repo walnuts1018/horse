@@ -1,0 +1,414 @@
+import { Pencil, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+import type { Household } from "../../../shared/api";
+import type { EditableCorrectionBaseline } from "../api/correct-recorded-purchase";
+
+import { formatYen, MAX_YEN } from "../../../shared/lib";
+import { recordedDateFields, type DetailDraft } from "../model/detail-correction";
+import {
+  correctionWeightMax,
+  payerValue,
+  type RecordedPayer,
+} from "../model/recorded-purchase-correction";
+
+import styles from "./correct-recorded-purchase-form.module.css";
+
+type DetailItem = EditableCorrectionBaseline["items"][number];
+
+function EditableValue({
+  label,
+  action,
+  value,
+  disabled,
+  children,
+}: {
+  label: string;
+  action: string;
+  value: ReactNode;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const input = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const restore = useRef(false);
+  useEffect(() => {
+    if (editing) input.current?.querySelector<HTMLElement>("input, select")?.focus();
+    else if (restore.current) button.current?.focus();
+  }, [editing]);
+  return (
+    <div className={styles.editableValue}>
+      <div>
+        <div className={styles.valueLabel}>{label}</div>
+        {editing ? (
+          <div ref={input}>{children}</div>
+        ) : (
+          <div className={styles.valueText}>{value}</div>
+        )}
+      </div>
+      <button
+        ref={button}
+        className="icon-button"
+        type="button"
+        aria-label={editing ? action.replace(/を編集$/, "の入力を閉じる") : action}
+        aria-expanded={editing}
+        disabled={disabled}
+        onClick={() => {
+          restore.current = editing;
+          setEditing(!editing);
+        }}
+      >
+        {editing ? <X aria-hidden="true" size={16} /> : <Pencil aria-hidden="true" size={16} />}
+      </button>
+    </div>
+  );
+}
+
+function MemberWeightFields({
+  members,
+  values,
+  onChange,
+}: {
+  members: Household["members"];
+  values: Record<string, string>;
+  onChange: (value: Record<string, string>) => void;
+}) {
+  return (
+    <div className={styles.weights}>
+      {members.map(({ id, displayName }) => (
+        <label key={id}>
+          {displayName}
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={correctionWeightMax}
+            step={1}
+            value={values[id] ?? "0"}
+            onChange={(event) => onChange({ ...values, [id]: event.currentTarget.value })}
+          />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function hasFormerMember(item: DetailItem, members: Household["members"]) {
+  return item.memberAllocations.some(
+    ({ memberId, weight }) => weight > 0 && !members.some(({ id }) => id === memberId),
+  );
+}
+
+function PurchaseItemFields({
+  item,
+  draft,
+  household,
+  change,
+  memberName,
+  disabled,
+  bulkActive,
+}: {
+  item: DetailItem;
+  bulkActive: boolean;
+  draft: NonNullable<DetailDraft["items"]>[string];
+  household: Household;
+  change: (patch: NonNullable<DetailDraft["items"]>[string]) => void;
+  memberName: (id: string) => string;
+  disabled: boolean;
+}) {
+  const draftCategory = draft.categoryId ?? item.categoryId ?? "";
+  const categories = household.categories.filter(
+    ({ id, archived }) => !archived || id === draftCategory,
+  );
+  const unavailableCategory = draftCategory && !categories.some(({ id }) => id === draftCategory);
+  const amounts = draft.weights
+    ? Object.entries(draft.weights).filter(([, weight]) => Number(weight) > 0)
+    : item.memberAllocations
+        .filter(({ amountYen }) => amountYen !== 0)
+        .map(({ memberId, amountYen }) => [memberId, formatYen(amountYen)] as const);
+  const formerMember = hasFormerMember(item, household.members);
+  const weights =
+    draft.weights ??
+    Object.fromEntries(
+      household.members.map(({ id }) => [
+        id,
+        String(item.memberAllocations.find(({ memberId }) => memberId === id)?.weight ?? 0),
+      ]),
+    );
+  const itemName = draft.name ?? item.name;
+  return (
+    <div className={styles.detailRows}>
+      <EditableValue
+        label="品名"
+        action={item.name + "の品名を編集"}
+        value={itemName || "未入力"}
+        disabled={disabled}
+      >
+        <input
+          aria-label={item.name + "の品名"}
+          type="text"
+          maxLength={240}
+          value={itemName}
+          onChange={(event) => change({ name: event.currentTarget.value })}
+        />
+      </EditableValue>
+      <EditableValue
+        label="カテゴリ"
+        action={item.name + "のカテゴリを編集"}
+        value={
+          categories.find(({ id }) => id === draftCategory)?.name ??
+          (unavailableCategory ? "登録時のカテゴリ" : "未分類")
+        }
+        disabled={disabled}
+      >
+        <select
+          aria-label={item.name + "のカテゴリ"}
+          value={draftCategory}
+          onChange={(event) => change({ categoryId: event.currentTarget.value })}
+        >
+          <option value="">未分類</option>
+          {unavailableCategory && <option value={draftCategory}>登録時のカテゴリ</option>}
+          {categories.map(({ id, name }) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </EditableValue>
+      <EditableValue
+        label="金額"
+        action={item.name + "の金額を編集"}
+        value={
+          draft.amount === ""
+            ? "未入力"
+            : formatYen(draft.amount === undefined ? item.amountYen : Number(draft.amount))
+        }
+        disabled={disabled}
+      >
+        <div className={styles.amount}>
+          <input
+            aria-label={item.name + "の金額"}
+            type="number"
+            inputMode="numeric"
+            min={-MAX_YEN}
+            max={MAX_YEN}
+            step={1}
+            value={draft.amount ?? String(item.amountYen)}
+            onChange={(event) => change({ amount: event.currentTarget.value })}
+          />
+          <button
+            type="button"
+            className="button button-soft"
+            aria-label={item.name + "の金額の正負を切り替える"}
+            onClick={() => {
+              const amount = draft.amount ?? String(item.amountYen);
+              change({ amount: amount.startsWith("-") ? amount.slice(1) : "-" + (amount || "0") });
+            }}
+          >
+            ±
+          </button>
+        </div>
+      </EditableValue>
+      {bulkActive ? (
+        <div className={styles.valueLabel}>負担割合は全品目の設定を使用</div>
+      ) : formerMember ? (
+        <div className={styles.valueLabel}>
+          負担
+          <div className={styles.valueText}>
+            {amounts.map(([id, value]) => memberName(id ?? "") + " " + value).join(" / ") ||
+              "負担額なし"}
+          </div>
+          <small>退会したメンバーの負担は変更できません。</small>
+        </div>
+      ) : (
+        <EditableValue
+          label={draft.weights ? "負担割合" : "負担"}
+          action={item.name + "の負担割合を編集"}
+          value={
+            amounts.length
+              ? amounts.map(([id, value]) => memberName(id ?? "") + " " + value).join(" / ")
+              : "負担額なし"
+          }
+          disabled={disabled}
+        >
+          <MemberWeightFields
+            members={household.members}
+            values={weights}
+            onChange={(value) => change({ weights: value })}
+          />
+        </EditableValue>
+      )}
+    </div>
+  );
+}
+
+export function RecordedCorrectionFields({
+  baseline,
+  payer,
+  household,
+  draft,
+  onChange,
+  memberName,
+  disabled,
+}: {
+  baseline: EditableCorrectionBaseline;
+  payer: RecordedPayer;
+  household: Household;
+  draft: DetailDraft;
+  onChange: (patch: Partial<DetailDraft>) => void;
+  memberName: (id: string) => string;
+  disabled: boolean;
+}) {
+  const { day, time } = recordedDateFields(baseline);
+  const currentPayer = draft.payer ?? payerValue(payer);
+  const originalPayer = payerValue(payer);
+  const bulkBlocked =
+    baseline.items.some((item) => hasFormerMember(item, household.members)) ||
+    household.members.length < 1;
+  const extraPayer =
+    originalPayer.startsWith("member:") &&
+    !household.members.some(({ id }) => "member:" + id === originalPayer);
+  return (
+    <fieldset className={styles.detailFields} disabled={disabled} aria-label="訂正する項目">
+      <section aria-label="会計" className={styles.detailRows}>
+        <EditableValue
+          label="店舗"
+          action="店舗を編集"
+          value={(draft.merchant ?? baseline.merchant) || "未登録"}
+          disabled={disabled}
+        >
+          <input
+            aria-label="店舗"
+            type="text"
+            maxLength={240}
+            value={draft.merchant ?? baseline.merchant}
+            onChange={(event) => onChange({ merchant: event.currentTarget.value })}
+          />
+        </EditableValue>
+        <EditableValue
+          label="日付"
+          action="日付を編集"
+          value={(draft.day ?? day) || "未入力"}
+          disabled={disabled}
+        >
+          <input
+            aria-label="日付"
+            type="date"
+            value={draft.day ?? day}
+            onChange={(event) => onChange({ day: event.currentTarget.value })}
+          />
+        </EditableValue>
+        <EditableValue
+          label="時刻"
+          action="時刻を編集"
+          value={(draft.time ?? time) || "未登録"}
+          disabled={disabled}
+        >
+          <input
+            aria-label="時刻"
+            type="time"
+            step={1}
+            value={draft.time ?? time}
+            onChange={(event) => onChange({ time: event.currentTarget.value })}
+          />
+        </EditableValue>
+        <EditableValue
+          label="支払元"
+          action="支払元を編集"
+          value={
+            currentPayer === "shared"
+              ? "共用"
+              : currentPayer.startsWith("member:")
+                ? memberName(currentPayer.slice(7))
+                : "未確認"
+          }
+          disabled={disabled}
+        >
+          <select
+            aria-label="支払元"
+            value={currentPayer}
+            onChange={(event) => onChange({ payer: event.currentTarget.value })}
+          >
+            {currentPayer === "unknown" && (
+              <option value="unknown" disabled>
+                未確認
+              </option>
+            )}
+            {extraPayer && (
+              <option value={originalPayer}>{memberName(originalPayer.slice(7))}</option>
+            )}
+            {household.members.map(({ id, displayName }) => (
+              <option key={id} value={"member:" + id}>
+                {displayName}
+              </option>
+            ))}
+            <option value="shared">共用</option>
+          </select>
+        </EditableValue>
+      </section>
+      <section className={styles.itemSection} aria-label="品目">
+        <h3>品目</h3>
+        {draft.allWeights ? (
+          <fieldset className={styles.allocations}>
+            <legend>全品目に適用する負担割合</legend>
+            <MemberWeightFields
+              members={household.members}
+              values={draft.allWeights}
+              onChange={(allWeights) => onChange({ allWeights })}
+            />
+            <button
+              className="text-button"
+              type="button"
+              onClick={() => onChange({ allWeights: undefined })}
+            >
+              品目別の負担割合に戻す
+            </button>
+          </fieldset>
+        ) : !bulkBlocked && baseline.items.length > 1 ? (
+          <button
+            className={"text-button " + styles.bulkWeights}
+            type="button"
+            onClick={() =>
+              onChange({
+                allWeights: Object.fromEntries(household.members.map(({ id }) => [id, "0"])),
+              })
+            }
+          >
+            全品目の負担割合を揃える
+          </button>
+        ) : null}
+        {baseline.items.map((item) => {
+          const fields = (
+            <PurchaseItemFields
+              item={item}
+              bulkActive={Boolean(draft.allWeights)}
+              draft={draft.items?.[item.id] ?? {}}
+              household={household}
+              memberName={memberName}
+              disabled={disabled}
+              change={(value) =>
+                onChange({
+                  items: { ...draft.items, [item.id]: { ...draft.items?.[item.id], ...value } },
+                })
+              }
+            />
+          );
+          return baseline.items.length === 1 ? (
+            <div key={item.id} className={styles.itemCard}>
+              {fields}
+            </div>
+          ) : (
+            <details key={item.id} className={styles.itemCard}>
+              <summary>
+                <span>{draft.items?.[item.id]?.name || item.name}</span>
+                <strong>{formatYen(item.amountYen)}</strong>
+              </summary>
+              {fields}
+            </details>
+          );
+        })}
+      </section>
+    </fieldset>
+  );
+}

@@ -1,0 +1,203 @@
+import type { CorrectionPreview } from "../../../entities/purchase";
+import type { Household } from "../../../shared/api";
+import type {
+  CorrectionDetailPatch,
+  EditableCorrectionBaseline,
+} from "../api/correct-recorded-purchase";
+import type { RecordedPayer } from "../model/recorded-purchase-correction";
+
+import { formatYen } from "../../../shared/lib";
+import { recordedDateFields } from "../model/detail-correction";
+
+import styles from "./correct-recorded-purchase-form.module.css";
+
+function Difference({ label, from, to }: { label: string; from: string; to: string }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        {from} → {to}
+      </dd>
+    </div>
+  );
+}
+
+export function RecordedCorrectionSummary({
+  baseline,
+  payer,
+  patch,
+  preview,
+  reason,
+  categories,
+  memberName,
+}: {
+  baseline: EditableCorrectionBaseline;
+  payer: RecordedPayer;
+  patch: CorrectionDetailPatch;
+  preview: CorrectionPreview;
+  reason: string;
+  categories: Household["categories"];
+  memberName: (id: string) => string;
+}) {
+  const current = recordedDateFields(baseline);
+  const newDate =
+    patch.occurredAt &&
+    recordedDateFields({
+      ...baseline,
+      occurredAt: patch.occurredAt,
+      datePrecision: "DATE_TIME",
+    });
+  const category = (id: string | null) =>
+    categories.find((row) => row.id === id)?.name ?? (id ? "登録時のカテゴリ" : "未分類");
+  const pay = (value: RecordedPayer) =>
+    value.kind === "MEMBER"
+      ? memberName(value.memberId)
+      : value.kind === "SHARED"
+        ? "共用"
+        : "未確認";
+  const settledBefore = new Map(preview.settlement_before.map((row) => [row.member_id, row]));
+  const settledAfter = new Map(preview.settlement_after.map((row) => [row.member_id, row]));
+  const changedSettlements = [
+    ...new Set([...settledBefore.keys(), ...settledAfter.keys()]),
+  ].flatMap((id) => {
+    const before = settledBefore.get(id);
+    const after = settledAfter.get(id);
+    if (
+      (before?.amount_yen ?? 0) === (after?.amount_yen ?? 0) &&
+      (before?.burden_yen ?? 0) === (after?.burden_yen ?? 0)
+    )
+      return [];
+    return [{ id, before, after }];
+  });
+  const beforeShared = preview.shared_before_yen ?? 0;
+  const afterShared = preview.shared_after_yen ?? 0;
+  const change = preview.changes[0];
+  return (
+    <div className={styles.itemSection}>
+      <dl className={styles.summary}>
+        {patch.merchant !== undefined && (
+          <Difference
+            label="店舗"
+            from={baseline.merchant || "未登録"}
+            to={patch.merchant || "未登録"}
+          />
+        )}
+        {(patch.occurredOn || patch.occurredAt) && (
+          <Difference
+            label="日時"
+            from={current.time ? current.day + " " + current.time : current.day}
+            to={patch.occurredOn ?? (newDate ? newDate.day + " " + newDate.time : "")}
+          />
+        )}
+        {patch.payer && <Difference label="支払元" from={pay(payer)} to={pay(patch.payer)} />}
+        {change && change.before_yen !== change.after_yen && (
+          <Difference
+            label="合計"
+            from={formatYen(change.before_yen)}
+            to={formatYen(change.after_yen)}
+          />
+        )}
+      </dl>
+      {patch.allMemberAllocations && (
+        <dl className={styles.summary}>
+          <div>
+            <dt>全品目に適用する負担割合</dt>
+            <dd>
+              {patch.allMemberAllocations
+                .map(({ memberId, weight }) => memberName(memberId) + " " + weight)
+                .join(" / ")}
+            </dd>
+          </div>
+        </dl>
+      )}
+      {patch.items?.map((item) => {
+        const original = baseline.items.find(({ id }) => id === item.id);
+        if (!original) return null;
+        return (
+          <section className={styles.itemCard} aria-label={original.name} key={item.id}>
+            <h3>{original.name}</h3>
+            <dl className={styles.summary}>
+              {item.name !== undefined && (
+                <Difference label="品名" from={original.name} to={item.name} />
+              )}
+              {item.categoryId !== undefined && (
+                <Difference
+                  label="カテゴリ"
+                  from={category(original.categoryId)}
+                  to={category(item.categoryId)}
+                />
+              )}
+              {item.amountYen !== undefined && (
+                <Difference
+                  label="金額"
+                  from={formatYen(original.amountYen)}
+                  to={formatYen(item.amountYen)}
+                />
+              )}
+              {item.memberAllocations && (
+                <Difference
+                  label="負担割合"
+                  from={
+                    original.memberAllocations
+                      .map(({ memberId, weight }) => memberName(memberId) + " " + weight)
+                      .join(" / ") || "未登録"
+                  }
+                  to={item.memberAllocations
+                    .map(({ memberId, weight }) => memberName(memberId) + " " + weight)
+                    .join(" / ")}
+                />
+              )}
+            </dl>
+          </section>
+        );
+      })}
+      <section className={styles.itemSection} aria-label="精算への影響">
+        <h3>精算への影響</h3>
+        {changedSettlements.length || beforeShared !== afterShared ? (
+          <dl className={styles.summary}>
+            {changedSettlements.flatMap(({ id, before, after }) => {
+              const label = after?.display_name ?? before?.display_name ?? "メンバー";
+              return [
+                ...(before?.amount_yen !== after?.amount_yen
+                  ? [
+                      <Difference
+                        key={id + "-net"}
+                        label={label + "の差引"}
+                        from={formatYen(before?.amount_yen ?? 0)}
+                        to={formatYen(after?.amount_yen ?? 0)}
+                      />,
+                    ]
+                  : []),
+                ...(before?.burden_yen !== after?.burden_yen
+                  ? [
+                      <Difference
+                        key={id + "-burden"}
+                        label={label + "の負担額"}
+                        from={formatYen(before?.burden_yen ?? 0)}
+                        to={formatYen(after?.burden_yen ?? 0)}
+                      />,
+                    ]
+                  : []),
+              ];
+            })}
+            {beforeShared !== afterShared && (
+              <Difference
+                label="共用の差引"
+                from={formatYen(beforeShared)}
+                to={formatYen(afterShared)}
+              />
+            )}
+          </dl>
+        ) : (
+          <span>精算額に変更はありません。</span>
+        )}
+      </section>
+      <dl className={styles.summary}>
+        <div>
+          <dt>訂正理由</dt>
+          <dd>{reason}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}

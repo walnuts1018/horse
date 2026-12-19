@@ -2,15 +2,15 @@
   --font-body:
     "IBM Plex Sans", "IBM Plex Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
   --font-amount: "IBM Plex Sans", var(--font-body);
-  --bg: #f5f2eb;
-  --paper: #fdfcf9;
-  --surface: #fdfcf9;
-  --surface-subtle: #efebe2;
-  --surface-muted: #e8e3d8;
-  --ink: #1a1917;
-  --muted: #57534e;
-  --line: #dfd9ce;
-  --line-strong: #c5beb0;
+  --bg: #f5f6f7;
+  --paper: #fff;
+  --surface: var(--paper);
+  --surface-subtle: #f0f2f4;
+  --surface-muted: #e7eaed;
+  --ink: #191c20;
+  --muted: #505761;
+  --line: #d6dbe0;
+  --line-strong: #7c838c;
   --accent: #1d3557;
   --accent-dark: #14253e;
   --accent-wash: #e6ecf2;
@@ -23,12 +23,12 @@
   --danger-border: #d9a09a;
   --warning-border: #e2c99b;
   --positive-bg: #e5f0ea;
-  --surface-elevated: #fdfcf9;
-  --surface-tint: #f7f4ed;
-  --border-subtle: #e5dfd5;
-  --text-secondary: #3e3b37;
+  --surface-elevated: var(--paper);
+  --surface-tint: #f8f9fa;
+  --border-subtle: #e2e6ea;
+  --text-secondary: #373d45;
   --positive-border: #b6d1c3;
-  --muted-subtle: #9c958a;
+  --muted-subtle: #616873;
   --notice-error-bg: #8e3e32;
   --notice-warning-bg: #73500e;
   --notice-info-bg: #334e63;
@@ -40,8 +40,8 @@
   --chart-5: #8c867c;
   --z-topbar: 10;
   --z-dock: 18;
-  --z-scrim: 19;
   --z-sidebar: 20;
+  --z-mobile-more: 30;
   --z-toast: 50;
   --z-dialog: 1100;
   --z-popover: 1150;
@@ -305,7 +305,7 @@ a {
   height: 34px;
   border-radius: 9px;
   background: var(--accent);
-  color: #fdfcf9;
+  color: var(--paper);
   font-family: var(--font-body);
   font-size: 19px;
   font-weight: 700;
@@ -392,7 +392,7 @@ a {
 
 .button-primary {
   background: var(--accent);
-  color: #fdfcf9;
+  color: var(--paper);
 }
 
 .button-primary:hover:not(:disabled) {
@@ -1254,7 +1254,7 @@ a {
   align-items: center;
   gap: 8px;
   background: var(--accent-dark);
-  color: #fdfcf9;
+  color: var(--paper);
   padding: 12px 16px;
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
@@ -1357,9 +1357,7 @@ a {
 }
 
 /* Mobile Controls */
-.mobile-dock,
-.close-menu,
-.sidebar-scrim {
+.mobile-dock {
   display: none;
 }
 
@@ -1382,48 +1380,8 @@ a {
     display: none;
   }
 
-  .sidebar {
-    transition: translate var(--overlay-motion);
-    width: min(280px, 82vw);
-    box-shadow: 12px 0 34px rgb(26 25 23 / 0.16);
-  }
-
-  .sidebar:is([data-starting-style], [data-ending-style]) {
-    translate: -100% 0;
-  }
-
-  .sidebar-scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    background: rgb(26 25 23 / 0.42);
-    border: 0;
-    z-index: var(--z-scrim);
-    transition: opacity var(--overlay-motion);
-  }
-
-  .sidebar-scrim:is([data-starting-style], [data-ending-style]) {
-    opacity: 0;
-  }
-
-  .close-menu {
-    display: inline-grid;
-  }
-
-  .sidebar-cta {
-    display: none;
-  }
-
-  .sidebar-top {
-    min-block-size: 44px;
-    padding: 0 0 8px 12px;
-  }
-
-  .drawer-title {
-    margin: 0;
-    color: var(--ink);
-    font-size: 16px;
-    font-weight: 700;
+  html {
+    background: var(--surface-subtle);
   }
 
   .main-area {
@@ -1582,6 +1540,64 @@ a {
 
   .mobile-dock .dock-active svg {
     background: var(--accent-wash);
+  }
+
+  .mobile-dock .mobile-more-trigger {
+    margin-inline-start: auto;
+  }
+
+  .mobile-more-positioner {
+    z-index: var(--z-mobile-more);
+  }
+
+  .mobile-more-popup {
+    width: min(15rem, calc(100vw - var(--safe-left) - var(--safe-right) - 24px));
+    max-height: min(
+      var(--available-height, 65dvh),
+      calc(100dvh - var(--safe-top) - var(--safe-bottom) - var(--dock-height) - 24px)
+    );
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--paper);
+    box-shadow: var(--shadow-lg);
+    transition:
+      opacity var(--overlay-motion),
+      translate var(--overlay-motion);
+  }
+
+  .mobile-more-popup:is([data-starting-style], [data-ending-style]) {
+    translate: 0 4px;
+    opacity: 0;
+  }
+
+  .mobile-more-account {
+    display: grid;
+    min-width: 0;
+    padding-block-start: 4px;
+  }
+
+  .mobile-more-popup > nav + .mobile-more-account {
+    margin-block-start: 4px;
+    border-block-start: 1px solid var(--line);
+  }
+
+  .mobile-more-account > span {
+    overflow: hidden;
+    padding: 4px 12px;
+    color: var(--muted);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-more-account > button {
+    border: 0;
+    background: transparent;
+    text-align: start;
+    cursor: pointer;
   }
 
   .toast {

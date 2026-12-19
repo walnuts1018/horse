@@ -1,12 +1,21 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useState, type SubmitEvent } from "react";
 
-import type { Household } from "../../../shared/api";
+import {
+  categoryColorQuery,
+  categoryColors,
+  changeCategoryColor,
+  parseChartColor,
+  type ChartColor,
+  type Household,
+} from "../../../shared/api";
 
 import "./settings-page.css";
 import styles from "./settings-page.module.css";
 
 export function ManageCategoriesSection({
+  householdId,
   categories,
   categoryName,
   disabled,
@@ -18,6 +27,7 @@ export function ManageCategoriesSection({
   onFormDirty,
   onFormClean,
 }: {
+  householdId: string;
   categories: Household["categories"];
   categoryName: string;
   disabled: boolean;
@@ -29,6 +39,22 @@ export function ManageCategoriesSection({
   onFormDirty: (formID: string) => void;
   onFormClean: (formID: string) => void;
 }) {
+  const client = useQueryClient();
+  const colors = categoryColorQuery(householdId, !hidden);
+  const colorsResult = useQuery(colors);
+  const updateColor = useMutation({
+    mutationFn: ({ id, color }: { id: string; color: ChartColor | null }) =>
+      changeCategoryColor(householdId, id, color),
+    onSuccess: async (saved) => {
+      await client.cancelQueries({ queryKey: colors.queryKey });
+      client.setQueryData(colors.queryKey, (current) => {
+        const next = { ...current };
+        if (saved.chart_color === null) delete next[saved.category_id];
+        else next[saved.category_id] = saved.chart_color;
+        return next;
+      });
+    },
+  });
   const [categoryNames, setCategoryNames] = useState<Record<string, string>>({});
   const [pendingCategoryId, setPendingCategoryId] = useState<string | null>(null);
   return (
@@ -41,14 +67,24 @@ export function ManageCategoriesSection({
           {categories.filter((category) => !category.archived).length}
         </span>
       </div>
+      {colorsResult.isError && (
+        <button type="button" className="text-button" onClick={() => void colorsResult.refetch()}>
+          色を再読み込み
+        </button>
+      )}
+      {updateColor.isError && <p role="alert">カテゴリの色を保存できませんでした。</p>}
       <div className="category-management">
-        {categories.map((category, index) => {
+        {categories.map((category) => {
+          const color = colorsResult.data?.[category.id];
           const name = (categoryNames[category.id] ?? category.name).trim();
           const unchanged = name === category.name;
           const saving = pendingCategoryId === category.id;
           return (
             <div className="category-management-row" key={category.id}>
-              <span className={`category-tag swatch-bg-${index % 6}`} aria-hidden="true" />
+              <span
+                className={`category-tag ${color === undefined ? "swatch-auto" : `swatch-bg-${color}`}`}
+                aria-hidden="true"
+              />
               <input
                 aria-label={`${category.name}のカテゴリ名`}
                 value={categoryNames[category.id] ?? category.name}
@@ -90,6 +126,24 @@ export function ManageCategoriesSection({
                   取消
                 </button>
               )}
+              <select
+                aria-label={`${category.name}のグラフの色`}
+                disabled={disabled || !colorsResult.isSuccess || updateColor.isPending}
+                value={colorsResult.data?.[category.id] ?? ""}
+                onChange={(event) =>
+                  updateColor.mutate({
+                    id: category.id,
+                    color: parseChartColor(event.currentTarget.value),
+                  })
+                }
+              >
+                <option value="">{colorsResult.isPending ? "読込中…" : "自動色"}</option>
+                {categoryColors.map((name, index) => (
+                  <option key={name} value={index}>
+                    {name}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 className="text-button"

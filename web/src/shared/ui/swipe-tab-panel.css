@@ -1,0 +1,5 @@
+@media (any-pointer: coarse) {
+  .swipe-tab-panel {
+    min-block-size: min(18rem, 45svh);
+  }
+}

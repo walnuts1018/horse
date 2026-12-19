@@ -431,7 +431,7 @@ async fn next_event_revision(
     Ok(max_revision.unwrap_or(0) + 1)
 }
 
-async fn require_member(
+pub(crate) async fn require_member(
     conn: &mut diesel_async::AsyncPgConnection,
     household_id: Uuid,
     actor_id: Uuid,

@@ -6,7 +6,7 @@ use diesel::{
     OptionalExtension, PgTextExpressionMethods, QueryDsl,
     dsl::{exists, max, sql},
     result::Error as DieselError,
-    sql_types::{Bool, Nullable, Uuid as SqlUuid},
+    sql_types::{Bool, Nullable, Text, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
 use std::collections::HashMap;
@@ -616,8 +616,9 @@ async fn purchases(
         }
         if item_target && let Some(pattern) = search.clone() {
             items = items.filter(
-                purchases::merchant
-                    .ilike(pattern.clone())
+                sql::<Bool>("merchant_matches_search(purchases.household_id, purchases.merchant, ")
+                    .bind::<Text, _>(pattern.clone())
+                    .sql(")")
                     .or(purchase_items::name.ilike(pattern.clone())),
             );
         }
@@ -632,11 +633,14 @@ async fn purchases(
         && !item_target
     {
         query = query.filter(
-            purchases::merchant.ilike(pattern.clone()).or(exists(
-                purchase_items::table
-                    .filter(purchase_items::purchase_id.eq(purchases::id))
-                    .filter(purchase_items::name.ilike(pattern.clone())),
-            )),
+            sql::<Bool>("merchant_matches_search(purchases.household_id, purchases.merchant, ")
+                .bind::<Text, _>(pattern.clone())
+                .sql(")")
+                .or(exists(
+                    purchase_items::table
+                        .filter(purchase_items::purchase_id.eq(purchases::id))
+                        .filter(purchase_items::name.ilike(pattern.clone())),
+                )),
         );
     }
     if !item_target && (filter.minimum_amount.is_some() || filter.maximum_amount.is_some()) {

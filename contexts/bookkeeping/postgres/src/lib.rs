@@ -28,6 +28,7 @@ pub mod funding_command_context;
 pub mod funding_record;
 pub mod ledger_entry_batch_query;
 pub mod loan_balance_query;
+pub mod merchant_aliases;
 pub mod monthly_spending_query;
 pub mod payment_identifiers;
 pub mod pending_settlement;

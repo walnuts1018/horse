@@ -53,6 +53,9 @@ function FilterStory({ initialFilters }: { initialFilters: LedgerSearch }) {
         tags={tags}
         recordCount={filters.recordMode === "purchases" ? "128件" : "12件"}
         onFiltersChange={(updates) => setFilters((current) => ({ ...current, ...updates }))}
+        onViewModeChange={(viewMode) =>
+          setFilters((current) => ({ ...current, recordMode: "purchases", viewMode }))
+        }
         onClearSelection={fn()}
       />
     </div>

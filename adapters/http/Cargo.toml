@@ -4,8 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bookkeeping-postgres = { path = "../../contexts/bookkeeping/postgres" }
 bookkeeping-application = { path = "../../contexts/bookkeeping/application" }
 bookkeeping-domain = { path = "../../contexts/bookkeeping/domain" }
+catalog-postgres = { path = "../../contexts/catalog/postgres" }
 cross-context-postgres = { path = "../../contexts/cross-context/postgres" }
 axum = { version = "0.8.9", features = ["multipart"] }
 base64 = { workspace = true }
@@ -38,7 +40,6 @@ uuid = { workspace = true, features = ["serde"] }
 url = "2"
 
 [dev-dependencies]
-bookkeeping-postgres = { path = "../../contexts/bookkeeping/postgres" }
 household-application = { path = "../../contexts/household/application" }
 horse-test-infra = { path = "../../platform/test-infra" }
 tower = { version = "0.5", features = ["util"] }

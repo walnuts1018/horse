@@ -1,4 +1,5 @@
 import { graphql } from "react-relay";
+import { z } from "zod";
 
 import {
   commitGraphQLMutation,
@@ -43,4 +44,84 @@ export function correctRecordedPurchase(input: CorrectRecordedPurchaseInput) {
       }
     },
   );
+}
+
+const editableBaseline = z.object({
+  merchant: z.string(),
+  occurredAt: z.string(),
+  datePrecision: z.enum(["DATE_ONLY", "DATE_TIME"]),
+  items: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      categoryId: z.string().nullable(),
+      amountYen: z.number().int(),
+      memberAllocations: z.array(
+        z.object({ memberId: z.string(), weight: z.number().int(), amountYen: z.number().int() }),
+      ),
+    }),
+  ),
+});
+
+const baseline = z.object({
+  editable: editableBaseline.nullish(),
+  revision: z.number().int(),
+  totalYen: z.number().int(),
+  payer: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("MEMBER"), memberId: z.string() }),
+    z.object({ kind: z.literal("SHARED") }),
+    z.object({ kind: z.literal("UNKNOWN") }),
+  ]),
+  memberAmounts: z.array(z.object({ memberId: z.string(), amountYen: z.number().int() })),
+});
+
+export async function readRecordedPurchaseBaseline(purchaseId: string, signal: AbortSignal) {
+  const response = await fetch(`/purchases/${encodeURIComponent(purchaseId)}/correction-baseline`, {
+    credentials: "include",
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) throw new Error("現在の会計を取得できませんでした。");
+  return baseline.parse(await response.json());
+}
+
+export type EditableCorrectionBaseline = z.infer<typeof editableBaseline>;
+
+type DetailItemPatch = {
+  id: string;
+  name?: string;
+  categoryId?: string | null;
+  amountYen?: number;
+  memberAllocations?: Array<{ memberId: string; weight: number }>;
+};
+
+export type CorrectionDetailPatch = {
+  merchant?: string;
+  occurredOn?: string;
+  occurredAt?: string;
+  payer?: { kind: "SHARED" } | { kind: "MEMBER"; memberId: string };
+  items?: DetailItemPatch[];
+  allMemberAllocations?: Array<{ memberId: string; weight: number }>;
+};
+
+export async function createCorrectionDraft(
+  purchaseId: string,
+  input: {
+    expectedRevision: number;
+    idempotencyKey: string;
+    reason: string;
+    patch: CorrectionDetailPatch;
+  },
+) {
+  const response = await fetch(`/purchases/${encodeURIComponent(purchaseId)}/correction-draft`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (response.status === 409) {
+    throw new Error("会計が更新されました。閉じて最新の内容を開き直してください。");
+  }
+  if (!response.ok) throw new Error("訂正内容を確認できませんでした。");
+  return z.object({ proposalId: z.string() }).parse(await response.json());
 }

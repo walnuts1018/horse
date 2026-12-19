@@ -425,6 +425,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     subscriptionNeedsReconnect: currentSubscriptionState !== null,
     retrySubscription,
     hasNextPage: hasNext,
+    pageCursor: data.purchases.pageInfo.endCursor ?? null,
     totalCount: data.purchases.totalCount,
     correctionPages,
     loadCorrections,

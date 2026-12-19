@@ -2,16 +2,15 @@ import { useState } from "react";
 
 import type { Household, Purchase } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
+import type { LedgerSelectionProps } from "../model/ledger-selection-mode";
 
 import { formatYen } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
+import { selectableLedgerItemIds } from "../model/ledger-item-selection";
 import { purchaseReviewLabel } from "../model/purchase-row-summary";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
-import { LedgerRangeToggle } from "./ledger-range-toggle";
+import { LedgerSelectionControls } from "./ledger-range-toggle";
 import { PurchaseItemEditor } from "./purchase-item-editor";
-
-import styles from "./ledger-search.module.css";
 
 type LedgerItemBulkEditState = ReturnType<typeof useLedgerItemBulkEdit>;
 type PurchaseEditorState = ReturnType<typeof useLedgerPurchaseEditor>;
@@ -28,10 +27,12 @@ export function LedgerItemsList({
   purchases,
   editor,
   bulkEdit,
+  selectionMode,
+  onSelectionModeChange,
+  onSelectionRangeChange,
   loadingMore,
   moreError,
   hasNextPage,
-  loadMore,
   updateFilters,
   setHighlightedEvidenceItem,
 }: {
@@ -42,11 +43,9 @@ export function LedgerItemsList({
   loadingMore: boolean;
   moreError: string;
   hasNextPage: boolean;
-  loadMore: () => void;
   updateFilters: (updates: Partial<LedgerSearch>) => void;
   setHighlightedEvidenceItem: (itemId: string | null) => void;
-}) {
-  const [selectRange, setSelectRange] = useState(false);
+} & LedgerSelectionProps) {
   const [inlineEditingItem, setInlineEditingItem] = useState<string | null>(null);
   const filteredItems = purchases.flatMap((purchase) =>
     purchase.items.map((item) => ({ purchase, item })),
@@ -66,17 +65,27 @@ export function LedgerItemsList({
     updateItemDraft,
   } = editor;
   const { pending: bulkPending, selectedItems, toggleSelection } = bulkEdit;
-  const visibleIds = filteredItems
-    .filter(({ purchase }) => purchase.status !== "CLOSED" && purchase.reviewStatus !== "REJECTED")
-    .map(({ item }) => item.id);
+  const selectableIds = selectableLedgerItemIds(purchases);
+  const visibleIds = [...selectableIds];
+  const selecting = selectionMode?.kind === "items";
   return (
     <section
       className={
         filteredItems.length === 0 && itemCoverageComplete ? "ledger-list" : "panel ledger-list"
       }
     >
-      {visibleIds.length > 1 && !bulkPending && (
-        <LedgerRangeToggle enabled={selectRange} onToggle={() => setSelectRange(!selectRange)} />
+      {(selecting || visibleIds.length > 0) && (
+        <LedgerSelectionControls
+          active={selecting}
+          count={bulkEdit.selectedCount}
+          unit="品目"
+          range={selectionMode?.range ?? false}
+          rangeAvailable={visibleIds.length > 1}
+          busy={bulkPending}
+          onToggle={() => onSelectionModeChange(selecting ? null : { kind: "items" })}
+          onToggleRange={onSelectionRangeChange}
+          onClear={bulkEdit.clearSelection}
+        />
       )}
       {filteredItems.length === 0 && itemCoverageComplete ? (
         <p className="ledger-empty">品目が見つかりません</p>
@@ -91,31 +100,27 @@ export function LedgerItemsList({
           <div className="ledger-entry" key={item.id}>
             <div
               className={`ledger-item-row ${editing === purchase.id ? "ledger-item-row-editing" : ""}`}
+              data-selecting={selecting || undefined}
             >
-              <input
-                className="item-select"
-                type="checkbox"
-                aria-label={
-                  purchase.status === "CLOSED"
-                    ? `${item.name}は選択できません`
-                    : `${item.name}を選択`
-                }
-                checked={selectedItems.has(item.id)}
-                onChange={(event) =>
-                  toggleSelection(
-                    "items",
-                    visibleIds,
-                    item.id,
-                    selectRange ||
-                      (event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey),
-                  )
-                }
-                disabled={
-                  bulkPending ||
-                  purchase.status === "CLOSED" ||
-                  purchase.reviewStatus === "REJECTED"
-                }
-              />
+              {selecting && selectableIds.has(item.id) && (
+                <label className="ledger-item-select-control">
+                  <input
+                    type="checkbox"
+                    aria-label={`${item.name}を選択`}
+                    checked={selectedItems.has(item.id)}
+                    onChange={(event) =>
+                      toggleSelection(
+                        "items",
+                        visibleIds,
+                        item.id,
+                        selectionMode.range ||
+                          (event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey),
+                      )
+                    }
+                    disabled={bulkPending || editing === purchase.id}
+                  />
+                </label>
+              )}
               {editing === purchase.id && inlineEditingItem === item.id && itemDrafts[item.id] ? (
                 <div className="ledger-item-inline-editor">
                   <PurchaseItemEditor
@@ -227,27 +232,6 @@ export function LedgerItemsList({
             </div>
           </div>
         ))
-      )}
-      {loadingMore && <div className={styles.more}>購入履歴を取得中</div>}
-      {moreError && <InlineError message={moreError} />}
-      {hasNextPage && !loadingMore && !moreError && (
-        <div className={styles.more}>
-          <button className="button button-soft" type="button" onClick={loadMore}>
-            さらに品目を読み込む
-          </button>
-        </div>
-      )}
-      {moreError && hasNextPage && (
-        <div className={styles.more}>
-          <button
-            className="button button-soft"
-            type="button"
-            disabled={loadingMore}
-            onClick={() => loadMore()}
-          >
-            {loadingMore ? "読み込み中" : "取得を再試行"}
-          </button>
-        </div>
       )}
     </section>
   );

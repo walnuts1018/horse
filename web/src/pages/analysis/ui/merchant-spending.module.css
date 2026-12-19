@@ -1,0 +1,29 @@
+.panel > summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rows {
+  display: grid;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows > li {
+  display: flex;
+  gap: 8px 14px;
+  justify-content: space-between;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--line);
+}
+
+.rows > li > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.rows > li > strong {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}

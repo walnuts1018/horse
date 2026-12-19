@@ -1,5 +1,7 @@
+import { Dialog } from "@base-ui/react/dialog";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Paperclip, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type {
   Household,
@@ -14,6 +16,10 @@ import { householdMemberId } from "../../../shared/api";
 import { isRecord } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { readPurchaseEvidence, updateEvidenceRationale } from "../api/purchase-evidence";
+import { PurchaseMemo } from "./purchase-memo";
+import { ReceiptImages, isReceiptImage } from "./receipt-images";
+
+import styles from "./purchase-evidence.module.css";
 
 const reasonLimit = 2_000;
 
@@ -67,102 +73,202 @@ export function PurchaseEvidence({
   onMemoSaved: (id: string, memo: PurchaseEvidenceMemo) => void;
   onRationaleSaved: (id: string, rationale: PurchaseEvidenceRationale) => void;
 }) {
-  if (evidence.length === 0 && !error) return null;
+  const [memoOpen, setMemoOpen] = useState(false);
+  const openRef = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dialogTitle = useRef<HTMLHeadingElement>(null);
+  const editingHint = useId();
+  useEffect(
+    () => () => {
+      openRef.current = false;
+    },
+    [],
+  );
 
   const itemNames = new Map(purchase.items.map(({ id, name }) => [id, name]));
+  const documents = [...groupByDocument(evidence)].flatMap(([documentId, entries]) => {
+    const entry = entries.at(0);
+    return entry
+      ? [
+          {
+            documentId,
+            entry,
+            entries,
+            note: Boolean(
+              entry.memo ||
+              entry.inline?.kind === "text" ||
+              entry.inline?.kind === "personal_statement",
+            ),
+            notes: collectLinkNotes(entries, members, itemNames),
+          },
+        ]
+      : [];
+  });
+  const memoGroups = documents.filter(
+    ({ note, entry, notes }) =>
+      (note && Boolean(entry.memo?.editable || entry.memo?.text || entry.inline?.text)) ||
+      notes.some(hasLinkReason),
+  );
+  const editing = memoEditingId !== null;
+  const changeEditing = (id: string | null) => {
+    if (openRef.current) onMemoEditingChange(id);
+  };
 
   return (
     <section className="ledger-evidence" aria-label="メモ・添付">
-      <h3>メモ・添付</h3>
+      <div className={styles.toolbar}>
+        <h3>メモ・添付</h3>
+        <div className={styles.tools}>
+          <ReceiptImages
+            images={documents.flatMap(({ entry, entries }) =>
+              isReceiptImage(entry) ? [{ entry, entries }] : [],
+            )}
+            itemNames={itemNames}
+            highlightedItemId={highlightedItemId}
+            onHighlightItem={onHighlightItem}
+          />
+          <PurchaseMemo
+            purchaseId={purchase.id}
+            editingId={memoEditingId}
+            onEditingChange={onMemoEditingChange}
+          />
+          {memoGroups.length > 0 && (
+            <Dialog.Root
+              open={memoOpen}
+              disablePointerDismissal={editing}
+              onOpenChange={(open) => {
+                if (!open && editing) return;
+                openRef.current = open;
+                setMemoOpen(open);
+              }}
+            >
+              <Dialog.Trigger
+                ref={trigger}
+                className={`text-button ${styles.trigger}`}
+                type="button"
+              >
+                <Paperclip size={16} aria-hidden="true" />
+                資料の詳細
+                <span>{memoGroups.length}件</span>
+              </Dialog.Trigger>
+              <Dialog.Portal>
+                <Dialog.Backdrop className="dialog-backdrop" />
+                <Dialog.Popup
+                  className={`dialog-popup ${styles.popup}`}
+                  initialFocus={dialogTitle}
+                  finalFocus={trigger}
+                >
+                  <header className={styles.dialogHeader}>
+                    <Dialog.Title ref={dialogTitle} tabIndex={-1}>
+                      資料の詳細
+                    </Dialog.Title>
+                    <Dialog.Close
+                      className="icon-button"
+                      aria-label="閉じる"
+                      aria-describedby={editing ? editingHint : undefined}
+                      disabled={editing}
+                    >
+                      <X size={18} aria-hidden="true" />
+                    </Dialog.Close>
+                  </header>
+                  {editing && (
+                    <small id={editingHint}>編集を保存するか、キャンセルすると閉じられます。</small>
+                  )}
+                  <div className={styles.notes}>
+                    {memoOpen &&
+                      memoGroups.map(({ documentId, entry, note, notes }) => {
+                        const { inline } = entry;
+                        return (
+                          <article className="ledger-evidence-entry" key={documentId}>
+                            {entry.memo ? (
+                              <EvidenceMemoEditor
+                                write={(request) => updateEvidenceMemo(documentId, request)}
+                                label="資料のメモ"
+                                editLabel="資料のメモを編集"
+                                saveLabel="資料のメモを保存"
+                                memo={entry.memo}
+                                disabled={
+                                  memoEditingId !== null && memoEditingId !== `memo:${documentId}`
+                                }
+                                editing={memoEditingId === `memo:${documentId}`}
+                                onEditingChange={(editing) =>
+                                  changeEditing(editing ? `memo:${documentId}` : null)
+                                }
+                                onSaved={async (memo) => onMemoSaved(documentId, memo)}
+                                readLatest={async () =>
+                                  (await readPurchaseEvidence(purchase.id)).find(
+                                    (candidate) => candidate.documentId === documentId,
+                                  )?.memo ?? null
+                                }
+                              >
+                                <EvidenceText
+                                  label={
+                                    inline?.kind === "personal_statement"
+                                      ? "本人申告のメモ"
+                                      : "資料のメモ"
+                                  }
+                                  text={entry.memo.text}
+                                />
+                              </EvidenceMemoEditor>
+                            ) : inline && note ? (
+                              <EvidenceText label={inlineLabels[inline.kind]} text={inline.text} />
+                            ) : (
+                              <strong>
+                                {entry.filename || sourceLabels[entry.sourceKind] || "添付"}
+                              </strong>
+                            )}
+                            <LinkNotes
+                              notes={notes}
+                              purchaseId={purchase.id}
+                              editingId={memoEditingId}
+                              onEditingChange={changeEditing}
+                              onSaved={onRationaleSaved}
+                            />
+                          </article>
+                        );
+                      })}
+                  </div>
+                </Dialog.Popup>
+              </Dialog.Portal>
+            </Dialog.Root>
+          )}
+        </div>
+      </div>
       {error && <InlineError message={error} />}
-      {[...groupByDocument(evidence)].map(([documentId, entries]) => {
-        const entry = entries[0];
-        if (!entry) return null;
+      {documents.map(({ documentId, entry, entries, note, notes }) => {
+        if (note || isReceiptImage(entry)) return null;
         const inline = entry.inline;
         const source = sourceLabels[entry.sourceKind] ?? "添付";
         const title = entry.filename || source;
         const contentUrl = `/documents/${encodeURIComponent(documentId)}/content`;
-        const image = entry.mimeType.startsWith("image/");
         const pdf = entry.mimeType === "application/pdf";
         const plainText = entry.mimeType.split(";")[0] === "text/plain";
         const itemNamesForDocument = [
           ...new Set(entries.flatMap(({ itemId }) => (itemId ? [itemNames.get(itemId)] : []))),
         ].filter(Boolean);
-        const file = !inline && !entry.memo;
         return (
           <article className="ledger-evidence-entry" key={documentId}>
-            {entry.memo ? (
-              <EvidenceMemoEditor
-                write={(request) => updateEvidenceMemo(documentId, request)}
-                label={inline ? inlineLabels[inline.kind] : "メモ"}
-                memo={entry.memo}
-                disabled={memoEditingId !== null && memoEditingId !== `memo:${documentId}`}
-                editing={memoEditingId === `memo:${documentId}`}
-                onEditingChange={(editing) =>
-                  onMemoEditingChange(editing ? `memo:${documentId}` : null)
-                }
-                onSaved={async (memo) => onMemoSaved(documentId, memo)}
-                readLatest={async () =>
-                  (await readPurchaseEvidence(purchase.id)).find(
-                    (candidate) => candidate.documentId === documentId,
-                  )?.memo ?? null
-                }
-              >
-                <EvidenceText
-                  label={inline ? inlineLabels[inline.kind] : "メモ"}
-                  text={entry.memo.text}
-                />
-              </EvidenceMemoEditor>
-            ) : inline ? (
-              <EvidenceText label={inlineLabels[inline.kind]} text={inline.text} />
-            ) : null}
-            {file && (
+            {inline ? (
+              <details className="ledger-evidence-copy">
+                <summary>{inlineLabels[inline.kind]}</summary>
+                <p>{inline.text}</p>
+              </details>
+            ) : (
               <div className="ledger-attachment">
                 <div className="ledger-attachment-title">
                   <strong>{source}</strong>
                   {title !== source && <span>{title}</span>}
                 </div>
-                {image || pdf ? (
-                  <details
-                    className="ledger-evidence-preview"
-                    open={
-                      Boolean(
-                        highlightedItemId &&
-                        entries.some(({ itemId }) => itemId === highlightedItemId),
-                      ) || undefined
-                    }
-                  >
+                {pdf ? (
+                  <details className="ledger-evidence-preview">
                     <summary>プレビュー</summary>
-                    {image ? (
-                      <div className="evidence-image-stage">
-                        <img src={contentUrl} alt={title} loading="lazy" />
-                        {entries.map(({ itemId, region }) =>
-                          itemId && region ? (
-                            <button
-                              type="button"
-                              className={`evidence-region ${highlightedItemId === itemId ? "evidence-region-selected" : ""}`}
-                              key={`${itemId}-${region.page}-${region.top}-${region.left}`}
-                              style={{
-                                top: `${region.top * 100}%`,
-                                left: `${region.left * 100}%`,
-                                width: `${(region.right - region.left) * 100}%`,
-                                height: `${(region.bottom - region.top) * 100}%`,
-                              }}
-                              aria-label={`${itemNames.get(itemId) ?? "品目"}の位置`}
-                              onClick={() => onHighlightItem(itemId)}
-                            />
-                          ) : null,
-                        )}
-                      </div>
-                    ) : (
-                      <iframe
-                        className="evidence-pdf-preview"
-                        title={title}
-                        src={contentUrl}
-                        sandbox="allow-same-origin"
-                        loading="lazy"
-                      />
-                    )}
+                    <iframe
+                      className="evidence-pdf-preview"
+                      title={title}
+                      src={contentUrl}
+                      sandbox="allow-same-origin"
+                      loading="lazy"
+                    />
                   </details>
                 ) : null}
                 {plainText ? (
@@ -177,15 +283,13 @@ export function PurchaseEvidence({
             {itemNamesForDocument.length > 0 && (
               <small className="ledger-evidence-meta">{itemNamesForDocument.join("、")}</small>
             )}
-            <LinkNotes
-              entries={entries}
-              members={members}
-              itemNames={itemNames}
-              purchaseId={purchase.id}
-              editingId={memoEditingId}
-              onEditingChange={onMemoEditingChange}
-              onSaved={onRationaleSaved}
-            />
+            {[...new Set(notes.flatMap(({ payment }) => (payment ? [payment] : [])))].map(
+              (payment) => (
+                <small key={payment} className="ledger-evidence-meta">
+                  {payment}
+                </small>
+              ),
+            )}
           </article>
         );
       })}
@@ -225,27 +329,21 @@ function SavedText({ url }: { url: string }) {
   );
 }
 
-function LinkNotes({
-  entries,
-  members,
-  itemNames,
-  purchaseId,
-  editingId,
-  onEditingChange,
-  onSaved,
-}: {
-  entries: readonly PurchaseEvidenceEntry[];
-  members: Household["members"];
-  itemNames: ReadonlyMap<string, string>;
-  purchaseId: string;
-  editingId: string | null;
-  onEditingChange: (id: string | null) => void;
-  onSaved: (id: string, rationale: PurchaseEvidenceRationale) => void;
-}) {
-  const notes = new Map<
-    string,
-    { label: string; text: string; revision?: number; payment: string; linkId?: string }
-  >();
+type LinkNote = {
+  key: string;
+  label: string;
+  text: string;
+  revision?: number;
+  payment: string;
+  linkId?: string;
+};
+
+function collectLinkNotes(
+  entries: readonly PurchaseEvidenceEntry[],
+  members: Household["members"],
+  itemNames: ReadonlyMap<string, string>,
+) {
+  const notes = new Map<string, LinkNote>();
   for (const entry of entries) {
     const { itemId, observation, rationale, linkId } = entry;
     const facts = isRecord(observation) ? observation : {};
@@ -266,7 +364,9 @@ function LinkNotes({
     if (!text && !payment && revision === undefined) continue;
     const target = itemId ? (itemNames.get(itemId) ?? "") : "";
     const label = target ? `${target}の関連付けの理由` : "関連付けの理由";
-    notes.set(linkId ?? JSON.stringify([target, text, payment]), {
+    const key = linkId ?? JSON.stringify([target, text, payment]);
+    notes.set(key, {
+      key,
       label,
       text,
       revision,
@@ -274,7 +374,25 @@ function LinkNotes({
       linkId,
     });
   }
-  return [...notes].map(([key, { label, text, revision, payment, linkId }]) => {
+  return [...notes.values()];
+}
+
+const hasLinkReason = ({ text, revision }: LinkNote) => Boolean(text) || revision !== undefined;
+
+function LinkNotes({
+  notes,
+  purchaseId,
+  editingId,
+  onEditingChange,
+  onSaved,
+}: {
+  notes: readonly LinkNote[];
+  purchaseId: string;
+  editingId: string | null;
+  onEditingChange: (id: string | null) => void;
+  onSaved: (id: string, rationale: PurchaseEvidenceRationale) => void;
+}) {
+  return notes.filter(hasLinkReason).map(({ key, label, text, revision, payment, linkId }) => {
     const editKey = `link:${linkId}`;
     const copy = text ? <EvidenceText label={label} text={text} /> : null;
     return (
@@ -283,8 +401,8 @@ function LinkNotes({
           <EvidenceMemoEditor
             label={label}
             allowEmpty
-            editLabel={text ? "理由を編集" : "理由を追加"}
-            saveLabel="理由を保存"
+            editLabel={text ? "関連付けの理由を編集" : "関連付けの理由を追加"}
+            saveLabel="関連付けの理由を保存"
             memo={{ text, revision, maxLength: reasonLimit, editable: true }}
             editing={editingId === editKey}
             disabled={editingId !== null && editingId !== editKey}

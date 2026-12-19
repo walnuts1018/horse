@@ -2446,6 +2446,7 @@ dependencies = [
  "bookkeeping-application",
  "bookkeeping-domain",
  "bookkeeping-postgres",
+ "catalog-postgres",
  "chrono",
  "cross-context-postgres",
  "csv",

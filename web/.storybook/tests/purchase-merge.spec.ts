@@ -2,7 +2,6 @@ import { expect, test } from "@playwright/test";
 
 test("統合先を選び、精算と既存の訂正案への影響を確認してから統合する", async ({ page }) => {
   const selection = {
-    household_id: "story-household",
     destination: { purchase_id: "two", revision: 2 },
     sources: [{ purchase_id: "one", revision: 1 }],
   };
@@ -10,7 +9,7 @@ test("統合先を選び、精算と既存の訂正案への影響を確認し�
   await page.route("**/purchases/merge/preview", async (route) => {
     expect(route.request().postDataJSON()).toMatchObject(selection);
     execution = {
-      selection: { ...selection, occurred_at: null },
+      selection: { ...selection, household_id: "story-household", occurred_at: null },
       expected: {
         occurred_at: "2026-12-01T01:00:00Z",
         date_precision: "DATE_TIME",

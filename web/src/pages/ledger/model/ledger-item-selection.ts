@@ -1,11 +1,22 @@
+export function canSelectLedgerItems(purchase: {
+  payer?: unknown;
+  status: string;
+  reviewStatus?: string | null;
+}): boolean {
+  return (
+    !purchase.payer &&
+    purchase.status !== "CLOSED" &&
+    purchase.reviewStatus !== "REJECTED" &&
+    purchase.reviewStatus !== "DELETED"
+  );
+}
+
 export function selectableLedgerItemIds(
-  purchases: Array<{ status: string; reviewStatus?: string; items: Array<{ id: string }> }>,
+  purchases: Array<Parameters<typeof canSelectLedgerItems>[0] & { items: Array<{ id: string }> }>,
 ): Set<string> {
   return new Set(
     purchases.flatMap((purchase) =>
-      purchase.status === "CLOSED" || purchase.reviewStatus === "REJECTED"
-        ? []
-        : purchase.items.map((item) => item.id),
+      canSelectLedgerItems(purchase) ? purchase.items.map((item) => item.id) : [],
     ),
   );
 }

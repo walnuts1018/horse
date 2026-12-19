@@ -170,6 +170,15 @@ impl ServerHandler for Horse {
             .await?
             .into());
         }
+        if request.name == update_purchase_tool::BATCH_NAME {
+            return Ok(update_purchase_tool::propose_batch(
+                &self.pool,
+                &households.0,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
         if request.name == update_purchase_tool::NAME {
             return Ok(update_purchase_tool::run(
                 &self.schema,
@@ -275,6 +284,7 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .chain(purchase_merge_tools::tools())
         .chain(crate::purchase_correction_approvals::tools())
         .chain(std::iter::once(update_purchase_tool::tool()))
+        .chain(std::iter::once(update_purchase_tool::batch_tool()))
         .chain(observation_tools::tools())
         .chain(transfer_revisions::tools())
         .chain(std::iter::once(timestamp_corrections::tool()))

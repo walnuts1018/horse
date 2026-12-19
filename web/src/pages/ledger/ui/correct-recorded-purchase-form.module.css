@@ -1,0 +1,241 @@
+.popup {
+  width: min(540px, var(--safe-dialog-width));
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block-end: 1rem;
+}
+
+.header h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+.form,
+.fields,
+.weights,
+.allocations {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.75rem;
+}
+
+.form {
+  gap: 1rem;
+}
+
+.fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.form label {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.form :is(input, textarea, select) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.amountField {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.375rem;
+}
+
+.amount {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.375rem;
+}
+
+.allocations {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.allocations legend {
+  padding-inline: 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.allocations > button {
+  justify-self: start;
+  min-block-size: 44px;
+}
+
+.weights label,
+.currentShares > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(80px, 8rem);
+  align-items: center;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.summary,
+.currentShares {
+  display: grid;
+  gap: 0.625rem;
+  margin: 0;
+}
+
+.summary > div {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.summary dt {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.summary dd,
+.currentShares dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.currentShares dd {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.summary + .actions {
+  margin-block-start: 1rem;
+}
+
+.hint {
+  flex: 1 1 100%;
+  min-block-size: 1.3em;
+  color: var(--muted);
+}
+
+@media (width <= 760px) {
+  .popup {
+    width: 100%;
+  }
+
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .actions > button {
+    flex: 1 1 0;
+  }
+}
+
+.detailRows,
+.itemSection {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.75rem;
+}
+
+.itemSection h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.editableValue {
+  display: grid;
+  align-items: start;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  padding-block-end: 0.5rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.editableValue > button {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+.valueLabel {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.valueText {
+  overflow-wrap: anywhere;
+  margin-block-start: 0.125rem;
+  color: var(--ink);
+  font-size: 0.9375rem;
+}
+
+.itemCard {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.itemCard > summary {
+  min-block-size: 44px;
+  padding-block: 0.5rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.itemCard > summary > strong {
+  margin-inline-start: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.itemCard[open] > summary {
+  margin-block-end: 0.75rem;
+}
+
+.itemSection + .actions {
+  margin-block-start: 1rem;
+}
+
+.detailFields {
+  display: grid;
+  min-inline-size: 0;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bulkWeights {
+  justify-self: start;
+  min-block-size: 44px;
+}

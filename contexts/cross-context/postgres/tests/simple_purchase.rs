@@ -24,7 +24,7 @@ use cross_context_postgres::{
     purchase_command_result::load_purchase_command_result,
     purchase_mutations::PostgresPurchaseMutationHandler,
     purchase_review,
-    recorded_purchase_adjustment::correct_recorded_purchase,
+    recorded_purchase_adjustment::{correct_recorded_purchase, read_recorded_purchase_baseline},
     simple_purchase::{edit_pending_purchase, record_simple_purchase},
 };
 use diesel::{QueryDsl, dsl::count_star};
@@ -222,6 +222,19 @@ async fn payer_drives_review_and_monthly_totals_without_creating_legacy_accounts
     assert_eq!(adjusted.recorded_adjustments.len(), 1);
     assert_eq!(adjusted.recorded_adjustments[0].amount_delta_yen, -60);
     assert_eq!(adjusted.recorded_adjustments[0].reason, "Corrected receipt");
+    let baseline = read_recorded_purchase_baseline(&pool, actor_id, draft_id)
+        .await
+        .unwrap();
+    assert_eq!(baseline.revision, adjusted.revision);
+    assert_eq!(baseline.total_yen, 80);
+    assert_eq!(baseline.payer, PurchasePayer::Shared);
+    assert_eq!(baseline.member_amounts.get(&actor_id), Some(&40));
+    assert_eq!(baseline.member_amounts.get(&Uuid::from_u128(3)), Some(&40));
+    assert!(matches!(
+        read_recorded_purchase_baseline(&pool, Uuid::from_u128(999), draft_id).await,
+        Err(WorkflowFailure::NotFound)
+    ));
+
     let adjustment_month = adjusted.recorded_adjustments[0]
         .occurred_at
         .with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap())

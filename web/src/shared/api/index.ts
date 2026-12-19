@@ -285,3 +285,11 @@ export {
   type PurchaseEvidenceMemo,
   type PurchaseEvidenceRationale,
 } from "./purchase-evidence";
+
+export {
+  categoryColorQuery,
+  categoryColors,
+  changeCategoryColor,
+  parseChartColor,
+  type ChartColor,
+} from "./category-colors";

@@ -419,6 +419,7 @@ pub(super) async fn purchase_context(
                 FROM mcp_purchase_correction_proposals q
                 JOIN members m ON m.id = q.proposed_by
                 WHERE q.household_id = p.household_id AND q.purchase_id = p.id
+                  AND (q.approval IS NOT NULL OR NOT (q.proposed ? 'webPatch'))
                 ORDER BY q.created_at DESC, q.id DESC LIMIT 10
             ) proposal
         ) proposals ON true

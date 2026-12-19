@@ -87,13 +87,43 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(dock.getByRole("link")).toHaveText(["ホーム", "確認", "帳簿", "精算"]);
   await expect(dock.locator("[aria-current=page]")).toHaveCount(0);
   const dockPositions = await navPositions(dock);
-  await page.getByRole("button", { name: "メニューを開く" }).click();
-  const drawer = page.getByRole("dialog", { name: "メニュー", exact: true });
-  await expect(drawer.getByRole("link")).toHaveText(["分析", "設定"]);
-  await expect(drawer.getByRole("link", { name: "設定" })).toHaveAttribute("aria-current", "page");
-  await expect(drawer.getByRole("button", { name: "ログアウト" })).toBeVisible();
-  await drawer.getByRole("button", { name: "メニューを閉じる" }).click();
+  const more = dock.getByRole("button", { name: "その他", exact: true });
+  const popup = page.getByRole("dialog", { name: "その他", exact: true });
+  const openMore = async () => {
+    await more.click();
+    await expect(popup).toBeVisible();
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    const anchor = await more.boundingBox();
+    const box = await popup.boundingBox();
+    expect(anchor).not.toBeNull();
+    expect(box).not.toBeNull();
+    if (anchor && box) {
+      expect(box.y + box.height).toBeLessThan(anchor.y);
+      expect(Math.abs(box.x + box.width - (anchor.x + anchor.width))).toBeLessThanOrEqual(12);
+    }
+  };
+  await expect(page.locator(".desktop-sidebar")).toHaveCount(0);
+  await openMore();
+  await expect(popup.getByRole("link")).toHaveText(["分析", "設定"]);
+  await expect(popup.getByRole("link", { name: "設定" })).toHaveAttribute("aria-current", "page");
+  await expect(popup.getByRole("button", { name: "ログアウト" })).toBeVisible();
+  await more.click();
+  await expect(popup).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 760 });
+  await openMore();
+  await page.keyboard.press("Escape");
+  await expect(popup).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await openMore();
+  await page.locator(".topbar").click();
+  await expect(popup).toHaveCount(0);
+  await openMore();
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await expect(page.locator(".desktop-sidebar")).toBeVisible();
+  await expect(popup).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 760 });
   await expect(dock).toBeVisible();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
   const membersTab = page.getByRole("tab", { name: "メンバー", exact: true });
   await expect(membersTab).toBeInViewport({ ratio: 1 });
 
@@ -158,8 +188,9 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(dialog).toHaveCount(0);
   await expect(page.locator("#main-content")).toBeFocused();
   await expect(page.getByRole("button", { name: createdName, exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "メニューを開く" }).click();
-  await drawer.getByRole("link", { name: "設定", exact: true }).click();
+  await more.click();
+  await popup.getByRole("link", { name: "設定", exact: true }).click();
+  await expect(popup).toHaveCount(0);
   await openHouseholdMenu(page, createdName);
   await menu.getByRole("menuitem", { name: originalName, exact: true }).click();
   await expect(page.getByRole("button", { name: originalName, exact: true })).toBeVisible();

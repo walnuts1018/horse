@@ -1,81 +1,179 @@
-import { useRef, useState, type FormEvent } from "react";
+import { Dialog } from "@base-ui/react/dialog";
+import { useQuery } from "@tanstack/react-query";
+import { X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
+import {
+  applyCorrectionProposals,
+  previewCorrectionProposals,
+  type CorrectionPreview,
+} from "../../../entities/purchase";
 import { makeIdempotencyKey, type Household, type Purchase } from "../../../shared/api";
 import { errorMessage, formatYen, MAX_YEN } from "../../../shared/lib";
-import { ConfirmDialog, InlineError } from "../../../shared/ui";
+import { InlineError } from "../../../shared/ui";
 import {
   correctRecordedPurchase,
+  createCorrectionDraft,
+  readRecordedPurchaseBaseline,
   type CorrectRecordedPurchaseInput,
+  type CorrectionDetailPatch,
 } from "../api/correct-recorded-purchase";
+import { correctionDetailChanges, type DetailDraft } from "../model/detail-correction";
+import {
+  correctionChanges,
+  correctionWeightMax,
+  initialCorrectionBaseline,
+  payerValue,
+  type CorrectionBaseline,
+} from "../model/recorded-purchase-correction";
+import { RecordedCorrectionFields } from "./recorded-correction-fields";
+import { RecordedCorrectionSummary } from "./recorded-correction-summary";
+
+import styles from "./correct-recorded-purchase-form.module.css";
+
+type Draft = {
+  amount?: string;
+  payer?: string;
+  weights?: Record<string, string>;
+  reason: string;
+};
+
+type Request = Omit<CorrectRecordedPurchaseInput, "idempotencyKey">;
+type DetailConfirmation = {
+  patch: CorrectionDetailPatch;
+  reason: string;
+  proposalId: string;
+  preview: CorrectionPreview;
+};
 
 export function CorrectRecordedPurchaseForm({
   household,
   purchase,
+  open,
+  disabled,
+  onOpen,
   onDirty,
   onCancel,
   onSaved,
 }: {
   household: Household;
   purchase: Purchase;
+  open: boolean;
+  disabled: boolean;
+  onOpen: () => void;
   onDirty: () => void;
   onCancel: () => void;
   onSaved: () => Promise<void> | void;
 }) {
-  const [expectedRevision] = useState(purchase.revision);
-  const [original] = useState(
-    purchase.totalYen +
-      (purchase.recordedAdjustments ?? []).reduce(
-        (sum, adjustment) => sum + adjustment.amountDeltaYen,
-        0,
-      ),
-  );
-  const [amount, setAmount] = useState(String(original));
-  const [payer, setPayer] = useState("");
-  const [weights, setWeights] = useState<Record<string, string>>({});
-  const [reason, setReason] = useState("");
+  const [initialPurchase, setInitialPurchase] = useState(purchase);
+  const [draft, setDraft] = useState<Draft>({ reason: "" });
+  const [confirmation, setConfirmation] = useState<Request | null>(null);
+  const [detail, setDetail] = useState<DetailDraft>({});
+  const [detailConfirmation, setDetailConfirmation] = useState<DetailConfirmation | null>(null);
+  const [discard, setDiscard] = useState(false);
+  const [showWeights, setShowWeights] = useState(false);
   const [pending, setPending] = useState(false);
-  const [confirmation, setConfirmation] = useState<Omit<
-    CorrectRecordedPurchaseInput,
-    "idempotencyKey"
-  > | null>(null);
   const [error, setError] = useState("");
   const attempt = useRef<{ payload: string; key: string }>(null);
+  const detailAttempt = useRef<{ payload: string; key: string; proposalId?: string }>(null);
   const busy = useRef(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const hintId = useId();
+  const amountId = useId();
+  const hasHistory = (initialPurchase.recordedAdjustments?.length ?? 0) > 0;
+  const currentCorrection = useQuery({
+    queryKey: ["recorded-purchase-baseline", initialPurchase.id, initialPurchase.revision],
+    queryFn: ({ signal }) => readRecordedPurchaseBaseline(initialPurchase.id, signal),
+    enabled: open,
+    gcTime: 0,
+    retry: false,
+  });
+  const detailBaseline = currentCorrection.data?.editable ?? null;
+  const initialBaseline = initialCorrectionBaseline(initialPurchase, household.members);
+  const baseline: CorrectionBaseline | undefined = currentCorrection.data
+    ? {
+        ...currentCorrection.data,
+        ...(hasHistory ? {} : { weights: initialBaseline.weights }),
+      }
+    : undefined;
+  const stale =
+    purchase.revision !== initialPurchase.revision ||
+    (currentCorrection.data !== undefined &&
+      currentCorrection.data.revision !== initialPurchase.revision);
+  const amount = draft.amount ?? (baseline ? String(baseline.totalYen) : "");
+  const originalPayer = baseline ? payerValue(baseline.payer) : "unknown";
+  const payer = draft.payer ?? originalPayer;
+  const clean =
+    draft.amount === undefined &&
+    draft.payer === undefined &&
+    draft.weights === undefined &&
+    draft.reason === "" &&
+    Object.values(detail).every((value) => value === undefined);
+  const { changes, issue } = baseline
+    ? correctionChanges(baseline, { amount, payer, weights: draft.weights })
+    : { changes: null, issue: undefined };
+  const hint = stale
+    ? "会計が更新されました。閉じて最新の内容を開き直してください。"
+    : issue
+      ? issue
+      : changes
+        ? !draft.reason.trim()
+          ? "訂正理由を入力してください。"
+          : ""
+        : "合計・支払元・負担割合のいずれかを変更してください。";
+  const reason = draft.reason.trim();
+  const canSubmit = !pending && !stale && Boolean(changes) && Boolean(reason);
+  const detailChanges =
+    detailBaseline && baseline
+      ? correctionDetailChanges(detailBaseline, baseline.payer, detail)
+      : { patch: null };
+  const detailHint = stale
+    ? "会計が更新されました。閉じて最新の内容を開き直してください。"
+    : (detailChanges.issue ??
+      (!detailChanges.patch
+        ? "訂正する項目を選んでください。"
+        : !reason
+          ? "訂正理由を入力してください。"
+          : ""));
+  const canPreviewDetails = !pending && !stale && Boolean(detailChanges.patch) && Boolean(reason);
 
-  const review = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const memberName = (id: string) =>
+    household.members.find((member) => member.id === id)?.displayName ??
+    "現在は参加していないメンバー";
+  const payerLabel = (value: string) =>
+    value === "shared"
+      ? "共用"
+      : value.startsWith("member:")
+        ? memberName(value.slice(7))
+        : "未確認";
+
+  useEffect(() => {
+    if (open) title.current?.focus({ preventScroll: true });
+  }, [confirmation, detailConfirmation, discard, open]);
+
+  const change = (update: Partial<Draft>) => {
+    onDirty();
     setError("");
-    if (!reason.trim()) {
-      setError("訂正理由を入力してください。");
-      return;
-    }
-    setConfirmation({
-      householdId: household.id,
-      purchaseId: purchase.id,
-      expectedRevision,
-      replacementTotalYen: Number(amount),
-      reason: reason.trim(),
-      payer:
-        payer === "shared"
-          ? { kind: "SHARED" }
-          : payer
-            ? { kind: "MEMBER", memberId: payer }
-            : undefined,
-      memberAllocations: Object.entries(weights).flatMap(([memberId, raw]) => {
-        const weight = Number(raw);
-        return weight > 0 ? [{ memberId, weight }] : [];
-      }),
-    });
+    setDraft((current) => ({ ...current, ...update }));
+  };
+  const requestClose = () => {
+    if (busy.current) return;
+    if (discard) setDiscard(false);
+    else if (detailConfirmation) setDetailConfirmation(null);
+    else if (confirmation) setConfirmation(null);
+    else if (!clean) setDiscard(true);
+    else onCancel();
   };
   const save = async () => {
-    if (!confirmation || busy.current) return;
+    if (!confirmation || busy.current || stale) return;
     const input = confirmation;
     const payload = JSON.stringify(input);
     if (attempt.current?.payload !== payload)
       attempt.current = { payload, key: makeIdempotencyKey() };
     busy.current = true;
     setPending(true);
-    setConfirmation(null);
+    setError("");
     try {
       await correctRecordedPurchase({ ...input, idempotencyKey: attempt.current.key });
       await onSaved();
@@ -86,110 +184,458 @@ export function CorrectRecordedPurchaseForm({
       setPending(false);
     }
   };
+  const prepareDetails = async () => {
+    if (!detailChanges.patch || !canPreviewDetails || busy.current) return;
+    const input = {
+      expectedRevision: initialPurchase.revision,
+      reason,
+      patch: detailChanges.patch,
+    };
+    const payload = JSON.stringify(input);
+    if (detailAttempt.current?.payload !== payload)
+      detailAttempt.current = { payload, key: makeIdempotencyKey() };
+    const request = detailAttempt.current;
+    busy.current = true;
+    setPending(true);
+    setError("");
+    try {
+      const proposalId =
+        request.proposalId ??
+        (await createCorrectionDraft(initialPurchase.id, { ...input, idempotencyKey: request.key }))
+          .proposalId;
+      request.proposalId = proposalId;
+      const preview = await previewCorrectionProposals(household.id, [proposalId]);
+      if (
+        !preview.preview_id ||
+        preview.conflicts.length ||
+        preview.changes.length !== 1 ||
+        preview.changes[0]?.purchase_id !== initialPurchase.id ||
+        preview.changes[0]?.proposal_ids.length !== 1 ||
+        preview.changes[0]?.proposal_ids[0] !== proposalId
+      ) {
+        throw new Error("訂正内容を確認できませんでした。会計を開き直してください。");
+      }
+      setDetailConfirmation({ patch: input.patch, reason, proposalId, preview });
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  };
+  const applyDetails = async () => {
+    if (!detailConfirmation?.preview.preview_id || busy.current || stale) return;
+    busy.current = true;
+    setPending(true);
+    setError("");
+    try {
+      await applyCorrectionProposals(
+        household.id,
+        [detailConfirmation.proposalId],
+        detailConfirmation.preview.preview_id,
+      );
+      await onSaved();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  };
+  const cancellingPurchase = confirmation?.replacementTotalYen === 0;
+  const editableWeights = baseline?.weights ?? [];
+  const extraPayer =
+    originalPayer.startsWith("member:") &&
+    !household.members.some(
+      ({ id }) => payerValue({ kind: "MEMBER", memberId: id }) === originalPayer,
+    );
+
   return (
-    <form className="panel ledger-evidence-panel" onSubmit={review} onInput={onDirty}>
-      <h3>会計の訂正</h3>
-      <div className="purchase-review-buttons">
-        <label>
-          訂正後の合計
-          <input
-            required
-            value={amount}
-            type="number"
-            min={-MAX_YEN}
-            max={MAX_YEN}
-            step={1}
-            inputMode="numeric"
-            onChange={(event) => setAmount(event.currentTarget.value)}
-          />
-        </label>
-        <button
-          type="button"
-          className="button button-soft"
-          aria-label="合計の正負を切り替える"
-          onClick={() => {
-            onDirty();
-            setAmount((value) => (value.startsWith("-") ? value.slice(1) : `-${value || "0"}`));
-          }}
-        >
-          ±
-        </button>
-        <label>
-          支払元
-          <select value={payer} onChange={(event) => setPayer(event.currentTarget.value)}>
-            <option value="">変更しない</option>
-            {household.members.map((member) => (
-              <option key={member.id} value={member.id}>
-                {member.displayName}
-              </option>
-            ))}
-            <option value="shared">共用</option>
-          </select>
-        </label>
-      </div>
-      <details>
-        <summary>負担割合の変更</summary>
-        {household.members.map((member) => (
-          <label key={member.id}>
-            {member.displayName}
-            <input
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={2_147_483_647}
-              step={1}
-              value={weights[member.id] ?? ""}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                setWeights((current) => ({ ...current, [member.id]: value }));
-              }}
-            />
-          </label>
-        ))}
-      </details>
-      <label>
-        訂正理由
-        <input
-          required
-          maxLength={500}
-          value={reason}
-          onChange={(event) => setReason(event.currentTarget.value)}
-        />
-      </label>
-      {error && <InlineError message={error} />}
-      <div className="purchase-review-buttons">
-        <button className="button button-soft" type="button" disabled={pending} onClick={onCancel}>
-          キャンセル
-        </button>
-        <button
-          className="button button-primary"
-          type="submit"
-          disabled={
-            pending ||
-            purchase.revision !== expectedRevision ||
-            (Number(amount) === original &&
-              original !== 0 &&
-              !payer &&
-              !Object.values(weights).some((value) => Number(value) > 0))
-          }
-        >
-          確認
-        </button>
-      </div>
-      <ConfirmDialog
-        open={confirmation !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirmation(null);
-        }}
-        title={
-          confirmation?.replacementTotalYen === 0
-            ? "会計を取り消しますか？"
-            : "会計を訂正しますか？"
+    <Dialog.Root
+      open={open}
+      disablePointerDismissal={pending || !clean}
+      onOpenChange={(next) => {
+        if (!next) {
+          requestClose();
+          return;
         }
-        description={`${formatYen(original)} → ${formatYen(confirmation?.replacementTotalYen ?? original)}。差額は今月の精算に反映されます。`}
-        confirmLabel={confirmation?.replacementTotalYen === 0 ? "会計を取り消す" : "訂正する"}
-        onConfirm={save}
-      />
-    </form>
+        setInitialPurchase(purchase);
+        setDraft({ reason: "" });
+        setDetail({});
+        setDetailConfirmation(null);
+        detailAttempt.current = null;
+        setShowWeights(false);
+        setConfirmation(null);
+        setDiscard(false);
+        setError("");
+        onOpen();
+      }}
+    >
+      <Dialog.Trigger ref={trigger} className="text-button" type="button" disabled={disabled}>
+        会計を訂正
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="dialog-backdrop" />
+        <Dialog.Popup
+          className={`dialog-popup ${styles.popup}`}
+          initialFocus={title}
+          finalFocus={trigger}
+        >
+          <header className={styles.header}>
+            <Dialog.Title ref={title} tabIndex={-1}>
+              {discard
+                ? "訂正内容を破棄しますか？"
+                : cancellingPurchase
+                  ? "会計を取り消しますか？"
+                  : confirmation || detailConfirmation
+                    ? "訂正内容の確認"
+                    : "会計の訂正"}
+            </Dialog.Title>
+            {!discard && !confirmation && !detailConfirmation && (
+              <Dialog.Close className="icon-button" aria-label="閉じる" disabled={pending}>
+                <X size={18} aria-hidden="true" />
+              </Dialog.Close>
+            )}
+          </header>
+          {discard ? (
+            <div className={styles.actions}>
+              <button
+                className="button button-soft"
+                type="button"
+                onClick={() => setDiscard(false)}
+              >
+                編集を続ける
+              </button>
+              <button className="button button-primary" type="button" onClick={onCancel}>
+                破棄する
+              </button>
+            </div>
+          ) : detailConfirmation && detailBaseline && baseline ? (
+            <>
+              <RecordedCorrectionSummary
+                baseline={detailBaseline}
+                payer={baseline.payer}
+                patch={detailConfirmation.patch}
+                preview={detailConfirmation.preview}
+                reason={detailConfirmation.reason}
+                categories={household.categories}
+                memberName={memberName}
+              />
+              {(error || stale) && <InlineError message={error || detailHint} />}
+              <div className={styles.actions}>
+                <button
+                  className="button button-soft"
+                  type="button"
+                  disabled={pending}
+                  onClick={() => {
+                    setError("");
+                    setDetailConfirmation(null);
+                  }}
+                >
+                  戻る
+                </button>
+                <button
+                  className="button button-primary"
+                  type="button"
+                  disabled={pending || stale}
+                  onClick={() => void applyDetails()}
+                >
+                  {pending ? "保存中…" : "訂正する"}
+                </button>
+              </div>
+            </>
+          ) : detailBaseline && baseline ? (
+            <form
+              className={styles.form}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void prepareDetails();
+              }}
+            >
+              <RecordedCorrectionFields
+                baseline={detailBaseline}
+                payer={baseline.payer}
+                household={household}
+                draft={detail}
+                onChange={(update) => {
+                  onDirty();
+                  setError("");
+                  setDetail((current) => ({ ...current, ...update }));
+                }}
+                memberName={memberName}
+                disabled={pending || stale}
+              />
+              <label>
+                訂正理由
+                <textarea
+                  required
+                  rows={2}
+                  maxLength={500}
+                  value={draft.reason}
+                  disabled={pending || stale}
+                  onChange={(event) => change({ reason: event.currentTarget.value })}
+                />
+              </label>
+              {error && <InlineError message={error} />}
+              <div className={styles.actions}>
+                <small className={styles.hint} id={hintId}>
+                  {detailHint}
+                </small>
+                <button
+                  className="button button-soft"
+                  type="button"
+                  disabled={pending}
+                  onClick={requestClose}
+                >
+                  キャンセル
+                </button>
+                <button
+                  className="button button-primary"
+                  type="submit"
+                  aria-describedby={detailHint ? hintId : undefined}
+                  disabled={!canPreviewDetails}
+                >
+                  {pending ? "確認中…" : "確認"}
+                </button>
+              </div>
+            </form>
+          ) : confirmation && baseline ? (
+            <>
+              <dl className={styles.summary}>
+                <div>
+                  <dt>合計</dt>
+                  <dd>
+                    {formatYen(baseline.totalYen)}
+                    {confirmation.replacementTotalYen !== baseline.totalYen &&
+                      ` → ${formatYen(confirmation.replacementTotalYen)}`}
+                  </dd>
+                </div>
+                {confirmation.payer && (
+                  <div>
+                    <dt>支払元</dt>
+                    <dd>
+                      {payerLabel(originalPayer)} → {payerLabel(payer)}
+                    </dd>
+                  </div>
+                )}
+                {confirmation.memberAllocations && (
+                  <div>
+                    <dt>訂正後の負担割合</dt>
+                    <dd>
+                      {confirmation.memberAllocations
+                        .map(({ memberId, weight }) => `${memberName(memberId)} ${weight}`)
+                        .join(" / ")}
+                    </dd>
+                  </div>
+                )}
+                <div>
+                  <dt>訂正理由</dt>
+                  <dd>{confirmation.reason}</dd>
+                </div>
+              </dl>
+              {(error || stale) && <InlineError message={error || hint} />}
+              <div className={styles.actions}>
+                <button
+                  className="button button-soft"
+                  type="button"
+                  disabled={pending}
+                  onClick={() => setConfirmation(null)}
+                >
+                  戻る
+                </button>
+                <button
+                  className="button button-primary"
+                  type="button"
+                  disabled={pending || stale}
+                  onClick={() => void save()}
+                >
+                  {pending ? "保存中…" : cancellingPurchase ? "会計を取り消す" : "訂正する"}
+                </button>
+              </div>
+            </>
+          ) : baseline ? (
+            <form
+              className={styles.form}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!canSubmit || !changes) return;
+                setError("");
+                setConfirmation({
+                  ...changes,
+                  householdId: household.id,
+                  purchaseId: initialPurchase.id,
+                  expectedRevision: initialPurchase.revision,
+                  reason,
+                });
+              }}
+            >
+              <section className={styles.fields} aria-label="会計">
+                <div className={styles.amountField}>
+                  <label htmlFor={amountId}>訂正後の合計</label>
+                  <div className={styles.amount}>
+                    <input
+                      id={amountId}
+                      required
+                      value={amount}
+                      type="number"
+                      min={-MAX_YEN}
+                      max={MAX_YEN}
+                      step={1}
+                      inputMode="numeric"
+                      onChange={(event) => change({ amount: event.currentTarget.value })}
+                    />
+                    <button
+                      type="button"
+                      className="button button-soft"
+                      aria-label="合計の正負を切り替える"
+                      onClick={() =>
+                        change({
+                          amount: amount.startsWith("-") ? amount.slice(1) : `-${amount || "0"}`,
+                        })
+                      }
+                    >
+                      ±
+                    </button>
+                  </div>
+                </div>
+                <label>
+                  支払元
+                  <select
+                    value={payer}
+                    disabled={baseline.payer.kind === "UNKNOWN"}
+                    onChange={(event) => change({ payer: event.currentTarget.value })}
+                  >
+                    {baseline.payer.kind === "UNKNOWN" && <option value="unknown">未確認</option>}
+                    {extraPayer && (
+                      <option value={originalPayer}>{payerLabel(originalPayer)}</option>
+                    )}
+                    {household.members.map((member) => (
+                      <option
+                        key={member.id}
+                        value={payerValue({ kind: "MEMBER", memberId: member.id })}
+                      >
+                        {member.displayName}
+                      </option>
+                    ))}
+                    <option value="shared">共用</option>
+                  </select>
+                </label>
+              </section>
+              <fieldset className={styles.allocations}>
+                <legend>
+                  {baseline.weights || showWeights
+                    ? "負担割合"
+                    : baseline.memberAmounts
+                      ? "負担額"
+                      : "負担"}
+                </legend>
+                {baseline.weights || showWeights ? (
+                  <div className={styles.weights}>
+                    {household.members.map((member) => (
+                      <label key={member.id}>
+                        {member.displayName}
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={correctionWeightMax}
+                          step={1}
+                          value={
+                            draft.weights?.[member.id] ??
+                            (baseline.weights
+                              ? String(
+                                  editableWeights.find(({ memberId }) => memberId === member.id)
+                                    ?.weight ?? 0,
+                                )
+                              : "")
+                          }
+                          onChange={(event) =>
+                            change({
+                              weights: {
+                                ...Object.fromEntries(
+                                  editableWeights.map(({ memberId, weight }) => [
+                                    memberId,
+                                    String(weight),
+                                  ]),
+                                ),
+                                ...draft.weights,
+                                [member.id]: event.currentTarget.value,
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <>
+                    {baseline.memberAmounts && baseline.memberAmounts.length > 0 ? (
+                      <dl className={styles.currentShares}>
+                        {baseline.memberAmounts.map(({ memberId, amountYen }) => (
+                          <div key={memberId}>
+                            <dt>{memberName(memberId)}</dt>
+                            <dd>{formatYen(amountYen)}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : (
+                      <span>今の配分を引き継ぐ</span>
+                    )}
+                    <button
+                      className="text-button"
+                      type="button"
+                      disabled={baseline.payer.kind === "UNKNOWN"}
+                      onClick={() => setShowWeights(true)}
+                    >
+                      負担割合を指定する
+                    </button>
+                  </>
+                )}
+              </fieldset>
+              <label>
+                訂正理由
+                <textarea
+                  required
+                  rows={2}
+                  maxLength={500}
+                  value={draft.reason}
+                  onChange={(event) => change({ reason: event.currentTarget.value })}
+                />
+              </label>
+              {error && <InlineError message={error} />}
+              <div className={styles.actions}>
+                <small className={styles.hint} id={hintId}>
+                  {hint}
+                </small>
+                <button className="button button-soft" type="button" onClick={requestClose}>
+                  キャンセル
+                </button>
+                <button
+                  className="button button-primary"
+                  type="submit"
+                  aria-describedby={hint ? hintId : undefined}
+                  disabled={!canSubmit}
+                >
+                  確認
+                </button>
+              </div>
+            </form>
+          ) : currentCorrection.isError ? (
+            <>
+              <InlineError message="現在の会計を取得できませんでした。" />
+              <button
+                className="button button-soft"
+                type="button"
+                onClick={() => void currentCorrection.refetch()}
+              >
+                再試行
+              </button>
+            </>
+          ) : (
+            <output>現在の会計を読み込み中…</output>
+          )}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

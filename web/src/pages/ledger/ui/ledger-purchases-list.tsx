@@ -7,13 +7,15 @@ import { useHouseholdPurchases } from "../../../entities/purchase";
 import { formatTokyoDateTimeLocal, formatYen } from "../../../shared/lib";
 import { InlineError, useConfirm } from "../../../shared/ui";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
+import { canSelectLedgerItems } from "../model/ledger-item-selection";
+import { purchaseSelectionAction, type LedgerSelectionProps } from "../model/ledger-selection-mode";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
 import { getRemainingRefundAmount } from "../model/purchase-correction";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
 import { usePurchaseEvidence } from "../model/use-purchase-evidence";
 import { CorrectRecordedPurchaseForm } from "./correct-recorded-purchase-form";
 import { EditPendingPurchaseForm } from "./edit-pending-purchase-form";
-import { LedgerRangeToggle } from "./ledger-range-toggle";
+import { LedgerSelectionControls } from "./ledger-range-toggle";
 import { PurchaseCorrection } from "./purchase-correction";
 import { PurchaseEditForm } from "./purchase-edit-form";
 import { PurchaseEvidence } from "./purchase-evidence";
@@ -32,6 +34,9 @@ export function LedgerPurchasesList({
   onFiltersChange,
   purchaseBulkEdit,
   ledgerItemBulkEdit,
+  selectionMode,
+  onSelectionModeChange,
+  onSelectionRangeChange,
   purchaseEditor,
   correctionPages,
   loadCorrections,
@@ -46,7 +51,6 @@ export function LedgerPurchasesList({
   loadingMore,
   moreError,
   hasNextPage,
-  loadMore,
   onAdd,
   onUnsavedChanges,
 }: {
@@ -70,12 +74,11 @@ export function LedgerPurchasesList({
   loadingMore: boolean;
   moreError: string;
   hasNextPage: boolean;
-  loadMore: () => void;
   onAdd?: () => void;
   onUnsavedChanges?: (dirty: boolean) => void;
-}) {
+} & LedgerSelectionProps) {
+  const loadingFirstPage = !moreError && (loadingMore || hasNextPage);
   const expandedToggle = useRef<HTMLButtonElement>(null);
-  const [selectRange, setSelectRange] = useState(false);
   const [editingPending, setEditingPending] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState<string | null>(null);
   const [editingRecordedDirty, setEditingRecordedDirty] = useState(false);
@@ -106,7 +109,11 @@ export function LedgerPurchasesList({
     error: evidenceError,
     updateMemo,
     updateRationale,
-  } = usePurchaseEvidence(expanded);
+  } = usePurchaseEvidence(
+    expanded,
+    refreshing || memoEditingId !== null,
+    purchases.find(({ id }) => id === expanded)?.hasEvidence,
+  );
   const visibleExpanded = purchases.some(({ id }) => id === expanded) ? expanded : null;
   const [lastReview, setLastReview] = useState<{
     purchaseId: string;
@@ -175,6 +182,9 @@ export function LedgerPurchasesList({
     setMemoEditingId(null);
     if (editing !== null && editing !== purchaseId && !(await cancelEditing())) return;
     setHighlightedEvidenceItem(null);
+    if (selectionMode?.kind === "items" && purchaseId !== selectionMode.purchaseId) {
+      onSelectionModeChange(null);
+    }
     onFiltersChange({ purchaseId });
     if (
       purchaseId &&
@@ -185,9 +195,19 @@ export function LedgerPurchasesList({
   };
 
   const { pending: bulkPending, selectedItems, toggleSelection } = ledgerItemBulkEdit;
-  const visibleSelectablePurchaseIds = purchases
-    .filter(({ status, reviewStatus }) => status !== "CLOSED" && reviewStatus !== "REJECTED")
-    .map(({ id }) => id);
+  const selectingPurchases = selectionMode?.kind === "purchases";
+  const selectedPurchaseAction = purchases.find(({ id }) =>
+    purchaseBulkEdit.selectedPurchases.has(id),
+  );
+  const selectedAction = selectedPurchaseAction
+    ? purchaseSelectionAction(selectedPurchaseAction)
+    : null;
+  const visibleSelectablePurchaseIds = purchases.flatMap((purchase) => {
+    const action = purchaseSelectionAction(purchase);
+    return action && (!selectedAction || action === selectedAction) ? [purchase.id] : [];
+  });
+  const selectablePurchaseIds = new Set(visibleSelectablePurchaseIds);
+  const selectingItems = selectionMode?.kind === "items";
   return (
     <>
       {reviewComplete && (
@@ -215,13 +235,25 @@ export function LedgerPurchasesList({
           )}
         </section>
       )}
-      {visibleSelectablePurchaseIds.length > 1 && !purchaseBulkEdit.pending && (
-        <LedgerRangeToggle enabled={selectRange} onToggle={() => setSelectRange(!selectRange)} />
+      {!selectingItems && (selectingPurchases || visibleSelectablePurchaseIds.length > 0) && (
+        <LedgerSelectionControls
+          active={selectingPurchases}
+          count={purchaseBulkEdit.selectedCount}
+          unit="件"
+          range={selectionMode?.range ?? false}
+          rangeAvailable={visibleSelectablePurchaseIds.length > 1}
+          busy={purchaseBulkEdit.pending || bulkPending}
+          onToggle={() => onSelectionModeChange(selectingPurchases ? null : { kind: "purchases" })}
+          onToggleRange={onSelectionRangeChange}
+          onClear={purchaseBulkEdit.clearSelection}
+        />
       )}
       <section
-        className={purchases.length === 0 && !loadingMore ? "ledger-list" : "panel ledger-list"}
+        className={
+          purchases.length === 0 && !loadingFirstPage ? "ledger-list" : "panel ledger-list"
+        }
       >
-        {purchases.length === 0 && loadingMore ? (
+        {purchases.length === 0 && loadingFirstPage ? (
           <div className="skeleton-list">
             <i />
             <i />
@@ -282,27 +314,26 @@ export function LedgerPurchasesList({
                 expanded={expanded === purchase.id}
                 toggleRef={visibleExpanded === purchase.id ? expandedToggle : undefined}
                 detailsId={`ledger-purchase-detail-${purchase.id}`}
-                selected={purchaseBulkEdit.selectedPurchases.has(purchase.id)}
-                selectionDisabled={
-                  purchaseBulkEdit.pending ||
-                  purchase.status === "CLOSED" ||
-                  purchase.reviewStatus === "REJECTED"
-                }
-                onSelect={(withRange) =>
-                  purchaseBulkEdit.selectPurchase(
-                    visibleSelectablePurchaseIds,
-                    purchase.id,
-                    withRange || selectRange,
-                  )
+                selecting={selectingPurchases}
+                selection={
+                  selectingPurchases && selectablePurchaseIds.has(purchase.id)
+                    ? {
+                        checked: purchaseBulkEdit.selectedPurchases.has(purchase.id),
+                        disabled: purchaseBulkEdit.pending,
+                        onChange: (withRange) =>
+                          purchaseBulkEdit.selectPurchase(
+                            visibleSelectablePurchaseIds,
+                            purchase.id,
+                            withRange || selectionMode.range,
+                          ),
+                      }
+                    : undefined
                 }
                 onToggle={() => void openPurchase(expanded === purchase.id ? "" : purchase.id)}
               />
               {expanded === purchase.id && (
                 <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>
-                  <div
-                    className="ledger-purchase-columns"
-                    data-with-evidence={purchaseEvidence.length > 0 || Boolean(evidenceError)}
-                  >
+                  <div className="ledger-purchase-columns">
                     <div className="ledger-purchase-items">
                       <div className="ledger-purchase-detail-heading">
                         <h3>品目</h3>
@@ -377,31 +408,26 @@ export function LedgerPurchasesList({
                           買い物を編集
                         </button>
                       ) : null}
-                      {purchase.payer &&
-                        purchase.reviewStatus === "CONFIRMED" &&
-                        (adjusting === purchase.id ? (
-                          <CorrectRecordedPurchaseForm
-                            key={purchase.id}
-                            household={household}
-                            purchase={purchase}
-                            onDirty={() => setEditingRecordedDirty(true)}
-                            onCancel={() => void discardRecordedEdit()}
-                            onSaved={async () => {
-                              setEditingRecordedDirty(false);
-                              setAdjusting(null);
-                              await refresh();
-                            }}
-                          />
-                        ) : (
-                          <button
-                            className="text-button"
-                            type="button"
-                            disabled={memoEditingId !== null}
-                            onClick={() => setAdjusting(purchase.id)}
-                          >
-                            会計を訂正
-                          </button>
-                        ))}
+                      {purchase.payer && purchase.reviewStatus === "CONFIRMED" && (
+                        <CorrectRecordedPurchaseForm
+                          key={purchase.id}
+                          household={household}
+                          purchase={purchase}
+                          open={adjusting === purchase.id}
+                          disabled={memoEditingId !== null}
+                          onOpen={() => setAdjusting(purchase.id)}
+                          onDirty={() => setEditingRecordedDirty(true)}
+                          onCancel={() => {
+                            setEditingRecordedDirty(false);
+                            setAdjusting(null);
+                          }}
+                          onSaved={async () => {
+                            setEditingRecordedDirty(false);
+                            setAdjusting(null);
+                            await refresh();
+                          }}
+                        />
+                      )}
                       {(purchase.recordedAdjustments ?? []).map((adjustment) => (
                         <div className="purchase-correction-entry" key={adjustment.id}>
                           <span>{adjustment.reason}</span>
@@ -465,14 +491,25 @@ export function LedgerPurchasesList({
                           </>
                         );
                       })()}
-                      {editing !== purchase.id &&
-                        purchase.status !== "CLOSED" &&
-                        purchase.reviewStatus !== "REJECTED" &&
-                        purchase.items.length > 1 &&
-                        !bulkPending && (
-                          <LedgerRangeToggle
-                            enabled={selectRange}
-                            onToggle={() => setSelectRange(!selectRange)}
+                      {!selectingPurchases &&
+                        editing !== purchase.id &&
+                        (selectingItems ||
+                          (canSelectLedgerItems(purchase) && purchase.items.length > 0)) && (
+                          <LedgerSelectionControls
+                            active={selectingItems}
+                            count={ledgerItemBulkEdit.selectedCount}
+                            unit="品目"
+                            label="品目をまとめて選択"
+                            range={selectionMode?.range ?? false}
+                            rangeAvailable={purchase.items.length > 1}
+                            busy={bulkPending || purchaseBulkEdit.pending}
+                            onToggle={() =>
+                              onSelectionModeChange(
+                                selectingItems ? null : { kind: "items", purchaseId: purchase.id },
+                              )
+                            }
+                            onToggleRange={onSelectionRangeChange}
+                            onClear={ledgerItemBulkEdit.clearSelection}
                           />
                         )}
                       {editing !== purchase.id &&
@@ -480,41 +517,36 @@ export function LedgerPurchasesList({
                           <div
                             className={`expanded-item ${highlightedEvidenceItem === item.id ? "evidence-item-highlighted" : ""}`}
                             key={item.id}
+                            data-selecting={selectingItems || undefined}
                           >
-                            <input
-                              className="item-select"
-                              type="checkbox"
-                              aria-label={
-                                purchase.status === "CLOSED"
-                                  ? `${item.name}は選択できません`
-                                  : `${item.name}を選択`
-                              }
-                              checked={selectedItems.has(item.id)}
-                              onChange={(event) =>
-                                toggleSelection(
-                                  `purchase:${purchase.id}`,
-                                  purchase.items.map((visibleItem) => visibleItem.id),
-                                  item.id,
-                                  selectRange ||
-                                    (event.nativeEvent instanceof MouseEvent &&
-                                      event.nativeEvent.shiftKey),
-                                )
-                              }
-                              disabled={
-                                editing === purchase.id ||
-                                bulkPending ||
-                                purchase.status === "CLOSED" ||
-                                purchase.reviewStatus === "REJECTED"
-                              }
-                            />
-                            <span>{item.name}</span>
-                            <span>
+                            {selectingItems && canSelectLedgerItems(purchase) && (
+                              <label className="ledger-item-select-control">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`${item.name}を選択`}
+                                  checked={selectedItems.has(item.id)}
+                                  onChange={(event) =>
+                                    toggleSelection(
+                                      `purchase:${purchase.id}`,
+                                      purchase.items.map((visibleItem) => visibleItem.id),
+                                      item.id,
+                                      selectionMode.range ||
+                                        (event.nativeEvent instanceof MouseEvent &&
+                                          event.nativeEvent.shiftKey),
+                                    )
+                                  }
+                                  disabled={bulkPending}
+                                />
+                              </label>
+                            )}
+                            <span className="expanded-item-name">{item.name}</span>
+                            <span className="expanded-item-category">
                               {household.categories.find(
                                 (category) => category.id === item.categoryId,
                               )?.name ?? "未分類"}
                             </span>
                             <b>{formatYen(item.amountYen)}</b>
-                            <span>
+                            <span className="expanded-item-allocation">
                               {purchase.payer
                                 ? item.memberAllocations
                                     ?.map(({ memberId, amountYen }) => {
@@ -628,52 +660,11 @@ export function LedgerPurchasesList({
           ))
         )}
       </section>
-      {moreError && <InlineError message={moreError} />}
       {subscriptionError && (
         <div className={styles.more}>
           <InlineError message={subscriptionError} />
           <button className="button button-soft" type="button" onClick={retrySubscription}>
             リアルタイム更新を再接続
-          </button>
-        </div>
-      )}
-      {moreError && !hasNextPage && (
-        <div className={styles.more}>
-          <button
-            className="button button-soft"
-            type="button"
-            disabled={refreshing}
-            onClick={refresh}
-          >
-            {refreshing ? "読み込み中" : "取得を再試行"}
-          </button>
-        </div>
-      )}
-      {hasNextPage && !moreError && (
-        <div className={styles.more}>
-          <button
-            className="button button-soft"
-            type="button"
-            disabled={loadingMore || refreshing}
-            onClick={loadMore}
-          >
-            {loadingMore || refreshing
-              ? "読み込み中"
-              : filtersActive
-                ? "検索結果をさらに読み込む"
-                : "古い記録を読み込む"}
-          </button>
-        </div>
-      )}
-      {moreError && hasNextPage && (
-        <div className={styles.more}>
-          <button
-            className="button button-soft"
-            type="button"
-            disabled={loadingMore || refreshing}
-            onClick={loadMore}
-          >
-            {loadingMore || refreshing ? "読み込み中" : "取得を再試行"}
           </button>
         </div>
       )}

@@ -50,6 +50,17 @@ const rows = [
     refundYen: 1_200,
   },
 ];
+const crowdedRows = [
+  ...rows,
+  ...Array.from({ length: 15 }, (_, index) => ({
+    period: december,
+    categoryId: `sample-${index}`,
+    categoryName: `カテゴリ${index} ${index === 12 ? longName : ""}`,
+    amountYen: 100,
+    expenseYen: 100,
+    refundYen: 0,
+  })),
+];
 const pendingRows = [
   ...rows,
   {
@@ -62,7 +73,7 @@ const pendingRows = [
   },
 ];
 
-function Screen() {
+function Screen({ crowded = false }: { crowded?: boolean }) {
   const [selection, setSelection] = useState({ month: january, includePending: false });
   return (
     <SpendingAnalysis {...selection} onSelection={setSelection}>
@@ -71,7 +82,8 @@ function Screen() {
         householdId={householdId}
         months={months}
         onSelection={setSelection}
-        rows={selection.includePending ? pendingRows : rows}
+        rows={crowded ? crowdedRows : selection.includePending ? pendingRows : rows}
+        colors={crowded ? { food: 4 } : undefined}
         pendingWithoutItemsCount={selection.includePending && selection.month === january ? 1 : 0}
       />
     </SpendingAnalysis>
@@ -82,6 +94,14 @@ export const Monthly: Story = {
   render: () => (
     <StorySurface>
       <Screen />
+    </StorySurface>
+  ),
+};
+
+export const CategoryDensity: Story = {
+  render: () => (
+    <StorySurface>
+      <Screen crowded />
     </StorySurface>
   ),
 };

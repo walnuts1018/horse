@@ -39,3 +39,11 @@ export type {
   StatementRefundCorrectionsQuery,
   StatementRefundCorrectionsQuery$data,
 } from "../../shared/api";
+
+export {
+  applyCorrectionProposals,
+  CORRECTION_BATCH_LIMIT,
+  listCorrectionProposals,
+  previewCorrectionProposals,
+} from "./api/correction-proposals";
+export type { CorrectionPreview, CorrectionProposal } from "./api/correction-proposals";

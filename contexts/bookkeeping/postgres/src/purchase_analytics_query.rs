@@ -2,7 +2,7 @@ use bookkeeping_domain::review::ReviewStatus;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
-use diesel::{ExpressionMethods, JoinOnDsl, QueryDsl};
+use diesel::{ExpressionMethods, JoinOnDsl, QueryDsl, dsl::sql, sql_types::Text};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
 
@@ -179,7 +179,7 @@ pub async fn purchase_analytics(
         .select((
             purchases::id,
             purchases::occurred_at,
-            purchases::merchant,
+            sql::<Text>("merchant_reporting_name(purchases.household_id, purchases.merchant)"),
             purchases::payment_account_id,
         ))
         .load::<(Uuid, DateTime<Utc>, String, Option<Uuid>)>(&mut conn)

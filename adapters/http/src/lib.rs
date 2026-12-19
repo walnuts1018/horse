@@ -1,6 +1,10 @@
+mod category_colors;
 mod household_export;
+mod merchant_aliases;
 mod mcp;
 mod purchase_correction_approvals;
+mod purchase_memo;
+mod purchase_correction_baseline;
 pub use mcp::gateway::{McpGatewayConfig, router as mcp_gateway_router};
 
 use async_graphql::{Data, http::ALL_WEBSOCKET_PROTOCOLS};
@@ -116,10 +120,36 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             "/purchases/correction-proposals/apply",
             post(purchase_correction_approvals::apply_web).layer(same_origin.clone()),
         )
+        .route(
+            "/purchases/category-colors/{household}",
+            get(category_colors::list).post(category_colors::change.layer(same_origin.clone())),
+        )
+        .route(
+            "/purchases/merchant-aliases/{household}",
+            get(merchant_aliases::list).post(merchant_aliases::change.layer(same_origin.clone())),
+        )
+        .route(
+            "/purchases/merchant-spending/{household}",
+            get(merchant_aliases::spending),
+        )
         .route("/events", get(events))
         .route(
             "/exports/households/{household}",
             get(household_export::download),
+        )
+        .route(
+            "/purchases/{id}/correction-baseline",
+            get(purchase_correction_baseline::read),
+        )
+        .route(
+            "/purchases/{id}/correction-draft",
+            post(purchase_correction_baseline::draft).layer(same_origin.clone()),
+        )
+        .route(
+            "/purchases/{id}/memo",
+            get(purchase_memo::read)
+                .put(purchase_memo::update.layer(same_origin.clone()))
+                .layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
         )
         .route(
             "/purchases/{id}/evidence",

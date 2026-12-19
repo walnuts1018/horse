@@ -34,11 +34,74 @@ pub async fn correct_recorded_purchase(
 ) -> Result<Uuid, WorkflowFailure<WorkflowRejection, String>> {
     with_transaction(pool, move |conn| Box::pin(correct(conn, command)))
         .await
-        .map_err(|error| match error {
-            TransactionError::Workflow(error) => error,
-            TransactionError::Database(error) => WorkflowFailure::Infrastructure(error.to_string()),
-            TransactionError::Pool(error) => WorkflowFailure::Infrastructure(error.to_string()),
+        .map_err(map_transaction_error)
+}
+
+pub struct RecordedPurchaseBaseline {
+    pub revision: i64,
+    pub payer: PurchasePayer,
+    pub total_yen: i64,
+    pub member_amounts: BTreeMap<Uuid, i64>,
+}
+
+pub async fn read_recorded_purchase_baseline(
+    pool: &PgPool,
+    actor: Uuid,
+    purchase: Uuid,
+) -> Result<RecordedPurchaseBaseline, WorkflowFailure<WorkflowRejection, String>> {
+    with_transaction(pool, move |conn| {
+        Box::pin(async move {
+            let household = purchases::table
+                .find(purchase)
+                .select(purchases::household_id)
+                .first::<Uuid>(conn)
+                .await
+                .optional()?
+                .ok_or_else(not_found)?;
+            if !household_postgres::household_access::lock_household_for_share(conn, household)
+                .await?
+            {
+                return Err(not_found());
+            }
+            let role =
+                household_postgres::household_access::active_member_role(conn, household, actor)
+                    .await?;
+            authorize(role.as_deref(), Operation::FinancialData).map_err(|_| not_found())?;
+            // 訂正と同じ会計行をロックし、会計の版と精算に反映済みの差額を同じ時点で読む。
+            let revision = purchases::table
+                .find(purchase)
+                .filter(purchases::household_id.eq(household))
+                .filter(purchases::status.eq("POSTED"))
+                .filter(purchases::review_status.eq("confirmed"))
+                .for_share()
+                .select(purchases::revision)
+                .first::<i64>(conn)
+                .await
+                .optional()?
+                .ok_or_else(not_found)?;
+            let original = load_purchase_payer(conn, household, purchase)
+                .await?
+                .ok_or_else(not_found)?;
+            let (payer, member_amounts, total_yen) =
+                effective_balances(conn, household, purchase, original).await?;
+            Ok(RecordedPurchaseBaseline {
+                revision,
+                payer,
+                total_yen,
+                member_amounts,
+            })
         })
+    })
+    .await
+    .map_err(map_transaction_error)
+}
+
+fn map_transaction_error(error: TxError) -> WorkflowFailure<WorkflowRejection, String> {
+    match error {
+        TransactionError::Workflow(error) => error,
+        TransactionError::Database(error) => WorkflowFailure::Infrastructure(error.to_string()),
+        TransactionError::Pool(error) => WorkflowFailure::Infrastructure(error.to_string()),
+    }
 }
 
 async fn correct(

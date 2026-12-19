@@ -96,17 +96,27 @@
 }
 
 .spending-totals {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.35rem 0.9rem;
+  display: grid;
+  grid-template-areas: "total" "refund";
+  min-inline-size: 0;
+  gap: 0.15rem;
+  text-align: end;
   color: var(--muted);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
 .spending-totals b {
+  grid-area: total;
   color: var(--ink);
+}
+
+.spending-refund {
+  grid-area: refund;
+}
+
+.spending-coverage {
+  font-size: 0.875rem;
 }
 
 .spending-month-breakdown {
@@ -166,10 +176,19 @@
 
 .spending-legend {
   min-width: 0;
+  block-size: 8rem;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: auto;
   width: 100%;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.spending-legend-empty {
+  align-content: center;
+  text-align: center;
 }
 
 .spending-legend li + li {
@@ -299,6 +318,10 @@
 @media (width >= 42rem) {
   .spending-month-breakdown {
     grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr);
+  }
+
+  .spending-legend {
+    block-size: 15rem;
   }
 }
 

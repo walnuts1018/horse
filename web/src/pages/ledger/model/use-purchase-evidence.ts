@@ -12,7 +12,11 @@ type PurchaseEvidenceResult = {
   error: string;
 };
 
-export function usePurchaseEvidence(purchaseId: string | null) {
+export function usePurchaseEvidence(
+  purchaseId: string | null,
+  refreshing: boolean,
+  hasEvidence: boolean | undefined,
+) {
   const [result, setResult] = useState<PurchaseEvidenceResult>(() => ({
     purchaseId: null,
     evidence: [],
@@ -20,16 +24,18 @@ export function usePurchaseEvidence(purchaseId: string | null) {
   }));
 
   useEffect(() => {
-    if (!purchaseId) return;
+    if (!purchaseId || refreshing) return;
     const controller = new AbortController();
     void readPurchaseEvidence(purchaseId, controller.signal)
-      .then((evidence) => setResult({ purchaseId, evidence, error: "" }))
+      .then((evidence) => {
+        if (!controller.signal.aborted) setResult({ purchaseId, evidence, error: "" });
+      })
       .catch((reason) => {
         if (!controller.signal.aborted)
           setResult({ purchaseId, evidence: [], error: errorMessage(reason) });
       });
     return () => controller.abort();
-  }, [purchaseId]);
+  }, [purchaseId, refreshing, hasEvidence]);
 
   const evidence = result.purchaseId === purchaseId ? result.evidence : [];
   const error = result.purchaseId === purchaseId ? result.error : "";

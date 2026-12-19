@@ -7,6 +7,7 @@ import {
   type BulkUpdatePurchasesMutation$variables,
 } from "../../../entities/purchase";
 import { errorMessage, parseTokyoDateTimeLocal } from "../../../shared/lib";
+import { purchaseSelectionAction } from "./ledger-selection-mode";
 
 type PurchaseBulkPatch = BulkUpdatePurchasesMutation$variables["input"]["targets"][number]["patch"];
 
@@ -72,7 +73,13 @@ export function usePurchaseBulkEdit({
     selection.scope === selectionScope
       ? selection
       : { scope: selectionScope, ids: EMPTY_SELECTION_IDS, anchor: null };
-  const selectedPurchases = currentSelection.ids;
+  const selectedPurchases = new Set(
+    purchases.flatMap((purchase) =>
+      currentSelection.ids.has(purchase.id) && purchaseSelectionAction(purchase)
+        ? [purchase.id]
+        : [],
+    ),
+  );
   const canApply = !purchases.some(
     (purchase) =>
       selectedPurchases.has(purchase.id) &&
@@ -104,10 +111,14 @@ export function usePurchaseBulkEdit({
           )
         : null;
     const additions = range?.filter((targetId) => !selectedPurchases.has(targetId)) ?? [];
-    if (selectedPurchases.size + additions.length > 100) {
+    if (
+      selectedPurchases.size + additions.length > 100 ||
+      (!range && !selectedPurchases.has(id) && selectedPurchases.size >= 100)
+    ) {
       patchForm({ error: "一括変更は100件までです" });
       return;
     }
+    if (targetIndex < 0) return;
     const next = new Set(selectedPurchases);
     if (range) range.forEach((targetId) => next.add(targetId));
     else if (next.has(id)) next.delete(id);
@@ -228,6 +239,15 @@ export function usePurchaseBulkEdit({
     selectedCount: selectedPurchases.size,
     selectPurchase,
     clearSelection,
+    resetDraft: () =>
+      patchForm({
+        merchantActive: false,
+        merchant: "",
+        occurredAtActive: false,
+        occurredAt: "",
+        paymentAccountId: "",
+        error: "",
+      }),
     merchantActive: currentForm.merchantActive,
     setMerchantActive: (value: boolean) => patchForm({ merchantActive: value }),
     merchant: currentForm.merchant,

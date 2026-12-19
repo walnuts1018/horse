@@ -12,6 +12,7 @@ import {
 import { ManageCategoriesSection } from "./manage-categories-section";
 import { ManageDefaultAllocationSection } from "./manage-default-allocation-section";
 import { ManageHouseholdInvitations } from "./manage-household-invitations";
+import { ManageMerchantAliases } from "./manage-merchant-aliases";
 import { ManagePaymentIdentifiers } from "./manage-payment-identifiers";
 import { SettingsDataSection } from "./settings-data-section";
 import { SettingsMembersSection } from "./settings-members-section";
@@ -47,7 +48,10 @@ export function SettingsPage({
     (member) => member.id === viewerMemberId && member.role === "OWNER",
   );
   const activeTab =
-    !isOwner && (requestedTab === "accounts" || requestedTab === "data") ? "members" : requestedTab;
+    !isOwner &&
+    (requestedTab === "accounts" || requestedTab === "data" || requestedTab === "merchants")
+      ? "members"
+      : requestedTab;
   const navigation = useSettingsNavigation(activeTab, onSelectTab);
   const changes = useSettingsChangeTracking();
   const mutations = useSettingsMutations({
@@ -106,6 +110,7 @@ export function SettingsPage({
       </Tabs.Panel>
       <Tabs.Panel value="catalog" keepMounted className={styles.settingsLayout}>
         <ManageCategoriesSection
+          householdId={household.id}
           categories={household.categories}
           categoryName={mutations.categoryName}
           disabled={isPending("settings")}
@@ -117,6 +122,17 @@ export function SettingsPage({
           onFormDirty={changes.markFormDirty}
           onFormClean={changes.markFormClean}
         />
+      </Tabs.Panel>
+      <Tabs.Panel value="merchants" keepMounted className={styles.settingsLayout}>
+        {isOwner && (
+          <ManageMerchantAliases
+            key={household.id}
+            householdId={household.id}
+            enabled={activeTab === "merchants"}
+            onClean={() => changes.markFormClean("merchant-aliases")}
+            onPending={(pending) => changes.setPending("merchant-aliases", pending)}
+          />
+        )}
       </Tabs.Panel>
       <Tabs.Panel value="data" className={styles.settingsLayout}>
         <SettingsDataSection

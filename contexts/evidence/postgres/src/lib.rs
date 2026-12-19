@@ -5,4 +5,5 @@ pub mod document_registration;
 pub mod link_rationales;
 pub mod observation_ingestion;
 pub mod observation_node_batch_query;
+pub mod purchase_memos;
 pub mod receipt_uploads;

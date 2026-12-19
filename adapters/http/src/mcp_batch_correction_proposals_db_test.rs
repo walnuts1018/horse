@@ -1,0 +1,100 @@
+use super::*;
+use diesel::{ExpressionMethods, QueryDsl, QueryableByName, sql_query, sql_types::BigInt};
+use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
+use horse_postgres_common::schema::public::{purchase_items, purchases};
+
+#[derive(QueryableByName)]
+struct Count {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+#[tokio::test]
+async fn proposals_are_atomic_and_replay_after_purchase_changes() {
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    let household_id = Uuid::from_u128(1);
+    let member_id = Uuid::from_u128(2);
+    let mut conn = pool.get().await.unwrap();
+    conn.batch_execute(
+        "INSERT INTO households (id, name) VALUES ('00000000-0000-0000-0000-000000000001','Test');
+         INSERT INTO members (id, oidc_subject, display_name)
+            VALUES ('00000000-0000-0000-0000-000000000002','test-subject','Owner');
+         INSERT INTO household_members (household_id, member_id, role)
+            VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','OWNER');
+         INSERT INTO purchases (id, household_id, created_by, occurred_at, merchant, status,
+                                allocation_rule_version, review_status, confirmed_by_member_id, confirmed_at)
+         SELECT id::uuid, '00000000-0000-0000-0000-000000000001',
+                '00000000-0000-0000-0000-000000000002', '2026-01-10T01:00:00Z',
+                'Shop', 'POSTED', 0, 'confirmed', '00000000-0000-0000-0000-000000000002',
+                '2026-01-10T02:00:00Z'
+         FROM (VALUES ('00000000-0000-0000-0000-000000000004'),
+                      ('00000000-0000-0000-0000-000000000005')) AS v(id);
+         INSERT INTO purchase_items (id, household_id, purchase_id, name, amount_yen)
+         SELECT item::uuid, '00000000-0000-0000-0000-000000000001', purchase::uuid, 'Item', 900
+         FROM (VALUES ('00000000-0000-0000-0000-000000000014','00000000-0000-0000-0000-000000000004'),
+                      ('00000000-0000-0000-0000-000000000015','00000000-0000-0000-0000-000000000005'))
+            AS v(item,purchase);",
+    ).await.unwrap();
+    let households = [HouseholdContext {
+        household_id,
+        actor_id: member_id,
+        name: "Test".into(),
+    }];
+    let corrections = |purchase, item| {
+        json!({
+            "purchase_id":Uuid::from_u128(purchase),
+            "expected_revision":1,
+            "payer":{"kind":"shared"},
+            "items":[{"item_id":Uuid::from_u128(item),"name":"Item","amount_yen":1000}],
+            "reason":"Receipt amount",
+        })
+    };
+    let mut input = json!({
+        "household_id":household_id,
+        "idempotency_key":"receipt-amount-batch",
+        "corrections":[corrections(4,0x14),corrections(5,0x15)],
+    });
+    let send =
+        async |value: &Value| propose_batch(&pool, &households, value.as_object().cloned()).await;
+    input["corrections"][1]["items"][0]["category_id"] = json!(Uuid::from_u128(70));
+    let error = send(&input).await.unwrap_err();
+    assert_eq!(error.data.unwrap()["correction_index"], 1);
+    let count = sql_query("SELECT count(*) AS count FROM mcp_purchase_correction_proposals")
+        .get_result::<Count>(&mut *conn)
+        .await
+        .unwrap()
+        .count;
+    assert_eq!(count, 0);
+
+    input["corrections"][1]["items"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("category_id");
+    let result = send(&input).await.unwrap().structured_content.unwrap();
+    assert_eq!(result["proposals"].as_array().unwrap().len(), 2);
+    assert_eq!(result["applied"], false);
+    let amount = purchase_items::table
+        .find(Uuid::from_u128(0x14))
+        .select(purchase_items::amount_yen)
+        .first::<i64>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(amount, 900);
+    diesel::update(purchases::table.find(Uuid::from_u128(4)))
+        .set(purchases::revision.eq(2_i64))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(&input).await.unwrap().structured_content.unwrap(),
+        result
+    );
+    input["corrections"][0]["reason"] = json!("Different replacement");
+    assert!(send(&input).await.is_err());
+    drop(conn);
+    postgres.terminate().await.unwrap();
+}

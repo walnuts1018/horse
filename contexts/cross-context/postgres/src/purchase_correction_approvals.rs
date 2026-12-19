@@ -63,6 +63,8 @@ struct Proposal {
     #[diesel(sql_type = SqlUuid)]
     id: Uuid,
     #[diesel(sql_type = SqlUuid)]
+    proposed_by: Uuid,
+    #[diesel(sql_type = SqlUuid)]
     purchase_id: Uuid,
     #[diesel(sql_type = BigInt)]
     base_revision: i64,
@@ -97,7 +99,7 @@ fn proposal_status(row: &Proposal) -> &'static str {
 }
 
 const SELECT_PROPOSALS: &str = "
-SELECT q.id, q.purchase_id, q.base_revision, p.revision AS current_revision,
+SELECT q.id, q.proposed_by, q.purchase_id, q.base_revision, p.revision AS current_revision,
        p.merchant, p.occurred_at, q.reason, q.previous, q.proposed, q.created_at,
        (q.approval IS NOT NULL) AS applied,
        (p.status = 'POSTED' AND p.review_status = 'confirmed') AS confirmed
@@ -241,7 +243,7 @@ pub async fn list(
             authorize_actor(conn, actor).await?;
             let mut rows = sql_query(format!(
                 "{SELECT_PROPOSALS}
-             AND q.approval IS NULL AND ($2::uuid IS NULL OR q.id > $2)
+             AND q.approval IS NULL AND NOT (q.proposed ? 'webPatch') AND ($2::uuid IS NULL OR q.id > $2)
              ORDER BY q.id LIMIT $3"
             ))
             .bind::<SqlUuid, _>(actor.household_id)
@@ -397,19 +399,19 @@ pub async fn apply(
 }
 
 #[derive(QueryableByName)]
-struct SupportedPurchase {
+pub(crate) struct SupportedPurchase {
     #[diesel(sql_type = BigInt)]
-    total_yen: i64,
+    pub(crate) total_yen: i64,
     #[diesel(sql_type = Bool)]
-    financial_history: bool,
+    pub(crate) financial_history: bool,
 }
 
-async fn eligible(
+pub(crate) async fn eligible(
     conn: &mut AsyncPgConnection,
-    actor: Actor,
-    row: &Proposal,
-) -> Result<SupportedPurchase, TxError> {
-    Ok(sql_query("
+    household: Uuid,
+    purchase: Uuid,
+) -> Result<SupportedPurchase, diesel::result::Error> {
+    sql_query("
         SELECT COALESCE((SELECT sum(i.amount_yen)::bigint FROM purchase_items i
                          WHERE i.household_id = $1 AND i.purchase_id = $2), 0) AS total_yen,
                (EXISTS(SELECT 1 FROM journals WHERE household_id = $1 AND source_id = $2)
@@ -420,9 +422,9 @@ async fn eligible(
                 OR NOT EXISTS(SELECT 1 FROM purchase_payers WHERE household_id = $1
                               AND purchase_id = $2 AND kind IN ('MEMBER', 'SHARED'))) AS financial_history
     ")
-    .bind::<SqlUuid, _>(actor.household_id)
-    .bind::<SqlUuid, _>(row.purchase_id)
-    .get_result::<SupportedPurchase>(conn).await?)
+    .bind::<SqlUuid, _>(household)
+    .bind::<SqlUuid, _>(purchase)
+    .get_result::<SupportedPurchase>(conn).await
 }
 
 fn conflict(row: &Proposal, reason: &str) -> ProposalConflict {
@@ -445,6 +447,22 @@ fn initial_preview() -> Preview {
         shared_after_yen: 0,
         unknown_before_yen: 0,
         unknown_after_yen: 0,
+    }
+}
+
+enum PreparedCorrection {
+    Replacement(Box<EditPendingPurchase>),
+    Fields(Box<crate::selective_purchase_correction::PatchPlan>),
+}
+
+fn map_patch_error(error: crate::selective_purchase_correction::TxError) -> TxError {
+    match error {
+        TransactionError::Workflow(crate::selective_purchase_correction::Error::Persistence) => {
+            fail(Error::Persistence)
+        }
+        TransactionError::Workflow(_) => fail(Error::Conflict),
+        TransactionError::Database(error) => TransactionError::Database(error),
+        TransactionError::Pool(error) => TransactionError::Pool(error),
     }
 }
 
@@ -474,6 +492,9 @@ async fn evaluate(
     let mut commands = Vec::new();
     let as_of = Utc::now();
     for row in rows {
+        if row.proposed.get("webPatch").is_some() && row.proposed_by != actor.member_id {
+            return Err(fail(Error::Forbidden));
+        }
         if row.applied || row.base_revision != row.current_revision || !row.confirmed {
             summary.conflicts.push(conflict(
                 &row,
@@ -489,11 +510,48 @@ async fn evaluate(
             summary.conflicts.push(conflict(&row, "multiple_proposals"));
             continue;
         }
-        let eligibility = eligible(conn, actor, &row).await?;
+        let eligibility = eligible(conn, actor.household_id, row.purchase_id).await?;
         if eligibility.financial_history {
             summary
                 .conflicts
                 .push(conflict(&row, "unsupported_purchase"));
+            continue;
+        }
+        if let Some(web_patch) = row.proposed.get("webPatch") {
+            let Ok(patch) = serde_json::from_value(web_patch.clone()) else {
+                summary.conflicts.push(conflict(&row, "invalid_proposal"));
+                continue;
+            };
+            let planned = match crate::selective_purchase_correction::plan(
+                conn,
+                actor.household_id,
+                row.purchase_id,
+                row.base_revision,
+                &patch,
+                as_of,
+            )
+            .await
+            .map_err(map_patch_error)
+            {
+                Ok(plan) => plan,
+                Err(TransactionError::Workflow(Exit::Failure(Error::Conflict))) => {
+                    summary.conflicts.push(conflict(&row, "invalid_proposal"));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            summary.changes.push(Change {
+                proposal_ids: vec![row.id],
+                purchase_id: row.purchase_id,
+                merchant: row.merchant.clone(),
+                before_yen: eligibility.total_yen,
+                after_yen: planned.total,
+                before_occurred_at: row.occurred_at,
+                after_occurred_at: planned.occurred_at,
+                previous: row.previous.clone(),
+                proposed: planned.display.clone(),
+            });
+            commands.push((row, PreparedCorrection::Fields(Box::new(planned))));
             continue;
         }
         let Some(command) = build(
@@ -538,7 +596,7 @@ async fn evaluate(
             previous: row.previous.clone(),
             proposed: row.proposed.clone(),
         });
-        commands.push((row, command));
+        commands.push((row, PreparedCorrection::Replacement(Box::new(command))));
     }
     if !summary.conflicts.is_empty() {
         return Ok(summary);
@@ -563,13 +621,21 @@ async fn evaluate(
                 .bind::<SqlUuid, _>(actor.household_id)
                 .bind::<SqlUuid, _>(row.purchase_id)
                 .get_result::<StateSnapshot>(conn).await?.prior;
-            crate::simple_purchase::replace_purchase_in_transaction(conn, command, true)
-                .await
-                .map_err(|error| match error {
-                    TransactionError::Workflow(_) => fail(Error::Conflict),
-                    TransactionError::Database(error) => TransactionError::Database(error),
-                    TransactionError::Pool(error) => TransactionError::Pool(error),
-                })?;
+            match command {
+                PreparedCorrection::Replacement(command) => {
+                    crate::simple_purchase::replace_purchase_in_transaction(conn, *command, true)
+                        .await
+                        .map_err(|error| match error {
+                            TransactionError::Workflow(_) => fail(Error::Conflict),
+                            TransactionError::Database(error) => TransactionError::Database(error),
+                            TransactionError::Pool(error) => TransactionError::Pool(error),
+                        })?;
+                }
+                PreparedCorrection::Fields(planned) => {
+                    crate::selective_purchase_correction::apply(conn,*planned,actor.member_id,as_of)
+                        .await.map_err(map_patch_error)?;
+                }
+            }
             sql_query("UPDATE mcp_purchase_correction_proposals SET approval = $3 WHERE household_id = $1 AND id = $2")
                 .bind::<SqlUuid, _>(actor.household_id)
                 .bind::<SqlUuid, _>(row.id)

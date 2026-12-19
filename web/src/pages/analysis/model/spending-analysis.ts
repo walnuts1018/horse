@@ -64,7 +64,11 @@ function add(
 const zero: SpendingTotals = { expenseYen: 0, refundYen: 0, amountYen: 0 };
 const categoryKey = (row: SpendingRow) => row.categoryId ?? "__uncategorized";
 
-export function spendingSeries(months: readonly string[], rows: readonly SpendingRow[]) {
+export function spendingSeries(
+  months: readonly string[],
+  rows: readonly SpendingRow[],
+  colors: Readonly<Record<string, number>> = {},
+) {
   const byMonth = new Map(months.map((month) => [month, new Map<string, SpendingRow>()]));
   const categoryTotals = new Map<string, number>();
   for (const row of rows) {
@@ -82,7 +86,7 @@ export function spendingSeries(months: readonly string[], rows: readonly Spendin
     const categories: SpendingCategory[] = Array.from(entries, ([key, row]) => ({
       ...row,
       key,
-      color: (categoryOrder.get(key) ?? 0) % 6,
+      color: colors[key] ?? (categoryOrder.get(key) ?? 0) % 6,
     }));
     categories.sort((a, b) => (categoryOrder.get(a.key) ?? 0) - (categoryOrder.get(b.key) ?? 0));
     return { month, categories, ...categories.reduce(add, zero) };

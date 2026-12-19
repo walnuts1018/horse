@@ -108,13 +108,15 @@ export function SpendingCharts({
   rows,
   months,
   pendingWithoutItemsCount = 0,
+  colors,
 }: Controls & {
   householdId: string;
   rows: readonly SpendingRow[];
   months?: readonly string[];
   pendingWithoutItemsCount?: number;
+  colors?: Readonly<Record<string, number>>;
 }) {
-  const series = spendingSeries(months ?? spendingMonths(month), rows);
+  const series = spendingSeries(months ?? spendingMonths(month), rows, colors);
   const selected = series.find((row) => row.month === month);
   const titleId = useId();
   if (!selected) return null;
@@ -124,17 +126,25 @@ export function SpendingCharts({
         <div className="spending-card-heading">
           <h2 id={titleId}>カテゴリ別</h2>
           <div className="spending-totals">
-            {selected.refundYen > 0 && <span>返金・マイナス {formatYen(-selected.refundYen)}</span>}
+            <span className="spending-refund" aria-hidden={selected.refundYen <= 0}>
+              {selected.refundYen > 0
+                ? `返金・マイナス ${formatYen(-selected.refundYen)}`
+                : "\u00a0"}
+            </span>
             <b>差引 {formatYen(selected.amountYen)}</b>
           </div>
         </div>
-        {pendingWithoutItemsCount > 0 && (
-          <p className="spending-empty">品目なしの未確認 {pendingWithoutItemsCount}件</p>
+        {includePending && (
+          <p className="spending-empty spending-coverage" aria-hidden={!pendingWithoutItemsCount}>
+            {pendingWithoutItemsCount > 0
+              ? `品目なしの未確認 ${pendingWithoutItemsCount}件`
+              : "\u00a0"}
+          </p>
         )}
         <div className="spending-month-breakdown">
           <Donut householdId={householdId} data={selected} includePending={includePending} />
           {selected.categories.length ? (
-            <ul className="spending-legend">
+            <ul className="spending-legend" key={month}>
               {selected.categories.map((row) => (
                 <li key={row.key}>
                   <Link
@@ -160,7 +170,9 @@ export function SpendingCharts({
               ))}
             </ul>
           ) : (
-            <p className="spending-empty">この月の支出はありません</p>
+            <p className="spending-empty spending-legend spending-legend-empty">
+              この月の支出はありません
+            </p>
           )}
         </div>
       </section>

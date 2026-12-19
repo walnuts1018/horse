@@ -1,6 +1,8 @@
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { LedgerSelectionMode, LedgerSelectionTarget } from "../model/ledger-selection-mode";
+
 import { useHouseholdPurchases } from "../../../entities/purchase";
 import { readTags } from "../../../entities/tag";
 import {
@@ -11,13 +13,15 @@ import {
 } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
+import { SwipeTabPanel } from "../../../shared/ui/swipe-tab-panel";
 import { useBulkDeletePurchaseItemsMutation } from "../api/bulk-delete-purchase-items";
 import { useUnmatchedObservations } from "../api/observation/use-unmatched-observations";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { toPurchaseAmountVariables, type LedgerSearch } from "../model/ledger-search";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
-import { LedgerFilters } from "./ledger-filters";
+import { LedgerConnectionFooter } from "./ledger-connection-footer";
+import { LedgerFilters, ledgerViewTabs } from "./ledger-filters";
 import { LedgerItemBulkActions } from "./ledger-item-bulk-actions";
 import { LedgerItemsList } from "./ledger-items-list";
 import { LedgerPurchasesList } from "./ledger-purchases-list";
@@ -169,6 +173,7 @@ export function LedgerPage({
     subscriptionError,
     retrySubscription,
     hasNextPage,
+    pageCursor,
     totalCount,
     correctionPages,
     loadCorrections,
@@ -228,6 +233,18 @@ export function LedgerPage({
     minimumAmount,
     maximumAmount,
   ]);
+  const [selectionSession, setSelectionSession] = useState<{
+    scope: string;
+    mode: LedgerSelectionMode;
+  } | null>(null);
+  const selectionMode =
+    selectionSession?.scope === selectionKey &&
+    (selectionSession.mode.kind === "purchases" ||
+      !selectionSession.mode.purchaseId ||
+      selectionSession.mode.purchaseId === filters.purchaseId)
+      ? selectionSession.mode
+      : null;
+  if (selectionSession && !selectionMode) setSelectionSession(null);
   const [mergedPurchase, setMergedPurchase] = useState<string>();
   const purchaseBulkEdit = usePurchaseBulkEdit({
     householdId: household.id,
@@ -241,7 +258,8 @@ export function LedgerPage({
     purchases,
     refresh,
     deletePurchaseItems,
-    selectionKey,
+    selectionKey:
+      viewMode === "purchases" ? JSON.stringify([selectionKey, filters.purchaseId]) : selectionKey,
   });
   const setBulkError = ledgerItemBulkEdit.setError;
   const purchaseEditor = useLedgerPurchaseEditor({
@@ -282,6 +300,28 @@ export function LedgerPage({
   const filteredItems = purchases.flatMap((purchase) =>
     purchase.items.map((item) => ({ purchase, item })),
   );
+  const changeSelectionMode = (target: LedgerSelectionTarget | null) => {
+    ledgerItemBulkEdit.clearSelection();
+    purchaseBulkEdit.clearSelection();
+    ledgerItemBulkEdit.resetDraft();
+    purchaseBulkEdit.resetDraft();
+    setSelectionSession(target ? { scope: selectionKey, mode: { ...target, range: false } } : null);
+  };
+  const toggleSelectionRange = () => {
+    setSelectionSession((current) =>
+      current ? { ...current, mode: { ...current.mode, range: !current.mode.range } } : null,
+    );
+  };
+  const selectionProps = {
+    selectionMode,
+    onSelectionModeChange: changeSelectionMode,
+    onSelectionRangeChange: toggleSelectionRange,
+  };
+  const changeViewMode = (next: LedgerSearch["viewMode"]) => {
+    if (recordMode === "purchases" && viewMode === next) return;
+    changeSelectionMode(null);
+    updateFilters({ recordMode: "purchases", viewMode: next });
+  };
   return (
     <>
       <div className="page-heading ledger-page-heading">
@@ -305,27 +345,22 @@ export function LedgerPage({
                 : `${totalCount}件`
         }
         onFiltersChange={onFiltersChange}
-        onClearSelection={() => {
-          ledgerItemBulkEdit.clearSelection();
-          purchaseBulkEdit.clearSelection();
-        }}
+        onViewModeChange={changeViewMode}
+        onClearSelection={() => changeSelectionMode(null)}
       />
       <PurchaseBulkActions
         accounts={household.accounts}
         bulkEdit={purchaseBulkEdit}
-        showSelectionControls={recordMode === "purchases" && viewMode === "purchases"}
+        showSelectionControls={selectionMode?.kind === "purchases"}
         mergeAction={
-          !editing &&
-          !correctionTarget &&
-          recordMode === "purchases" &&
-          viewMode === "purchases" ? (
+          !editing && !correctionTarget && selectionMode?.kind === "purchases" ? (
             <PurchaseMergeAction
               key={selectionKey}
               household={household}
               selected={purchases.filter(({ id }) => purchaseBulkEdit.selectedPurchases.has(id))}
               onApplied={() => {
                 setMergedPurchase(selectionKey);
-                purchaseBulkEdit.clearSelection();
+                changeSelectionMode(null);
                 refresh();
               }}
             />
@@ -339,6 +374,7 @@ export function LedgerPage({
         catalog={catalog}
         availableTags={tags}
         disabled={editing !== null || Boolean(correctionTarget)}
+        showSelectionControls={selectionMode?.kind === "items"}
       />
       {editError && <InlineError message={editError} />}
       {conflict && (
@@ -370,55 +406,72 @@ export function LedgerPage({
           </div>
         </section>
       )}
-      {recordMode === "observations" && (
-        <ObservationLedgerData
-          household={household}
-          from={fromMonth || undefined}
-          to={toMonth || undefined}
-          sourceKind={observationSourceFilter || undefined}
-          state={observationStateFilter || undefined}
-          onUnsavedChanges={(dirty) => reportDirtySource("observations", dirty)}
-        />
-      )}
-      {recordMode === "purchases" && viewMode === "items" && (
-        <LedgerItemsList
-          household={household}
-          purchases={purchases}
-          editor={purchaseEditor}
-          bulkEdit={ledgerItemBulkEdit}
-          loadingMore={loadingMore}
-          moreError={moreError ?? ""}
+      <SwipeTabPanel
+        tabs={ledgerViewTabs}
+        activeTab={viewMode}
+        enabled={recordMode === "purchases"}
+        onTabChange={changeViewMode}
+      >
+        {recordMode === "observations" && (
+          <ObservationLedgerData
+            household={household}
+            from={fromMonth || undefined}
+            to={toMonth || undefined}
+            sourceKind={observationSourceFilter || undefined}
+            state={observationStateFilter || undefined}
+            onUnsavedChanges={(dirty) => reportDirtySource("observations", dirty)}
+          />
+        )}
+        {recordMode === "purchases" && viewMode === "items" && (
+          <LedgerItemsList
+            {...selectionProps}
+            household={household}
+            purchases={purchases}
+            editor={purchaseEditor}
+            bulkEdit={ledgerItemBulkEdit}
+            loadingMore={loadingMore}
+            moreError={moreError ?? ""}
+            hasNextPage={hasNextPage}
+            updateFilters={updateFilters}
+            setHighlightedEvidenceItem={setHighlightedEvidenceItem}
+          />
+        )}
+        {recordMode === "purchases" && viewMode === "purchases" && (
+          <LedgerPurchasesList
+            {...selectionProps}
+            household={household}
+            purchases={purchases}
+            filters={filters}
+            onFiltersChange={onFiltersChange}
+            purchaseBulkEdit={purchaseBulkEdit}
+            ledgerItemBulkEdit={ledgerItemBulkEdit}
+            purchaseEditor={purchaseEditor}
+            correctionPages={correctionPages}
+            loadCorrections={loadCorrections}
+            refresh={refresh}
+            refreshError={refreshError}
+            refreshing={refreshing}
+            subscriptionError={subscriptionError}
+            retrySubscription={retrySubscription}
+            highlightedEvidenceItem={highlightedEvidenceItem}
+            setHighlightedEvidenceItem={setHighlightedEvidenceItem}
+            filtersActive={filtersActive}
+            loadingMore={loadingMore}
+            moreError={moreError ?? ""}
+            hasNextPage={hasNextPage}
+            onAdd={onAdd}
+            onUnsavedChanges={reportRecordedPurchaseDirty}
+          />
+        )}
+      </SwipeTabPanel>
+      {recordMode === "purchases" && (
+        <LedgerConnectionFooter
           hasNextPage={hasNextPage}
-          loadMore={() => loadMore()}
-          updateFilters={updateFilters}
-          setHighlightedEvidenceItem={setHighlightedEvidenceItem}
-        />
-      )}
-      {recordMode === "purchases" && viewMode === "purchases" && (
-        <LedgerPurchasesList
-          household={household}
-          purchases={purchases}
-          filters={filters}
-          onFiltersChange={onFiltersChange}
-          purchaseBulkEdit={purchaseBulkEdit}
-          ledgerItemBulkEdit={ledgerItemBulkEdit}
-          purchaseEditor={purchaseEditor}
-          correctionPages={correctionPages}
-          loadCorrections={loadCorrections}
+          cursor={pageCursor}
+          busy={loadingMore || refreshing}
+          error={moreError ?? ""}
+          loadMore={loadMore}
           refresh={refresh}
-          refreshError={refreshError}
-          refreshing={refreshing}
-          subscriptionError={subscriptionError}
-          retrySubscription={retrySubscription}
-          highlightedEvidenceItem={highlightedEvidenceItem}
-          setHighlightedEvidenceItem={setHighlightedEvidenceItem}
-          filtersActive={filtersActive}
-          loadingMore={loadingMore}
-          moreError={moreError ?? ""}
-          hasNextPage={hasNextPage}
-          loadMore={() => loadMore()}
-          onAdd={onAdd}
-          onUnsavedChanges={reportRecordedPurchaseDirty}
         />
       )}
     </>

@@ -13,6 +13,7 @@ import {
   reviewPurchase,
 } from "../../pages/ledger";
 import { CorrectionProposalQueue, PurchaseReviewQueue, ReviewPage } from "../../pages/review";
+import { SwipeTabPanel } from "../../shared/ui/swipe-tab-panel";
 import { useHouseholdRouteContext } from "../household-route-context";
 
 const tabs = ["purchases", "documents", "matches", "corrections"] as const;
@@ -65,40 +66,48 @@ function HouseholdReview() {
         </Link>
       ))}
     >
-      <Suspense fallback={<output>読み込み中…</output>}>
-        {search.tab === "documents" ? (
-          <EvidenceLibrary
-            key={household.id}
-            householdId={household.id}
-            documentFilters={parseDocumentFilters(search)}
-            captureRequested={search.capture === "1"}
-            onCaptureHandled={handleCapture}
-            onApplyDocumentFilters={(filters) =>
-              void navigate({ search: { ...serializeDocumentFilters(filters), tab: "documents" } })
-            }
-            embedded
-          />
-        ) : search.tab === "matches" ? (
-          <ObservationReviewQueue
-            key={household.id}
-            household={household}
-            onUnsavedChanges={reportUnsavedChanges}
-          />
-        ) : search.tab === "corrections" ? (
-          <CorrectionProposalQueue key={household.id} household={household} />
-        ) : (
-          <PurchaseReviewQueue
-            key={household.id}
-            household={household}
-            onUnsavedChanges={reportUnsavedChanges}
-            readAttachments={readPurchaseEvidence}
-            renderEditor={(options) => (
-              <EditPendingPurchaseForm {...options} household={household} />
-            )}
-            review={reviewPurchase}
-          />
-        )}
-      </Suspense>
+      <SwipeTabPanel
+        tabs={tabs}
+        activeTab={search.tab}
+        onTabChange={(tab) => void navigate({ search: { tab } })}
+      >
+        <Suspense fallback={<output>読み込み中…</output>}>
+          {search.tab === "documents" ? (
+            <EvidenceLibrary
+              key={household.id}
+              householdId={household.id}
+              documentFilters={parseDocumentFilters(search)}
+              captureRequested={search.capture === "1"}
+              onCaptureHandled={handleCapture}
+              onApplyDocumentFilters={(filters) =>
+                void navigate({
+                  search: { ...serializeDocumentFilters(filters), tab: "documents" },
+                })
+              }
+              embedded
+            />
+          ) : search.tab === "matches" ? (
+            <ObservationReviewQueue
+              key={household.id}
+              household={household}
+              onUnsavedChanges={reportUnsavedChanges}
+            />
+          ) : search.tab === "corrections" ? (
+            <CorrectionProposalQueue key={household.id} household={household} />
+          ) : (
+            <PurchaseReviewQueue
+              key={household.id}
+              household={household}
+              onUnsavedChanges={reportUnsavedChanges}
+              readAttachments={readPurchaseEvidence}
+              renderEditor={(options) => (
+                <EditPendingPurchaseForm {...options} household={household} />
+              )}
+              review={reviewPurchase}
+            />
+          )}
+        </Suspense>
+      </SwipeTabPanel>
     </ReviewPage>
   );
 }

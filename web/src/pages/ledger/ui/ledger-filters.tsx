@@ -40,12 +40,19 @@ const selectionFilterKeys = [
   "maximumAmount",
 ] as const satisfies ReadonlyArray<keyof LedgerSearch>;
 
+export const ledgerViewTabs = ["purchases", "items"] as const;
+const ledgerViewLabels = {
+  purchases: "購入",
+  items: "品目",
+} satisfies Record<LedgerSearch["viewMode"], string>;
+
 export function LedgerFilters({
   household,
   filters,
   tags,
   recordCount,
   onFiltersChange,
+  onViewModeChange,
   onClearSelection,
 }: {
   household: Household;
@@ -53,6 +60,7 @@ export function LedgerFilters({
   tags: Tag[];
   recordCount: string;
   onFiltersChange: (updates: Partial<LedgerSearch>) => void;
+  onViewModeChange: (mode: LedgerSearch["viewMode"]) => void;
   onClearSelection: () => void;
 }) {
   const updateFilters = (updates: Partial<LedgerSearch>) => {
@@ -154,10 +162,6 @@ export function LedgerFilters({
       ? "上限は下限以上にしてください"
       : "";
   const displayedMode = recordMode === "observations" ? recordMode : viewMode;
-  const displayModes = [
-    { value: "purchases", label: "購入" },
-    { value: "items", label: "品目" },
-  ] as const;
   const monthPresets: { key: LedgerMonthPreset; label: string }[] = [
     { key: "thisMonth", label: "今月" },
     { key: "lastMonth", label: "先月" },
@@ -262,17 +266,14 @@ export function LedgerFilters({
       <div className={styles.toolbar}>
         <fieldset className={styles.modes}>
           <legend className={styles.modeLabel}>表示</legend>
-          {displayModes.map(({ value, label }) => (
+          {ledgerViewTabs.map((value) => (
             <button
               key={value}
               type="button"
               aria-pressed={displayedMode === value}
-              onClick={() => {
-                if (displayedMode === value) return;
-                updateFilters({ recordMode: "purchases", viewMode: value });
-              }}
+              onClick={() => onViewModeChange(value)}
             >
-              {label}
+              {ledgerViewLabels[value]}
             </button>
           ))}
         </fieldset>

@@ -13,9 +13,8 @@ export function PurchaseOverview({
   amount,
   expanded,
   detailsId,
-  selected,
-  selectionDisabled,
-  onSelect,
+  selecting,
+  selection,
   onToggle,
   toggleRef,
 }: {
@@ -24,9 +23,8 @@ export function PurchaseOverview({
   amount: string;
   expanded: boolean;
   detailsId: string;
-  selected: boolean;
-  selectionDisabled: boolean;
-  onSelect: (withRange: boolean) => void;
+  selecting: boolean;
+  selection?: { checked: boolean; disabled: boolean; onChange: (withRange: boolean) => void };
   onToggle: () => void;
   toggleRef?: Ref<HTMLButtonElement>;
 }) {
@@ -36,18 +34,26 @@ export function PurchaseOverview({
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
   return (
-    <div className="purchase-overview" data-selected={selected || undefined}>
-      <label className="purchase-select-control">
-        <input
-          type="checkbox"
-          aria-label={`${merchant}の購入を選択`}
-          checked={selected}
-          disabled={selectionDisabled}
-          onChange={(event) =>
-            onSelect(event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey)
-          }
-        />
-      </label>
+    <div
+      className="purchase-overview"
+      data-selecting={selecting || undefined}
+      data-selected={selection?.checked || undefined}
+    >
+      {selection && (
+        <label className="purchase-select-control">
+          <input
+            type="checkbox"
+            aria-label={`${merchant}の購入を選択`}
+            checked={selection.checked}
+            disabled={selection.disabled}
+            onChange={(event) =>
+              selection.onChange(
+                event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey,
+              )
+            }
+          />
+        </label>
+      )}
       <button
         ref={toggleRef}
         className="purchase-overview-toggle"

@@ -156,6 +156,124 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
         .await
         .is_err()
     );
+
+    // 別品目を含む会計で、指定した店名・品目だけを変更する。
+    conn.batch_execute(
+        "INSERT INTO purchase_items (id,household_id,purchase_id,name,amount_yen)
+         VALUES ('00000000-0000-0000-0000-000000000041',
+          '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000004','Other item',101);
+         INSERT INTO purchase_item_member_allocations (household_id,purchase_id,item_id,member_id,weight,amount_yen)
+         VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000004',
+          '00000000-0000-0000-0000-000000000041','00000000-0000-0000-0000-000000000003',1,101);",
+    ).await.unwrap();
+    let first_item = Uuid::from_u128(0x40);
+    let untouched = Uuid::from_u128(0x41);
+    let patch_proposal = async |revision, key: &str, patch: Value| {
+        let parsed: cross_context_postgres::selective_purchase_correction::CorrectionPatch =
+            serde_json::from_value(patch.clone()).unwrap();
+        let (household_id, mut proposed) =
+            cross_context_postgres::selective_purchase_correction::inspect(
+                &pool,
+                actor.member_id,
+                purchase_a,
+                revision,
+                parsed.clone(),
+            )
+            .await
+            .unwrap();
+        proposed["webPatch"] = patch;
+        cross_context_postgres::mcp_purchase_correction_proposals::record(
+            &pool,
+            cross_context_postgres::mcp_purchase_correction_proposals::CorrectionProposalInput {
+                household_id,
+                actor_id: actor.member_id,
+                purchase_id: purchase_a,
+                expected_revision: revision,
+                idempotency_key: key.to_owned(),
+                reason: "Correct selected values".into(),
+                proposed,
+                member_ids: parsed.member_ids(),
+                category_ids: parsed.category_ids(),
+                item_ids: parsed.item_ids(),
+            },
+        )
+        .await
+        .unwrap()
+    };
+    let patch = patch_proposal(2,"item-correction",json!({
+        "merchant":"New merchant","items":[{"id":first_item,"name":"Corrected item","amountYen":1201}],
+    })).await;
+    let active = run_mcp(LIST, json!({"household_id":actor.household_id}))
+        .await
+        .unwrap();
+    assert!(
+        active["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != json!(patch))
+    );
+    assert!(
+        core::preview(
+            &pool,
+            Actor {
+                member_id: Uuid::from_u128(3),
+                ..actor
+            },
+            vec![patch],
+            replacement,
+        )
+        .await
+        .is_err()
+    );
+    let apply_patch = async |proposal| {
+        let mut request = json!({"household_id":actor.household_id,"proposal_ids":[proposal]});
+        let preview = run_mcp(PREVIEW, request.clone()).await.unwrap();
+        assert!(preview["preview_id"].is_string(), "{preview}");
+        request["preview_id"] = preview["preview_id"].clone();
+        assert_eq!(run_mcp(APPLY, request).await.unwrap(), preview);
+        preview
+    };
+    let preview = apply_patch(patch).await;
+    assert_eq!(preview["changes"][0]["before_yen"], 1301);
+    assert_eq!(preview["changes"][0]["after_yen"], 1302);
+    assert_eq!(
+        purchase_items::table
+            .find(untouched)
+            .select((purchase_items::name, purchase_items::revision))
+            .first::<(String, i64)>(&mut *conn)
+            .await
+            .unwrap(),
+        ("Other item".to_owned(), 1),
+    );
+    assert_eq!(
+        purchases::table
+            .find(purchase_a)
+            .select(purchases::merchant)
+            .first::<String>(&mut *conn)
+            .await
+            .unwrap(),
+        "New merchant"
+    );
+
+    let all = patch_proposal(3,"whole-bill-allocation",json!({
+        "allMemberAllocations":[{"memberId":actor.member_id,"weight":1},{"memberId":Uuid::from_u128(3),"weight":1}]
+    })).await;
+    let preview = apply_patch(all).await;
+    assert_eq!(
+        preview["changes"][0]["before_yen"],
+        preview["changes"][0]["after_yen"]
+    );
+    use horse_postgres_common::schema::public::purchase_item_member_allocations as shares;
+    let owner = shares::table
+        .filter(shares::purchase_id.eq(purchase_a))
+        .filter(shares::member_id.eq(actor.member_id))
+        .order(shares::item_id.asc())
+        .select(shares::amount_yen)
+        .load::<i64>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(owner, vec![601, 51]);
     drop(conn);
     postgres.terminate().await.unwrap();
 }

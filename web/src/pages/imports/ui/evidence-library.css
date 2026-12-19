@@ -28,6 +28,48 @@
   font-weight: 600;
 }
 
+.evidence-upload-source {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.evidence-upload-source-control {
+  position: relative;
+  display: grid;
+  min-inline-size: 0;
+}
+
+label .evidence-upload-source-control > select {
+  appearance: none;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline: 0.75rem 2.25rem;
+  text-overflow: ellipsis;
+}
+
+.evidence-upload-source-control > svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 0.75rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.evidence-upload-source-control > select:disabled + svg {
+  color: var(--muted-subtle);
+}
+
+@media (forced-colors: active) {
+  label .evidence-upload-source-control > select {
+    appearance: auto;
+    padding-inline-end: 0.75rem;
+  }
+
+  .evidence-upload-source-control > svg {
+    display: none;
+  }
+}
+
 .capture-request-banner {
   display: grid;
   gap: 0.5rem;

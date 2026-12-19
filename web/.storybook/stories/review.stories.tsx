@@ -7,6 +7,7 @@ import type { Purchase } from "../../src/shared/api";
 
 import { EditPendingPurchaseForm, readPurchaseEvidence } from "../../src/pages/ledger";
 import { PurchaseReviewQueue, PurchaseReviewQueueView, ReviewPage } from "../../src/pages/review";
+import { SwipeTabPanel } from "../../src/shared/ui/swipe-tab-panel";
 import {
   mockStoryApi,
   storyHousehold,
@@ -264,4 +265,37 @@ export const WithEditableMemo: Story = {
         });
       },
     }),
+};
+
+const swipeTabs = ["取引", "添付", "一致候補", "訂正"] as const;
+
+function SwitchableReviewStory() {
+  const [active, setActive] = useState<(typeof swipeTabs)[number]>("取引");
+  return (
+    <StorySurface>
+      <ReviewPage
+        tabs={swipeTabs.map((tab) => (
+          <a
+            key={tab}
+            href={`#${tab}`}
+            aria-current={tab === active ? "page" : undefined}
+            onClick={(event) => {
+              event.preventDefault();
+              setActive(tab);
+            }}
+          >
+            {tab}
+          </a>
+        ))}
+      >
+        <SwipeTabPanel tabs={swipeTabs} activeTab={active} onTabChange={setActive}>
+          <h2>{active}の内容</h2>
+        </SwipeTabPanel>
+      </ReviewPage>
+    </StorySurface>
+  );
+}
+
+export const Swipeable: Story = {
+  render: () => <SwitchableReviewStory />,
 };

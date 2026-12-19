@@ -283,6 +283,16 @@ export function useLedgerItemBulkEdit({
     selectedCount: selectedItems.size,
     toggleSelection,
     clearSelection,
+    resetDraft: () => {
+      setCategory("");
+      setAllocationsActive(false);
+      setAllocations({});
+      setVariantId("");
+      setName("");
+      setTags([]);
+      setTagsActive(false);
+      patchSession({ error: "" });
+    },
     category,
     setCategory,
     allocationsActive,

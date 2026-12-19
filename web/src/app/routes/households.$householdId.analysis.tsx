@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { startTransition, Suspense, useState } from "react";
 
@@ -5,6 +6,7 @@ import {
   analysisMonths,
   parseAnalysisSearch,
   useSpendingAnalysis,
+  MerchantSpending,
   SpendingAnalysis,
   SpendingCharts,
   spendingMonth,
@@ -12,6 +14,7 @@ import {
   type AnalysisSearch,
 } from "../../pages/analysis";
 import { parseLedgerSearch, serializeLedgerSearch } from "../../pages/ledger";
+import { categoryColorQuery } from "../../shared/api";
 import { japanMonth } from "../../shared/lib";
 import { useHouseholdRouteContext } from "../household-route-context";
 
@@ -100,6 +103,7 @@ function HouseholdAnalysis() {
           onSelection={changeSelection}
         />
       </Suspense>
+      <MerchantSpending householdId={household.id} month={month} includePending={includePending} />
     </SpendingAnalysis>
   );
 }
@@ -117,6 +121,7 @@ function HouseholdSpending({
   includePending: boolean;
   onSelection: (next: { month: string; includePending: boolean }) => void;
 }) {
+  const colors = useQuery(categoryColorQuery(householdId));
   const data = useSpendingAnalysis({
     householdId,
     from: months[0] ?? month,
@@ -131,6 +136,7 @@ function HouseholdSpending({
       includePending={includePending}
       onSelection={onSelection}
       rows={data.monthlyCategorySpending}
+      colors={colors.data}
       pendingWithoutItemsCount={
         data.monthlySpendingCoverage?.find((row) => row.period === month)?.pendingWithoutItemsCount
       }

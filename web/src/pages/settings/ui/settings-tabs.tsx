@@ -14,7 +14,7 @@ export function SettingsTabs({
   return (
     <Tabs.List aria-label="設定項目" className={styles.settingsTabs}>
       {settingsTabs
-        .filter(({ id }) => isOwner || (id !== "accounts" && id !== "data"))
+        .filter(({ id }) => isOwner || (id !== "accounts" && id !== "merchants" && id !== "data"))
         .map((tab) => (
           <Tabs.Tab
             key={tab.id}

@@ -1,4 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { Popover } from "@base-ui/react/popover";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
@@ -7,9 +8,9 @@ import {
   CloudUpload,
   ChevronRight,
   ClipboardCheck,
+  Ellipsis,
   Home,
   LogOut,
-  Menu,
   PieChart,
   Settings2,
   X,
@@ -124,8 +125,6 @@ export function App() {
     onBackFromPurchase,
   } = useHouseholdNavigation(unsavedChangesRegistry);
   const hasUnsavedChanges = useUnsavedChanges(unsavedChangesRegistry);
-  const [mobileMenuPathname, setMobileMenuPathname] = useState<string | null>(null);
-  const mobileMenu = mobileMenuPathname === pathname;
   const isMobileViewport = useSyncExternalStore(
     subscribeToMobileViewport,
     getMobileViewport,
@@ -144,7 +143,6 @@ export function App() {
   const [notice, setNotice] = useState<{ message: string; kind: NoticeKind } | null>(null);
   const noticeTimeout = useRef<number | undefined>(undefined);
   const [loggingOut, setLoggingOut] = useState(false);
-  const appShellRef = useRef<HTMLDivElement>(null);
   const mainContentRef = useRef<HTMLElement>(null);
   const previousPathname = useRef(pathname);
   const focusMainContent = useCallback(() => {
@@ -349,7 +347,6 @@ export function App() {
       addHouseholdToMenu(created);
       createHouseholdCompleted.current = true;
       closeCreateHousehold();
-      setMobileMenuPathname(null);
       if (getCurrentHouseholdId() === previousHouseholdId && getCurrentPage() === previousPage) {
         const alreadyConfirmed =
           dirtyIds.size > 0 && unsavedChangesRegistry.getDirtyIds().every((id) => dirtyIds.has(id));
@@ -492,145 +489,110 @@ export function App() {
   );
 
   return (
-    <Dialog.Root
-      open={isMobileViewport === true && mobileMenu}
-      onOpenChange={(open) => setMobileMenuPathname(open ? pathname : null)}
-    >
-      <div className="app-shell" ref={appShellRef}>
-        <a className="skip-link" href="#main-content">
-          メインコンテンツへ移動
-        </a>
-        {isMobileViewport === true ? (
-          <Dialog.Portal container={appShellRef}>
-            <Dialog.Backdrop className="sidebar-scrim" />
-            <Dialog.Popup
-              className="sidebar"
-              id="primary-navigation"
-              finalFocus={mobileMenuPathname && mobileMenuPathname !== pathname ? false : undefined}
-            >
-              <div className="sidebar-top">
-                <Dialog.Title className="drawer-title">メニュー</Dialog.Title>
-                <Dialog.Close
-                  className="icon-button close-menu"
-                  render={<button type="button" aria-label="メニューを閉じる" />}
-                >
-                  <X size={19} aria-hidden="true" />
-                </Dialog.Close>
-              </div>
-              <nav className="main-nav" aria-label="その他の画面">
-                {mobileMenuItems.map((item) => (
-                  <NavItem
-                    key={item.page}
-                    item={item}
-                    active={page === item.page}
-                    householdId={householdId}
-                    onClick={page === item.page ? () => setMobileMenuPathname(null) : undefined}
-                  />
-                ))}
-              </nav>
-              <div className="sidebar-bottom">{profile}</div>
-            </Dialog.Popup>
-          </Dialog.Portal>
-        ) : (
-          <aside className="sidebar desktop-sidebar">{sidebarContent}</aside>
-        )}
-        <main className="main-area" id="main-content" ref={mainContentRef} tabIndex={-1}>
-          <header className="topbar">
-            <div className="crumb">
-              <b>{pageTitle(page)}</b>
-            </div>
-            <div className="topbar-actions">
-              {syncLabel &&
-                (householdId && household ? (
-                  <Link
-                    className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
-                    to="/households/$householdId/new"
-                    params={{ householdId }}
-                    onClick={onNavigateToPurchase}
-                    aria-label={syncLabel}
-                  >
-                    {syncPillContent}
-                  </Link>
-                ) : (
-                  <span
-                    className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
-                    aria-label={syncLabel}
-                  >
-                    {syncPillContent}
-                  </span>
-                ))}
-            </div>
-          </header>
-          {outbox.reloadMessage && (
-            <div className="database-upgrade-notice" role="alert">
-              <span>{outbox.reloadMessage}</span>
-              <button type="button" onClick={() => window.location.reload()}>
-                再読み込み
-              </button>
-            </div>
-          )}
-          {pendingInvitation && (
-            <section className="invitation-prompt" aria-label="家計簿への招待">
-              <p>家計簿への招待が届いています。参加しますか？</p>
-              <button
-                className="button button-primary"
-                type="button"
-                disabled={acceptingInvitation}
-                onClick={() => void acceptInvitation()}
-              >
-                {acceptingInvitation ? "参加中" : "招待を受け入れる"}
-              </button>
-              <button className="text-button" type="button" onClick={dismissPendingInvitation}>
-                閉じる
-              </button>
-            </section>
-          )}
-          <div className="page-content" key={householdId ?? "no-household"}>
-            <householdRouteContext.Provider value={routeContext}>
-              <GraphQLErrorBoundary key={pathname}>
-                <Suspense
-                  fallback={<LoadingState label={`${pageTitle(page)}を読み込んでいます`} />}
-                >
-                  {householdLoading || reopeningHousehold ? (
-                    <div className="loading-screen">
-                      <span className="loading-dot" /> 家計簿を開いています
-                    </div>
-                  ) : householdLoadError ? (
-                    <section className="welcome-panel" role="alert">
-                      <h1>家計簿を開けませんでした</h1>
-                      <p>{householdLoadError}</p>
-                      <button
-                        className="button button-primary"
-                        type="button"
-                        onClick={retryHousehold}
-                      >
-                        再試行 <ChevronRight size={18} />
-                      </button>
-                    </section>
-                  ) : activeHousehold ? (
-                    <Outlet />
-                  ) : (
-                    <HouseholdSelection
-                      households={households}
-                      unavailable={householdUnavailable}
-                      onSelect={selectHousehold}
-                      onCreate={(name) => createHousehold({ name, memberNames: [] })}
-                      onCreated={(created) => {
-                        addHouseholdToMenu(created);
-                        setHouseholdMenu(false);
-                        navigateToHouseholdPage(created.id, "home", true);
-                      }}
-                    />
-                  )}
-                </Suspense>
-              </GraphQLErrorBoundary>
-            </householdRouteContext.Provider>
+    <div className="app-shell">
+      <a className="skip-link" href="#main-content">
+        メインコンテンツへ移動
+      </a>
+      {isMobileViewport !== true && (
+        <aside className="sidebar desktop-sidebar">{sidebarContent}</aside>
+      )}
+      <main className="main-area" id="main-content" ref={mainContentRef} tabIndex={-1}>
+        <header className="topbar">
+          <div className="crumb">
+            <b>{pageTitle(page)}</b>
           </div>
-        </main>
-        {notice && <Notice message={notice.message} kind={notice.kind} />}
-        {activeHousehold && householdId && (
-          <nav className="mobile-dock" aria-label="モバイルメニュー">
-            {dockItems.map((item) => {
+          <div className="topbar-actions">
+            {syncLabel &&
+              (householdId && household ? (
+                <Link
+                  className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
+                  to="/households/$householdId/new"
+                  params={{ householdId }}
+                  onClick={onNavigateToPurchase}
+                  aria-label={syncLabel}
+                >
+                  {syncPillContent}
+                </Link>
+              ) : (
+                <span
+                  className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
+                  aria-label={syncLabel}
+                >
+                  {syncPillContent}
+                </span>
+              ))}
+          </div>
+        </header>
+        {outbox.reloadMessage && (
+          <div className="database-upgrade-notice" role="alert">
+            <span>{outbox.reloadMessage}</span>
+            <button type="button" onClick={() => window.location.reload()}>
+              再読み込み
+            </button>
+          </div>
+        )}
+        {pendingInvitation && (
+          <section className="invitation-prompt" aria-label="家計簿への招待">
+            <p>家計簿への招待が届いています。参加しますか？</p>
+            <button
+              className="button button-primary"
+              type="button"
+              disabled={acceptingInvitation}
+              onClick={() => void acceptInvitation()}
+            >
+              {acceptingInvitation ? "参加中" : "招待を受け入れる"}
+            </button>
+            <button className="text-button" type="button" onClick={dismissPendingInvitation}>
+              閉じる
+            </button>
+          </section>
+        )}
+        <div className="page-content" key={householdId ?? "no-household"}>
+          <householdRouteContext.Provider value={routeContext}>
+            <GraphQLErrorBoundary key={pathname}>
+              <Suspense fallback={<LoadingState label={`${pageTitle(page)}を読み込んでいます`} />}>
+                {householdLoading || reopeningHousehold ? (
+                  <div className="loading-screen">
+                    <span className="loading-dot" /> 家計簿を開いています
+                  </div>
+                ) : householdLoadError ? (
+                  <section className="welcome-panel" role="alert">
+                    <h1>家計簿を開けませんでした</h1>
+                    <p>{householdLoadError}</p>
+                    <button
+                      className="button button-primary"
+                      type="button"
+                      onClick={retryHousehold}
+                    >
+                      再試行 <ChevronRight size={18} />
+                    </button>
+                  </section>
+                ) : activeHousehold ? (
+                  <Outlet />
+                ) : (
+                  <HouseholdSelection
+                    households={households}
+                    unavailable={householdUnavailable}
+                    onSelect={selectHousehold}
+                    onCreate={(name) => createHousehold({ name, memberNames: [] })}
+                    onCreated={(created) => {
+                      addHouseholdToMenu(created);
+                      setHouseholdMenu(false);
+                      navigateToHouseholdPage(created.id, "home", true);
+                    }}
+                  />
+                )}
+              </Suspense>
+            </GraphQLErrorBoundary>
+          </householdRouteContext.Provider>
+        </div>
+      </main>
+      {notice && <Notice message={notice.message} kind={notice.kind} />}
+      {isMobileViewport === true && (
+        <nav className="mobile-dock" aria-label="モバイルメニュー">
+          {activeHousehold &&
+            householdId &&
+            dockItems.map((item) => {
               const { icon: Icon, label, to } = item;
               const active = page === item.page;
               return (
@@ -647,95 +609,159 @@ export function App() {
                 </Link>
               );
             })}
-            <Dialog.Trigger
-              className={isMobileMenuPage(page) ? "dock-active" : undefined}
-              render={<button type="button" aria-label="メニューを開く" />}
-            >
-              <Menu aria-hidden="true" />
-              <span>メニュー</span>
-            </Dialog.Trigger>
-          </nav>
-        )}
-        <Dialog.Root
-          open={createOpen}
-          onOpenChange={(open) => {
-            if (!open && !createHouseholdInFlight.current) closeCreateHousehold();
-          }}
-        >
-          <Dialog.Portal>
-            <Dialog.Backdrop className="dialog-backdrop" />
-            <Dialog.Popup
-              className="dialog-popup"
-              initialFocus={newHouseholdNameRef}
-              finalFocus={() =>
-                createHouseholdCompleted.current ? false : householdSwitchRef.current
-              }
-            >
-              <div className="dialog-header">
-                <Dialog.Title>家計簿を追加</Dialog.Title>
-                <Dialog.Close
-                  className="icon-button"
-                  render={<button type="button" aria-label="閉じる" disabled={creatingHousehold} />}
-                >
-                  <X size={18} aria-hidden="true" />
-                </Dialog.Close>
-              </div>
-              <form
-                className="dialog-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void createFromMenu();
-                }}
+          <MobileMore
+            key={returnTo}
+            householdId={activeHousehold?.id}
+            page={page}
+            displayName={viewer.displayName}
+            loggingOut={loggingOut}
+            logout={logout}
+          />
+        </nav>
+      )}
+      <Dialog.Root
+        open={createOpen}
+        onOpenChange={(open) => {
+          if (!open && !createHouseholdInFlight.current) closeCreateHousehold();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Backdrop className="dialog-backdrop" />
+          <Dialog.Popup
+            className="dialog-popup"
+            initialFocus={newHouseholdNameRef}
+            finalFocus={() =>
+              createHouseholdCompleted.current ? false : householdSwitchRef.current
+            }
+          >
+            <div className="dialog-header">
+              <Dialog.Title>家計簿を追加</Dialog.Title>
+              <Dialog.Close
+                className="icon-button"
+                render={<button type="button" aria-label="閉じる" disabled={creatingHousehold} />}
               >
-                <div className="field-group">
-                  <label htmlFor="new-household-name">家計簿名</label>
-                  <input
-                    id="new-household-name"
-                    ref={newHouseholdNameRef}
-                    aria-invalid={invalidHouseholdName}
-                    aria-describedby={invalidHouseholdName ? "new-household-name-error" : undefined}
-                    value={newHouseholdName}
-                    onChange={(event) => {
-                      setNewHouseholdName(event.currentTarget.value);
-                      setCreateError("");
-                    }}
-                    placeholder="例: ふたり暮らし、実家"
-                    required
-                    disabled={creatingHousehold}
-                  />
-                  {invalidHouseholdName && (
-                    <small id="new-household-name-error">家計簿名が長すぎます</small>
-                  )}
-                </div>
-                {createError && (
-                  <p className="inline-error" role="alert">
-                    <span>!</span>
-                    {createError}
-                  </p>
+                <X size={18} aria-hidden="true" />
+              </Dialog.Close>
+            </div>
+            <form
+              className="dialog-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void createFromMenu();
+              }}
+            >
+              <div className="field-group">
+                <label htmlFor="new-household-name">家計簿名</label>
+                <input
+                  id="new-household-name"
+                  ref={newHouseholdNameRef}
+                  aria-invalid={invalidHouseholdName}
+                  aria-describedby={invalidHouseholdName ? "new-household-name-error" : undefined}
+                  value={newHouseholdName}
+                  onChange={(event) => {
+                    setNewHouseholdName(event.currentTarget.value);
+                    setCreateError("");
+                  }}
+                  placeholder="例: ふたり暮らし、実家"
+                  required
+                  disabled={creatingHousehold}
+                />
+                {invalidHouseholdName && (
+                  <small id="new-household-name-error">家計簿名が長すぎます</small>
                 )}
-                <div className="dialog-actions">
-                  <button
-                    className="button button-outline"
-                    type="button"
-                    disabled={creatingHousehold}
-                    onClick={closeCreateHousehold}
-                  >
-                    キャンセル
-                  </button>
-                  <button
-                    className="button button-primary"
-                    type="submit"
-                    disabled={creatingHousehold || !isValidHouseholdName(newHouseholdName)}
-                  >
-                    {creatingHousehold ? "作成中…" : "作成する"}
-                  </button>
-                </div>
-              </form>
-            </Dialog.Popup>
-          </Dialog.Portal>
-        </Dialog.Root>
-      </div>
-    </Dialog.Root>
+              </div>
+              {createError && (
+                <p className="inline-error" role="alert">
+                  <span>!</span>
+                  {createError}
+                </p>
+              )}
+              <div className="dialog-actions">
+                <button
+                  className="button button-outline"
+                  type="button"
+                  disabled={creatingHousehold}
+                  onClick={closeCreateHousehold}
+                >
+                  キャンセル
+                </button>
+                <button
+                  className="button button-primary"
+                  type="submit"
+                  disabled={creatingHousehold || !isValidHouseholdName(newHouseholdName)}
+                >
+                  {creatingHousehold ? "作成中…" : "作成する"}
+                </button>
+              </div>
+            </form>
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </div>
+  );
+}
+
+function MobileMore({
+  householdId,
+  page,
+  displayName,
+  loggingOut,
+  logout,
+}: {
+  householdId: string | undefined;
+  page: AppPage;
+  displayName: string;
+  loggingOut: boolean;
+  logout: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger
+        className={`mobile-more-trigger${open || isMobileMenuPage(page) ? " dock-active" : ""}`}
+      >
+        <Ellipsis aria-hidden="true" />
+        <span>その他</span>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner
+          className="mobile-more-positioner"
+          positionMethod="fixed"
+          side="top"
+          align="end"
+          sideOffset={12}
+          collisionPadding={12}
+        >
+          <Popover.Popup className="mobile-more-popup" aria-label="その他">
+            {householdId && (
+              <nav className="main-nav" aria-label="その他の画面">
+                {mobileMenuItems.map((item) => (
+                  <NavItem
+                    key={item.page}
+                    item={item}
+                    active={page === item.page}
+                    householdId={householdId}
+                    onClick={page === item.page ? () => setOpen(false) : undefined}
+                  />
+                ))}
+              </nav>
+            )}
+            <div className="mobile-more-account">
+              <span>{displayName}</span>
+              <button
+                className="nav-item"
+                type="button"
+                disabled={loggingOut}
+                onClick={() => void logout()}
+              >
+                <LogOut aria-hidden="true" />
+                <span>ログアウト</span>
+              </button>
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

@@ -18,6 +18,11 @@
   min-block-size: 44px;
 }
 
+.category-management-row select {
+  flex: none;
+  min-block-size: 44px;
+}
+
 .category-management-row .text-button {
   flex: none;
   min-inline-size: 44px;
@@ -97,28 +102,32 @@
   color: var(--muted);
 }
 
+.swatch-auto {
+  border: 1px solid var(--line);
+}
+
 .swatch-bg-0 {
-  background: var(--positive-bg);
+  background: var(--chart-0);
 }
 
 .swatch-bg-1 {
-  background: var(--warning-bg);
+  background: var(--chart-1);
 }
 
 .swatch-bg-2 {
-  background: var(--accent-wash);
+  background: var(--chart-2);
 }
 
 .swatch-bg-3 {
-  background: var(--danger-bg);
+  background: var(--chart-3);
 }
 
 .swatch-bg-4 {
-  background: var(--accent-wash);
+  background: var(--chart-4);
 }
 
 .swatch-bg-5 {
-  background: var(--surface-muted);
+  background: var(--chart-5);
 }
 
 @media (width <= 760px) {

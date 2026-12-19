@@ -1,4 +1,4 @@
-h1:K/pt/mou3923fNFGPLUk4Dj9uqWL1/xR+QoHpvAeXNs=
+h1:GzcjHDDfxjSJeXksrMLZd18lH+5LnlnGGD6GRY4/F5U=
 20261015000000_postpurchase.sql h1:Nm8PGsWtSwcoTotZgNgZPFEQ1ymTX4nJ60dXZiYac2g=
 20261015010000_household_mail_forwardings.sql h1:unQMFzawqE4eBgFrj26HLsG507Cuij1yzJIo59rN+qA=
 20261015020000_gemini_quota.sql h1:2demcZmqwpq9EUnpz7nx4WVQT/CS6JtpSVrdMBxqoiE=
@@ -63,3 +63,7 @@ h1:K/pt/mou3923fNFGPLUk4Dj9uqWL1/xR+QoHpvAeXNs=
 20261219174000_purchase_merges.sql h1:0PAY3/vWWag1Ra3pAM8JN64K1G9Gt01gxUxdevmJUEg=
 20261219175000_purchase_correction_batch_approvals.sql h1:xdVyneyCzEC8V0967+lGlAInnWdq8aW0gyOvBwG1mfc=
 20261219176000_purchase_timestamp_corrections.sql h1:3LuatSeJo+BJZi7KX/yeoXvWGJxeeExAKxf9vGQ6mEA=
+20261219177000_mcp_purchase_correction_proposal_batches.sql h1:47BL2c9AavNcURnlrIxiDAZdjIrMaGNtK/wzO3Z9Ywg=
+20261219180000_merchant_aliases.sql h1:9Q+X4xYcb6+BdqkQcNSvncz8j+/HBd+H6DQkQyE8aaE=
+20261219181000_purchase_memos.sql h1:9arjeqhbGpVpRqHVp+ivb3XbG2EN9fVKskbCYtnrKI4=
+20261219182000_category_chart_colors.sql h1:/jGXOeGbhRo/GJuoByO6r7qAzLImdV4AD028vbtgGp8=

@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, FileText, Upload } from "lucide-react";
+import { Camera, ChevronDown, FileText, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage } from "../../../shared/lib/errors";
@@ -153,20 +153,23 @@ export function EvidenceLibrary({
       <header className="page-heading">
         {!embedded && <h1>添付</h1>}
         <div className="evidence-library-actions">
-          <label>
+          <label className="evidence-upload-source">
             <span>登録時の種別</span>
-            <select
-              value={sourceKind}
-              disabled={pending}
-              onChange={(event) => setSourceKind(event.target.value)}
-            >
-              <option value="">ファイルの種類に合わせる</option>
-              {documentSourceKinds.map((kind) => (
-                <option key={kind} value={kind}>
-                  {sourceKindLabel(kind)}
-                </option>
-              ))}
-            </select>
+            <span className="evidence-upload-source-control">
+              <select
+                value={sourceKind}
+                disabled={pending}
+                onChange={(event) => setSourceKind(event.target.value)}
+              >
+                <option value="">ファイルの種類に合わせる</option>
+                {documentSourceKinds.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {sourceKindLabel(kind)}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={16} aria-hidden="true" />
+            </span>
           </label>
           <button
             className="button button-soft"

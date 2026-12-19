@@ -17,6 +17,8 @@ use super::{
     read_contract::{ResponseFormat, arguments, check_fields, input_error, use_alias},
 };
 
+#[path = "mcp_purchase_audit.rs"]
+mod purchase_audit;
 #[path = "mcp_read_store.rs"]
 mod store;
 
@@ -36,13 +38,19 @@ pub(super) enum ReadParameters {
     Items,
     DuplicateCandidates,
     Pending,
+    PurchaseAudit,
 }
 
-pub(super) const READ_TOOLS: [ReadTool; 8] = [
+pub(super) const READ_TOOLS: [ReadTool; 9] = [
     ReadTool {
         name: "get_household_context",
         description: "List households visible to this user, or supply household_id for members, categories, burden defaults and their history, and payment hints.",
         parameters: ReadParameters::Context,
+    },
+    ReadTool {
+        name: purchase_audit::NAME,
+        description: purchase_audit::DESCRIPTION,
+        parameters: ReadParameters::PurchaseAudit,
     },
     ReadTool {
         name: "search_purchases",
@@ -162,6 +170,15 @@ impl ReadParameters {
                     } }
                 }),
                 json!(["household_id"]),
+            ),
+            Self::PurchaseAudit => (
+                json!({
+                    "household_id": household,
+                    "from": {"type": "string", "format": "date"},
+                    "through": {"type": "string", "format": "date"},
+                    "include_pending": {"type": "boolean", "default": false},
+                }),
+                json!(["household_id", "from", "through"]),
             ),
             Self::Settlement => (
                 json!({
@@ -683,6 +700,10 @@ pub(super) async fn execute(
                 .await?,
                 "has_more",
             )?
+        }
+        ReadParameters::PurchaseAudit => {
+            let args: purchase_audit::Input = arguments(input, &input_schema)?;
+            purchase_audit::execute(pool, household(args.household_id)?, args).await?
         }
         ReadParameters::Settlement => {
             let args: SettlementArguments = arguments(input, &input_schema)?;

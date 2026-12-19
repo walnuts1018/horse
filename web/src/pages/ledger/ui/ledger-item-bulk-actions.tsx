@@ -5,7 +5,6 @@ import type { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import { LedgerProductVariantSelect } from "./ledger-product-variant-select";
-import { LedgerSelectionSummary } from "./ledger-range-toggle";
 
 import styles from "./ledger-item-bulk-actions.module.css";
 
@@ -18,12 +17,14 @@ export function LedgerItemBulkActions({
   catalog,
   availableTags,
   disabled,
+  showSelectionControls,
 }: {
   edit: LedgerItemBulkEdit;
   household: Household;
   catalog: ProductConcept[];
   availableTags: Tag[];
   disabled: boolean;
+  showSelectionControls: boolean;
 }) {
   const { selectedCount, pending } = edit;
   const [activeAction, setActiveAction] = useState<BulkAction | null>(null);
@@ -31,15 +32,11 @@ export function LedgerItemBulkActions({
 
   return (
     <>
-      {selectedCount > 0 && !edit.canApply && (
-        <LedgerSelectionSummary count={selectedCount} unit="品目" onClear={edit.clearSelection} />
-      )}
-      {selectedCount > 0 && edit.canApply && (
+      {showSelectionControls && selectedCount > 0 && edit.canApply && (
         <section
           className={`panel ledger-bulk-actions ${styles.bulkActions} ${styles.selectionPanel}`}
           aria-label="選択品目の一括操作"
         >
-          <span className={styles.selectionCount}>{selectedCount}品目を選択中</span>
           {selectedCount > 100 && (
             <output className={styles.selectionLimit}>一括操作は100品目までです</output>
           )}
@@ -269,14 +266,6 @@ export function LedgerItemBulkActions({
             onClick={() => setDeleteConfirmationOpen(true)}
           >
             {pending ? "処理中" : `${selectedCount}品目を削除`}
-          </button>
-          <button
-            className={`text-button ${styles.clearButton}`}
-            type="button"
-            disabled={pending}
-            onClick={edit.clearSelection}
-          >
-            選択解除
           </button>
           <ConfirmDialog
             open={deleteConfirmationOpen}

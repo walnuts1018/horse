@@ -72,6 +72,7 @@ export const RecordedPurchases: Story = {
                 node: {
                   ...edge.node,
                   paymentAllocations: [],
+                  reviewStatus: "CONFIRMED",
                   payer: { kind: "SHARED", memberId: null },
                   items: edge.node.items.map((item) => ({
                     ...item,
@@ -92,12 +93,22 @@ export const RecordedPurchases: Story = {
       },
     }),
   play: async ({ canvas }) => {
+    await expect(
+      canvas.queryByRole("checkbox", { name: "駅前スーパーの購入を選択" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(await canvas.findByRole("button", { name: "まとめて選択" }));
     await userEvent.click(await canvas.findByRole("button", { name: "範囲選択" }));
     await userEvent.click(canvas.getByRole("checkbox", { name: "駅前スーパーの購入を選択" }));
     await userEvent.click(canvas.getByRole("checkbox", { name: "ドラッグストアの購入を選択" }));
     await expect(canvas.getByRole("checkbox", { name: "八百屋の購入を選択" })).toBeChecked();
     await expect(canvas.getByText("3件を選択中")).toBeInTheDocument();
     await expect(canvas.queryByRole("button", { name: "一括変更" })).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "選択を終了" }));
+    await expect(
+      canvas.queryByRole("checkbox", { name: "八百屋の購入を選択" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "まとめて選択" }));
+    await expect(canvas.getByRole("checkbox", { name: "八百屋の購入を選択" })).not.toBeChecked();
   },
 };
 
@@ -115,13 +126,16 @@ export const EvidenceDetail: Story = {
       graphql: householdGraphql,
       http: async (request) => {
         const { pathname } = new URL(request.url);
+        if (pathname === "/purchases/story-purchase-b/memo") {
+          return Response.json({ text: "", revision: 0, editable: true, maxLength: 16_000 });
+        }
         if (pathname === "/purchases/story-purchase-b/evidence") {
           return Response.json({
             evidence: [
               {
                 documentId: "story-evidence-memo",
                 linkId: "story-evidence-link",
-                sourceKind: "card",
+                sourceKind: "receipt",
                 mimeType: "text/plain",
                 inline: { kind: "text", text: "保存元のメモ" },
                 memo,
@@ -161,3 +175,56 @@ export const EvidenceDetail: Story = {
     });
   },
 };
+
+export const PurchaseMemoOnly: Story = {
+  args: { initialFilters: { purchaseId: "story-purchase-a" } },
+  beforeEach: () => {
+    let memo = { text: "", revision: 0, editable: true, maxLength: 16_000 };
+    return mockStoryApi({
+      graphql: householdGraphql,
+      http: async (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/purchases/story-purchase-a/evidence")
+          return Response.json({ evidence: [] });
+        if (pathname === "/purchases/story-purchase-a/memo") {
+          if (request.method === "PUT") {
+            const { text, expectedRevision } = await request.json();
+            if (expectedRevision !== memo.revision) return new Response(null, { status: 409 });
+            memo = { ...memo, text, revision: memo.revision + 1 };
+          }
+          return Response.json(memo);
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+  },
+};
+
+const receiptEvidenceStory = (count: number): Story => ({
+  args: { initialFilters: { purchaseId: "story-purchase-a" } },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: householdGraphql,
+      http: (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/purchases/story-purchase-a/memo") {
+          return Response.json({ text: "", revision: 0, editable: true, maxLength: 16_000 });
+        }
+        if (pathname === "/purchases/story-purchase-a/evidence") {
+          return Response.json({
+            evidence: Array.from({ length: count }, (_, index) => ({
+              documentId: `fixture-receipt-${index + 1}`,
+              sourceKind: "receipt",
+              mimeType: "image/png",
+              filename: `レシート${index + 1}.png`,
+              memo: { text: "画像の注記", revision: 1, editable: true, maxLength: 16_000 },
+            })),
+          });
+        }
+        return new Response(null, { status: 404 });
+      },
+    }),
+});
+
+export const OneReceiptImage = receiptEvidenceStory(1);
+export const MultipleReceiptImages = receiptEvidenceStory(2);

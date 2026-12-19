@@ -5,6 +5,7 @@ export const settingsTabs = [
   { id: "allocation", label: "負担" },
   { id: "accounts", label: "決済手段" },
   { id: "catalog", label: "カテゴリ" },
+  { id: "merchants", label: "店舗" },
   { id: "data", label: "データ" },
 ] as const;
 
