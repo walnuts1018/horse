@@ -26,6 +26,7 @@ export function useHouseholdSession({
   const [household, setHousehold] = useState<Household | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [sessionAttempt, setSessionAttempt] = useState(0);
   const [householdLoadErrorState, setHouseholdLoadErrorState] = useState<{
     id: string;
     message: string;
@@ -48,7 +49,8 @@ export function useHouseholdSession({
     householdLoadErrorState && householdLoadErrorState.id === householdId
       ? householdLoadErrorState.message
       : "";
-  const redirectHouseholdId = !hasRequestedHousehold ? households[0]?.id : undefined;
+  const redirectHouseholdId = householdId ? undefined : households[0]?.id;
+  const householdUnavailable = Boolean(householdId && !hasRequestedHousehold);
 
   const loadHousehold = useCallback((id: string, clearError = true) => {
     const requestSequence = ++householdRequestSequence.current;
@@ -95,13 +97,18 @@ export function useHouseholdSession({
         // GraphQLのUNAUTHENTICATEDはHTTP 200で返るため、statusだけでなくcodeも見る。
         if (err instanceof ApiError && (err.status === 401 || err.code === "UNAUTHENTICATED")) {
           clearOfflineDraftScope();
-          setError("ログインして家計簿を開く");
         } else setError(err.message || "データを読み込めませんでした");
       })
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
     };
+  }, [sessionAttempt]);
+
+  const retrySession = useCallback(() => {
+    setLoading(true);
+    setError("");
+    setSessionAttempt((current) => current + 1);
   }, []);
 
   useEffect(() => {
@@ -189,6 +196,7 @@ export function useHouseholdSession({
     setHouseholds,
     household,
     redirectHouseholdId,
+    householdUnavailable,
     loading,
     error,
     householdLoading,
@@ -196,6 +204,7 @@ export function useHouseholdSession({
     refreshHousehold,
     updateHouseholdName,
     leaveHouseholdSession,
+    retrySession,
     retryHousehold,
     selectHousehold,
   };

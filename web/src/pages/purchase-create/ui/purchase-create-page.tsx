@@ -12,11 +12,6 @@ import {
   formatYen,
 } from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
-import {
-  loadPaymentAccountForMerchant,
-  loadPurchaseDefaults,
-  savePurchaseDefaults,
-} from "../model/purchase-defaults";
 import { pendingPurchaseEntryAmount } from "../model/purchase-entry-total";
 import {
   emptyPurchaseItemsValue,
@@ -24,7 +19,6 @@ import {
   type PurchaseItemsValue,
 } from "../model/purchase-items";
 import { resolveInitialPaymentAccountId, usePurchasePayments } from "../model/purchase-payments";
-import { usePurchaseDefaultHistory } from "../model/use-purchase-default-history";
 import { usePurchaseDraft } from "../model/use-purchase-draft";
 import { usePurchaseSubmission } from "../model/use-purchase-submission";
 import { EditPurchaseDetails, EditPurchaseMerchant } from "./edit-purchase-details";
@@ -113,18 +107,8 @@ function PurchaseCreatePageContent({
         : householdFromServer.defaultAllocation;
     return { ...householdFromServer, accounts, pools, defaultAllocation };
   }, [createdPayment, householdFromServer]);
-  const accountIdsKey = household.accounts.map((account) => account.id).join("\u0000");
-  const accountIds = useMemo(() => accountIdsKey.split("\u0000").filter(Boolean), [accountIdsKey]);
-  const purchaseDefaults = useMemo(
-    () => loadPurchaseDefaults(memberId, household.id, accountIds),
-    [memberId, household.id, accountIds],
-  );
-  const purchaseDefaultHistory = usePurchaseDefaultHistory(household.id, accountIds);
-  const [merchantOverride, setMerchant] = useState<string | null>(null);
-  const merchant =
-    merchantOverride ??
-    (purchaseDefaults.merchant ||
-      (purchaseDefaultHistory.loaded ? purchaseDefaultHistory.initialDefaults.merchant : ""));
+  const accountIds = household.accounts.map((account) => account.id);
+  const [merchant, setMerchant] = useState("");
   const [occurredAt, setOccurredAt] = useState(localDateTime);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [itemsValue, setItemsValue] = useState<PurchaseItemsValue>(emptyPurchaseItemsValue);
@@ -200,55 +184,11 @@ function PurchaseCreatePageContent({
   const itemTotal =
     sum(items.map((item) => Number(item.amount) || 0)) +
     pendingPurchaseEntryAmount(itemName, itemAmount);
-  const payments = usePurchasePayments(
-    household,
-    itemTotal,
-    markUnsaved,
-    purchaseDefaults.paymentAccountId,
-  );
-  useEffect(() => {
-    if (
-      !purchaseDefaultHistory.loaded ||
-      purchaseDefaults.merchant ||
-      merchantOverride !== null ||
-      !purchaseDefaultHistory.initialDefaults.merchant
-    ) {
-      return;
-    }
-    const paymentAccountId = purchaseDefaultHistory.initialDefaults.paymentAccountId;
-    if (
-      paymentAccountId &&
-      payments.rows.length === 1 &&
-      payments.rows[0] &&
-      !payments.rows[0].paymentAccountId &&
-      !payments.rows[0].amountYen
-    ) {
-      payments.reset(paymentAccountId);
-    }
-  }, [
-    merchantOverride,
-    payments,
-    purchaseDefaultHistory.initialDefaults,
-    purchaseDefaultHistory.loaded,
-    purchaseDefaults.merchant,
-  ]);
-  const updateMerchant = (value: string, useMerchantDefault = false, preserveRedo = false) => {
+  const payments = usePurchasePayments(household, itemTotal, markUnsaved);
+  const updateMerchant = (value: string, preserveRedo = false) => {
     if (!preserveRedo) itemsCommands.current?.invalidateRedo();
     markUnsaved();
     setMerchant(value);
-    if (!useMerchantDefault || payments.rows.length !== 1) return;
-    const serverPaymentAccountId = purchaseDefaultHistory.paymentAccountForMerchant(value);
-    const paymentAccountId =
-      serverPaymentAccountId ??
-      loadPaymentAccountForMerchant(memberId, household.id, value, accountIds);
-    const firstRow = payments.rows[0];
-    if (
-      firstRow &&
-      paymentAccountId !== firstRow.paymentAccountId &&
-      (serverPaymentAccountId !== undefined || paymentAccountId)
-    ) {
-      payments.patch(firstRow.key, { paymentAccountId });
-    }
   };
   const resetPayments = payments.reset;
   const { rows: paymentRows, autoTotal: paymentAutoTotal } = payments;
@@ -346,16 +286,22 @@ function PurchaseCreatePageContent({
       .catch(() => {});
   }, [household.id]);
   const recentPurchases = useMemo(
-    () => history.filter((purchase) => purchase.status !== "DRAFT" && purchase.items.length > 0),
+    () =>
+      history.filter(
+        (purchase) =>
+          purchase.status !== "DRAFT" &&
+          purchase.reviewStatus !== "REJECTED" &&
+          purchase.items.length > 0,
+      ),
     [history],
   );
   const recentMerchants = useMemo(() => {
     const seen = new Set<string>();
-    return purchaseDefaultHistory.recentMerchants
-      .concat(recentPurchases.map((purchase) => purchase.merchant.trim()))
+    return recentPurchases
+      .map((purchase) => purchase.merchant.trim())
       .filter((name) => name && !seen.has(name) && Boolean(seen.add(name)))
       .slice(0, 5);
-  }, [purchaseDefaultHistory.recentMerchants, recentPurchases]);
+  }, [recentPurchases]);
   const paymentAmount = payments.amount;
   const paymentDifference = payments.difference;
   const submission = usePurchaseSubmission({
@@ -372,16 +318,11 @@ function PurchaseCreatePageContent({
     onQueued,
     idempotencyKey: sharedDraftId,
     onSaved: (clearedDraftFingerprint) => {
-      const paymentAccountId = paymentRows[0]?.paymentAccountId ?? "";
-      savePurchaseDefaults(memberId, household.id, {
-        merchant: merchant.trim(),
-        paymentAccountId,
-      });
       if (sharedDraft) return;
       queued(clearedDraftFingerprint);
-      setMerchant(merchant.trim());
+      setMerchant("");
       setOccurredAt(localDateTime());
-      resetPayments(paymentAccountId);
+      resetPayments();
       setItemsValue(emptyPurchaseItemsValue());
       itemsCommands.current?.reset();
     },
@@ -470,7 +411,7 @@ function PurchaseCreatePageContent({
       input.focus({ preventScroll: true });
       input.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
-    updateMerchant(purchase.merchant, false, true);
+    updateMerchant(purchase.merchant, true);
     setCopiedPurchase({ ...purchase });
     setMessage("");
   };
@@ -538,7 +479,7 @@ function PurchaseCreatePageContent({
         <EditPurchaseMerchant
           merchant={merchant}
           recentMerchants={recentMerchants}
-          onMerchantChange={(value) => updateMerchant(value, recentMerchants.includes(value))}
+          onMerchantChange={updateMerchant}
         />
       </div>
       <PurchaseItemsComposer

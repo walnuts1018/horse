@@ -10,7 +10,7 @@ import type { PurchaseDraftItem } from "../../../shared/lib";
 import type { PurchaseEditSnapshot } from "./purchase-edit-history";
 import type { PurchaseItemsValue } from "./purchase-items";
 
-import { purchaseItemSchema } from "./purchase-item-input";
+import { invalidPurchaseItemField, purchaseItemSchema } from "./purchase-item-input";
 
 type MutableRef<T> = { current: T };
 
@@ -52,7 +52,8 @@ export function usePurchaseItemRows({
   const addItem = useCallback(() => {
     const parsed = purchaseItemSchema.safeParse({ name: draft.itemName, amount: draft.itemAmount });
     if (!parsed.success) {
-      const field = draft.itemName.trim() ? "amount" : "name";
+      const field = invalidPurchaseItemField({ name: draft.itemName, amount: draft.itemAmount });
+      if (!field) return;
       setInvalidEntryField(field);
       setFocused(field);
       (field === "name" ? nameRef : amountRef).current?.focus();

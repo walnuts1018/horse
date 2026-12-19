@@ -184,6 +184,7 @@ export function App() {
     setHouseholds,
     household,
     redirectHouseholdId,
+    householdUnavailable,
     householdLoading,
     householdLoadError,
     loading,
@@ -191,6 +192,7 @@ export function App() {
     refreshHousehold,
     updateHouseholdName,
     leaveHouseholdSession,
+    retrySession,
     retryHousehold,
     selectHousehold,
   } = session;
@@ -398,12 +400,26 @@ export function App() {
         <span className="loading-dot" /> 家計簿を開いています
       </output>
     );
-  if (error || !viewer)
+  if (error)
+    return (
+      <main className="auth-screen">
+        <section className="auth-card">
+          <h1>家計簿を読み込めませんでした</h1>
+          <button
+            type="button"
+            className="button button-primary button-wide"
+            onClick={retrySession}
+          >
+            再試行
+          </button>
+        </section>
+      </main>
+    );
+  if (!viewer)
     return (
       <HorseSignIn
         loginHref={`/auth/login?returnTo=${encodeURIComponent(returnTo)}`}
         pendingInvitation={pendingInvitation}
-        error={error === "ログインして家計簿を開く" ? "" : error}
       />
     );
 
@@ -636,6 +652,7 @@ export function App() {
                   ) : (
                     <HouseholdSelection
                       households={households}
+                      unavailable={householdUnavailable}
                       onSelect={selectHousehold}
                       onCreate={(name) => createHousehold({ name, memberNames: [] })}
                       onCreated={(created) => {
@@ -651,7 +668,7 @@ export function App() {
           </div>
         </main>
         {notice && <Notice message={notice.message} kind={notice.kind} />}
-        {householdId && (
+        {activeHousehold && householdId && (
           <nav
             className="mobile-dock"
             aria-label="モバイルメニュー"
