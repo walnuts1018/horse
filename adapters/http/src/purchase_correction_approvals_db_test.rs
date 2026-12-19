@@ -327,11 +327,15 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
     assert_eq!(
         purchases::table
             .find(purchase_a)
-            .select((purchases::review_status, purchases::revision))
-            .first::<(String, i64)>(&mut *conn)
+            .select((
+                purchases::status,
+                purchases::review_status,
+                purchases::revision,
+            ))
+            .first::<(String, String, i64)>(&mut *conn)
             .await
             .unwrap(),
-        ("deleted".to_owned(), 6),
+        ("POSTED".to_owned(), "deleted".to_owned(), 6),
     );
     assert_eq!(
         purchase_items::table

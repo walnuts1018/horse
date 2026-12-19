@@ -33,6 +33,13 @@
   color: var(--muted);
 }
 
+.ledger-range-toggle {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .ledger-empty {
   padding: 22px 8px;
   margin: 0;

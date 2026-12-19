@@ -26,7 +26,7 @@ export function ObservationReviewQueue({
   const [dirty, setDirty] = useState(false);
   return (
     <>
-      <div className="ledger-range-toggle" role="group" aria-label="照合状態">
+      <fieldset className="ledger-range-toggle" aria-label="照合状態">
         {views.map(({ id, name }) => (
           <button
             key={id}
@@ -39,7 +39,7 @@ export function ObservationReviewQueue({
             {name}
           </button>
         ))}
-      </div>
+      </fieldset>
       {view === "unmatched" ? (
         <UnmatchedQueue
           household={household}

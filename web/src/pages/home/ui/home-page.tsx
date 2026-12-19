@@ -67,13 +67,7 @@ export function HomePage({
           className="home-recent-status"
           message="買い物を取得できませんでした"
         >
-          <Suspense
-            fallback={
-              <div className="panel home-recent-status" role="status">
-                読み込み中…
-              </div>
-            }
-          >
+          <Suspense fallback={<output className="panel home-recent-status">読み込み中…</output>}>
             <RecentPurchases householdId={household.id} />
           </Suspense>
         </RetryBoundary>
@@ -85,16 +79,16 @@ export function HomePage({
 
 function HomeMetricsPlaceholder() {
   return (
-    <div className="home-metrics-placeholder" role="status" aria-label="今月の集計を取得中">
-      <div className="home-metric">
+    <output className="home-metrics-placeholder" aria-label="今月の集計を取得中">
+      <span className="home-metric">
         <span>未確認の買い物</span>
         <strong>—</strong>
-      </div>
-      <div className="home-metric">
+      </span>
+      <span className="home-metric">
         <span>今月の支出</span>
         <strong>—</strong>
-      </div>
-    </div>
+      </span>
+    </output>
   );
 }
 

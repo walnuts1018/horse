@@ -185,7 +185,7 @@ function CategoryLinks({
   includePending: boolean;
   summary?: boolean;
 }) {
-  const categories = data.categories.toSorted(
+  const categories = [...data.categories].sort(
     (a, b) => b.expenseYen + b.refundYen - (a.expenseYen + a.refundYen),
   );
   return (

@@ -51,7 +51,7 @@ export function ReviewedObservations({
     },
     getNextPageParam: (current) => current.next_cursor,
   });
-  const observations = result.data?.pages.flatMap(({ observations }) => observations) ?? [];
+  const observations = result.data?.pages.flatMap((current) => current.observations) ?? [];
 
   async function unlink() {
     if (saving || !target?.linked_entity_id) return;
