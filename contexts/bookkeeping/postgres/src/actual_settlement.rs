@@ -280,9 +280,9 @@ async fn load_actuals_through(
     .load::<ContributionRow>(conn)
     .await?;
     let repayments = sql_query(
-        "SELECT j.occurred_at, t.from_member_id, t.to_member_id, t.amount_yen
-         FROM transfers t JOIN journals j ON j.household_id = t.household_id AND j.id = t.journal_id
-         WHERE t.household_id = $1 AND j.occurred_at < $2
+        "SELECT occurred_at, from_member_id, to_member_id, amount_yen
+         FROM current_personal_transfers
+         WHERE household_id = $1 AND occurred_at < $2 AND state = 'active'
            AND kind = 'ADVANCE' AND settlement_treatment = 'normal' AND review_status = $3",
     )
     .bind::<SqlUuid, _>(household_id)

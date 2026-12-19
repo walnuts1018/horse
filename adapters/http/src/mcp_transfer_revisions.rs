@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use cross_context_postgres::personal_transfer_revisions as personal;
 use cross_context_postgres::shared_deposit_revisions::{
     self as deposits, Change, Error, Replacement, Revise, Search, SharedDeposit,
 };
@@ -37,14 +38,15 @@ fn tool(name: &'static str) -> Tool {
         ("household_id".into(), uuid.clone()),
         (
             "kind".into(),
-            json!({"const":"shared_deposit","description":"Currently only direct shared-account deposits are supported here. Legacy funding journal entries, gifts, and settlement transfers are not direct deposits."}),
+            json!({"type":"string","enum":["shared_deposit","gift","settlement_transfer"],"description":"Original record kind; use the kind returned by search_transfers. Older personal_transfer records may appear as gift."}),
         ),
     ]);
     let mut required = vec!["household_id", "kind"];
     let description = match name {
         SEARCH => {
             properties.extend([
-                ("from_member_id".into(), member),
+                ("from_member_id".into(), member.clone()),
+                ("to_member_id".into(), member),
                 ("amount_yen".into(), amount),
                 ("from".into(), timestamp.clone()),
                 ("before".into(), timestamp),
@@ -52,7 +54,7 @@ fn tool(name: &'static str) -> Tool {
                 ("limit".into(), json!({"type":"integer","minimum":1,"maximum":100,"default":50})),
                 ("cursor".into(), json!({"type":"object","required":["occurred_at","transfer_id"],"properties":{"occurred_at":{"type":"string","format":"date-time"},"transfer_id":uuid},"additionalProperties":false})),
             ]);
-            "Find recorded direct shared-account deposits in one household, including their current revision and optional note. Dates use an inclusive from and exclusive before. Pass next_cursor unchanged with the same filters to continue. This does not move money."
+            "Find recorded direct shared deposits, gifts, or settlement transfers in one household. The original kind identifies the record; effective_kind is its current settlement treatment. No prior gift is inferred to be a settlement transfer. Dates use an inclusive from and exclusive before. Pass next_cursor unchanged with the same filters to continue."
         }
         UPDATE | CANCEL => {
             properties.extend([
@@ -69,15 +71,17 @@ fn tool(name: &'static str) -> Tool {
             ]);
             if name == UPDATE {
                 properties.extend([
-                    ("from_member_id".into(), member),
+                    ("from_member_id".into(), member.clone()),
+                ("to_member_id".into(), member),
+                    ("new_kind".into(), json!({"type":"string","enum":["gift","settlement_transfer"],"description":"Required for personal transfers. Explicitly choose whether this recording counts in settlement."})),
                     ("amount_yen".into(), amount),
                     ("occurred_at".into(), timestamp),
                     ("description".into(), json!({"type":["string","null"],"maxLength":200,"description":"The complete corrected note. If omitted or null, the previous note is cleared."})),
                 ]);
                 required.extend(["from_member_id", "amount_yen", "occurred_at"]);
-                "Correct a recorded direct shared deposit. Use search_transfers to find the exact record and revision; confirm with the user before sending the complete replacement. Settlement recalculates from the corrected member, amount, and date. Does not move money."
+                "Correct a recorded transfer, including changing an old gift to a settlement transfer. For gifts and settlements provide to_member_id and new_kind. Locate the exact record and revision with search_transfers and confirm the full replacement with the user. Does not change the original journal or move money."
             } else {
-                "Cancel an erroneous direct shared deposit and remove it from settlement totals without erasing its history. Use search_transfers to find the exact record and revision, and confirm with the user before cancelling. Does not refund or move money."
+                "Cancel an erroneous recorded transfer without erasing its history or original journal. Locate the exact record and revision with search_transfers and confirm with the user. Does not refund or move money."
             }
         }
         _ => unreachable!(),
@@ -106,6 +110,34 @@ fn tool(name: &'static str) -> Tool {
 #[serde(rename_all = "snake_case")]
 enum Kind {
     SharedDeposit,
+    Gift,
+    SettlementTransfer,
+}
+
+impl Kind {
+    fn personal(self) -> Option<personal::Kind> {
+        match self {
+            Self::SharedDeposit => None,
+            Self::Gift => Some(personal::Kind::Gift),
+            Self::SettlementTransfer => Some(personal::Kind::Settlement),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum NewPersonalKind {
+    Gift,
+    SettlementTransfer,
+}
+
+impl From<NewPersonalKind> for personal::Kind {
+    fn from(kind: NewPersonalKind) -> Self {
+        match kind {
+            NewPersonalKind::Gift => Self::Gift,
+            NewPersonalKind::SettlementTransfer => Self::Settlement,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -121,6 +153,7 @@ struct SearchArgs {
     household_id: Uuid,
     kind: Kind,
     from_member_id: Option<String>,
+    to_member_id: Option<String>,
     amount_yen: Option<i64>,
     from: Option<DateTime<Utc>>,
     before: Option<DateTime<Utc>>,
@@ -140,6 +173,8 @@ struct UpdateArgs {
     reason: String,
     idempotency_key: String,
     from_member_id: String,
+    to_member_id: Option<String>,
+    new_kind: Option<NewPersonalKind>,
     amount_yen: i64,
     occurred_at: DateTime<Utc>,
     description: Option<String>,
@@ -162,120 +197,252 @@ pub(super) async fn execute(
     name: &str,
     arguments: Option<Map<String, Value>>,
 ) -> Result<CallToolResult, ErrorData> {
-    let command = match name {
+    match name {
         SEARCH => {
-            let SearchArgs {
-                household_id,
-                kind: Kind::SharedDeposit,
-                from_member_id,
-                amount_yen,
-                from,
-                before,
-                include_cancelled,
-                limit,
-                cursor,
-            } = decode_args(arguments)?;
-            let actor_id = actor(households, household_id)?;
-            let limit = limit.unwrap_or(50);
+            let args: SearchArgs = decode_args(arguments)?;
+            let actor_id = actor(households, args.household_id)?;
+            let limit = args.limit.unwrap_or(50);
             if !(1..=100).contains(&limit) {
                 return Err(ErrorData::invalid_params(
                     "limit must be between 1 and 100",
                     None,
                 ));
             }
-            let records = deposits::search(
-                pool,
-                Search {
-                    household_id,
-                    actor_id,
-                    member_id: from_member_id.as_deref().map(member_id).transpose()?,
-                    amount_yen,
-                    from,
-                    to: before,
-                    include_cancelled,
-                    before: cursor.map(|cursor| (cursor.occurred_at, cursor.transfer_id)),
-                    limit: limit + 1,
-                },
-            )
-            .await;
-            return Ok(match records {
-                Ok(mut records) => {
-                    let has_more = usize::try_from(limit).is_ok_and(|limit| records.len() > limit);
-                    if has_more {
-                        records.pop();
-                    }
-                    let next_cursor = records.last().filter(|_| has_more).map(|record| {
-                        json!({
-                            "transfer_id":record.id, "occurred_at":record.occurred_at
-                        })
-                    });
-                    CallToolResult::structured(json!({
-                        "household_id":household_id,
-                        "transfers":records.iter().map(transfer).collect::<Vec<_>>(),
-                        "next_cursor":next_cursor
-                    }))
+            let from_member_id = args.from_member_id.as_deref().map(member_id).transpose()?;
+            let to_member_id = args.to_member_id.as_deref().map(member_id).transpose()?;
+            let before = args
+                .cursor
+                .map(|cursor| (cursor.occurred_at, cursor.transfer_id));
+            let records = if let Some(original_kind) = args.kind.personal() {
+                personal::search(
+                    pool,
+                    personal::Search {
+                        household_id: args.household_id,
+                        actor_id,
+                        original_kind,
+                        from_member_id,
+                        to_member_id,
+                        amount_yen: args.amount_yen,
+                        from: args.from,
+                        to: args.before,
+                        include_cancelled: args.include_cancelled,
+                        before,
+                        limit: limit + 1,
+                    },
+                )
+                .await
+                .map(|items| items.iter().map(personal_transfer).collect())
+                .map_err(personal_failure)
+            } else {
+                if to_member_id.is_some() {
+                    return Err(ErrorData::invalid_params(
+                        "A shared deposit has no receiving member.",
+                        None,
+                    ));
                 }
-                Err(error) => failure(error),
-            });
+                deposits::search(
+                    pool,
+                    Search {
+                        household_id: args.household_id,
+                        actor_id,
+                        member_id: from_member_id,
+                        amount_yen: args.amount_yen,
+                        from: args.from,
+                        to: args.before,
+                        include_cancelled: args.include_cancelled,
+                        before,
+                        limit: limit + 1,
+                    },
+                )
+                .await
+                .map(|items| items.iter().map(transfer).collect())
+                .map_err(failure)
+            };
+            Ok(list_result(args.household_id, limit, records))
         }
         UPDATE => {
-            let UpdateArgs {
-                household_id,
-                kind: Kind::SharedDeposit,
-                transfer_id,
-                expected_revision,
-                reason,
-                idempotency_key,
-                from_member_id,
-                amount_yen,
-                occurred_at,
-                description,
-            } = decode_args(arguments)?;
-            Revise {
-                household_id,
-                actor_id: actor(households, household_id)?,
-                deposit_id: transfer_id,
-                expected_revision,
-                idempotency_key,
-                reason,
-                change: Change::Update(Replacement {
-                    member_id: member_id(&from_member_id)?,
-                    amount_yen,
-                    occurred_at,
-                    description,
-                }),
+            let args: UpdateArgs = decode_args(arguments)?;
+            let actor_id = actor(households, args.household_id)?;
+            let from_member_id = member_id(&args.from_member_id)?;
+            if let Some(original_kind) = args.kind.personal() {
+                let to_member_id = args
+                    .to_member_id
+                    .as_deref()
+                    .map(member_id)
+                    .transpose()?
+                    .ok_or_else(|| {
+                        ErrorData::invalid_params("A personal transfer needs to_member_id.", None)
+                    })?;
+                let kind = args.new_kind.map(Into::into).ok_or_else(|| {
+                    ErrorData::invalid_params(
+                        "Select gift or settlement_transfer as new_kind.",
+                        None,
+                    )
+                })?;
+                return Ok(personal_revision_result(
+                    pool,
+                    personal::Revise {
+                        household_id: args.household_id,
+                        actor_id,
+                        original_kind,
+                        transfer_id: args.transfer_id,
+                        expected_revision: args.expected_revision,
+                        reason: args.reason,
+                        idempotency_key: args.idempotency_key,
+                        change: personal::Change::Update(personal::Replacement {
+                            kind,
+                            from_member_id,
+                            to_member_id,
+                            amount_yen: args.amount_yen,
+                            occurred_at: args.occurred_at,
+                            description: args.description.unwrap_or_default(),
+                        }),
+                    },
+                )
+                .await);
             }
+            if args.to_member_id.is_some() || args.new_kind.is_some() {
+                return Err(ErrorData::invalid_params(
+                    "A shared deposit cannot have to_member_id or new_kind.",
+                    None,
+                ));
+            }
+            Ok(deposit_revision_result(
+                pool,
+                Revise {
+                    household_id: args.household_id,
+                    actor_id,
+                    deposit_id: args.transfer_id,
+                    expected_revision: args.expected_revision,
+                    idempotency_key: args.idempotency_key,
+                    reason: args.reason,
+                    change: Change::Update(Replacement {
+                        member_id: from_member_id,
+                        amount_yen: args.amount_yen,
+                        occurred_at: args.occurred_at,
+                        description: args.description,
+                    }),
+                },
+            )
+            .await)
         }
         CANCEL => {
-            let CancelArgs {
-                household_id,
-                kind: Kind::SharedDeposit,
-                transfer_id,
-                expected_revision,
-                reason,
-                idempotency_key,
-            } = decode_args(arguments)?;
-            Revise {
-                household_id,
-                actor_id: actor(households, household_id)?,
-                deposit_id: transfer_id,
-                expected_revision,
-                idempotency_key,
-                reason,
-                change: Change::Cancel,
+            let args: CancelArgs = decode_args(arguments)?;
+            let actor_id = actor(households, args.household_id)?;
+            if let Some(original_kind) = args.kind.personal() {
+                return Ok(personal_revision_result(
+                    pool,
+                    personal::Revise {
+                        household_id: args.household_id,
+                        actor_id,
+                        original_kind,
+                        transfer_id: args.transfer_id,
+                        expected_revision: args.expected_revision,
+                        reason: args.reason,
+                        idempotency_key: args.idempotency_key,
+                        change: personal::Change::Cancel,
+                    },
+                )
+                .await);
             }
+            Ok(deposit_revision_result(
+                pool,
+                Revise {
+                    household_id: args.household_id,
+                    actor_id,
+                    deposit_id: args.transfer_id,
+                    expected_revision: args.expected_revision,
+                    idempotency_key: args.idempotency_key,
+                    reason: args.reason,
+                    change: Change::Cancel,
+                },
+            )
+            .await)
         }
-        _ => return Err(ErrorData::invalid_params("Unknown tool", None)),
-    };
+        _ => Err(ErrorData::invalid_params("Unknown tool", None)),
+    }
+}
+
+fn list_result(
+    household_id: Uuid,
+    limit: i64,
+    records: Result<Vec<Value>, CallToolResult>,
+) -> CallToolResult {
+    match records {
+        Ok(mut records) => {
+            let has_more = usize::try_from(limit).is_ok_and(|limit| records.len() > limit);
+            if has_more {
+                records.pop();
+            }
+            let next_cursor = records.last().filter(|_| has_more).map(|record| {
+                json!({
+                    "transfer_id":record["transfer_id"], "occurred_at":record["occurred_at"],
+                })
+            });
+            CallToolResult::structured(json!({
+                "household_id":household_id, "transfers":records, "next_cursor":next_cursor
+            }))
+        }
+        Err(error) => error,
+    }
+}
+
+async fn deposit_revision_result(pool: &PgPool, command: Revise) -> CallToolResult {
     let household_id = command.household_id;
-    Ok(match deposits::revise(pool, command).await {
+    match deposits::revise(pool, command).await {
         Ok(result) => CallToolResult::structured(json!({
-            "household_id":household_id,
-            "transfer":transfer(&result.deposit),
-            "replayed":result.replayed
+            "household_id":household_id, "transfer":transfer(&result.deposit), "replayed":result.replayed
         })),
         Err(error) => failure(error),
+    }
+}
+
+async fn personal_revision_result(pool: &PgPool, command: personal::Revise) -> CallToolResult {
+    let household_id = command.household_id;
+    match personal::revise(pool, command).await {
+        Ok(result) => CallToolResult::structured(json!({
+            "household_id":household_id, "transfer":personal_transfer(&result.transfer), "replayed":result.replayed
+        })),
+        Err(error) => personal_failure(error),
+    }
+}
+
+fn personal_transfer(value: &personal::PersonalTransfer) -> Value {
+    let name = |kind: &str| match kind {
+        "GIFT" => "gift",
+        "ADVANCE" => "settlement_transfer",
+        _ => "unknown",
+    };
+    json!({
+        "kind":name(&value.original_kind),
+        "effective_kind":name(&value.kind),
+        "transfer_id":value.id,
+        "revision":value.revision,
+        "state":value.state,
+        "editable":value.editable && value.state == "active",
+        "from_member_id":value.from_member_id,
+        "to_member_id":value.to_member_id,
+        "amount_yen":value.amount_yen,
+        "occurred_at":value.occurred_at,
+        "description":value.description,
     })
+}
+
+fn personal_failure(error: personal::Error) -> CallToolResult {
+    let error = match error {
+        personal::Error::InvalidInput => Error::InvalidInput,
+        personal::Error::NotFound => Error::NotFound,
+        personal::Error::Conflict => Error::Conflict,
+        personal::Error::ClosedPeriod => Error::ClosedPeriod,
+        personal::Error::Database(error) => Error::Database(error),
+        personal::Error::Pool(error) => Error::Pool(error),
+        personal::Error::Unsupported => {
+            return CallToolResult::error(vec![Content::text(
+                "unsupported: This transfer is linked to an account or pool, or is not a normally confirmed transfer. Its journal cannot be revised here.",
+            )]);
+        }
+    };
+    failure(error)
 }
 
 fn transfer(value: &SharedDeposit) -> Value {
@@ -307,7 +474,7 @@ fn decode_args<T: DeserializeOwned>(arguments: Option<Map<String, Value>>) -> Re
 fn member_id(value: &str) -> Result<Uuid, ErrorData> {
     Uuid::parse_str(value)
         .or_else(|_| decode(value, NodeKind::Member))
-        .map_err(|_| ErrorData::invalid_params("Invalid from_member_id", None))
+        .map_err(|_| ErrorData::invalid_params("Invalid member ID", None))
 }
 
 fn failure(error: Error) -> CallToolResult {
@@ -318,7 +485,7 @@ fn failure(error: Error) -> CallToolResult {
         ),
         Error::NotFound => (
             "not_found",
-            "The household, member, or direct shared deposit is unavailable.",
+            "The household, member, or transfer is unavailable.",
         ),
         Error::Conflict => (
             "conflict",
@@ -329,12 +496,12 @@ fn failure(error: Error) -> CallToolResult {
             "The existing or corrected date is in a locked period.",
         ),
         Error::Database(error) => {
-            tracing::error!(?error, "MCP shared deposit query failed");
-            ("internal", "Shared deposits are temporarily unavailable.")
+            tracing::error!(?error, "MCP transfer records query failed");
+            ("internal", "Transfer records are temporarily unavailable.")
         }
         Error::Pool(error) => {
             tracing::error!(?error, "MCP shared deposit database pool is unavailable");
-            ("internal", "Shared deposits are temporarily unavailable.")
+            ("internal", "Transfer records are temporarily unavailable.")
         }
     };
     CallToolResult::error(vec![Content::text(format!("{code}: {message}"))])

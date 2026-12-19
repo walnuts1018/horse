@@ -72,7 +72,9 @@ export function useSettlementPeriod(householdId: string, refreshLedger: () => vo
           type === "funding.recorded" ||
           type === "funding.updated" ||
           type === "funding.cancelled" ||
-          type === "transfer.recorded";
+          type === "transfer.recorded" ||
+          type === "transfer.updated" ||
+          type === "transfer.cancelled";
         if (activity || type.startsWith("purchase.") || type.startsWith("household.member.")) {
           schedule(activity);
         }

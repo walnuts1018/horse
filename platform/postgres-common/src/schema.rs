@@ -712,6 +712,33 @@ pub mod public {
     }
 
     diesel::table! {
+        current_personal_transfers (id) {
+            id -> Uuid,
+            household_id -> Uuid,
+            to_member_id -> Uuid,
+            kind -> Text,
+            state -> Text,
+            review_status -> Text,
+            settlement_treatment -> Text,
+            occurred_at -> Timestamptz,
+            amount_yen -> Int8,
+            description -> Text,
+        }
+    }
+
+    diesel::table! {
+        current_settlement_adjustments (household_id, member_id, source_kind, source_id) {
+            household_id -> Uuid,
+            period_start -> Date,
+            member_id -> Uuid,
+            source_kind -> Text,
+            source_id -> Uuid,
+            amount_yen -> Int8,
+            created_at -> Timestamptz,
+        }
+    }
+
+    diesel::table! {
         settlement_adjustments (id) {
             id -> Uuid,
             household_id -> Uuid,

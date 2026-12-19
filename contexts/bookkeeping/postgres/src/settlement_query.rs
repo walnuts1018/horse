@@ -220,13 +220,13 @@ async fn load_evidence(
     min_start: NaiveDate,
     max_end: NaiveDate,
 ) -> Result<EvidenceByPeriod, SettlementQueryPersistenceError> {
+    use public::current_personal_transfers::dsl as transfers;
+    use public::current_settlement_adjustments::dsl as adjustments;
     use public::funding_obligations::dsl as obligations;
     use public::ledger_entries::dsl as ledger;
     use public::purchase_items::dsl as items;
     use public::purchase_member_burdens::dsl as burdens;
     use public::purchases::dsl as purchases;
-    use public::settlement_adjustments::dsl as adjustments;
-    use public::transfers::dsl as transfers;
 
     let mut result = EvidenceByPeriod::new();
     let obligation_rows = obligations::funding_obligations
@@ -259,7 +259,7 @@ async fn load_evidence(
             );
         }
     }
-    let adjustment_rows = adjustments::settlement_adjustments
+    let adjustment_rows = adjustments::current_settlement_adjustments
         .filter(adjustments::household_id.eq_any(households))
         .filter(adjustments::period_start.ge(min_start))
         .filter(adjustments::period_start.lt(max_end))
@@ -289,46 +289,25 @@ async fn load_evidence(
             },
         );
     }
-    let ledger_rows = ledger::ledger_entries
+    let funding_rows = ledger::ledger_entries
         .filter(ledger::household_id.eq_any(households))
         .filter(ledger::occurred_at.ge(utc_start(min_start)?))
         .filter(ledger::occurred_at.lt(utc_start(max_end)?))
-        .filter(ledger::source_kind.eq_any(vec![
-            bookkeeping_domain::JournalSourceKind::Funding.as_str(),
-            bookkeeping_domain::JournalSourceKind::Transfer.as_str(),
-        ]))
+        .filter(ledger::source_kind.eq(bookkeeping_domain::JournalSourceKind::Funding.as_str()))
         .select((
             ledger::id,
-            ledger::journal_id,
             ledger::household_id,
-            ledger::source_kind,
             ledger::occurred_at,
             ledger::description,
             ledger::amount_yen,
             ledger::from_member_id,
         ))
-        .load::<(
-            Uuid,
-            Uuid,
-            Uuid,
-            String,
-            DateTime<Utc>,
-            String,
-            i64,
-            Option<Uuid>,
-        )>(conn)
+        .load::<(Uuid, Uuid, DateTime<Utc>, String, i64, Option<Uuid>)>(conn)
         .await?;
-    let transfer_entries = ledger_rows
-        .iter()
-        .filter(|row| row.3 == bookkeeping_domain::JournalSourceKind::Transfer.as_str())
-        .map(|row| row.1)
-        .collect::<Vec<_>>();
-    for (id, _, household, kind, occurred, description, amount, member) in &ledger_rows {
-        if kind == bookkeeping_domain::JournalSourceKind::Funding.as_str()
-            && let Some(member) = member
-        {
+    for (id, household, occurred, description, amount, member) in funding_rows {
+        if let Some(member) = member {
             for ((target, period), start) in starts {
-                if *target == *household && accounting_period_start(*occurred) == *start {
+                if *target == household && accounting_period_start(occurred) == *start {
                     push_evidence(
                         &mut result,
                         (*target, period.clone()),
@@ -336,7 +315,7 @@ async fn load_evidence(
                             member_id: member.to_string(),
                             kind: "PAID".into(),
                             label: description.clone(),
-                            amount_yen: *amount,
+                            amount_yen: amount,
                             source_id: id.to_string(),
                             purchase_id: None,
                             occurred_at_micros: Some(occurred.timestamp_micros()),
@@ -346,41 +325,40 @@ async fn load_evidence(
             }
         }
     }
-    if !transfer_entries.is_empty() {
-        let rows = transfers::transfers
-            .filter(transfers::journal_id.eq_any(&transfer_entries))
-            .filter(transfers::kind.eq("ADVANCE"))
-            .select((
-                transfers::household_id,
-                transfers::journal_id,
-                transfers::id,
-                transfers::to_member_id,
-                transfers::amount_yen,
-                transfers::description,
-            ))
-            .load::<(Uuid, Uuid, Uuid, Uuid, i64, String)>(conn)
-            .await?;
-        for (household, journal, id, member, amount, description) in rows {
-            if let Some((_, _, _, _, occurred, ..)) =
-                ledger_rows.iter().find(|row| row.1 == journal)
-            {
-                for ((target, period), start) in starts {
-                    if *target == household && accounting_period_start(*occurred) == *start {
-                        push_evidence(
-                            &mut result,
-                            (*target, period.clone()),
-                            SettlementEvidence {
-                                member_id: member.to_string(),
-                                kind: "ADVANCE".into(),
-                                label: description.clone(),
-                                amount_yen: amount,
-                                source_id: id.to_string(),
-                                purchase_id: None,
-                                occurred_at_micros: Some(occurred.timestamp_micros()),
-                            },
-                        );
-                    }
-                }
+    let transfer_rows = transfers::current_personal_transfers
+        .filter(transfers::household_id.eq_any(households))
+        .filter(transfers::occurred_at.ge(utc_start(min_start)?))
+        .filter(transfers::occurred_at.lt(utc_start(max_end)?))
+        .filter(transfers::kind.eq("ADVANCE"))
+        .filter(transfers::state.eq("active"))
+        .filter(transfers::review_status.eq(ReviewStatus::Confirmed.as_str()))
+        .filter(transfers::settlement_treatment.eq("normal"))
+        .select((
+            transfers::household_id,
+            transfers::id,
+            transfers::to_member_id,
+            transfers::amount_yen,
+            transfers::description,
+            transfers::occurred_at,
+        ))
+        .load::<(Uuid, Uuid, Uuid, i64, String, DateTime<Utc>)>(conn)
+        .await?;
+    for (household, id, member, amount, description, occurred) in transfer_rows {
+        for ((target, period), start) in starts {
+            if *target == household && accounting_period_start(occurred) == *start {
+                push_evidence(
+                    &mut result,
+                    (*target, period.clone()),
+                    SettlementEvidence {
+                        member_id: member.to_string(),
+                        kind: "ADVANCE".into(),
+                        label: description.clone(),
+                        amount_yen: amount,
+                        source_id: id.to_string(),
+                        purchase_id: None,
+                        occurred_at_micros: Some(occurred.timestamp_micros()),
+                    },
+                );
             }
         }
     }

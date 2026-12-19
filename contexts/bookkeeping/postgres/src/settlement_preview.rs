@@ -290,9 +290,9 @@ async fn calculate_scopes_preview(
     policy: &mut impl PolicySettlementData,
     review_scopes: &[PurchaseReviewScope],
 ) -> Result<Vec<Vec<PreviewAmount>>, SettlementPreviewPersistenceError> {
+    use public::current_settlement_adjustments::dsl as adjustments;
     use public::funding_obligations::dsl as obligations;
     use public::purchases::dsl as purchases;
-    use public::settlement_adjustments::dsl as adjustments;
     use public::settlement_run_lines::dsl as lines;
     use public::settlement_runs::dsl as runs;
 
@@ -346,7 +346,7 @@ async fn calculate_scopes_preview(
         .select(min(obligations::period_start))
         .first::<Option<NaiveDate>>(conn)
         .await?;
-    let adjustment_period = adjustments::settlement_adjustments
+    let adjustment_period = adjustments::current_settlement_adjustments
         .filter(adjustments::household_id.eq(household_id))
         .select(min(adjustments::period_start))
         .first::<Option<NaiveDate>>(conn)
@@ -462,8 +462,8 @@ async fn load_month(
     review_scopes: &[PurchaseReviewScope],
     policy: &mut impl PolicySettlementData,
 ) -> Result<MonthPreviewData, SettlementPreviewPersistenceError> {
+    use public::current_settlement_adjustments::dsl as adjustments;
     use public::funding_obligations::dsl as obligations;
-    use public::settlement_adjustments::dsl as adjustments;
 
     let obligation_rows = obligations::funding_obligations
         .filter(obligations::household_id.eq(household_id))
@@ -525,7 +525,7 @@ async fn load_month(
         )
         .collect::<Result<Vec<_>, SettlementPreviewPersistenceError>>()?;
 
-    let adjustment_rows = adjustments::settlement_adjustments
+    let adjustment_rows = adjustments::current_settlement_adjustments
         .filter(adjustments::household_id.eq(household_id))
         .filter(adjustments::period_start.eq(start))
         .order(adjustments::member_id)
