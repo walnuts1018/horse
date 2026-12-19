@@ -22,7 +22,7 @@ COPY graphql/ /src/graphql/
 
 RUN pnpm build
 
-FROM gcr.io/distroless/nodejs24-debian13:nonroot AS web-runtime
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe AS web-runtime
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
@@ -38,7 +38,7 @@ EXPOSE 3000
 
 CMD [".output/server/index.mjs"]
 
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-trixie AS rust-chef
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-trixie@sha256:885f118718e924b191b9e413a1607351f9d15d94f37ac06e8c26bf8c27708ad6 AS rust-chef
 
 WORKDIR /src
 
@@ -75,9 +75,9 @@ RUN --mount=type=bind,source=Cargo.toml,target=Cargo.toml \
     && mkdir -p /out \
     && cp "${CARGO_TARGET_DIR}/release/horse-api" /out/api
 
-FROM docker.io/arigaio/atlas:1.4.6-distroless AS atlas
+FROM docker.io/arigaio/atlas:1.4.6-distroless@sha256:cf798820ef5a34f0a8d2166a76ce8d6abba676086d39026e9e370c89739e205e AS atlas
 
-FROM gcr.io/distroless/cc-debian13:nonroot AS rust-runtime
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS rust-runtime
 
 WORKDIR /app
 
