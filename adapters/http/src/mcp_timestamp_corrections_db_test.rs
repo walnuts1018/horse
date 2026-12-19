@@ -1,5 +1,5 @@
 use super::*;
-use diesel::{ExpressionMethods, QueryDsl};
+use diesel::{QueryDsl};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_postgres_common::schema::public::purchases;
 
