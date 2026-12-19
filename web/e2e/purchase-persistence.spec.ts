@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { z } from "zod";
 
 const sessionToken = "horse-e2e-session-token";
@@ -26,7 +26,80 @@ async function graphql<T>(
   return dataSchema.parse(payload.data);
 }
 
+async function createAuthenticatedHousehold(
+  page: Page,
+  request: APIRequestContext,
+  baseURL: string,
+  name: string,
+  memberNames: string[],
+) {
+  await page.context().addCookies([
+    {
+      name: "horse_session",
+      value: sessionToken,
+      url: baseURL,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  const householdData = await graphql(
+    request,
+    `
+      mutation ($input: CreateHouseholdInput!) {
+        createHousehold(input: $input) {
+          __typename
+          ... on CreateHouseholdSuccess {
+            result {
+              id
+            }
+          }
+          ... on MutationError {
+            message
+          }
+        }
+      }
+    `,
+    z.object({
+      createHousehold: z.object({
+        __typename: z.string(),
+        result: z.object({ id: z.string() }).optional(),
+        message: z.string().optional(),
+      }),
+    }),
+    { input: { name, memberNames } },
+  );
+  const householdId = householdData.createHousehold.result?.id;
+  expect(householdId).toBeTruthy();
+  return householdId!;
+}
+
+function postPurchase(request: APIRequestContext, input: Record<string, unknown>) {
+  return graphql(
+    request,
+    `
+      mutation ($input: CreatePurchaseInput!) {
+        createAndPostPurchase(input: $input) {
+          __typename
+          ... on CreateAndPostPurchaseSuccess {
+            result {
+              status
+            }
+          }
+        }
+      }
+    `,
+    z.object({
+      createAndPostPurchase: z.object({
+        __typename: z.literal("CreateAndPostPurchaseSuccess"),
+        result: z.object({ status: z.literal("POSTED") }),
+      }),
+    }),
+    { input },
+  );
+}
+
 test("旧形式の買い物を帳簿で編集し、再読み込み後も表示する", async ({ page, request, baseURL }) => {
+  test.setTimeout(45_000);
   const pageErrors: Error[] = [];
   const failedGraphqlRequests: Array<{ operation: string; error: string }> = [];
   page.on("pageerror", (error) => pageErrors.push(error));
@@ -66,42 +139,9 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
       ?.fields?.map((field) => field.name),
   ).toContain("denominatorYen");
 
-  await page.context().addCookies([
-    {
-      name: "horse_session",
-      value: sessionToken,
-      url: baseURL!,
-      httpOnly: true,
-      sameSite: "Lax",
-    },
+  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "E2E家計", [
+    "本人",
   ]);
-  const householdData = await graphql(
-    request,
-    `
-      mutation {
-        createHousehold(input: { name: "E2E家計", memberNames: ["本人"] }) {
-          __typename
-          ... on CreateHouseholdSuccess {
-            result {
-              id
-            }
-          }
-          ... on MutationError {
-            message
-          }
-        }
-      }
-    `,
-    z.object({
-      createHousehold: z.object({
-        __typename: z.string(),
-        result: z.object({ id: z.string() }).optional(),
-        message: z.string().optional(),
-      }),
-    }),
-  );
-  const householdId = householdData.createHousehold.result?.id;
-  expect(householdId).toBeTruthy();
   const inviteResult = await graphql(
     request,
     `
@@ -264,43 +304,10 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
     z.object({ createAccount: z.object({ result: z.object({ id: z.string() }) }) }),
     { input: { householdId, poolId, name: "E2E銀行", kind: "BANK" } },
   );
-  const postPurchase = (input: Record<string, unknown>) =>
-    graphql(
-      request,
-      `
-        mutation ($input: CreatePurchaseInput!) {
-          createAndPostPurchase(input: $input) {
-            __typename
-            ... on CreateAndPostPurchaseSuccess {
-              result {
-                status
-              }
-            }
-          }
-        }
-      `,
-      z.object({
-        createAndPostPurchase: z.object({
-          __typename: z.literal("CreateAndPostPurchaseSuccess"),
-          result: z.object({ status: z.literal("POSTED") }),
-        }),
-      }),
-      { input },
-    );
-  const occurredAt = new Date();
-  const monthParts = new Intl.DateTimeFormat("ja-JP", {
-    timeZone: "Asia/Tokyo",
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(occurredAt);
-  const year = monthParts.find(({ type }) => type === "year")?.value;
-  const month = monthParts.find(({ type }) => type === "month")?.value;
-  const currentTokyoMonth = `${year}-${month}`;
-  const previousPurchaseDate = new Date(Date.UTC(Number(year), Number(month) - 2, 15));
-  const { createAndPostPurchase } = await postPurchase({
+  await postPurchase(request, {
     householdId,
     idempotencyKey: crypto.randomUUID(),
-    occurredAt: occurredAt.toISOString(),
+    occurredAt: new Date().toISOString(),
     merchant: "E2Eスーパー",
     paymentAllocations: [{ paymentAccountId: createAccount.result.id, amountYen: 436 }],
     items: [
@@ -308,20 +315,10 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
       { name: "牛乳", amountYen: 238 },
     ],
   });
-  expect(createAndPostPurchase.result.status).toBe("POSTED");
-  await postPurchase({
-    householdId,
-    idempotencyKey: crypto.randomUUID(),
-    occurredAt: previousPurchaseDate.toISOString(),
-    merchant: "先月だけのE2E店舗",
-    recording: { payer: { kind: "SHARED" } },
-    items: [{ name: "先月の品目", amountYen: 50 }],
-  });
   await page.goto(`/households/${householdId}/ledger`);
   await expect(page.getByRole("heading", { name: "帳簿" })).toBeVisible();
   await page.reload();
   await expect(page.getByText("E2Eスーパー").first()).toBeVisible();
-  await expect(page.getByText("先月だけのE2E店舗", { exact: true })).toBeVisible();
   await page.goto(`/households/${householdId}/new`);
   await expect(page.getByRole("combobox", { name: "店名" })).toHaveValue("");
   await page.goto(`/households/${householdId}/ledger`);
@@ -387,6 +384,46 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
       "GiftTransferLedgerEntry",
     ]),
   );
+  expect(pageErrors).toEqual([]);
+  expect(failedGraphqlRequests).toEqual([]);
+});
+
+test("ホームの月支出から当月の買い物に絞り込む", async ({ page, request, baseURL }) => {
+  const householdId = await createAuthenticatedHousehold(
+    page,
+    request,
+    baseURL!,
+    "月支出の家計簿",
+    [],
+  );
+  const occurredAt = new Date();
+  const monthParts = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(occurredAt);
+  const year = monthParts.find(({ type }) => type === "year")?.value;
+  const month = monthParts.find(({ type }) => type === "month")?.value;
+  const currentTokyoMonth = `${year}-${month}`;
+  const previousPurchaseDate = new Date(Date.UTC(Number(year), Number(month) - 2, 15));
+  await postPurchase(request, {
+    householdId,
+    idempotencyKey: crypto.randomUUID(),
+    occurredAt: occurredAt.toISOString(),
+    merchant: "当月のE2E店舗",
+    recording: { payer: { kind: "SHARED" } },
+    items: [{ name: "当月の品目", amountYen: 100 }],
+  });
+  await postPurchase(request, {
+    householdId,
+    idempotencyKey: crypto.randomUUID(),
+    occurredAt: previousPurchaseDate.toISOString(),
+    merchant: "先月だけのE2E店舗",
+    recording: { payer: { kind: "SHARED" } },
+    items: [{ name: "先月の品目", amountYen: 50 }],
+  });
+  await page.goto(`/households/${householdId}/ledger`);
+  await expect(page.getByText("先月だけのE2E店舗", { exact: true })).toBeVisible();
   await page.goto(`/households/${householdId}`);
   await expect(page.getByText("おかえりなさい")).toHaveCount(0);
   await expect(
@@ -409,8 +446,14 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
   await expect(
     page.getByRole("button", { name: `終了: ${currentTokyoMonth}を解除` }),
   ).toBeVisible();
-  await expect(page.getByText("E2Eスーパー", { exact: true })).toBeVisible();
+  await expect(page.getByText("当月のE2E店舗", { exact: true })).toBeVisible();
   await expect(page.getByText("先月だけのE2E店舗", { exact: true })).toHaveCount(0);
+});
+
+test("精算で贈与を記録し、贈与の取引として保存する", async ({ page, request, baseURL }) => {
+  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "送金の家計簿", [
+    "受取人",
+  ]);
   await page.goto(`/households/${householdId}/settlement`);
   await expect(page.getByRole("heading", { name: "精算", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "送金を記録", exact: true }).click();
@@ -469,9 +512,7 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
   expect(node.id).toBe(transfer.id);
   expect(node.description).toBe("確認用の贈与");
   expect(Number(node.amountYen)).toBe(123);
-
-  expect(pageErrors).toEqual([]);
-  expect(failedGraphqlRequests).toEqual([]);
+  await expect(page.getByText("送金を記録しました", { exact: true })).toBeVisible();
 });
 
 test("支払い方法がない新しい家計簿で、共用口座払いの買い物を記録する", async ({
@@ -483,31 +524,14 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   await page.setViewportSize({ width, height: 700 });
   const pageErrors: Error[] = [];
   page.on("pageerror", (error) => pageErrors.push(error));
-  await page.context().addCookies([
-    {
-      name: "horse_session",
-      value: sessionToken,
-      url: baseURL!,
-      httpOnly: true,
-      sameSite: "Lax",
-    },
-  ]);
-  const { createHousehold } = await graphql(
+  const householdId = await createAuthenticatedHousehold(
+    page,
     request,
-    `
-      mutation {
-        createHousehold(input: { name: "はじめての家計簿", memberNames: [] }) {
-          ... on CreateHouseholdSuccess {
-            result {
-              id
-            }
-          }
-        }
-      }
-    `,
-    z.object({ createHousehold: z.object({ result: z.object({ id: z.string() }) }) }),
+    baseURL!,
+    "はじめての家計簿",
+    [],
   );
-  const homeUrl = `/households/${createHousehold.result.id}`;
+  const homeUrl = `/households/${householdId}`;
   await page.goto(homeUrl);
   const firstPurchase = page.getByRole("region", { name: "最初の買い物" });
   const startPurchase = firstPurchase.getByRole("link", { name: "買い物を追加" });

@@ -69,7 +69,13 @@ impl AppConfig {
         };
         let database_url = required("DATABASE_URL")?;
         let public_origin = parse_origin("PUBLIC_ORIGIN", &required("PUBLIC_ORIGIN")?)?;
-        let frontend_origin = parse_origin("FRONTEND_ORIGIN", &required("FRONTEND_ORIGIN")?)?;
+        let frontend_origin = match read("FRONTEND_ORIGIN")? {
+            Some(value) if value.trim().is_empty() => {
+                return Err(ConfigError::Missing("FRONTEND_ORIGIN"));
+            }
+            Some(value) => parse_origin("FRONTEND_ORIGIN", &value)?,
+            None => public_origin.clone(),
+        };
         let oidc = OidcSettings {
             issuer_url: read("OIDC_ISSUER_URL")?.unwrap_or_default(),
             client_id: read("OIDC_CLIENT_ID")?.unwrap_or_default(),
@@ -190,7 +196,6 @@ mod tests {
                 "postgres://horse:horse@127.0.0.1:25432/horse",
             ),
             ("PUBLIC_ORIGIN", "http://localhost:3000"),
-            ("FRONTEND_ORIGIN", "http://localhost:3000"),
         ]
     }
 
@@ -200,9 +205,27 @@ mod tests {
 
     #[test]
     fn minimal_configuration_uses_the_default_port_and_no_mcp_gateway() {
-        let config = load(&base()).unwrap();
+        let config = load(&with(&[("PUBLIC_ORIGIN", "https://horse.example.com")])).unwrap();
         assert_eq!(config.port, 8080);
         assert!(config.mcp_gateway.is_none());
+        assert_eq!(config.frontend_origin, "https://horse.example.com");
+    }
+
+    #[test]
+    fn explicitly_configured_frontend_origin_is_preserved() {
+        let config = load(&with(&[("FRONTEND_ORIGIN", " https://web.example.com ")])).unwrap();
+        assert_eq!(config.public_origin, "http://localhost:3000");
+        assert_eq!(config.frontend_origin, "https://web.example.com");
+    }
+
+    #[test]
+    fn explicitly_blank_frontend_origin_is_rejected() {
+        for value in ["", "   "] {
+            assert!(matches!(
+                load(&with(&[("FRONTEND_ORIGIN", value)])),
+                Err(ConfigError::Missing("FRONTEND_ORIGIN"))
+            ));
+        }
     }
 
     #[test]
