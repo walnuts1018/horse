@@ -265,9 +265,9 @@ async fn load_statement<E: EvidenceOperations + ?Sized>(
         return Err(StatementTransferPersistenceError::StatementAlreadyConfirmed);
     }
     let result = evidence
-        .latest_extraction(
+        .latest_observation(
             conn,
-            crate::evidence_port::ExtractionQuery {
+            crate::evidence_port::ObservationQuery {
                 household_id,
                 document_id,
             },
@@ -356,6 +356,6 @@ fn validate_input(
     Ok(())
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, StatementTransferPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| StatementTransferPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(StatementTransferPersistenceError, |field, _| {
+    StatementTransferPersistenceError::InvalidUuid(field)
+});

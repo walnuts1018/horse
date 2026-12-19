@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
 };
@@ -78,8 +78,6 @@ pub async fn persist_record_account_income(
     let decision_actor = parse_uuid(decision.actor_id.as_str(), "decision actor_id")?;
     let account_id = parse_uuid(decision.account_id.as_str(), "account_id")?;
     if actor_id != decision_actor
-        || decision.amount.value() <= 0
-        || decision.amount.value() > 1_000_000_000_000
         || decision.journal_lines[0].line_no != 1
         || decision.journal_lines[0].side != Side::Debit
         || decision.journal_lines[0].account_id.as_ref() != Some(&decision.account_id)
@@ -93,8 +91,7 @@ pub async fn persist_record_account_income(
     {
         return Err(AccountIncomePersistenceError::InvalidDecision);
     }
-    let tokyo_offset =
-        FixedOffset::east_opt(9 * 60 * 60).ok_or(AccountIncomePersistenceError::InvalidDecision)?;
+    let tokyo_offset = horse_postgres_common::TOKYO_OFFSET;
     let period_start = input
         .occurred_at
         .with_timezone(&tokyo_offset)
@@ -231,7 +228,8 @@ pub async fn persist_record_account_income(
                 .values((
                     journals::id.eq(journal_id),
                     journals::household_id.eq(household_id),
-                    journals::source_kind.eq("ACCOUNT_INCOME"),
+                    journals::source_kind
+                        .eq(bookkeeping_domain::JournalSourceKind::AccountIncome.as_str()),
                     journals::source_id.eq(income_id),
                     journals::idempotency_key.eq(&input.idempotency_key),
                     journals::occurred_at.eq(input.occurred_at),
@@ -429,9 +427,8 @@ pub async fn persist_link_statement_income(
                 income_amount: bookkeeping_domain::PositiveYen::new(row.4)
                     .map_err(|_| AccountIncomePersistenceError::InvalidDecision)?,
                 statement_amount: entry.amount,
-                income_occurred_at: row.3.to_rfc3339_opts(SecondsFormat::AutoSi, true),
-                statement_occurred_at: statement_occurred_at
-                    .to_rfc3339_opts(SecondsFormat::AutoSi, true),
+                income_occurred_at_unix_micros: row.3.timestamp_micros(),
+                statement_occurred_at_unix_micros: statement_occurred_at.timestamp_micros(),
                 statement_kind: entry.kind,
                 statement_has_region: entry.has_region,
             })
@@ -490,10 +487,8 @@ async fn validate_statement_income_source<E: EvidenceOperations + ?Sized>(
         income_account_id: account,
         income_amount,
         statement_amount: entry.amount,
-        income_occurred_at: input
-            .occurred_at
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
-        statement_occurred_at: statement_occurred_at.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        income_occurred_at_unix_micros: input.occurred_at.timestamp_micros(),
+        statement_occurred_at_unix_micros: statement_occurred_at.timestamp_micros(),
         statement_kind: entry.kind,
         statement_has_region: entry.has_region,
     })
@@ -562,9 +557,9 @@ async fn load_statement_income_entry<E: EvidenceOperations + ?Sized>(
         return Err(AccountIncomePersistenceError::StatementAlreadyConfirmed);
     }
     let (_, result) = evidence
-        .latest_extraction_with_id(
+        .latest_observation_with_id(
             conn,
-            crate::evidence_port::ExtractionQuery {
+            crate::evidence_port::ObservationQuery {
                 household_id,
                 document_id,
             },
@@ -724,6 +719,6 @@ fn account_income_result(
     }
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, AccountIncomePersistenceError> {
-    Uuid::parse_str(value).map_err(|_| AccountIncomePersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(AccountIncomePersistenceError, |field, _| {
+    AccountIncomePersistenceError::InvalidUuid(field)
+});

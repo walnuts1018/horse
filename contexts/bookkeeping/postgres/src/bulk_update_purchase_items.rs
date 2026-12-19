@@ -7,7 +7,7 @@ use bookkeeping_domain::purchase_commands::{
     BulkUpdateItemPatch, BulkUpdateItemState, BulkUpdateItemTarget, BulkUpdateItemsCommand,
     BulkUpdateItemsError, BulkUpdatePurchaseState, ItemAllocationWeight, decide_bulk_update_items,
 };
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
 };
@@ -650,7 +650,10 @@ async fn sync_posted_accounting<C: crate::update_purchase_item::UpdatePurchaseIt
         .map_err(|_| BulkUpdatePurchaseItemsPersistenceError::InvalidDecision)?;
     let journal_ids = public::journals::dsl::journals
         .filter(public::journals::dsl::household_id.eq(household_id))
-        .filter(public::journals::dsl::source_kind.eq_any(["purchase", "PURCHASE"]))
+        .filter(
+            public::journals::dsl::source_kind
+                .eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()),
+        )
         .filter(public::journals::dsl::source_id.eq(purchase_id))
         .select(public::journals::dsl::id)
         .load::<Uuid>(&mut *conn)
@@ -756,7 +759,10 @@ async fn sync_posted_accounting<C: crate::update_purchase_item::UpdatePurchaseIt
     let updated = diesel::update(
         public::ledger_entries::dsl::ledger_entries
             .filter(public::ledger_entries::dsl::household_id.eq(household_id))
-            .filter(public::ledger_entries::dsl::source_kind.eq_any(["purchase", "PURCHASE"]))
+            .filter(
+                public::ledger_entries::dsl::source_kind
+                    .eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()),
+            )
             .filter(public::ledger_entries::dsl::source_id.eq(purchase_id)),
     )
     .set(public::ledger_entries::dsl::amount_yen.eq(amount))
@@ -771,8 +777,7 @@ async fn sync_posted_accounting<C: crate::update_purchase_item::UpdatePurchaseIt
 fn period_start(
     value: DateTime<Utc>,
 ) -> Result<NaiveDate, BulkUpdatePurchaseItemsPersistenceError> {
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60)
-        .ok_or(BulkUpdatePurchaseItemsPersistenceError::InvalidDecision)?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let date = value.with_timezone(&tokyo);
     NaiveDate::from_ymd_opt(date.year(), date.month(), 1)
         .ok_or(BulkUpdatePurchaseItemsPersistenceError::InvalidDecision)
@@ -824,9 +829,6 @@ fn funding_basis(
     }
 }
 
-fn parse_uuid(
-    value: &str,
-    field: &'static str,
-) -> Result<Uuid, BulkUpdatePurchaseItemsPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| BulkUpdatePurchaseItemsPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(BulkUpdatePurchaseItemsPersistenceError, |field, _| {
+    BulkUpdatePurchaseItemsPersistenceError::InvalidUuid(field)
+});

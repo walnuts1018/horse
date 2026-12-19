@@ -1,5 +1,5 @@
 use bookkeeping_postgres::{purchase_analytics_query::purchase_analytics, schema::public};
-use chrono::{FixedOffset, NaiveDate, TimeZone};
+use chrono::{NaiveDate, TimeZone};
 use diesel::{ExpressionMethods, insert_into};
 use diesel_async::RunQueryDsl;
 use horse_postgres_common::connect;
@@ -17,8 +17,7 @@ async fn purchase_correction_changes_analysis_for_purchase_date() {
     let item_id = Uuid::now_v7();
     let correction_id = Uuid::now_v7();
     let journal_id = Uuid::now_v7();
-    let occurred_at = FixedOffset::east_opt(9 * 60 * 60)
-        .unwrap()
+    let occurred_at = horse_postgres_common::TOKYO_OFFSET
         .with_ymd_and_hms(2026, 9, 15, 12, 0, 0)
         .unwrap()
         .with_timezone(&chrono::Utc);

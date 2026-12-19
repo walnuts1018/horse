@@ -50,10 +50,10 @@ async fn rejecting_a_posted_purchase_is_tenant_scoped_atomic_and_idempotent() {
             ('00000000-0000-0000-0000-000000000001','2026-10-01','CLOSED',
              '00000000-0000-0000-0000-000000000010','2026-11-01T00:00:00Z');
         INSERT INTO journals(id,household_id,source_kind,source_id,occurred_at,created_by,idempotency_key) VALUES
-            ('00000000-0000-0000-0000-000000000030','00000000-0000-0000-0000-000000000001','purchase',
+            ('00000000-0000-0000-0000-000000000030','00000000-0000-0000-0000-000000000001','PURCHASE',
              '00000000-0000-0000-0000-000000000020','2026-11-12T00:00:00Z',
              '00000000-0000-0000-0000-000000000010','open-posted-purchase'),
-            ('00000000-0000-0000-0000-000000000031','00000000-0000-0000-0000-000000000001','purchase',
+            ('00000000-0000-0000-0000-000000000031','00000000-0000-0000-0000-000000000001','PURCHASE',
              '00000000-0000-0000-0000-000000000021','2026-10-12T00:00:00Z',
              '00000000-0000-0000-0000-000000000010','closed-posted-purchase');
         INSERT INTO journal_entries(household_id,journal_id,line_no,debit_yen,credit_yen) VALUES

@@ -8,7 +8,7 @@ use bookkeeping_domain::purchase_commands::{
     UpdatePurchaseDecision, UpdatePurchaseDraft, UpdatePurchaseError, decide_update_purchase,
 };
 use bookkeeping_domain::{AccountingPeriod, OpenAccountingPeriod, YearMonth};
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
 };
@@ -613,7 +613,10 @@ async fn sync_posted_purchase_accounting<
 
     let journal_ids = public::journals::dsl::journals
         .filter(public::journals::dsl::household_id.eq(household_id))
-        .filter(public::journals::dsl::source_kind.eq_any(["purchase", "PURCHASE"]))
+        .filter(
+            public::journals::dsl::source_kind
+                .eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()),
+        )
         .filter(public::journals::dsl::source_id.eq(purchase_id))
         .select(public::journals::dsl::id)
         .load::<Uuid>(conn)
@@ -809,7 +812,10 @@ async fn update_posted_purchase_ledger(
     let updated = diesel::update(
         public::ledger_entries::dsl::ledger_entries
             .filter(public::ledger_entries::dsl::household_id.eq(household_id))
-            .filter(public::ledger_entries::dsl::source_kind.eq_any(["purchase", "PURCHASE"]))
+            .filter(
+                public::ledger_entries::dsl::source_kind
+                    .eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()),
+            )
             .filter(public::ledger_entries::dsl::source_id.eq(purchase_id)),
     )
     .set((
@@ -874,9 +880,9 @@ fn funding_basis(
     }
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, UpdatePurchasePersistenceError> {
-    Uuid::parse_str(value).map_err(|_| UpdatePurchasePersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(UpdatePurchasePersistenceError, |field, _| {
+    UpdatePurchasePersistenceError::InvalidUuid(field)
+});
 
 pub(crate) fn parse_occurred_at(
     value: &str,
@@ -889,8 +895,7 @@ pub(crate) fn parse_occurred_at(
 pub(crate) fn period_start(
     value: DateTime<Utc>,
 ) -> Result<NaiveDate, UpdatePurchasePersistenceError> {
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60)
-        .ok_or(UpdatePurchasePersistenceError::InvalidOccurredAt)?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     NaiveDate::from_ymd_opt(
         value.with_timezone(&tokyo).year(),
         value.with_timezone(&tokyo).month(),

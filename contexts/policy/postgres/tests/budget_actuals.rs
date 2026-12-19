@@ -1,4 +1,4 @@
-use chrono::{FixedOffset, TimeZone, Utc};
+use chrono::{TimeZone, Utc};
 use diesel::{ExpressionMethods, insert_into};
 use diesel_async::RunQueryDsl;
 use horse_postgres_common::schema::public::{categories, members, purchase_items, purchases};
@@ -70,7 +70,7 @@ async fn budget_actuals_count_only_confirmed_posted_purchases() {
     .await
     .unwrap();
 
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60).unwrap();
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let occurred_at = tokyo
         .with_ymd_and_hms(2026, 3, 15, 12, 0, 0)
         .unwrap()

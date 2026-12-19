@@ -130,9 +130,6 @@ pub enum AccountMovementError {
 pub fn decide_record_account_movement(
     command: RecordAccountMovementCommand,
 ) -> Result<RecordAccountMovementDecision, AccountMovementError> {
-    if command.amount.value() > 1_000_000_000_000 {
-        return Err(AccountMovementError::AmountOutOfRange);
-    }
     let trimmed_description = command.description.trim();
     let parsed_description = Description::parse(trimmed_description)
         .map_err(|_| AccountMovementError::InvalidDescription)?;
@@ -275,7 +272,7 @@ fn validate_statement_movement(
     if statement.kind != expected_kind
         || statement.amount_yen == 0
         || statement.amount_yen.unsigned_abs() != amount.value() as u64
-        || statement.amount_yen.unsigned_abs() > 1_000_000_000_000
+        || statement.amount_yen.unsigned_abs() > crate::MAX_YEN.unsigned_abs()
         || statement.occurred_at_unix_micros != occurred_at_unix_micros
     {
         return Err(AccountMovementError::StatementMovementMismatch);

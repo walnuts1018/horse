@@ -11,10 +11,12 @@ use bookkeeping_application::account_balance_analysis_query::{
     AccountBalanceAnalysis, AccountBalanceAnalysisQuery, AccountBalanceAnalysisQueryError,
     AccountBalanceChange,
 };
+use bookkeeping_domain::JournalSourceKind;
 
 use crate::{PgPool, schema::public};
 
-const OPENING_BALANCE_SOURCE_KIND: &str = "ACCOUNT_OPENING_BALANCE";
+const OPENING_BALANCE_SOURCE_KIND: &str =
+    bookkeeping_domain::JournalSourceKind::AccountOpeningBalance.as_str();
 
 /// 口座残高分析の並び順。同一時刻では通常仕訳を期首残高より先に置く。
 /// ソートとカーソル絞り込みで同じキーを使わないと、ページ境界で行の欠落や重複が起きる。
@@ -197,11 +199,7 @@ pub async fn account_balance_analysis_for_period(
 
     let opening_at = grouped_changes
         .values()
-        .filter(|row| {
-            row.source_kind
-                .eq_ignore_ascii_case(OPENING_BALANCE_SOURCE_KIND)
-                && row.source_id == account_id
-        })
+        .filter(|row| row.source_kind == OPENING_BALANCE_SOURCE_KIND && row.source_id == account_id)
         .map(|row| row.occurred_at)
         .min();
     let mut changes = Vec::with_capacity(grouped_changes.len());
@@ -234,9 +232,7 @@ pub async fn account_balance_analysis_for_period(
                 occurred_at: row.occurred_at,
                 amount_yen,
                 balance_yen: balance,
-                description: if row
-                    .source_kind
-                    .eq_ignore_ascii_case(OPENING_BALANCE_SOURCE_KIND)
+                description: if row.source_kind == OPENING_BALANCE_SOURCE_KIND
                     && row.source_id == account_id
                 {
                     format!("期首残高: {}", account.0)
@@ -298,17 +294,16 @@ fn checked_balance_add(balance: i64, amount: i64) -> Result<i64, AccountBalanceA
 }
 
 fn source_description(source_kind: &str) -> String {
-    // 書き込み側は購入・送金を小文字、資金拠出や口座操作を大文字で保存しているため、大文字小文字を無視して照合する。
-    match source_kind.to_ascii_uppercase().as_str() {
-        OPENING_BALANCE_SOURCE_KIND => "初期残高",
-        "PURCHASE" => "購入",
-        "PURCHASE_REVIEW_REJECTION" => "購入の取消",
-        "CORRECTION" => "訂正",
-        "FUNDING" => "資金拠出",
-        "TRANSFER" => "送金",
-        "ACCOUNT_MOVEMENT" => "口座振替",
-        "ACCOUNT_INCOME" => "外部入金",
-        _ => "仕訳",
+    match source_kind.parse::<JournalSourceKind>() {
+        Ok(JournalSourceKind::AccountOpeningBalance) => "初期残高",
+        Ok(JournalSourceKind::Purchase) => "購入",
+        Ok(JournalSourceKind::PurchaseReviewRejection) => "購入の取消",
+        Ok(JournalSourceKind::Correction) => "訂正",
+        Ok(JournalSourceKind::Funding) => "資金拠出",
+        Ok(JournalSourceKind::Transfer) => "送金",
+        Ok(JournalSourceKind::AccountMovement) => "口座振替",
+        Ok(JournalSourceKind::AccountIncome) => "外部入金",
+        Err(_) => "仕訳",
     }
     .to_owned()
 }
@@ -325,8 +320,11 @@ async fn load_descriptions(
     use public::purchases::dsl as purchases;
     use public::transfers::dsl as transfers;
 
-    let mut purchase_ids = source_ids(changes, "PURCHASE");
-    purchase_ids.extend(source_ids(changes, "PURCHASE_REVIEW_REJECTION"));
+    let mut purchase_ids = source_ids(changes, JournalSourceKind::Purchase);
+    purchase_ids.extend(source_ids(
+        changes,
+        JournalSourceKind::PurchaseReviewRejection,
+    ));
     if !purchase_ids.is_empty() {
         let rows = purchases::purchases
             .filter(purchases::household_id.eq(household_id))
@@ -334,17 +332,17 @@ async fn load_descriptions(
             .select((purchases::id, purchases::merchant))
             .load::<(Uuid, String)>(conn)
             .await?;
-        apply_descriptions(changes, "PURCHASE", rows.clone());
+        apply_descriptions(changes, JournalSourceKind::Purchase, rows.clone());
         apply_descriptions(
             changes,
-            "PURCHASE_REVIEW_REJECTION",
+            JournalSourceKind::PurchaseReviewRejection,
             rows.into_iter()
                 .map(|(id, merchant)| (id, format!("{merchant}の購入を取り消し")))
                 .collect(),
         );
     }
 
-    let correction_ids = source_ids(changes, "CORRECTION");
+    let correction_ids = source_ids(changes, JournalSourceKind::Correction);
     if !correction_ids.is_empty() {
         let rows = corrections::purchase_corrections
             .filter(corrections::household_id.eq(household_id))
@@ -352,10 +350,10 @@ async fn load_descriptions(
             .select((corrections::id, corrections::reason))
             .load::<(Uuid, String)>(conn)
             .await?;
-        apply_descriptions(changes, "CORRECTION", rows);
+        apply_descriptions(changes, JournalSourceKind::Correction, rows);
     }
 
-    let funding_ids = source_ids(changes, "FUNDING");
+    let funding_ids = source_ids(changes, JournalSourceKind::Funding);
     if !funding_ids.is_empty() {
         let rows = ledger_entries::ledger_entries
             .filter(ledger_entries::household_id.eq(household_id))
@@ -363,10 +361,10 @@ async fn load_descriptions(
             .select((ledger_entries::id, ledger_entries::description))
             .load::<(Uuid, String)>(conn)
             .await?;
-        apply_descriptions(changes, "FUNDING", rows);
+        apply_descriptions(changes, JournalSourceKind::Funding, rows);
     }
 
-    let transfer_ids = source_ids(changes, "TRANSFER");
+    let transfer_ids = source_ids(changes, JournalSourceKind::Transfer);
     if !transfer_ids.is_empty() {
         let rows = transfers::transfers
             .filter(transfers::household_id.eq(household_id))
@@ -374,10 +372,10 @@ async fn load_descriptions(
             .select((transfers::id, transfers::description))
             .load::<(Uuid, String)>(conn)
             .await?;
-        apply_descriptions(changes, "TRANSFER", rows);
+        apply_descriptions(changes, JournalSourceKind::Transfer, rows);
     }
 
-    let movement_ids = source_ids(changes, "ACCOUNT_MOVEMENT");
+    let movement_ids = source_ids(changes, JournalSourceKind::AccountMovement);
     if !movement_ids.is_empty() {
         let rows = movements::account_movements
             .filter(movements::household_id.eq(household_id))
@@ -385,10 +383,10 @@ async fn load_descriptions(
             .select((movements::id, movements::description))
             .load::<(Uuid, String)>(conn)
             .await?;
-        apply_descriptions(changes, "ACCOUNT_MOVEMENT", rows);
+        apply_descriptions(changes, JournalSourceKind::AccountMovement, rows);
     }
 
-    let income_ids = source_ids(changes, "ACCOUNT_INCOME");
+    let income_ids = source_ids(changes, JournalSourceKind::AccountIncome);
     if !income_ids.is_empty() {
         let rows = incomes::account_incomes
             .filter(incomes::household_id.eq(household_id))
@@ -396,27 +394,30 @@ async fn load_descriptions(
             .select((incomes::id, incomes::description))
             .load::<(Uuid, String)>(conn)
             .await?;
-        apply_descriptions(changes, "ACCOUNT_INCOME", rows);
+        apply_descriptions(changes, JournalSourceKind::AccountIncome, rows);
     }
     Ok(())
 }
 
-fn source_ids(changes: &[AccountBalanceChange], source_kind: &str) -> Vec<Uuid> {
+fn source_ids(
+    changes: &[AccountBalanceChange],
+    source_kind: bookkeeping_domain::JournalSourceKind,
+) -> Vec<Uuid> {
     changes
         .iter()
-        .filter(|change| change.source_kind.eq_ignore_ascii_case(source_kind))
+        .filter(|change| change.source_kind == source_kind.as_str())
         .map(|change| change.source_id)
         .collect()
 }
 
 fn apply_descriptions(
     changes: &mut [AccountBalanceChange],
-    source_kind: &str,
+    source_kind: bookkeeping_domain::JournalSourceKind,
     descriptions: Vec<(Uuid, String)>,
 ) {
     let descriptions = descriptions.into_iter().collect::<HashMap<_, _>>();
     for change in changes {
-        if change.source_kind.eq_ignore_ascii_case(source_kind)
+        if change.source_kind == source_kind.as_str()
             && let Some(description) = descriptions.get(&change.source_id)
         {
             change.description = description.clone();
@@ -444,12 +445,11 @@ mod tests {
     }
 
     #[test]
-    fn source_descriptions_are_resolved_regardless_of_case() {
-        assert_eq!(source_description("purchase"), "購入");
+    fn source_descriptions_are_resolved_from_canonical_values() {
         assert_eq!(source_description("PURCHASE"), "購入");
-        assert_eq!(source_description("transfer"), "送金");
+        assert_eq!(source_description("TRANSFER"), "送金");
         assert_eq!(
-            source_description("purchase_review_rejection"),
+            source_description("PURCHASE_REVIEW_REJECTION"),
             "購入の取消"
         );
         assert_eq!(source_description("FUNDING"), "資金拠出");
@@ -468,12 +468,12 @@ mod tests {
             description: "仕訳".to_owned(),
         };
         let mut changes = vec![
-            change(Uuid::now_v7(), "transfer"),
+            change(Uuid::now_v7(), "TRANSFER"),
             change(Uuid::now_v7(), "TRANSFER"),
         ];
         apply_descriptions(
             &mut changes,
-            "TRANSFER",
+            bookkeeping_domain::JournalSourceKind::Transfer,
             vec![(source_id, "共用口座への送金".to_owned())],
         );
         assert!(

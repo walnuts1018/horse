@@ -303,9 +303,6 @@ pub async fn persist_save_purchase_item_edits<
         .await
 }
 
-fn parse_uuid(
-    value: &str,
-    field: &'static str,
-) -> Result<Uuid, SavePurchaseItemEditsPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| SavePurchaseItemEditsPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(SavePurchaseItemEditsPersistenceError, |field, _| {
+    SavePurchaseItemEditsPersistenceError::InvalidUuid(field)
+});

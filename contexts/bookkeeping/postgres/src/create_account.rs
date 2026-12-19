@@ -5,7 +5,7 @@ use bookkeeping_application::workflow_failure::WorkflowFailure;
 use bookkeeping_domain::create_account::{
     CreateAccountCommand, CreateAccountError, OpeningBalance, decide_create_account,
 };
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, result::Error as DieselError};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use horse_authorization::{Operation, authorize};
@@ -141,8 +141,7 @@ async fn persist_create_account_inner(
             let occurred_at = DateTime::parse_from_rfc3339(&opening.at)
                 .map_err(|_| CreateAccountPersistenceError::InvalidOpeningDate)?
                 .with_timezone(&Utc);
-            let tokyo_offset = FixedOffset::east_opt(9 * 60 * 60)
-                .ok_or(CreateAccountPersistenceError::InvalidOpeningDate)?;
+            let tokyo_offset = horse_postgres_common::TOKYO_OFFSET;
             let local = occurred_at.with_timezone(&tokyo_offset);
             let period_start = NaiveDate::from_ymd_opt(local.year(), local.month(), 1)
                 .ok_or(CreateAccountPersistenceError::InvalidOpeningDate)?;
@@ -241,7 +240,9 @@ async fn persist_create_account_inner(
                     .values((
                         journals::id.eq(journal_id),
                         journals::household_id.eq(household_id),
-                        journals::source_kind.eq("ACCOUNT_OPENING_BALANCE"),
+                        journals::source_kind
+                            .eq(bookkeeping_domain::JournalSourceKind::AccountOpeningBalance
+                                .as_str()),
                         journals::source_id.eq(account_id),
                         journals::idempotency_key
                             .eq(format!("account-opening-balance:{account_id}")),
@@ -312,6 +313,6 @@ async fn persist_create_account_inner(
         .await
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, CreateAccountPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| CreateAccountPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(CreateAccountPersistenceError, |field, _| {
+    CreateAccountPersistenceError::InvalidUuid(field)
+});

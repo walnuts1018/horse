@@ -535,9 +535,6 @@ fn reference_error(kind: DraftReferenceKind) -> &'static str {
     }
 }
 
-fn parse_uuid(
-    value: &str,
-    field: &'static str,
-) -> Result<Uuid, SharedPurchaseDraftPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| SharedPurchaseDraftPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(SharedPurchaseDraftPersistenceError, |field, _| {
+    SharedPurchaseDraftPersistenceError::InvalidUuid(field)
+});

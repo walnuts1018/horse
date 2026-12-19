@@ -1,8 +1,8 @@
 use bookkeeping_postgres::{
     correct_purchase::{CorrectPurchaseRequest, correct_purchase},
     evidence_port::{
-        EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, ExtractionQuery,
-        InsertConfirmation, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
+        EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, InsertConfirmation,
+        ObservationQuery, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
         SourceReferenceQuery,
     },
     schema::public,
@@ -11,7 +11,7 @@ use bookkeeping_postgres::{
         PolicySettlementData, calculate_preview,
     },
 };
-use chrono::{Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
+use chrono::{Datelike, NaiveDate, TimeZone, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, insert_into};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use horse_postgres_common::connect;
@@ -151,7 +151,7 @@ async fn correction_after_closed_period_is_included_in_next_settlement_preview()
     let item_id = Uuid::now_v7();
     let run_id = Uuid::now_v7();
     let now = Utc::now();
-    let japan = FixedOffset::east_opt(9 * 60 * 60).unwrap();
+    let japan = horse_postgres_common::TOKYO_OFFSET;
     let next_period = now.with_timezone(&japan).date_naive().with_day(1).unwrap();
     let closed_period = next_period.pred_opt().unwrap().with_day(1).unwrap();
     let occurred_at = japan
@@ -647,30 +647,31 @@ impl EvidenceOperations for TestEvidence {
                 })
             })
     }
-    async fn latest_extraction(
+    async fn latest_observation(
         &self,
         conn: &mut AsyncPgConnection,
-        query: ExtractionQuery,
+        query: ObservationQuery,
     ) -> Result<Option<serde_json::Value>, diesel::result::Error> {
-        self.latest_extraction_with_id(conn, query)
+        self.latest_observation_with_id(conn, query)
             .await
             .map(|row| row.map(|(_, value)| value))
     }
-    async fn latest_extraction_with_id(
+    async fn latest_observation_with_id(
         &self,
         conn: &mut AsyncPgConnection,
-        query: ExtractionQuery,
+        query: ObservationQuery,
     ) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error> {
-        public::extraction_jobs::table
-            .filter(public::extraction_jobs::household_id.eq(query.household_id))
-            .filter(public::extraction_jobs::source_document_id.eq(query.document_id))
-            .filter(public::extraction_jobs::status.eq("succeeded"))
-            .order(public::extraction_jobs::version.desc())
-            .select((public::extraction_jobs::id, public::extraction_jobs::result))
-            .first::<(Uuid, Option<serde_json::Value>)>(conn)
+        public::source_observations::table
+            .filter(public::source_observations::household_id.eq(query.household_id))
+            .filter(public::source_observations::source_document_id.eq(query.document_id))
+            .order(public::source_observations::created_at.desc())
+            .select((
+                public::source_observations::id,
+                public::source_observations::raw_observation,
+            ))
+            .first::<(Uuid, serde_json::Value)>(conn)
             .await
             .optional()
-            .map(|row| row.and_then(|(id, result)| result.map(|result| (id, result))))
     }
     async fn source_document_metadata(
         &self,
@@ -772,7 +773,7 @@ async fn card_refund_correction_is_atomic_idempotent_and_bounded_by_remaining_am
     let document_id = Uuid::now_v7();
     let over_refund_document_id = Uuid::now_v7();
     let now = Utc::now();
-    let japan_offset = FixedOffset::east_opt(9 * 60 * 60).unwrap();
+    let japan_offset = horse_postgres_common::TOKYO_OFFSET;
     let current_period_start = now
         .with_timezone(&japan_offset)
         .date_naive()
@@ -972,30 +973,25 @@ async fn card_refund_correction_is_atomic_idempotent_and_bounded_by_remaining_am
             .execute(&mut *conn)
             .await
             .unwrap();
-        insert_into(public::extraction_jobs::table)
+        insert_into(public::source_observations::table)
             .values((
-                public::extraction_jobs::id.eq(Uuid::now_v7()),
-                public::extraction_jobs::household_id.eq(household_id),
-                public::extraction_jobs::source_document_id.eq(source_document_id),
-                public::extraction_jobs::version.eq(1_i32),
-                public::extraction_jobs::status.eq("succeeded"),
-                public::extraction_jobs::provider.eq("test"),
-                public::extraction_jobs::model.eq("test"),
-                public::extraction_jobs::idempotency_key
-                    .eq(format!("refund-extraction-{source_document_id}")),
-                public::extraction_jobs::request.eq(serde_json::json!({})),
-                public::extraction_jobs::result.eq(Some(serde_json::json!({"statements": [{
-                    "row": row,
-                    "sourceReference": format!("row:{row}"),
-                    "kind": "REFUND",
-                    "occurredAt": statement_occurred_at,
-                    "merchant": "Market",
-                    "amount": amount,
-                    "region": {"page": 0, "top": 0.1, "left": 0.1, "bottom": 0.2, "right": 0.8}
-                }]}))),
-                public::extraction_jobs::attempt_count.eq(1_i32),
-                public::extraction_jobs::max_attempts.eq(5_i32),
-                public::extraction_jobs::finished_at.eq(Some(Utc::now())),
+                public::source_observations::id.eq(Uuid::now_v7()),
+                public::source_observations::household_id.eq(household_id),
+                public::source_observations::source_document_id.eq(source_document_id),
+                public::source_observations::source_hash.eq("c".repeat(64)),
+                public::source_observations::source_kind.eq("card"),
+                public::source_observations::transaction_kind.eq("statement"),
+                public::source_observations::raw_observation.eq(
+                    serde_json::json!({"statements": [{
+                        "row": row,
+                        "sourceReference": format!("row:{row}"),
+                        "kind": "REFUND",
+                        "occurredAt": statement_occurred_at,
+                        "merchant": "Market",
+                        "amount": amount,
+                        "region": {"page": 0, "top": 0.1, "left": 0.1, "bottom": 0.2, "right": 0.8}
+                    }]}),
+                ),
             ))
             .execute(&mut *conn)
             .await

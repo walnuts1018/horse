@@ -45,7 +45,7 @@ impl application::PurchaseBulkMutationHandler for PostgresPurchaseBulkMutationHa
         let Some(first_id) = request
             .commands
             .first()
-            .map(|command| parse_uuid(&command.purchase_id))
+            .map(|command| parse_uuid(&command.purchase_id, "purchase_id"))
             .transpose()?
         else {
             return Err(application::PurchaseBulkMutationFailure::InvalidInput);
@@ -70,7 +70,7 @@ impl application::PurchaseBulkMutationHandler for PostgresPurchaseBulkMutationHa
         .map_err(map_workflow_failure)?;
         let purchase_ids = ids
             .iter()
-            .map(|id| parse_uuid(id))
+            .map(|id| parse_uuid(id, "purchase_id"))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(application::BulkUpdatePurchasesResult {
             household_id,
@@ -98,7 +98,7 @@ impl application::PurchaseBulkMutationHandler for PostgresPurchaseBulkMutationHa
         .map_err(map_workflow_failure)?;
         let item_ids = ids
             .iter()
-            .map(|id| parse_uuid(id))
+            .map(|id| parse_uuid(id, "item_id"))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(application::SavePurchaseItemEditsResult {
             household_id: request.household_id,
@@ -137,6 +137,6 @@ fn map_workflow_failure<E: std::fmt::Debug>(
     }
 }
 
-fn parse_uuid(value: &str) -> Result<Uuid, application::PurchaseBulkMutationFailure> {
-    Uuid::parse_str(value).map_err(|_| application::PurchaseBulkMutationFailure::InvalidInput)
-}
+horse_postgres_common::define_parse_uuid!(application::PurchaseBulkMutationFailure, |_, _| {
+    application::PurchaseBulkMutationFailure::InvalidInput
+});

@@ -1,5 +1,3 @@
-const MAX_AMOUNT_YEN: i64 = 1_000_000_000_000;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkStatementTransferCommand {
     pub actor_id: String,
@@ -63,7 +61,7 @@ pub fn decide_link_statement_transfer(
     }
     if observation.source_kind != "bank"
         || observation.amount_yen == 0
-        || observation.amount_yen.unsigned_abs() > MAX_AMOUNT_YEN as u64
+        || observation.amount_yen.unsigned_abs() > crate::MAX_YEN as u64
     {
         return Err(StatementTransferError::InvalidStatement);
     }
@@ -76,7 +74,7 @@ pub fn decide_link_statement_transfer(
         return Err(StatementTransferError::StatementKindMismatch);
     }
     if transfer_amount_yen <= 0
-        || transfer_amount_yen > MAX_AMOUNT_YEN
+        || transfer_amount_yen > crate::MAX_YEN
         || observation.amount_yen.unsigned_abs() != transfer_amount_yen as u64
     {
         return Err(StatementTransferError::AmountMismatch);

@@ -161,34 +161,6 @@ pub mod public {
     }
 
     diesel::table! {
-        extraction_jobs (id) {
-            id -> Uuid,
-            household_id -> Uuid,
-            source_document_id -> Uuid,
-            version -> Int4,
-            status -> Text,
-            provider -> Text,
-            model -> Text,
-            idempotency_key -> Text,
-            request -> Jsonb,
-            result -> Nullable<Jsonb>,
-            attempt_count -> Int4,
-            max_attempts -> Int4,
-            available_at -> Timestamptz,
-            started_at -> Nullable<Timestamptz>,
-            finished_at -> Nullable<Timestamptz>,
-            lease_token -> Nullable<Uuid>,
-            lease_expires_at -> Nullable<Timestamptz>,
-            error_code -> Nullable<Text>,
-            error_message -> Nullable<Text>,
-            created_at -> Timestamptz,
-            updated_at -> Timestamptz,
-            failure_count -> Int4,
-            interaction_reply_preview -> Text,
-        }
-    }
-
-    diesel::table! {
         funding_obligations (id) {
             id -> Uuid,
             household_id -> Uuid,
@@ -879,7 +851,6 @@ pub mod public {
             id -> Uuid,
             household_id -> Uuid,
             source_document_id -> Uuid,
-            extraction_job_id -> Nullable<Uuid>,
             source_reference -> Text,
             source_hash -> Text,
             source_kind -> Text,
@@ -972,7 +943,6 @@ pub mod public {
         categories,
         correction_member_burdens,
         evidence_links,
-        extraction_jobs,
         funding_obligations,
         funding_schedules,
         household_event_stream_cursors,

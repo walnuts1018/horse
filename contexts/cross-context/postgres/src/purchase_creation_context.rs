@@ -311,7 +311,7 @@ async fn persist_source_evidence(
         actor_id,
         decision,
     } = input;
-    use public::extraction_jobs::dsl as jobs;
+    use public::source_observations::dsl as observations;
 
     let mut observation = serde_json::json!({});
     let mut receipt_items = Vec::new();
@@ -319,19 +319,18 @@ async fn persist_source_evidence(
     let mut transform_page = 0_i64;
     let mut receipt_total = None;
     let mut confirmed_total = None;
-    let mut extraction_job_id = None;
+    let mut observation_id = None;
 
     if source_reference.is_empty() {
-        let latest = jobs::extraction_jobs
-            .filter(jobs::household_id.eq(household_id))
-            .filter(jobs::source_document_id.eq(source_document_id))
-            .filter(jobs::status.eq("succeeded"))
-            .order_by(jobs::version.desc())
-            .select((jobs::id, jobs::result))
-            .first::<(Uuid, Option<serde_json::Value>)>(conn)
+        let latest = observations::source_observations
+            .filter(observations::household_id.eq(household_id))
+            .filter(observations::source_document_id.eq(source_document_id))
+            .order_by(observations::created_at.desc())
+            .select((observations::id, observations::raw_observation))
+            .first::<(Uuid, serde_json::Value)>(conn)
             .await
             .optional()?;
-        if let Some((job_id, Some(result))) = latest {
+        if let Some((observation_id_value, result)) = latest {
             let receipt = result
                 .get("receipt")
                 .cloned()
@@ -405,7 +404,7 @@ async fn persist_source_evidence(
                 .and_then(serde_json::Value::as_i64)
                 .ok_or(CreatePurchasePersistenceError::ReceiptConfirmationInvalid)?;
             let calculated_total = amounts.iter().try_fold(0_i64, |sum, amount| {
-                if *amount < 0 || *amount > 1_000_000_000_000_i64.saturating_sub(sum) {
+                if *amount < 0 || *amount > bookkeeping_domain::MAX_YEN.saturating_sub(sum) {
                     return Err(CreatePurchasePersistenceError::ReceiptConfirmationInvalid);
                 }
                 sum.checked_add(*amount)
@@ -415,7 +414,7 @@ async fn persist_source_evidence(
                 return Err(CreatePurchasePersistenceError::ReceiptConfirmationInvalid);
             }
             confirmed_total = Some(calculated_total);
-            extraction_job_id = Some(job_id.to_string());
+            observation_id = Some(observation_id_value.to_string());
             transform_page = result
                 .get("transformPage")
                 .and_then(serde_json::Value::as_i64)
@@ -426,7 +425,7 @@ async fn persist_source_evidence(
                 .unwrap_or(serde_json::Value::Null);
             receipt_total = Some(total);
             let mut values = serde_json::json!({
-                "jobId": job_id.to_string(),
+                "jobId": observation_id_value.to_string(),
                 "receipt": receipt,
                 "transform": region_transform,
                 "transformPage": transform_page,
@@ -475,7 +474,7 @@ async fn persist_source_evidence(
     if item_evidence_matches {
         for (index, (receipt_item, item)) in receipt_items.iter().zip(&decision.items).enumerate() {
             let mut value = serde_json::json!({
-                "jobId": extraction_job_id,
+                "jobId": observation_id,
                 "itemIndex": index,
                 "item": receipt_item,
                 "confirmedItem": confirmed_item_json(item),
@@ -711,6 +710,6 @@ fn quantity_unit(value: bookkeeping_domain::purchase_commands::QuantityUnit) -> 
     }
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, CreatePurchasePersistenceError> {
-    Uuid::parse_str(value).map_err(|_| CreatePurchasePersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(CreatePurchasePersistenceError, |field, _| {
+    CreatePurchasePersistenceError::InvalidUuid(field)
+});

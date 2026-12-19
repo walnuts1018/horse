@@ -137,8 +137,8 @@ pub async fn load_statement_refund_corrections(
     after: Option<Uuid>,
 ) -> Result<StatementRefundCorrectionConnectionProjection, StatementRefundCorrectionQueryError> {
     use public::{
-        evidence_links, extraction_jobs, purchase_corrections, source_confirmations,
-        source_documents,
+        evidence_links, purchase_corrections, source_confirmations, source_documents,
+        source_observations,
     };
 
     let page_size = first.unwrap_or(50);
@@ -162,16 +162,14 @@ pub async fn load_statement_refund_corrections(
         .optional()?
         .ok_or(StatementRefundCorrectionQueryError::SourceDocumentNotFound)?;
 
-    let extraction_result = extraction_jobs::table
-        .filter(extraction_jobs::household_id.eq(household_id))
-        .filter(extraction_jobs::source_document_id.eq(source_document_id))
-        .filter(extraction_jobs::status.eq("succeeded"))
-        .order_by(extraction_jobs::version.desc())
-        .select(extraction_jobs::result)
-        .first::<Option<Value>>(&mut *conn)
+    let extraction_result = source_observations::table
+        .filter(source_observations::household_id.eq(household_id))
+        .filter(source_observations::source_document_id.eq(source_document_id))
+        .order_by(source_observations::created_at.desc())
+        .select(source_observations::raw_observation)
+        .first::<Value>(&mut *conn)
         .await
         .optional()?
-        .flatten()
         .ok_or(StatementRefundCorrectionQueryError::StatementNotFound)?;
     let current = extraction_result
         .get("statements")

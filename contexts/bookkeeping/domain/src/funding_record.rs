@@ -96,7 +96,7 @@ pub enum RecordFundingError {
 pub fn decide_record_funding(
     command: RecordFundingCommand,
 ) -> Result<RecordFundingDecision, RecordFundingError> {
-    if command.amount_yen <= 0 || command.amount_yen > 1_000_000_000_000 {
+    if command.amount_yen <= 0 || command.amount_yen > crate::MAX_YEN {
         return Err(RecordFundingError::InvalidAmount);
     }
     if command.actor_id.is_empty() || command.member_id.is_empty() || command.pool_id.is_empty() {

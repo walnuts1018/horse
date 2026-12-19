@@ -6,14 +6,12 @@ use crate::{
     allocate,
 };
 
-const MAX_CORRECTION_YEN: i64 = 1_000_000_000_000;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedYenDelta(i64);
 
 impl SignedYenDelta {
     pub fn new(value: i64) -> Result<Self, CorrectPurchaseError> {
-        if value == 0 || !(-MAX_CORRECTION_YEN..=MAX_CORRECTION_YEN).contains(&value) {
+        if value == 0 || !(-crate::MAX_YEN..=crate::MAX_YEN).contains(&value) {
             return Err(CorrectPurchaseError::InvalidAmountDelta);
         }
         Ok(Self(value))
@@ -125,8 +123,7 @@ pub enum CorrectPurchaseError {
 pub fn decide_correct_purchase(
     command: CorrectionCommand,
 ) -> Result<CorrectPurchaseDecision, CorrectPurchaseError> {
-    if command.amount_delta.value() == 0 || command.amount_delta.value().abs() > MAX_CORRECTION_YEN
-    {
+    if command.amount_delta.value() == 0 || command.amount_delta.value().abs() > crate::MAX_YEN {
         return Err(CorrectPurchaseError::InvalidAmountDelta);
     }
     if command.reason.trim().is_empty() {

@@ -9,7 +9,7 @@ use bookkeeping_domain::purchase_commands::{
     UpdatePurchaseItemCommand, UpdatePurchaseItemDecision, UpdatePurchaseItemError,
     UpdatedItemAllocationWeight as ItemAllocationWeight, decide_update_purchase_item,
 };
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
 };
@@ -977,7 +977,10 @@ pub(crate) async fn sync_posted_accounting<C: UpdatePurchaseItemReferenceData>(
 
     let journals = public::journals::dsl::journals
         .filter(public::journals::dsl::household_id.eq(household_id))
-        .filter(public::journals::dsl::source_kind.eq_any(["purchase", "PURCHASE"]))
+        .filter(
+            public::journals::dsl::source_kind
+                .eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()),
+        )
         .filter(public::journals::dsl::source_id.eq(purchase_id))
         .select(public::journals::dsl::id)
         .load::<Uuid>(conn)
@@ -1154,7 +1157,10 @@ pub(crate) async fn sync_posted_accounting<C: UpdatePurchaseItemReferenceData>(
     let updated_ledgers = diesel::update(
         public::ledger_entries::dsl::ledger_entries
             .filter(public::ledger_entries::dsl::household_id.eq(household_id))
-            .filter(public::ledger_entries::dsl::source_kind.eq_any(["purchase", "PURCHASE"]))
+            .filter(
+                public::ledger_entries::dsl::source_kind
+                    .eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()),
+            )
             .filter(public::ledger_entries::dsl::source_id.eq(purchase_id)),
     )
     .set((
@@ -1295,8 +1301,7 @@ fn validate_decision(
 fn accounting_period(
     value: DateTime<Utc>,
 ) -> Result<NaiveDate, UpdatePurchaseItemPersistenceError> {
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60)
-        .ok_or(UpdatePurchaseItemPersistenceError::InvalidDecision)?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let local = value.with_timezone(&tokyo);
     NaiveDate::from_ymd_opt(local.year(), local.month(), 1)
         .ok_or(UpdatePurchaseItemPersistenceError::InvalidDecision)
@@ -1310,12 +1315,9 @@ fn normalize_merchant(value: &str) -> String {
         .to_lowercase()
 }
 
-fn parse_uuid(
-    value: &str,
-    field: &'static str,
-) -> Result<Uuid, UpdatePurchaseItemPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| UpdatePurchaseItemPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(UpdatePurchaseItemPersistenceError, |field, _| {
+    UpdatePurchaseItemPersistenceError::InvalidUuid(field)
+});
 
 fn to_u64(value: i64, field: &'static str) -> Result<u64, UpdatePurchaseItemPersistenceError> {
     u64::try_from(value).map_err(|_| UpdatePurchaseItemPersistenceError::NumericOutOfRange(field))

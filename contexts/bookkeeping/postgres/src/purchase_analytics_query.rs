@@ -1,7 +1,7 @@
 use bookkeeping_domain::review::ReviewStatus;
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use diesel::{ExpressionMethods, JoinOnDsl, QueryDsl};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -748,8 +748,7 @@ fn period_range(
     let next_month = to_date
         .checked_add_months(chrono::Months::new(1))
         .ok_or(PurchaseAnalyticsQueryError::InvalidPeriod)?;
-    let tokyo =
-        FixedOffset::east_opt(9 * 60 * 60).ok_or(PurchaseAnalyticsQueryError::InvalidPeriod)?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let start = tokyo
         .from_local_datetime(
             &start_date
@@ -770,7 +769,7 @@ fn period_range(
 }
 
 fn period_string(value: DateTime<Utc>) -> String {
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60).expect("valid fixed offset");
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let local = value.with_timezone(&tokyo);
     format!("{:04}-{:02}", local.year(), local.month())
 }

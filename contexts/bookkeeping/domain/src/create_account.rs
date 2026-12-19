@@ -69,7 +69,7 @@ pub fn decide_create_account(
         return Err(CreateAccountError::InvalidPoolId);
     }
     if let Some(opening) = &command.opening_balance {
-        if !(1..=1_000_000_000_000).contains(&opening.amount_yen) {
+        if !(1..=crate::MAX_YEN).contains(&opening.amount_yen) {
             return Err(CreateAccountError::InvalidOpeningBalance);
         }
         if opening.at.is_empty() {

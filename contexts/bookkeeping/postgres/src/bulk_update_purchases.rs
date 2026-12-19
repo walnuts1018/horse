@@ -292,9 +292,6 @@ pub async fn persist_bulk_update_purchases<
         .await
 }
 
-fn parse_uuid(
-    value: &str,
-    field: &'static str,
-) -> Result<Uuid, BulkUpdatePurchasesPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| BulkUpdatePurchasesPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(BulkUpdatePurchasesPersistenceError, |field, _| {
+    BulkUpdatePurchasesPersistenceError::InvalidUuid(field)
+});

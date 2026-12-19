@@ -9,7 +9,7 @@ use bookkeeping_application::{
 use bookkeeping_domain::{
     DraftPurchaseReconstitutionError, PoolId, PositiveYen, Yen, review::ReviewStatus,
 };
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, result::Error as DieselError};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use uuid::Uuid;
@@ -100,10 +100,7 @@ pub async fn load_post_purchase_command<C: PostPurchaseReferenceData>(
     if period_hint.0 != household_id {
         return Err(PostPurchaseLoadError::HouseholdMismatch("purchase"));
     }
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60).ok_or(PostPurchaseLoadError::InvalidEnum {
-        field: "accounting timezone",
-        value: "+09:00".to_owned(),
-    })?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let occurred_at = period_hint.1.with_timezone(&tokyo);
     let period_start = NaiveDate::from_ymd_opt(occurred_at.year(), occurred_at.month(), 1).ok_or(
         PostPurchaseLoadError::InvalidEnum {
@@ -512,9 +509,9 @@ pub async fn load_post_purchase_command<C: PostPurchaseReferenceData>(
     })
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, PostPurchaseLoadError> {
-    Uuid::parse_str(value).map_err(|_| PostPurchaseLoadError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(PostPurchaseLoadError, |field, _| {
+    PostPurchaseLoadError::InvalidUuid(field)
+});
 
 fn yen(value: i64, field: &'static str) -> Result<Yen, PostPurchaseLoadError> {
     Yen::new(value).map_err(|_| PostPurchaseLoadError::InvalidAmount(field))

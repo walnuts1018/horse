@@ -10,8 +10,8 @@ use bookkeeping_postgres::{
     account_balance_analysis::account_balance_analysis_for_period,
     create_account::persist_create_account,
     evidence_port::{
-        EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, ExtractionQuery,
-        InsertConfirmation, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
+        EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, InsertConfirmation,
+        ObservationQuery, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
         SourceReferenceQuery,
     },
     loan_balance_query,
@@ -63,17 +63,17 @@ impl EvidenceOperations for EmptyEvidence {
     ) -> Result<Option<SourceConfirmation>, diesel::result::Error> {
         Ok(None)
     }
-    async fn latest_extraction(
+    async fn latest_observation(
         &self,
         _: &mut AsyncPgConnection,
-        _: ExtractionQuery,
+        _: ObservationQuery,
     ) -> Result<Option<serde_json::Value>, diesel::result::Error> {
         Ok(None)
     }
-    async fn latest_extraction_with_id(
+    async fn latest_observation_with_id(
         &self,
         _: &mut AsyncPgConnection,
-        _: ExtractionQuery,
+        _: ObservationQuery,
     ) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error> {
         Ok(None)
     }

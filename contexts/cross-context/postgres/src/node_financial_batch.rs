@@ -296,7 +296,10 @@ impl NodeFinancialBatchQuery for PostgresNodeFinancialBatchQuery {
             // 世帯×振替IDの組み合わせごとに問い合わせるとクエリ数が積で増えるため、対象の元帳エントリを一度に引いてから既存の一括ローダーへ渡す。
             let ledger_rows = public::ledger_entries::table
                 .filter(public::ledger_entries::household_id.eq_any(&input.household_ids))
-                .filter(public::ledger_entries::source_kind.eq("transfer"))
+                .filter(
+                    public::ledger_entries::source_kind
+                        .eq(bookkeeping_domain::JournalSourceKind::Transfer.as_str()),
+                )
                 .filter(public::ledger_entries::source_id.eq_any(&input.transfer_ids))
                 .select((
                     public::ledger_entries::id,

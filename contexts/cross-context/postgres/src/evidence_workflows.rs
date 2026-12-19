@@ -542,7 +542,7 @@ pub async fn record_account_income_workflow(
         ) -> Result<
             (
                 bookkeeping_domain::OpenAccountingPeriod,
-                Option<app::IncomeAccountKind>,
+                Option<bookkeeping_domain::AccountKind>,
             ),
             Self::Error,
         > {

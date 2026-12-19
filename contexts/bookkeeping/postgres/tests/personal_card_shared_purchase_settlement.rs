@@ -372,7 +372,7 @@ async fn personal_card_payment_of_shared_purchase_persists_balanced_journal_bala
     assert_eq!(second.amount_due_yen, 400);
 
     let journal = public::journals::table
-        .filter(public::journals::source_kind.eq("purchase"))
+        .filter(public::journals::source_kind.eq("PURCHASE"))
         .filter(public::journals::source_id.eq(purchase_id))
         .select(public::journals::id)
         .first::<Uuid>(&mut *conn)

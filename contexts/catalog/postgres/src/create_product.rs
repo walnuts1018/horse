@@ -341,6 +341,6 @@ async fn persist_create_variant(
         .await
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, CreateProductPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| CreateProductPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(CreateProductPersistenceError, |field, _| {
+    CreateProductPersistenceError::InvalidUuid(field)
+});

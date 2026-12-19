@@ -1,9 +1,11 @@
 use chrono::{DateTime, Utc};
 use diesel::{
-    OptionalExtension, QueryableByName,
+    BoolExpressionMethods, ExpressionMethods, JoinOnDsl, NullableExpressionMethods,
+    OptionalExtension, QueryDsl,
+    dsl::{exists, not, sql},
     result::Error as DieselError,
-    sql_query,
-    sql_types::{Bool, Text, Timestamptz, Uuid as SqlUuid},
+    sql_types::Timestamptz,
+    upsert::excluded,
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub use household_application::mcp_grants::GrantedScopes;
@@ -12,7 +14,13 @@ use household_application::mcp_grants::{
 };
 use uuid::Uuid;
 
-use crate::{AsyncPgConnection, PgPool};
+use crate::{
+    AsyncPgConnection, PgPool,
+    schema::public::{
+        household_members, households, mcp_oauth_grants, mcp_oauth_observed_clients,
+        mcp_oauth_subject_links,
+    },
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpScope {
@@ -29,6 +37,14 @@ impl McpScope {
             Self::WriteDocument => "horse:write_document",
         }
     }
+
+    const fn is_allowed(self, read: bool, write_pending: bool, write_document: bool) -> bool {
+        match self {
+            Self::Read => read,
+            Self::WritePending => write_pending,
+            Self::WriteDocument => write_document,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -38,32 +54,41 @@ pub struct OAuthIdentity<'a> {
     pub client_id: &'a str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, QueryableByName)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizedHousehold {
-    #[diesel(sql_type = SqlUuid)]
     pub household_id: Uuid,
-    #[diesel(sql_type = Text)]
     pub name: String,
-    #[diesel(sql_type = SqlUuid)]
     pub actor_id: Uuid,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, QueryableByName)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpGrant {
-    #[diesel(sql_type = SqlUuid)]
     pub id: Uuid,
-    #[diesel(sql_type = SqlUuid)]
     pub owner_member_id: Uuid,
-    #[diesel(sql_type = Text)]
     pub client_id: String,
-    #[diesel(sql_type = Bool)]
     pub can_read: bool,
-    #[diesel(sql_type = Bool)]
     pub can_write_pending: bool,
-    #[diesel(sql_type = Bool)]
     pub can_write_document: bool,
-    #[diesel(sql_type = Timestamptz)]
     pub granted_at: DateTime<Utc>,
+}
+
+type GrantRow = (Uuid, Uuid, String, bool, bool, bool, DateTime<Utc>);
+
+/// トランザクション開始時刻ではなく実際の時刻を記録する。同じトランザクション内で複数行を更新しても時刻が進む。
+fn clock_timestamp() -> diesel::expression::SqlLiteral<Timestamptz> {
+    sql::<Timestamptz>("clock_timestamp()")
+}
+
+fn grant_from_row(row: GrantRow) -> McpGrant {
+    McpGrant {
+        id: row.0,
+        owner_member_id: row.1,
+        client_id: row.2,
+        can_read: row.3,
+        can_write_pending: row.4,
+        can_write_document: row.5,
+        granted_at: row.6,
+    }
 }
 
 #[derive(Debug)]
@@ -105,41 +130,55 @@ impl McpGrantAdmin {
         let mut conn = self.pool.get().await.map_err(pool_error)?;
         conn.transaction(async |conn| {
             lock_owner(conn, actor_id, household_id).await?;
-            let subject = sql_query(
-                "SELECT subject FROM mcp_oauth_subject_links \
-                 WHERE issuer = $1 AND member_id = $2 FOR SHARE",
-            )
-            .bind::<Text, _>(&self.issuer)
-            .bind::<SqlUuid, _>(actor_id)
-            .get_result::<LinkedSubject>(conn)
-            .await
-            .optional()?
-            .ok_or(McpGrantAdminError::NotFound)?
-            .subject;
-            sql_query(
-                "INSERT INTO mcp_oauth_grants \
-                 (id, household_id, issuer, subject, client_id, owner_member_id, can_read, \
-                  can_write_pending, can_write_document) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-                 ON CONFLICT (issuer, subject, client_id, household_id) DO UPDATE \
-                 SET can_read = EXCLUDED.can_read, can_write_pending = EXCLUDED.can_write_pending, \
-                     can_write_document = EXCLUDED.can_write_document, revoked_at = NULL, \
-                     granted_at = clock_timestamp() \
-                 RETURNING id, owner_member_id, client_id, can_read, can_write_pending, \
-                           can_write_document, granted_at",
-            )
-            .bind::<SqlUuid, _>(Uuid::now_v7())
-            .bind::<SqlUuid, _>(household_id)
-            .bind::<Text, _>(&self.issuer)
-            .bind::<Text, _>(subject)
-            .bind::<Text, _>(client_id)
-            .bind::<SqlUuid, _>(actor_id)
-            .bind::<Bool, _>(scopes.read)
-            .bind::<Bool, _>(scopes.write_pending)
-            .bind::<Bool, _>(scopes.write_document)
-            .get_result(conn)
-            .await
-            .map_err(Into::into)
+            let subject = mcp_oauth_subject_links::table
+                .filter(mcp_oauth_subject_links::issuer.eq(&self.issuer))
+                .filter(mcp_oauth_subject_links::member_id.eq(actor_id))
+                .select(mcp_oauth_subject_links::subject)
+                .for_share()
+                .first::<String>(conn)
+                .await
+                .optional()?
+                .ok_or(McpGrantAdminError::NotFound)?;
+            let row = diesel::insert_into(mcp_oauth_grants::table)
+                .values((
+                    mcp_oauth_grants::id.eq(Uuid::now_v7()),
+                    mcp_oauth_grants::household_id.eq(household_id),
+                    mcp_oauth_grants::issuer.eq(&self.issuer),
+                    mcp_oauth_grants::subject.eq(subject),
+                    mcp_oauth_grants::client_id.eq(client_id),
+                    mcp_oauth_grants::owner_member_id.eq(actor_id),
+                    mcp_oauth_grants::can_read.eq(scopes.read),
+                    mcp_oauth_grants::can_write_pending.eq(scopes.write_pending),
+                    mcp_oauth_grants::can_write_document.eq(scopes.write_document),
+                ))
+                .on_conflict((
+                    mcp_oauth_grants::issuer,
+                    mcp_oauth_grants::subject,
+                    mcp_oauth_grants::client_id,
+                    mcp_oauth_grants::household_id,
+                ))
+                .do_update()
+                .set((
+                    mcp_oauth_grants::can_read.eq(excluded(mcp_oauth_grants::can_read)),
+                    mcp_oauth_grants::can_write_pending
+                        .eq(excluded(mcp_oauth_grants::can_write_pending)),
+                    mcp_oauth_grants::can_write_document
+                        .eq(excluded(mcp_oauth_grants::can_write_document)),
+                    mcp_oauth_grants::revoked_at.eq(None::<DateTime<Utc>>),
+                    mcp_oauth_grants::granted_at.eq(clock_timestamp()),
+                ))
+                .returning((
+                    mcp_oauth_grants::id,
+                    mcp_oauth_grants::owner_member_id,
+                    mcp_oauth_grants::client_id,
+                    mcp_oauth_grants::can_read,
+                    mcp_oauth_grants::can_write_pending,
+                    mcp_oauth_grants::can_write_document,
+                    mcp_oauth_grants::granted_at,
+                ))
+                .get_result::<GrantRow>(conn)
+                .await?;
+            Ok(grant_from_row(row))
         })
         .await
     }
@@ -152,18 +191,26 @@ impl McpGrantAdmin {
         let mut conn = self.pool.get().await.map_err(pool_error)?;
         conn.transaction(async |conn| {
             lock_owner(conn, actor_id, household_id).await?;
-            sql_query(
-                "SELECT id, owner_member_id, client_id, can_read, can_write_pending, \
-                        can_write_document, granted_at \
-                 FROM mcp_oauth_grants \
-                 WHERE household_id = $1 AND issuer = $2 AND revoked_at IS NULL \
-                 ORDER BY granted_at DESC, id DESC",
-            )
-            .bind::<SqlUuid, _>(household_id)
-            .bind::<Text, _>(&self.issuer)
-            .load(conn)
-            .await
-            .map_err(Into::into)
+            let rows = mcp_oauth_grants::table
+                .filter(mcp_oauth_grants::household_id.eq(household_id))
+                .filter(mcp_oauth_grants::issuer.eq(&self.issuer))
+                .filter(mcp_oauth_grants::revoked_at.is_null())
+                .order((
+                    mcp_oauth_grants::granted_at.desc(),
+                    mcp_oauth_grants::id.desc(),
+                ))
+                .select((
+                    mcp_oauth_grants::id,
+                    mcp_oauth_grants::owner_member_id,
+                    mcp_oauth_grants::client_id,
+                    mcp_oauth_grants::can_read,
+                    mcp_oauth_grants::can_write_pending,
+                    mcp_oauth_grants::can_write_document,
+                    mcp_oauth_grants::granted_at,
+                ))
+                .load::<GrantRow>(conn)
+                .await?;
+            Ok(rows.into_iter().map(grant_from_row).collect())
         })
         .await
     }
@@ -176,26 +223,44 @@ impl McpGrantAdmin {
         let mut conn = self.pool.get().await.map_err(pool_error)?;
         conn.transaction(async |conn| {
             lock_owner(conn, actor_id, household_id).await?;
-            let rows = sql_query(
-                "SELECT c.client_id, c.last_seen_at \
-                 FROM mcp_oauth_observed_clients c \
-                 JOIN mcp_oauth_subject_links l USING (issuer, subject) \
-                 WHERE l.member_id = $1 AND l.issuer = $2 AND NOT EXISTS ( \
-                     SELECT 1 FROM mcp_oauth_grants g WHERE g.issuer = c.issuer \
-                     AND g.subject = c.subject AND g.client_id = c.client_id \
-                     AND g.household_id = $3 AND g.revoked_at IS NULL \
-                 ) ORDER BY c.last_seen_at DESC, c.client_id LIMIT 12",
-            )
-            .bind::<SqlUuid, _>(actor_id)
-            .bind::<Text, _>(&self.issuer)
-            .bind::<SqlUuid, _>(household_id)
-            .load::<ClientObservation>(conn)
-            .await?;
+            let rows = mcp_oauth_observed_clients::table
+                .inner_join(
+                    mcp_oauth_subject_links::table.on(mcp_oauth_subject_links::issuer
+                        .eq(mcp_oauth_observed_clients::issuer)
+                        .and(
+                            mcp_oauth_subject_links::subject
+                                .eq(mcp_oauth_observed_clients::subject),
+                        )),
+                )
+                .filter(mcp_oauth_subject_links::member_id.eq(actor_id))
+                .filter(mcp_oauth_subject_links::issuer.eq(&self.issuer))
+                .filter(not(exists(
+                    mcp_oauth_grants::table
+                        .filter(mcp_oauth_grants::issuer.eq(mcp_oauth_observed_clients::issuer))
+                        .filter(mcp_oauth_grants::subject.eq(mcp_oauth_observed_clients::subject))
+                        .filter(
+                            mcp_oauth_grants::client_id.eq(mcp_oauth_observed_clients::client_id),
+                        )
+                        .filter(mcp_oauth_grants::household_id.eq(household_id))
+                        .filter(mcp_oauth_grants::revoked_at.is_null())
+                        .select(mcp_oauth_grants::id),
+                )))
+                .select((
+                    mcp_oauth_observed_clients::client_id,
+                    mcp_oauth_observed_clients::last_seen_at,
+                ))
+                .order((
+                    mcp_oauth_observed_clients::last_seen_at.desc(),
+                    mcp_oauth_observed_clients::client_id,
+                ))
+                .limit(12)
+                .load::<(String, DateTime<Utc>)>(conn)
+                .await?;
             Ok(rows
                 .into_iter()
-                .map(|row| McpClientCandidate {
-                    client_id: row.client_id,
-                    last_seen_at: row.last_seen_at,
+                .map(|(client_id, last_seen_at)| McpClientCandidate {
+                    client_id,
+                    last_seen_at,
                 })
                 .collect())
         })
@@ -211,17 +276,25 @@ impl McpGrantAdmin {
         let mut conn = self.pool.get().await.map_err(pool_error)?;
         conn.transaction(async |conn| {
             lock_owner(conn, actor_id, household_id).await?;
-            let updated = sql_query(
-                "UPDATE mcp_oauth_grants SET revoked_at = COALESCE(revoked_at, clock_timestamp()) \
-                 WHERE id = $1 AND household_id = $2 AND issuer = $3",
-            )
-            .bind::<SqlUuid, _>(grant_id)
-            .bind::<SqlUuid, _>(household_id)
-            .bind::<Text, _>(&self.issuer)
-            .execute(conn)
-            .await?;
-            if updated == 0 {
-                return Err(McpGrantAdminError::NotFound);
+            let revoked_at = mcp_oauth_grants::table
+                .filter(mcp_oauth_grants::id.eq(grant_id))
+                .filter(mcp_oauth_grants::household_id.eq(household_id))
+                .filter(mcp_oauth_grants::issuer.eq(&self.issuer))
+                .select(mcp_oauth_grants::revoked_at)
+                .first::<Option<DateTime<Utc>>>(conn)
+                .await
+                .optional()?
+                .ok_or(McpGrantAdminError::NotFound)?;
+            if revoked_at.is_none() {
+                diesel::update(
+                    mcp_oauth_grants::table
+                        .filter(mcp_oauth_grants::id.eq(grant_id))
+                        .filter(mcp_oauth_grants::household_id.eq(household_id))
+                        .filter(mcp_oauth_grants::issuer.eq(&self.issuer)),
+                )
+                .set(mcp_oauth_grants::revoked_at.eq(clock_timestamp().nullable()))
+                .execute(conn)
+                .await?;
             }
             Ok(())
         })
@@ -313,14 +386,6 @@ fn valid_identifier(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 512 && !value.contains('\0')
 }
 
-#[derive(QueryableByName)]
-struct ClientObservation {
-    #[diesel(sql_type = Text)]
-    client_id: String,
-    #[diesel(sql_type = Timestamptz)]
-    last_seen_at: DateTime<Utc>,
-}
-
 pub async fn observe_client(
     pool: &PgPool,
     identity: &OAuthIdentity<'_>,
@@ -342,44 +407,54 @@ pub(crate) async fn observe_client_in_transaction(
     identity: &OAuthIdentity<'_>,
 ) -> Result<bool, DieselError> {
     // 同じ連携先への観測を直列化し、並行リクエストでも登録候補が上限を超えないようにする。
-    let link = sql_query(
-        "SELECT subject FROM mcp_oauth_subject_links \
-         WHERE issuer = $1 AND subject = $2 FOR NO KEY UPDATE",
-    )
-    .bind::<Text, _>(identity.issuer)
-    .bind::<Text, _>(identity.subject)
-    .get_result::<LinkedSubject>(conn)
-    .await
-    .optional()?;
+    let link = mcp_oauth_subject_links::table
+        .filter(mcp_oauth_subject_links::issuer.eq(identity.issuer))
+        .filter(mcp_oauth_subject_links::subject.eq(identity.subject))
+        .select(mcp_oauth_subject_links::subject)
+        .for_no_key_update()
+        .first::<String>(conn)
+        .await
+        .optional()?;
     if link.is_none() {
         return Ok(false);
     }
-    sql_query(
-        "INSERT INTO mcp_oauth_observed_clients (issuer, subject, client_id) VALUES ($1, $2, $3) \
-         ON CONFLICT (issuer, subject, client_id) DO UPDATE SET last_seen_at = clock_timestamp()",
-    )
-    .bind::<Text, _>(identity.issuer)
-    .bind::<Text, _>(identity.subject)
-    .bind::<Text, _>(identity.client_id)
-    .execute(conn)
-    .await?;
-    sql_query(
-        "DELETE FROM mcp_oauth_observed_clients WHERE issuer = $1 AND subject = $2 \
-         AND client_id IN (SELECT client_id FROM mcp_oauth_observed_clients \
-             WHERE issuer = $1 AND subject = $2 \
-             ORDER BY last_seen_at DESC, client_id OFFSET 12)",
-    )
-    .bind::<Text, _>(identity.issuer)
-    .bind::<Text, _>(identity.subject)
-    .execute(conn)
-    .await?;
+    diesel::insert_into(mcp_oauth_observed_clients::table)
+        .values((
+            mcp_oauth_observed_clients::issuer.eq(identity.issuer),
+            mcp_oauth_observed_clients::subject.eq(identity.subject),
+            mcp_oauth_observed_clients::client_id.eq(identity.client_id),
+        ))
+        .on_conflict((
+            mcp_oauth_observed_clients::issuer,
+            mcp_oauth_observed_clients::subject,
+            mcp_oauth_observed_clients::client_id,
+        ))
+        .do_update()
+        .set(mcp_oauth_observed_clients::last_seen_at.eq(clock_timestamp()))
+        .execute(conn)
+        .await?;
+    let stale_clients = mcp_oauth_observed_clients::table
+        .filter(mcp_oauth_observed_clients::issuer.eq(identity.issuer))
+        .filter(mcp_oauth_observed_clients::subject.eq(identity.subject))
+        .order((
+            mcp_oauth_observed_clients::last_seen_at.desc(),
+            mcp_oauth_observed_clients::client_id,
+        ))
+        .offset(12)
+        .select(mcp_oauth_observed_clients::client_id)
+        .load::<String>(conn)
+        .await?;
+    if !stale_clients.is_empty() {
+        diesel::delete(
+            mcp_oauth_observed_clients::table
+                .filter(mcp_oauth_observed_clients::issuer.eq(identity.issuer))
+                .filter(mcp_oauth_observed_clients::subject.eq(identity.subject))
+                .filter(mcp_oauth_observed_clients::client_id.eq_any(stale_clients)),
+        )
+        .execute(conn)
+        .await?;
+    }
     Ok(true)
-}
-
-#[derive(QueryableByName)]
-struct LinkedSubject {
-    #[diesel(sql_type = Text)]
-    subject: String,
 }
 
 async fn lock_owner(
@@ -390,24 +465,18 @@ async fn lock_owner(
     if !crate::household_access::lock_household_for_share(conn, household_id).await? {
         return Err(McpGrantAdminError::NotFound);
     }
-    sql_query(
-        "SELECT member_id AS actor_id FROM household_members \
-         WHERE household_id = $1 AND member_id = $2 AND role = 'OWNER' AND left_at IS NULL \
-         FOR SHARE",
-    )
-    .bind::<SqlUuid, _>(household_id)
-    .bind::<SqlUuid, _>(actor_id)
-    .get_result::<Actor>(conn)
-    .await
-    .optional()?
-    .ok_or(McpGrantAdminError::NotFound)?;
+    household_members::table
+        .filter(household_members::household_id.eq(household_id))
+        .filter(household_members::member_id.eq(actor_id))
+        .filter(household_members::role.eq("OWNER"))
+        .filter(household_members::left_at.is_null())
+        .select(household_members::member_id)
+        .for_share()
+        .first::<Uuid>(conn)
+        .await
+        .optional()?
+        .ok_or(McpGrantAdminError::NotFound)?;
     Ok(())
-}
-
-#[derive(QueryableByName)]
-struct Actor {
-    #[diesel(sql_type = SqlUuid)]
-    actor_id: Uuid,
 }
 
 pub async fn authorize(
@@ -421,43 +490,49 @@ pub async fn authorize(
     }
 
     // 所属を変更する処理は所属行の更新後に許可を失効させる。MCP操作と失効を直列化し、ロックの逆順を避けるため、MCPも同一トランザクションで所属行を先にロックする。
-    let owner = sql_query(
-        "SELECT hm.member_id AS actor_id FROM household_members hm \
-         JOIN mcp_oauth_subject_links l ON l.member_id = hm.member_id \
-         WHERE hm.household_id = $1 AND l.subject = $2 AND l.issuer = $3 \
-           AND hm.role = 'OWNER' AND hm.left_at IS NULL \
-         FOR SHARE OF hm, l",
-    )
-    .bind::<SqlUuid, _>(household_id)
-    .bind::<Text, _>(identity.subject)
-    .bind::<Text, _>(identity.issuer)
-    .get_result::<Actor>(conn)
-    .await
-    .optional()?;
+    let owner = household_members::table
+        .inner_join(
+            mcp_oauth_subject_links::table
+                .on(mcp_oauth_subject_links::member_id.eq(household_members::member_id)),
+        )
+        .filter(household_members::household_id.eq(household_id))
+        .filter(mcp_oauth_subject_links::subject.eq(identity.subject))
+        .filter(mcp_oauth_subject_links::issuer.eq(identity.issuer))
+        .filter(household_members::role.eq("OWNER"))
+        .filter(household_members::left_at.is_null())
+        .select(household_members::member_id)
+        .for_share()
+        .first::<Uuid>(conn)
+        .await
+        .optional()?;
     let Some(owner) = owner else {
         return Ok(None);
     };
 
-    sql_query(
-        "SELECT owner_member_id AS actor_id FROM mcp_oauth_grants \
-         WHERE issuer = $1 AND subject = $2 AND client_id = $3 \
-           AND household_id = $4 AND owner_member_id = $5 AND revoked_at IS NULL \
-           AND CASE $6 WHEN 'horse:read' THEN can_read \
-                       WHEN 'horse:write_pending' THEN can_write_pending \
-                       WHEN 'horse:write_document' THEN can_write_document \
-                       ELSE false END \
-         FOR SHARE",
+    let grant = mcp_oauth_grants::table
+        .filter(mcp_oauth_grants::issuer.eq(identity.issuer))
+        .filter(mcp_oauth_grants::subject.eq(identity.subject))
+        .filter(mcp_oauth_grants::client_id.eq(identity.client_id))
+        .filter(mcp_oauth_grants::household_id.eq(household_id))
+        .filter(mcp_oauth_grants::owner_member_id.eq(owner))
+        .filter(mcp_oauth_grants::revoked_at.is_null())
+        .select((
+            mcp_oauth_grants::can_read,
+            mcp_oauth_grants::can_write_pending,
+            mcp_oauth_grants::can_write_document,
+            mcp_oauth_grants::owner_member_id,
+        ))
+        .for_share()
+        .first::<(bool, bool, bool, Uuid)>(conn)
+        .await
+        .optional()?;
+    Ok(
+        grant.and_then(|(read, write_pending, write_document, owner)| {
+            required
+                .is_allowed(read, write_pending, write_document)
+                .then_some(owner)
+        }),
     )
-    .bind::<Text, _>(identity.issuer)
-    .bind::<Text, _>(identity.subject)
-    .bind::<Text, _>(identity.client_id)
-    .bind::<SqlUuid, _>(household_id)
-    .bind::<SqlUuid, _>(owner.actor_id)
-    .bind::<Text, _>(required.oauth_scope())
-    .get_result::<Actor>(conn)
-    .await
-    .optional()
-    .map(|row| row.map(|actor| actor.actor_id))
 }
 
 pub async fn list_authorized(
@@ -465,24 +540,43 @@ pub async fn list_authorized(
     identity: &OAuthIdentity<'_>,
     required: McpScope,
 ) -> Result<Vec<AuthorizedHousehold>, DieselError> {
-    sql_query(
-        "SELECT g.household_id, h.name, g.owner_member_id AS actor_id \
-         FROM mcp_oauth_grants g \
-         JOIN households h ON h.id = g.household_id \
-         JOIN household_members hm ON hm.household_id = g.household_id AND hm.member_id = g.owner_member_id \
-         JOIN mcp_oauth_subject_links l ON l.member_id = hm.member_id AND l.issuer = g.issuer AND l.subject = g.subject \
-         WHERE g.issuer = $1 AND g.subject = $2 AND g.client_id = $3 AND g.revoked_at IS NULL \
-           AND hm.role = 'OWNER' AND hm.left_at IS NULL \
-           AND CASE $4 WHEN 'horse:read' THEN g.can_read \
-                       WHEN 'horse:write_pending' THEN g.can_write_pending \
-                       WHEN 'horse:write_document' THEN g.can_write_document \
-                       ELSE false END \
-         ORDER BY h.id",
-    )
-    .bind::<Text, _>(identity.issuer)
-    .bind::<Text, _>(identity.subject)
-    .bind::<Text, _>(identity.client_id)
-    .bind::<Text, _>(required.oauth_scope())
-    .load(conn)
-    .await
+    let rows = mcp_oauth_grants::table
+        .inner_join(households::table.on(households::id.eq(mcp_oauth_grants::household_id)))
+        .inner_join(
+            household_members::table.on(household_members::household_id
+                .eq(mcp_oauth_grants::household_id)
+                .and(household_members::member_id.eq(mcp_oauth_grants::owner_member_id))),
+        )
+        .inner_join(
+            mcp_oauth_subject_links::table.on(mcp_oauth_subject_links::member_id
+                .eq(household_members::member_id)
+                .and(mcp_oauth_subject_links::issuer.eq(mcp_oauth_grants::issuer))
+                .and(mcp_oauth_subject_links::subject.eq(mcp_oauth_grants::subject))),
+        )
+        .filter(mcp_oauth_grants::issuer.eq(identity.issuer))
+        .filter(mcp_oauth_grants::subject.eq(identity.subject))
+        .filter(mcp_oauth_grants::client_id.eq(identity.client_id))
+        .filter(mcp_oauth_grants::revoked_at.is_null())
+        .filter(household_members::role.eq("OWNER"))
+        .filter(household_members::left_at.is_null())
+        .select((
+            mcp_oauth_grants::household_id,
+            households::name,
+            mcp_oauth_grants::owner_member_id,
+            mcp_oauth_grants::can_read,
+            mcp_oauth_grants::can_write_pending,
+            mcp_oauth_grants::can_write_document,
+        ))
+        .order(households::id)
+        .load::<(Uuid, String, Uuid, bool, bool, bool)>(conn)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| required.is_allowed(row.3, row.4, row.5))
+        .map(|row| AuthorizedHousehold {
+            household_id: row.0,
+            name: row.1,
+            actor_id: row.2,
+        })
+        .collect())
 }

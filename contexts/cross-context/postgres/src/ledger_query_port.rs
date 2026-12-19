@@ -45,13 +45,17 @@ impl LedgerQueryHandler for PostgresLedgerQueryHandler {
         let funding_ids = page
             .rows
             .iter()
-            .filter(|row| matches!(row.source_kind.as_str(), "FUNDING" | "funding"))
+            .filter(|row| {
+                row.source_kind == bookkeeping_domain::JournalSourceKind::Funding.as_str()
+            })
             .map(|row| row.id)
             .collect::<Vec<_>>();
         let transfer_ids = page
             .rows
             .iter()
-            .filter(|row| matches!(row.source_kind.as_str(), "TRANSFER" | "transfer"))
+            .filter(|row| {
+                row.source_kind == bookkeeping_domain::JournalSourceKind::Transfer.as_str()
+            })
             .map(|row| row.id)
             .collect::<Vec<_>>();
 

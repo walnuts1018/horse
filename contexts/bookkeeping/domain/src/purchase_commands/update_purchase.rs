@@ -118,7 +118,7 @@ pub fn decide_update_purchase(
         for payment in payments {
             if payment.account_id.is_empty()
                 || payment.amount_yen <= 0
-                || payment.amount_yen > 1_000_000_000_000
+                || payment.amount_yen > crate::MAX_YEN
             {
                 return Err(UpdatePurchaseError::InvalidPayment);
             }

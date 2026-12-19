@@ -360,6 +360,6 @@ impl From<TagPersistenceError> for WorkflowFailure<TagError, TagPersistenceError
     }
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, TagPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| TagPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(TagPersistenceError, |field, _| {
+    TagPersistenceError::InvalidUuid(field)
+});

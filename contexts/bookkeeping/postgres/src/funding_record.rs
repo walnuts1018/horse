@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
     upsert::excluded,
@@ -45,8 +45,7 @@ async fn replay_record_funding_in_transaction(
     if !household_postgres::household_access::household_exists(&mut *conn, household_id).await? {
         return Err(RecordFundingPersistenceError::HouseholdNotFound);
     }
-    let tokyo_offset = FixedOffset::east_opt(9 * 60 * 60)
-        .ok_or(RecordFundingPersistenceError::InvalidOccurredAt)?;
+    let tokyo_offset = horse_postgres_common::TOKYO_OFFSET;
     let period_start = input
         .occurred_at
         .with_timezone(&tokyo_offset)
@@ -331,7 +330,7 @@ async fn persist_record_funding_in_transaction(
     if actor_id != decision_actor_id
         || actor_id != event_actor_id
         || decision.amount_yen <= 0
-        || decision.amount_yen > 1_000_000_000_000
+        || decision.amount_yen > bookkeeping_domain::MAX_YEN
         || decision.event.revision != 1
         || decision.journal_lines.len()
             != (if decision.source_account_id.is_some() || decision.destination_account_id.is_some()
@@ -344,8 +343,7 @@ async fn persist_record_funding_in_transaction(
         return Err(RecordFundingPersistenceError::InvalidDecision);
     }
     validate_decision(&decision)?;
-    let tokyo_offset =
-        FixedOffset::east_opt(9 * 60 * 60).ok_or(RecordFundingPersistenceError::InvalidDecision)?;
+    let tokyo_offset = horse_postgres_common::TOKYO_OFFSET;
     let period_start = input
         .occurred_at
         .with_timezone(&tokyo_offset)
@@ -518,7 +516,7 @@ async fn persist_record_funding_in_transaction(
         .values((
             journals::id.eq(journal_id),
             journals::household_id.eq(household_id),
-            journals::source_kind.eq("FUNDING"),
+            journals::source_kind.eq(bookkeeping_domain::JournalSourceKind::Funding.as_str()),
             journals::source_id.eq(ledger_entry_id),
             journals::idempotency_key.eq(&input.idempotency_key),
             journals::occurred_at.eq(input.occurred_at),
@@ -566,7 +564,8 @@ async fn persist_record_funding_in_transaction(
             public::ledger_entries::id.eq(ledger_entry_id),
             public::ledger_entries::household_id.eq(household_id),
             public::ledger_entries::journal_id.eq(journal_id),
-            public::ledger_entries::source_kind.eq("FUNDING"),
+            public::ledger_entries::source_kind
+                .eq(bookkeeping_domain::JournalSourceKind::Funding.as_str()),
             public::ledger_entries::source_id.eq(ledger_entry_id),
             public::ledger_entries::occurred_at.eq(input.occurred_at),
             public::ledger_entries::description.eq("Pool funding"),
@@ -721,9 +720,9 @@ fn validate_decision(
     Ok(())
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, RecordFundingPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| RecordFundingPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(RecordFundingPersistenceError, |field, _| {
+    RecordFundingPersistenceError::InvalidUuid(field)
+});
 
 fn parse_decision_uuid(value: &str) -> Result<Uuid, RecordFundingPersistenceError> {
     Uuid::parse_str(value).map_err(|_| RecordFundingPersistenceError::InvalidDecision)

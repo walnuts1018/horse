@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -231,8 +231,7 @@ async fn load_period_with_conn(
     household_id: Uuid,
     occurred_at: DateTime<Utc>,
 ) -> Result<(NaiveDate, OpenAccountingPeriod), FinancialCommandContextError> {
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60)
-        .ok_or(FinancialCommandContextError::InvalidTokyoOffset)?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let period_start = occurred_at
         .with_timezone(&tokyo)
         .date_naive()

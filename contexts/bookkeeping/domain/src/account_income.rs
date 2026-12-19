@@ -1,31 +1,12 @@
 use crate::{Description, OpenAccountingPeriod, PositiveYen};
 
-use crate::{AccountId, MemberId, Side};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IncomeAccountKind {
-    Bank,
-    Cash,
-    Card,
-    Other,
-}
-
-impl IncomeAccountKind {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bank => "BANK",
-            Self::Cash => "CASH",
-            Self::Card => "CARD",
-            Self::Other => "OTHER",
-        }
-    }
-}
+use crate::{AccountId, AccountKind, MemberId, Side};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordAccountIncomeCommand {
     pub actor_id: MemberId,
     pub account_id: AccountId,
-    pub account_kind: IncomeAccountKind,
+    pub account_kind: AccountKind,
     pub amount: PositiveYen,
     pub description: String,
     pub accounting_period: OpenAccountingPeriod,
@@ -52,7 +33,7 @@ pub struct AccountIncomeJournalLine {
 pub struct RecordAccountIncomeDecision {
     pub actor_id: MemberId,
     pub account_id: AccountId,
-    pub account_kind: IncomeAccountKind,
+    pub account_kind: AccountKind,
     pub amount: PositiveYen,
     pub description: Description,
     pub accounting_period: OpenAccountingPeriod,
@@ -69,8 +50,8 @@ pub struct LinkStatementIncomeCommand {
     pub income_account_id: AccountId,
     pub income_amount: PositiveYen,
     pub statement_amount: i64,
-    pub income_occurred_at: String,
-    pub statement_occurred_at: String,
+    pub income_occurred_at_unix_micros: i64,
+    pub statement_occurred_at_unix_micros: i64,
     pub statement_kind: String,
     pub statement_has_region: bool,
 }
@@ -98,12 +79,9 @@ pub enum AccountIncomeError {
 pub fn decide_record_account_income(
     command: RecordAccountIncomeCommand,
 ) -> Result<RecordAccountIncomeDecision, AccountIncomeError> {
-    if command.amount.value() > 1_000_000_000_000 {
-        return Err(AccountIncomeError::AmountOutOfRange);
-    }
     let description = Description::parse(command.description)
         .map_err(|_| AccountIncomeError::InvalidDescription)?;
-    if command.account_kind == IncomeAccountKind::Card {
+    if command.account_kind == AccountKind::Card {
         return Err(AccountIncomeError::CardAccountNotAllowed);
     }
     if let Some(source) = &command.statement_source {
@@ -113,7 +91,7 @@ pub fn decide_record_account_income(
         {
             return Err(AccountIncomeError::InvalidStatementSource);
         }
-        if command.account_kind != IncomeAccountKind::Bank {
+        if command.account_kind != AccountKind::Bank {
             return Err(AccountIncomeError::StatementAccountMismatch);
         }
         if source.statement_account_id != command.account_id {
@@ -167,7 +145,7 @@ pub fn decide_link_statement_income(
         return Err(AccountIncomeError::StatementAccountMismatch);
     }
     if command.statement_amount != command.income_amount.value()
-        || command.statement_occurred_at != command.income_occurred_at
+        || command.statement_occurred_at_unix_micros != command.income_occurred_at_unix_micros
     {
         return Err(AccountIncomeError::StatementIncomeMismatch);
     }
@@ -184,7 +162,7 @@ mod tests {
     use super::*;
     use crate::PositiveYen;
 
-    fn command(account_kind: IncomeAccountKind) -> RecordAccountIncomeCommand {
+    fn command(account_kind: AccountKind) -> RecordAccountIncomeCommand {
         RecordAccountIncomeCommand {
             actor_id: MemberId::new("actor").unwrap(),
             account_id: AccountId::new("account").unwrap(),
@@ -202,7 +180,7 @@ mod tests {
 
     #[test]
     fn income_debits_account_and_credits_offset() {
-        let decision = decide_record_account_income(command(IncomeAccountKind::Bank)).unwrap();
+        let decision = decide_record_account_income(command(AccountKind::Bank)).unwrap();
         assert_eq!(decision.journal_lines[0].side, Side::Debit);
         assert_eq!(decision.journal_lines[1].side, Side::Credit);
         assert_eq!(decision.description.as_str(), "External income");
@@ -210,7 +188,7 @@ mod tests {
 
     #[test]
     fn income_accepts_japanese_description_within_character_limit() {
-        let mut input = command(IncomeAccountKind::Bank);
+        let mut input = command(AccountKind::Bank);
         input.description = "あ".repeat(100);
         let decision = decide_record_account_income(input).unwrap();
         assert_eq!(decision.description.as_str().chars().count(), 100);
@@ -219,7 +197,7 @@ mod tests {
     #[test]
     fn income_rejects_card_accounts() {
         assert_eq!(
-            decide_record_account_income(command(IncomeAccountKind::Card)),
+            decide_record_account_income(command(AccountKind::Card)),
             Err(AccountIncomeError::CardAccountNotAllowed)
         );
     }

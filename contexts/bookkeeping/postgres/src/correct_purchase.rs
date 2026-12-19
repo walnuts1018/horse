@@ -19,7 +19,7 @@ use bookkeeping_domain::{
     CorrectionPayment, CorrectionTarget, ItemId, PoolId as WorkflowPoolId, PositiveYen,
     PostedPurchaseReference, PurchaseId, PurchaseLifecycle, Side, SignedYenDelta, YearMonth, Yen,
 };
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now as recorded_at,
     result::Error as DieselError,
@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::evidence_port::EvidenceOperations;
 use crate::{PgPool, schema::public};
 
-const SOURCE_KIND: &str = "CORRECTION";
+const SOURCE_KIND: &str = bookkeeping_domain::JournalSourceKind::Correction.as_str();
 
 #[derive(Debug, Clone)]
 pub struct CorrectPurchaseRequest {
@@ -227,8 +227,7 @@ impl<E: EvidenceOperations, P: super::settlement_preview::PolicySettlementData>
             .await
             .optional()?
             .ok_or(CorrectPurchasePersistenceError::PurchaseNotFound)?;
-        let japan_offset = FixedOffset::east_opt(9 * 60 * 60)
-            .ok_or(CorrectPurchasePersistenceError::InvalidPeriod)?;
+        let japan_offset = horse_postgres_common::TOKYO_OFFSET;
         let original_period = occurred_at_hint
             .with_timezone(&japan_offset)
             .date_naive()
@@ -969,8 +968,7 @@ async fn persist_correct_purchase_in_transaction(
         .await
         .optional()?
         .ok_or(CorrectPurchasePersistenceError::PurchaseNotFound)?;
-    let japan_offset =
-        FixedOffset::east_opt(9 * 60 * 60).ok_or(CorrectPurchasePersistenceError::InvalidPeriod)?;
+    let japan_offset = horse_postgres_common::TOKYO_OFFSET;
     let purchase_period = purchase
         .0
         .with_timezone(&japan_offset)
@@ -1220,9 +1218,9 @@ async fn persist_correct_purchase_in_transaction(
     })
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, CorrectPurchasePersistenceError> {
-    Uuid::parse_str(value).map_err(|_| CorrectPurchasePersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(CorrectPurchasePersistenceError, |field, _| {
+    CorrectPurchasePersistenceError::InvalidUuid(field)
+});
 
 async fn load_statement_refund_entry<E: EvidenceOperations + ?Sized>(
     evidence: &E,
@@ -1259,10 +1257,10 @@ async fn load_statement_refund_entry<E: EvidenceOperations + ?Sized>(
     if confirmed {
         return Err(CorrectPurchasePersistenceError::StatementAlreadyConfirmed);
     }
-    let (job_id, result) = evidence
-        .latest_extraction_with_id(
+    let (observation_id, result) = evidence
+        .latest_observation_with_id(
             conn,
-            crate::evidence_port::ExtractionQuery {
+            crate::evidence_port::ObservationQuery {
                 household_id,
                 document_id,
             },
@@ -1293,7 +1291,7 @@ async fn load_statement_refund_entry<E: EvidenceOperations + ?Sized>(
         return Ok(LoadedStatementRefund {
             observation: statement_observation(statement, source_reference)?,
             evidence: serde_json::json!({
-                "jobId": job_id.to_string(),
+                "jobId": observation_id.to_string(),
                 "statement": statement,
                 "sourceHash": source_kind.sha256,
             }),
@@ -1402,8 +1400,6 @@ fn validate_decision(
     decision: &CorrectPurchaseDecision,
 ) -> Result<(), CorrectPurchasePersistenceError> {
     if decision.reason.trim().is_empty()
-        || decision.amount_delta.value() == 0
-        || decision.amount_delta.value().abs() > 1_000_000_000_000
         || decision.event.purchase_id != decision.purchase_id
         || decision.event.event_type != "purchase.corrected"
         || decision.event.changed_fields != ["correction"]

@@ -1,6 +1,6 @@
 pub use bookkeeping_domain::account_income::*;
 
-use bookkeeping_domain::{AccountId, MemberId, OpenAccountingPeriod};
+use bookkeeping_domain::{AccountId, AccountKind, MemberId, OpenAccountingPeriod};
 
 #[derive(Debug, Clone)]
 pub struct RecordAccountIncomeWorkflowCommand {
@@ -28,7 +28,7 @@ pub trait RecordAccountIncomeOperations {
     async fn load(
         &mut self,
         command: &RecordAccountIncomeWorkflowCommand,
-    ) -> Result<(OpenAccountingPeriod, Option<IncomeAccountKind>), Self::Error>;
+    ) -> Result<(OpenAccountingPeriod, Option<AccountKind>), Self::Error>;
     async fn persist(
         &mut self,
         command: &RecordAccountIncomeWorkflowCommand,

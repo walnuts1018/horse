@@ -193,6 +193,6 @@ fn validate_decision(
     Ok(())
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, SetProductAliasPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| SetProductAliasPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(SetProductAliasPersistenceError, |field, _| {
+    SetProductAliasPersistenceError::InvalidUuid(field)
+});

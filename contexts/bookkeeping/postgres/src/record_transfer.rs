@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
 };
@@ -116,8 +116,7 @@ pub async fn persist_record_transfer_in_transaction(
     let from_member_id = parse_uuid(decision.from_member_id.as_str(), "from_member_id")?;
     let to_member_id = parse_uuid(decision.to_member_id.as_str(), "to_member_id")?;
     let event_actor_id = parse_uuid(decision.event.actor_id.as_str(), "event actor_id")?;
-    let tokyo_offset = FixedOffset::east_opt(9 * 60 * 60)
-        .ok_or(RecordTransferPersistenceError::InvalidDecision)?;
+    let tokyo_offset = horse_postgres_common::TOKYO_OFFSET;
     let period_start = input
         .occurred_at
         .with_timezone(&tokyo_offset)
@@ -136,8 +135,6 @@ pub async fn persist_record_transfer_in_transaction(
         .transpose()?;
     if actor_id != event_actor_id
         || actor_id != parse_uuid(decision.actor_id.as_str(), "decision actor_id")?
-        || decision.amount.value() <= 0
-        || decision.amount.value() > 1_000_000_000_000
         || decision.from_member_id == decision.to_member_id
         || (decision.kind == TransferKind::Repayment) != loan_id.is_some()
         || decision.event.revision != 1
@@ -284,7 +281,7 @@ pub async fn persist_record_transfer_in_transaction(
             .values((
                 journals::id.eq(journal_id),
                 journals::household_id.eq(household_id),
-                journals::source_kind.eq("transfer"),
+                journals::source_kind.eq(bookkeeping_domain::JournalSourceKind::Transfer.as_str()),
                 journals::source_id.eq(transfer_id),
                 journals::idempotency_key.eq(&input.idempotency_key),
                 journals::occurred_at.eq(input.occurred_at),
@@ -353,7 +350,7 @@ pub async fn persist_record_transfer_in_transaction(
                 ledger::id.eq(ledger_entry_id),
                 ledger::household_id.eq(household_id),
                 ledger::journal_id.eq(journal_id),
-                ledger::source_kind.eq("transfer"),
+                ledger::source_kind.eq(bookkeeping_domain::JournalSourceKind::Transfer.as_str()),
                 ledger::source_id.eq(transfer_id),
                 ledger::occurred_at.eq(input.occurred_at),
                 ledger::description.eq(&decision.description),
@@ -475,7 +472,10 @@ pub async fn find_record_transfer_replay_with_conn(
     let transfer_id = public::ledger_entries::table
         .filter(public::ledger_entries::household_id.eq(household_id))
         .filter(public::ledger_entries::id.eq(resource_id))
-        .filter(public::ledger_entries::source_kind.eq("transfer"))
+        .filter(
+            public::ledger_entries::source_kind
+                .eq(bookkeeping_domain::JournalSourceKind::Transfer.as_str()),
+        )
         .select(public::ledger_entries::source_id)
         .first::<Uuid>(&mut *conn)
         .await?;
@@ -593,9 +593,9 @@ async fn prepare_statement_transfer<E: EvidenceOperations + ?Sized>(
         return Err(RecordTransferPersistenceError::StatementAlreadyConfirmed);
     }
     let result = evidence
-        .latest_extraction(
+        .latest_observation(
             conn,
-            crate::evidence_port::ExtractionQuery {
+            crate::evidence_port::ObservationQuery {
                 household_id,
                 document_id,
             },
@@ -1046,8 +1046,7 @@ fn validate_decision(
     for line in lines {
         let line_no = i32::try_from(line.line_no)
             .map_err(|_| RecordTransferPersistenceError::NumericOutOfRange("journal line_no"))?;
-        let amount = line.amount.value();
-        if line_no <= 0 || amount > 1_000_000_000_000 {
+        if line_no <= 0 {
             return Err(RecordTransferPersistenceError::InvalidDecision);
         }
     }
@@ -1061,7 +1060,8 @@ fn validate_decision(
         || lines[1].target != JournalTarget::Member(decision.from_member_id.clone())
         || lines.iter().any(|line| line.memo.is_empty())
         || decision.settlement_adjustments.iter().any(|adjustment| {
-            adjustment.amount_yen == 0 || adjustment.amount_yen.unsigned_abs() > 1_000_000_000_000
+            adjustment.amount_yen == 0
+                || adjustment.amount_yen.unsigned_abs() > bookkeeping_domain::MAX_YEN.unsigned_abs()
         })
     {
         return Err(RecordTransferPersistenceError::InvalidDecision);
@@ -1095,6 +1095,6 @@ fn validate_decision(
     Ok(())
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, RecordTransferPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| RecordTransferPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(RecordTransferPersistenceError, |field, _| {
+    RecordTransferPersistenceError::InvalidUuid(field)
+});

@@ -7,7 +7,7 @@ use bookkeeping_application::settlement_preview::{
 };
 use bookkeeping_application::settlement_preview::{PreviewFundingRuleKind, PreviewScheduleCadence};
 use bookkeeping_domain::{SettlementPolicy, review::ReviewStatus};
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::min, result::Error as DieselError,
 };
@@ -906,7 +906,7 @@ fn build_purchase_expenses(
 }
 
 fn timestamp_bounds(start: NaiveDate, end: NaiveDate) -> (DateTime<Utc>, DateTime<Utc>) {
-    let offset = FixedOffset::east_opt(9 * 60 * 60).expect("JST offset is valid");
+    let offset = horse_postgres_common::TOKYO_OFFSET;
     let from = offset
         .from_local_datetime(&start.and_hms_opt(0, 0, 0).expect("midnight is valid"))
         .single()
@@ -953,7 +953,7 @@ fn first_of_next_month(date: NaiveDate) -> NaiveDate {
 }
 
 fn accounting_period_start(value: DateTime<Utc>) -> NaiveDate {
-    let offset = FixedOffset::east_opt(9 * 60 * 60).expect("JST offset is valid");
+    let offset = horse_postgres_common::TOKYO_OFFSET;
     let date = value.with_timezone(&offset).date_naive();
     NaiveDate::from_ymd_opt(date.year(), date.month(), 1).expect("first day is valid")
 }

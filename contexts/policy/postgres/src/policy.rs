@@ -1,4 +1,4 @@
-use chrono::{Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
 };
@@ -415,7 +415,7 @@ fn month_start(date: NaiveDate) -> NaiveDate {
 }
 
 fn current_budget_effective_month() -> NaiveDate {
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60).expect("Tokyo offset is valid");
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     month_start(Utc::now().with_timezone(&tokyo).date_naive())
 }
 

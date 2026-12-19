@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, QueryDsl, result::Error as DieselError,
 };
@@ -320,8 +320,7 @@ fn period_end(value: Option<&str>) -> Result<Option<DateTime<Utc>>, UnmatchedObs
 }
 
 fn tokyo_month_start(date: NaiveDate) -> Result<DateTime<Utc>, UnmatchedObservationsError> {
-    let tokyo =
-        FixedOffset::east_opt(9 * 60 * 60).ok_or(UnmatchedObservationsError::InvalidPeriod)?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let local = date
         .and_hms_opt(0, 0, 0)
         .ok_or(UnmatchedObservationsError::InvalidPeriod)?;

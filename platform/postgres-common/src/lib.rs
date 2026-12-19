@@ -13,6 +13,17 @@ pub use diesel_async::AsyncPgConnection;
 pub mod household_events;
 pub mod schema;
 
+/// 日本標準時。日付の境界や会計期間の判定は日本時間で行うため、各所で同じオフセットを組み立てずここを参照する。
+pub const TOKYO_OFFSET: chrono::FixedOffset = match chrono::FixedOffset::east_opt(9 * 60 * 60) {
+    Some(offset) => offset,
+    None => panic!("JST offset is valid"),
+};
+
+/// UTC時刻を日本時間の日付へ変換する。会計期間は日本時間の暦日で区切られる。
+pub fn tokyo_period_start(at: chrono::DateTime<chrono::Utc>) -> chrono::NaiveDate {
+    at.with_timezone(&TOKYO_OFFSET).date_naive()
+}
+
 pub type PgPool = Pool<AsyncPgConnection>;
 
 #[derive(Debug)]
@@ -188,6 +199,17 @@ pub async fn connect(database_url: impl Into<String>) -> Result<PgPool, PoolErro
 }
 
 pub use household_events::insert_ui_change;
+
+/// 文字列のUUIDを各クレート固有のエラー型へ変換するparse_uuidを生成する。
+/// 同じ変換とエラー生成を各所で書き分けると、フィールド名の扱いや変換方法がずれるため共通化する。
+#[macro_export]
+macro_rules! define_parse_uuid {
+    ($error:ty, $to_error:expr) => {
+        fn parse_uuid(value: &str, field: &'static str) -> Result<uuid::Uuid, $error> {
+            uuid::Uuid::parse_str(value).map_err(|_| $to_error(field, value))
+        }
+    };
+}
 
 pub async fn insert_evidence_link(
     conn: &mut AsyncPgConnection,

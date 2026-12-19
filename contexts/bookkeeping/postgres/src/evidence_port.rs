@@ -31,7 +31,7 @@ pub struct SourceDocumentQuery {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct ExtractionQuery {
+pub struct ObservationQuery {
     pub household_id: Uuid,
     pub document_id: Uuid,
 }
@@ -90,16 +90,16 @@ pub trait EvidenceOperations: Sync {
         query: SourceReferenceQuery<'_>,
     ) -> Result<Option<SourceConfirmation>, diesel::result::Error>;
 
-    async fn latest_extraction(
+    async fn latest_observation(
         &self,
         conn: &mut AsyncPgConnection,
-        query: ExtractionQuery,
+        query: ObservationQuery,
     ) -> Result<Option<serde_json::Value>, diesel::result::Error>;
 
-    async fn latest_extraction_with_id(
+    async fn latest_observation_with_id(
         &self,
         conn: &mut AsyncPgConnection,
-        query: ExtractionQuery,
+        query: ObservationQuery,
     ) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error>;
 
     async fn source_document_metadata(

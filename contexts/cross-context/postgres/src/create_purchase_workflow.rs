@@ -298,6 +298,6 @@ impl application::CreatePurchaseOperations for PgCreatePurchaseOperations<'_> {
     }
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, CreatePurchasePersistenceError> {
-    Uuid::parse_str(value).map_err(|_| CreatePurchasePersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(CreatePurchasePersistenceError, |field, _| {
+    CreatePurchasePersistenceError::InvalidUuid(field)
+});

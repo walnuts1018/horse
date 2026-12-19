@@ -75,7 +75,7 @@ async fn account_balance_analysis_pages_changes_without_gaps_or_duplicates() {
                 .values((
                     public::journals::id.eq(journal_id),
                     public::journals::household_id.eq(household_id),
-                    public::journals::source_kind.eq("BALANCE_PAGINATION_TEST"),
+                    public::journals::source_kind.eq("PURCHASE"),
                     public::journals::source_id.eq(source_id),
                     public::journals::idempotency_key.eq(format!("balance-page-{index}")),
                     public::journals::occurred_at.eq(*occurred_at),
@@ -221,14 +221,14 @@ async fn opening_balance_at_the_same_time_as_a_journal_is_paged_without_gaps() {
             ),
             (
                 same_time_journal_id,
-                "BALANCE_PAGINATION_TEST",
+                "PURCHASE",
                 Uuid::now_v7(),
                 same_time,
                 100,
             ),
             (
                 later_journal_id,
-                "BALANCE_PAGINATION_TEST",
+                "PURCHASE",
                 Uuid::now_v7(),
                 Utc.with_ymd_and_hms(2026, 10, 20, 12, 0, 0).unwrap(),
                 50,

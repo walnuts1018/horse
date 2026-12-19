@@ -3,8 +3,9 @@ use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use uuid::Uuid;
 
 use bookkeeping_postgres::evidence_port::{
-    EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, ExtractionQuery, InsertConfirmation,
-    SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery, SourceReferenceQuery,
+    EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, InsertConfirmation,
+    ObservationQuery, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
+    SourceReferenceQuery,
 };
 
 pub struct EvidencePostgresOperations;
@@ -125,45 +126,43 @@ impl EvidenceOperations for EvidencePostgresOperations {
             })
     }
 
-    async fn latest_extraction(
+    async fn latest_observation(
         &self,
         conn: &mut AsyncPgConnection,
-        query: ExtractionQuery,
+        query: ObservationQuery,
     ) -> Result<Option<serde_json::Value>, diesel::result::Error> {
-        crate::schema::public::extraction_jobs::table
-            .filter(crate::schema::public::extraction_jobs::household_id.eq(query.household_id))
+        crate::schema::public::source_observations::table
+            .filter(crate::schema::public::source_observations::household_id.eq(query.household_id))
             .filter(
-                crate::schema::public::extraction_jobs::source_document_id.eq(query.document_id),
+                crate::schema::public::source_observations::source_document_id
+                    .eq(query.document_id),
             )
-            .filter(crate::schema::public::extraction_jobs::status.eq("succeeded"))
-            .order_by(crate::schema::public::extraction_jobs::version.desc())
-            .select(crate::schema::public::extraction_jobs::result)
-            .first::<Option<serde_json::Value>>(conn)
+            .order_by(crate::schema::public::source_observations::created_at.desc())
+            .select(crate::schema::public::source_observations::raw_observation)
+            .first::<serde_json::Value>(conn)
             .await
             .optional()
-            .map(Option::flatten)
     }
 
-    async fn latest_extraction_with_id(
+    async fn latest_observation_with_id(
         &self,
         conn: &mut AsyncPgConnection,
-        query: ExtractionQuery,
+        query: ObservationQuery,
     ) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error> {
-        crate::schema::public::extraction_jobs::table
-            .filter(crate::schema::public::extraction_jobs::household_id.eq(query.household_id))
+        crate::schema::public::source_observations::table
+            .filter(crate::schema::public::source_observations::household_id.eq(query.household_id))
             .filter(
-                crate::schema::public::extraction_jobs::source_document_id.eq(query.document_id),
+                crate::schema::public::source_observations::source_document_id
+                    .eq(query.document_id),
             )
-            .filter(crate::schema::public::extraction_jobs::status.eq("succeeded"))
-            .order_by(crate::schema::public::extraction_jobs::version.desc())
+            .order_by(crate::schema::public::source_observations::created_at.desc())
             .select((
-                crate::schema::public::extraction_jobs::id,
-                crate::schema::public::extraction_jobs::result,
+                crate::schema::public::source_observations::id,
+                crate::schema::public::source_observations::raw_observation,
             ))
-            .first::<(Uuid, Option<serde_json::Value>)>(conn)
+            .first::<(Uuid, serde_json::Value)>(conn)
             .await
             .optional()
-            .map(|row| row.and_then(|(id, result)| result.map(|result| (id, result))))
     }
 
     async fn source_document_metadata(

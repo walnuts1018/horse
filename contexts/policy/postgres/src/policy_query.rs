@@ -949,7 +949,7 @@ fn parse_period(period: &str) -> Result<NaiveDate, PolicyQueryError> {
 }
 
 fn tokyo() -> FixedOffset {
-    FixedOffset::east_opt(9 * 60 * 60).expect("Tokyo offset is valid")
+    horse_postgres_common::TOKYO_OFFSET
 }
 
 async fn require_member(

@@ -213,6 +213,6 @@ async fn persist_set_card_last4_inner(
         .await
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, SetCardLast4PersistenceError> {
-    Uuid::parse_str(value).map_err(|_| SetCardLast4PersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(SetCardLast4PersistenceError, |field, _| {
+    SetCardLast4PersistenceError::InvalidUuid(field)
+});

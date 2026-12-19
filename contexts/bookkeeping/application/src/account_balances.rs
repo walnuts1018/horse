@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const OPENING_BALANCE_SOURCE_KIND: &str = "ACCOUNT_OPENING_BALANCE";
+const OPENING_BALANCE_SOURCE_KIND: &str =
+    bookkeeping_domain::JournalSourceKind::AccountOpeningBalance.as_str();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountKind {

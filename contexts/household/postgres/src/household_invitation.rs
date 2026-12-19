@@ -954,6 +954,6 @@ fn map_workflow_error(error: InvitationError) -> HouseholdInvitationError {
     }
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, HouseholdInvitationError> {
-    Uuid::parse_str(value).map_err(|_| HouseholdInvitationError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(HouseholdInvitationError, |field, _| {
+    HouseholdInvitationError::InvalidUuid(field)
+});

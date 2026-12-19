@@ -14,7 +14,7 @@ use bookkeeping_domain::{
     review::{HumanReviewDecision, ReviewConfirmation, ReviewState, ReviewStatus, decide_review},
 };
 use bookkeeping_postgres::purchase_payer::{load_purchase_payer, update_purchase_payer};
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, insert_into, update};
 use diesel_async::RunQueryDsl;
 use horse_authorization::{Operation, authorize};
@@ -30,7 +30,8 @@ use crate::schema::public::{
 };
 
 const OPERATION: &str = "review_purchase";
-const REJECTION_SOURCE: &str = "purchase_review_rejection";
+const REJECTION_SOURCE: &str =
+    bookkeeping_domain::JournalSourceKind::PurchaseReviewRejection.as_str();
 type Failure = WorkflowFailure<ReviewPurchaseRejection, String>;
 type TxError = TransactionError<Failure>;
 
@@ -92,7 +93,7 @@ async fn review_in_transaction(
         return Ok(outcome);
     }
 
-    let tokyo = FixedOffset::east_opt(9 * 3600).expect("JST offset is valid");
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let local = occurred_at.with_timezone(&tokyo);
     let period_start = NaiveDate::from_ymd_opt(local.year(), local.month(), 1)
         .ok_or_else(|| decision(ReviewPurchaseRejection::InvalidInput))?;
@@ -392,7 +393,7 @@ async fn reverse_purchase_journal(
 ) -> Result<Uuid, TxError> {
     let original_ids = journals::table
         .filter(journals::household_id.eq(household_id))
-        .filter(journals::source_kind.eq_any(["purchase", "PURCHASE"]))
+        .filter(journals::source_kind.eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()))
         .filter(journals::source_id.eq(purchase_id))
         .for_update()
         .select(journals::id)

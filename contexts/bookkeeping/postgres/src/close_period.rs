@@ -9,7 +9,7 @@ use bookkeeping_domain::close_period::{
     PurchaseSnapshot, SettlementInput, SettlementLine,
 };
 use bookkeeping_domain::{AccountingPeriod, OpenAccountingPeriod, YearMonth, review::ReviewStatus};
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use diesel::{
     BoolExpressionMethods, ExpressionMethods, OptionalExtension, QueryDsl,
     dsl::{max, now},
@@ -956,8 +956,7 @@ fn period_model(
 }
 
 fn period_start_utc(date: NaiveDate) -> Result<DateTime<Utc>, ClosePeriodPersistenceError> {
-    let offset =
-        FixedOffset::east_opt(9 * 60 * 60).ok_or(ClosePeriodPersistenceError::InvalidPeriod)?;
+    let offset = horse_postgres_common::TOKYO_OFFSET;
     let local = date
         .and_hms_opt(0, 0, 0)
         .ok_or(ClosePeriodPersistenceError::InvalidPeriod)?;
@@ -972,6 +971,6 @@ fn parse_decision_uuid(value: &str) -> Result<Uuid, ClosePeriodPersistenceError>
     Uuid::parse_str(value).map_err(|_| ClosePeriodPersistenceError::InvalidDecision)
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, ClosePeriodPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| ClosePeriodPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(ClosePeriodPersistenceError, |field, _| {
+    ClosePeriodPersistenceError::InvalidUuid(field)
+});

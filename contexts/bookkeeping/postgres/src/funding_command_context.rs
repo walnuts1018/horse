@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, FixedOffset, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -37,8 +37,7 @@ pub(crate) async fn load_funding_command_context_in_transaction(
     occurred_at: DateTime<Utc>,
     policy: &mut impl crate::policy_data::PolicyData,
 ) -> Result<FundingCommandContext, FundingCommandContextError> {
-    let tokyo_offset =
-        FixedOffset::east_opt(9 * 60 * 60).ok_or(FundingCommandContextError::InvalidTokyoOffset)?;
+    let tokyo_offset = horse_postgres_common::TOKYO_OFFSET;
     let period_start = occurred_at
         .with_timezone(&tokyo_offset)
         .date_naive()

@@ -2,7 +2,7 @@ use bookkeeping_domain::review::ReviewStatus;
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use diesel::{ExpressionMethods, JoinOnDsl, QueryDsl, dsl::count};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -65,7 +65,7 @@ async fn home_summary(
     actor_id: Uuid,
     household_id: Uuid,
 ) -> Result<HomeSummaryProjection, PgHomeSummaryQueryError> {
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60).expect("Tokyo offset is valid");
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let today = Utc::now().with_timezone(&tokyo).date_naive();
     let start_of_week = today - chrono::Duration::days(6);
     let start_of_month = today.with_day(1).expect("first day of month is valid");

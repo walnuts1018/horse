@@ -6,8 +6,8 @@ use bookkeeping_domain::{
 };
 use bookkeeping_postgres::{
     evidence_port::{
-        EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, ExtractionQuery,
-        InsertConfirmation, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
+        EvidenceLinkQuery, EvidenceLinkRecord, EvidenceOperations, InsertConfirmation,
+        ObservationQuery, SourceConfirmation, SourceDocumentMetadata, SourceDocumentQuery,
         SourceReferenceQuery,
     },
     record_transfer::{PersistRecordTransfer, persist_record_transfer},
@@ -57,17 +57,17 @@ impl EvidenceOperations for EmptyEvidence {
     ) -> Result<Option<SourceConfirmation>, diesel::result::Error> {
         Ok(None)
     }
-    async fn latest_extraction(
+    async fn latest_observation(
         &self,
         _: &mut AsyncPgConnection,
-        _: ExtractionQuery,
+        _: ObservationQuery,
     ) -> Result<Option<serde_json::Value>, diesel::result::Error> {
         Ok(None)
     }
-    async fn latest_extraction_with_id(
+    async fn latest_observation_with_id(
         &self,
         _: &mut AsyncPgConnection,
-        _: ExtractionQuery,
+        _: ObservationQuery,
     ) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error> {
         Ok(None)
     }

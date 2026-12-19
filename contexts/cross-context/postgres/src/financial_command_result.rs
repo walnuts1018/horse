@@ -68,7 +68,10 @@ pub async fn load_transfer_ledger_entry_result(
         public::ledger_entries::table
             .filter(public::ledger_entries::household_id.eq(household_id))
             .filter(public::ledger_entries::id.eq(ledger_entry_id))
-            .filter(public::ledger_entries::source_kind.eq_any(["TRANSFER", "transfer"]))
+            .filter(
+                public::ledger_entries::source_kind
+                    .eq(bookkeeping_domain::JournalSourceKind::Transfer.as_str()),
+            )
             .select((
                 public::ledger_entries::journal_id,
                 public::ledger_entries::occurred_at,
@@ -143,7 +146,10 @@ pub async fn load_transfer_ledger_entry_results(
     let ledger_rows = public::ledger_entries::table
         .filter(public::ledger_entries::household_id.eq_any(household_ids))
         .filter(public::ledger_entries::id.eq_any(ledger_entry_ids))
-        .filter(public::ledger_entries::source_kind.eq_any(["TRANSFER", "transfer"]))
+        .filter(
+            public::ledger_entries::source_kind
+                .eq(bookkeeping_domain::JournalSourceKind::Transfer.as_str()),
+        )
         .select((
             public::ledger_entries::id,
             public::ledger_entries::household_id,

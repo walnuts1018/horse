@@ -764,6 +764,6 @@ fn map_workflow_error(error: MembershipError) -> HouseholdMembershipError {
     }
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, HouseholdMembershipError> {
-    Uuid::parse_str(value).map_err(|_| HouseholdMembershipError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(HouseholdMembershipError, |field, _| {
+    HouseholdMembershipError::InvalidUuid(field)
+});

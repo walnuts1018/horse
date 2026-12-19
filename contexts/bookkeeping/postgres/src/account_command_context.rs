@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bookkeeping_domain::{AccountingPeriod, OpenAccountingPeriod, YearMonth};
-use chrono::{DateTime, Datelike, FixedOffset, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
 
-use bookkeeping_application::{account_income::IncomeAccountKind, account_movement::AccountKind};
+use bookkeeping_application::account_movement::AccountKind;
 
 use crate::{PgPool, schema::public};
 
@@ -39,8 +39,7 @@ pub async fn load_account_command_context(
     account_ids: &[Uuid],
     occurred_at: DateTime<Utc>,
 ) -> Result<AccountCommandContext, AccountCommandContextError> {
-    let tokyo_offset =
-        FixedOffset::east_opt(9 * 60 * 60).ok_or(AccountCommandContextError::InvalidTokyoOffset)?;
+    let tokyo_offset = horse_postgres_common::TOKYO_OFFSET;
     let period_start = occurred_at
         .with_timezone(&tokyo_offset)
         .date_naive()
@@ -121,13 +120,8 @@ pub async fn load_account_command_context(
 }
 
 impl AccountCommandContext {
-    pub fn income_kind(&self, account_id: Uuid) -> Option<IncomeAccountKind> {
-        self.account_kinds.get(&account_id).map(|kind| match kind {
-            AccountKind::Bank => IncomeAccountKind::Bank,
-            AccountKind::Cash => IncomeAccountKind::Cash,
-            AccountKind::Card => IncomeAccountKind::Card,
-            AccountKind::Other => IncomeAccountKind::Other,
-        })
+    pub fn income_kind(&self, account_id: Uuid) -> Option<AccountKind> {
+        self.account_kinds.get(&account_id).copied()
     }
 }
 

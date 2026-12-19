@@ -1,10 +1,9 @@
 use bookkeeping_application::create_and_post_purchase as application;
 use bookkeeping_application::workflow_failure::{WorkflowFailure, WorkflowRejection};
 use bookkeeping_domain::{AccountingPeriod, YearMonth};
-use chrono::{DateTime, Datelike, FixedOffset, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, result::Error as DieselError};
 use diesel_async::{AsyncConnection, RunQueryDsl};
-use uuid::Uuid;
 
 use crate::PgPool;
 use crate::purchase_command_context::{
@@ -163,9 +162,7 @@ impl application::CreateAndPostPurchaseOperations for PurchaseCreateAndPostOpera
         use public::accounting_periods::dsl as periods;
 
         let household_id = parse_uuid(household_id, "household_id")?;
-        let tokyo = FixedOffset::east_opt(9 * 60 * 60).ok_or(CreateAndPostPurchaseError::Post(
-            PostPurchasePersistenceError::InvalidDecision,
-        ))?;
+        let tokyo = horse_postgres_common::TOKYO_OFFSET;
         let local_date = occurred_at.with_timezone(&tokyo).date_naive();
         let period_start = local_date
             .with_day(1)
@@ -466,11 +463,9 @@ fn map_workflow_error(
     }
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, CreateAndPostPurchaseError> {
-    Uuid::parse_str(value).map_err(|_| {
-        CreateAndPostPurchaseError::Create(CreatePurchasePersistenceError::InvalidUuid(field))
-    })
-}
+horse_postgres_common::define_parse_uuid!(CreateAndPostPurchaseError, |field, _| {
+    CreateAndPostPurchaseError::Create(CreatePurchasePersistenceError::InvalidUuid(field))
+});
 
 fn created_purchase(value: PersistedCreatePurchase) -> application::CreatedPurchase {
     application::CreatedPurchase {

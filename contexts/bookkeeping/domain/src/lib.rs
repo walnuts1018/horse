@@ -8,6 +8,7 @@ pub mod create_account;
 pub mod description;
 pub mod funding_record;
 mod journal;
+pub mod journal_source_kind;
 mod money;
 mod period;
 mod purchase;
@@ -24,7 +25,7 @@ pub use account_card_last4::{
     decide_set_card_last4,
 };
 pub use account_income::{
-    AccountIncomeError, AccountIncomeJournalLine, IncomeAccountKind, LinkStatementIncomeCommand,
+    AccountIncomeError, AccountIncomeJournalLine, LinkStatementIncomeCommand,
     LinkStatementIncomeDecision, RecordAccountIncomeCommand, RecordAccountIncomeDecision,
     StatementIncomeSource, decide_link_statement_income, decide_record_account_income,
 };
@@ -59,6 +60,7 @@ pub use funding_record::{
     decide_record_funding,
 };
 pub use journal::{BalancedJournal, JournalEntry, JournalError};
+pub use journal_source_kind::{JournalSourceKind, UnknownJournalSourceKind};
 pub use money::{MAX_YEN, MoneyError, PositiveYen, Yen};
 pub use period::{
     AccountingPeriod, AccountingPeriodError, AccountingPeriodStatus,

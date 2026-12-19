@@ -83,7 +83,7 @@ pub async fn load_funding_ledger_entry_result(
         ledger::ledger_entries
             .filter(ledger::household_id.eq(household_id))
             .filter(ledger::id.eq(ledger_entry_id))
-            .filter(ledger::source_kind.eq_any(["FUNDING", "funding"]))
+            .filter(ledger::source_kind.eq(bookkeeping_domain::JournalSourceKind::Funding.as_str()))
             .select((
                 ledger::id,
                 ledger::household_id,
@@ -144,7 +144,7 @@ pub async fn load_funding_ledger_entry_results(
     let ledger_rows = ledger::ledger_entries
         .filter(ledger::household_id.eq_any(household_ids))
         .filter(ledger::id.eq_any(ledger_entry_ids))
-        .filter(ledger::source_kind.eq_any(["FUNDING", "funding"]))
+        .filter(ledger::source_kind.eq(bookkeeping_domain::JournalSourceKind::Funding.as_str()))
         .select((
             ledger::id,
             ledger::household_id,

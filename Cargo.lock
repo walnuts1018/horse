@@ -1098,8 +1098,10 @@ dependencies = [
  "horse-authorization",
  "horse-household-change",
  "horse-postgres-common",
+ "horse-test-infra",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "uuid",
 ]
 

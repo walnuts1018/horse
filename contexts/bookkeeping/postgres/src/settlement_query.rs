@@ -343,8 +343,7 @@ async fn load_evidence(
             .collect();
         members_by_household.insert(household, members);
     }
-    let tokyo = chrono::FixedOffset::east_opt(9 * 3600)
-        .ok_or(SettlementQueryPersistenceError::InvalidDate)?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let mut schedule_totals = BTreeMap::<((Uuid, String), Uuid, Uuid), i64>::new();
     for ((household, period), start) in starts {
         if closed_keys.contains(&(*household, period.clone())) {
@@ -497,7 +496,10 @@ async fn load_evidence(
         .filter(ledger::household_id.eq_any(households))
         .filter(ledger::occurred_at.ge(utc_start(min_start)?))
         .filter(ledger::occurred_at.lt(utc_start(max_end)?))
-        .filter(ledger::source_kind.eq_any(vec!["FUNDING", "transfer"]))
+        .filter(ledger::source_kind.eq_any(vec![
+            bookkeeping_domain::JournalSourceKind::Funding.as_str(),
+            bookkeeping_domain::JournalSourceKind::Transfer.as_str(),
+        ]))
         .select((
             ledger::id,
             ledger::journal_id,

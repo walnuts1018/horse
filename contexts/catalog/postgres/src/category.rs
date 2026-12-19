@@ -452,6 +452,6 @@ async fn require_member(
     Ok(())
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, CategoryWorkflowError> {
-    Uuid::parse_str(value).map_err(|_| CategoryWorkflowError::InvariantViolation(field))
-}
+horse_postgres_common::define_parse_uuid!(CategoryWorkflowError, |field, _| {
+    CategoryWorkflowError::InvariantViolation(field)
+});

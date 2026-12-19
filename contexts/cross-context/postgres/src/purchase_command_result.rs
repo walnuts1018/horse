@@ -3,7 +3,7 @@ use bookkeeping_application::purchase_search_query::{
 };
 use bookkeeping_domain::{purchase_payer::PurchasePayer, review::ReviewStatus};
 use bookkeeping_postgres::purchase_payer::{load_purchase_payer, load_purchase_payers};
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl,
     result::Error as DieselError,
@@ -1099,8 +1099,7 @@ pub async fn load_purchase_edit_context(
 fn accounting_period_start(
     occurred_at: DateTime<Utc>,
 ) -> Result<NaiveDate, PurchaseCommandResultError> {
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60)
-        .ok_or(PurchaseCommandResultError::InvalidPurchaseStatus)?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     occurred_at
         .with_timezone(&tokyo)
         .date_naive()

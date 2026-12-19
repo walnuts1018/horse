@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
 };
@@ -90,8 +90,6 @@ pub async fn persist_record_account_movement(
     let to_account_id = parse_uuid(decision.to_account_id.as_str(), "to_account_id")?;
     if actor_id != decision_actor
         || decision.occurred_at_unix_micros != input.occurred_at.timestamp_micros()
-        || decision.amount.value() <= 0
-        || decision.amount.value() > 1_000_000_000_000
         || from_account_id == to_account_id
         || decision.journal_lines[0].line_no != 1
         || decision.journal_lines[0].side != Side::Debit
@@ -106,8 +104,7 @@ pub async fn persist_record_account_movement(
     {
         return Err(AccountMovementPersistenceError::InvalidDecision);
     }
-    let tokyo_offset = FixedOffset::east_opt(9 * 60 * 60)
-        .ok_or(AccountMovementPersistenceError::InvalidDecision)?;
+    let tokyo_offset = horse_postgres_common::TOKYO_OFFSET;
     let period_start = input
         .occurred_at
         .with_timezone(&tokyo_offset)
@@ -236,7 +233,8 @@ pub async fn persist_record_account_movement(
                 .values((
                     journals::id.eq(journal_id),
                     journals::household_id.eq(household_id),
-                    journals::source_kind.eq("ACCOUNT_MOVEMENT"),
+                    journals::source_kind
+                        .eq(bookkeeping_domain::JournalSourceKind::AccountMovement.as_str()),
                     journals::source_id.eq(movement_id),
                     journals::idempotency_key.eq(&input.idempotency_key),
                     journals::occurred_at.eq(input.occurred_at),
@@ -571,9 +569,9 @@ async fn load_statement_movement_entry<E: EvidenceOperations + ?Sized>(
         return Err(AccountMovementPersistenceError::StatementAlreadyConfirmed);
     }
     let result = evidence
-        .latest_extraction(
+        .latest_observation(
             conn,
-            crate::evidence_port::ExtractionQuery {
+            crate::evidence_port::ObservationQuery {
                 household_id,
                 document_id,
             },
@@ -770,6 +768,6 @@ fn account_movement_result(
     }
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, AccountMovementPersistenceError> {
-    Uuid::parse_str(value).map_err(|_| AccountMovementPersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(AccountMovementPersistenceError, |field, _| {
+    AccountMovementPersistenceError::InvalidUuid(field)
+});

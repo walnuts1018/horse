@@ -45,9 +45,10 @@ pub async fn list(
 
             let loans = transfers::table
                 .inner_join(
-                    ledger_entries::table.on(ledger_entries::source_id
-                        .eq(transfers::id)
-                        .and(ledger_entries::source_kind.eq("transfer"))),
+                    ledger_entries::table.on(ledger_entries::source_id.eq(transfers::id).and(
+                        ledger_entries::source_kind
+                            .eq(bookkeeping_domain::JournalSourceKind::Transfer.as_str()),
+                    )),
                 )
                 .filter(transfers::household_id.eq(household_id))
                 .filter(transfers::kind.eq("LOAN"))

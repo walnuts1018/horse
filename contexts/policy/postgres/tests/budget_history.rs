@@ -1,4 +1,4 @@
-use chrono::{Datelike, FixedOffset, Months, NaiveDate, Utc};
+use chrono::{Datelike, Months, NaiveDate, Utc};
 use diesel::{ExpressionMethods, insert_into};
 use diesel_async::RunQueryDsl;
 use horse_postgres_common::schema::public::{categories, members};
@@ -89,7 +89,7 @@ async fn budget_edits_apply_from_the_selected_month_and_preserve_historical_valu
     policy::persist_create_budget(&pool, later_name_budget)
         .await
         .unwrap();
-    let tokyo = FixedOffset::east_opt(9 * 60 * 60).unwrap();
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let current_month = Utc::now()
         .with_timezone(&tokyo)
         .date_naive()

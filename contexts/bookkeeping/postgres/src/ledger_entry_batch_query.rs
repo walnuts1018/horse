@@ -49,7 +49,10 @@ impl LedgerEntryBatchQueryPort for PostgresLedgerEntryBatchQuery {
                     corrections::table.on(corrections::id
                         .eq(ledgers::source_id)
                         .and(corrections::household_id.eq(ledgers::household_id))
-                        .and(ledgers::source_kind.eq_any(["CORRECTION", "correction"]))),
+                        .and(
+                            ledgers::source_kind
+                                .eq(bookkeeping_domain::JournalSourceKind::Correction.as_str()),
+                        )),
                 )
                 .filter(ledgers::household_id.eq_any(household_ids))
                 .filter(ledgers::id.eq_any(ids))

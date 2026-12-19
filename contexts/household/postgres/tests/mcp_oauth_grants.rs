@@ -1,6 +1,6 @@
 use diesel::{ExpressionMethods, QueryDsl, insert_into};
 use diesel_async::{AsyncConnection, RunQueryDsl};
-use horse_postgres_common::schema::public::{household_members, members};
+use horse_postgres_common::schema::public::{household_members, mcp_oauth_subject_links, members};
 use horse_test_infra::{TestPostgres, apply_migrations};
 use household_application::create_household::CreateHouseholdCommand;
 use household_postgres::{
@@ -108,15 +108,15 @@ async fn mcp_permissions_follow_client_scope_household_and_current_ownership() {
             .unwrap()
             .is_empty()
     );
-    diesel::sql_query(
-        "INSERT INTO mcp_oauth_subject_links (issuer, subject, member_id) VALUES ($1, $2, $3)",
-    )
-    .bind::<diesel::sql_types::Text, _>(issuer)
-    .bind::<diesel::sql_types::Text, _>(identity.subject)
-    .bind::<diesel::sql_types::Uuid, _>(owner)
-    .execute(&mut conn)
-    .await
-    .unwrap();
+    insert_into(mcp_oauth_subject_links::table)
+        .values((
+            mcp_oauth_subject_links::issuer.eq(issuer),
+            mcp_oauth_subject_links::subject.eq(identity.subject),
+            mcp_oauth_subject_links::member_id.eq(owner),
+        ))
+        .execute(&mut conn)
+        .await
+        .unwrap();
     observe_client(&pool, &identity).await.unwrap();
     assert_eq!(
         admin

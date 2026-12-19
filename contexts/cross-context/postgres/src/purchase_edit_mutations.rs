@@ -273,10 +273,7 @@ fn update_purchase_draft(
         .collect::<Result<_, _>>()?;
     let occurred_at = value.occurred_at;
     let local_date = occurred_at
-        .with_timezone(
-            &chrono::FixedOffset::east_opt(9 * 60 * 60)
-                .ok_or_else(|| PurchaseEditFailure::Infrastructure("invalid time zone".into()))?,
-        )
+        .with_timezone(&horse_postgres_common::TOKYO_OFFSET)
         .date_naive();
     let month = YearMonth::new(
         u16::try_from(local_date.year())

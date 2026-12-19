@@ -182,7 +182,7 @@ pub struct Measure {
 impl Measure {
     pub fn new(numerator: i64, denominator: i64, unit: QuantityUnit) -> Result<Self, MeasureError> {
         if numerator <= 0
-            || numerator > 1_000_000_000_000
+            || numerator > crate::MAX_YEN
             || denominator <= 0
             || denominator > 1_000_000
             || gcd(numerator, denominator) != 1

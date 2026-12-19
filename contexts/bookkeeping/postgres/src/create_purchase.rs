@@ -2,7 +2,7 @@ use bookkeeping_domain::{
     purchase_commands::CreatePurchaseDecision,
     review::{ReviewOrigin, ReviewStatus},
 };
-use chrono::{Datelike, FixedOffset, NaiveDate};
+use chrono::{Datelike, NaiveDate};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, result::Error as DieselError};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -178,8 +178,7 @@ pub async fn persist_create_purchase_with_mode_in_transaction<C: PurchaseCreatio
     let actor_id = parse_uuid(&input.actor_id, "actor_id")?;
     let purchase_id = parse_uuid(decision.purchase_id.as_str(), "purchase_id")?;
     let occurred_at = decision.occurred_at.value();
-    let tokyo_offset = FixedOffset::east_opt(9 * 60 * 60)
-        .ok_or(CreatePurchasePersistenceError::InvalidDecision)?;
+    let tokyo_offset = horse_postgres_common::TOKYO_OFFSET;
     let period_start = NaiveDate::from_ymd_opt(
         occurred_at.with_timezone(&tokyo_offset).year(),
         occurred_at.with_timezone(&tokyo_offset).month(),
@@ -467,6 +466,6 @@ pub async fn persist_create_purchase_with_mode_in_transaction<C: PurchaseCreatio
     })
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, CreatePurchasePersistenceError> {
-    Uuid::parse_str(value).map_err(|_| CreatePurchasePersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(CreatePurchasePersistenceError, |field, _| {
+    CreatePurchasePersistenceError::InvalidUuid(field)
+});

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bookkeeping_application::post_purchase as application;
 use bookkeeping_application::{PostPurchaseDecision, PostingTarget, Side};
-use chrono::{DateTime, Datelike, FixedOffset, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, dsl::now, result::Error as DieselError,
 };
@@ -219,7 +219,7 @@ pub async fn find_idempotent_post_purchase(
     }
     let journal_id = journals::journals
         .filter(journals::household_id.eq(household_id))
-        .filter(journals::source_kind.eq("purchase"))
+        .filter(journals::source_kind.eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()))
         .filter(journals::source_id.eq(purchase_id))
         .select(journals::id)
         .first::<Uuid>(&mut *conn)
@@ -321,7 +321,9 @@ pub async fn persist_post_purchase_in_transaction(
         }
         let saved_journal_id = journals::journals
             .filter(journals::household_id.eq(household_id))
-            .filter(journals::source_kind.eq("purchase"))
+            .filter(
+                journals::source_kind.eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()),
+            )
             .filter(journals::source_id.eq(resource_id))
             .select(journals::id)
             .first::<Uuid>(&mut *conn)
@@ -363,8 +365,7 @@ pub async fn persist_post_purchase_in_transaction(
         .select(purchases::occurred_at)
         .first::<DateTime<Utc>>(&mut *conn)
         .await?;
-    let tokyo =
-        FixedOffset::east_opt(9 * 60 * 60).ok_or(PostPurchasePersistenceError::InvalidDecision)?;
+    let tokyo = horse_postgres_common::TOKYO_OFFSET;
     let occurred_period_start = occurred_at
         .with_timezone(&tokyo)
         .date_naive()
@@ -387,7 +388,7 @@ pub async fn persist_post_purchase_in_transaction(
         .values((
             journals::id.eq(journal_id),
             journals::household_id.eq(household_id),
-            journals::source_kind.eq("purchase"),
+            journals::source_kind.eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()),
             journals::source_id.eq(purchase_id),
             journals::idempotency_key.eq(&input.idempotency_key),
             journals::occurred_at.eq(occurred_at),
@@ -513,7 +514,7 @@ pub async fn persist_post_purchase_in_transaction(
             ledger::id.eq(ledger_entry_id),
             ledger::household_id.eq(household_id),
             ledger::journal_id.eq(journal_id),
-            ledger::source_kind.eq("purchase"),
+            ledger::source_kind.eq(bookkeeping_domain::JournalSourceKind::Purchase.as_str()),
             ledger::source_id.eq(purchase_id),
             ledger::occurred_at.eq(occurred_at),
             ledger::description.eq(&input.ledger_description),
@@ -551,9 +552,9 @@ pub async fn persist_post_purchase_in_transaction(
     })
 }
 
-fn parse_uuid(value: &str, field: &'static str) -> Result<Uuid, PostPurchasePersistenceError> {
-    Uuid::parse_str(value).map_err(|_| PostPurchasePersistenceError::InvalidUuid(field))
-}
+horse_postgres_common::define_parse_uuid!(PostPurchasePersistenceError, |field, _| {
+    PostPurchasePersistenceError::InvalidUuid(field)
+});
 
 fn validate_decision(
     decision: &PostPurchaseDecision,
@@ -594,7 +595,7 @@ fn validate_decision(
             }
         }
     }
-    if debit == 0 || debit != credit || debit > 1_000_000_000_000 {
+    if debit == 0 || debit != credit || debit > bookkeeping_domain::MAX_YEN {
         return Err(PostPurchasePersistenceError::InvalidDecision);
     }
     // 明細の相手先の組み合わせ(プールか口座のどちらか一つ)はPostingTarget型で保証されるため、ここでは再検査しない。
@@ -611,7 +612,7 @@ fn ledger_amount(decision: &PostPurchaseDecision) -> Result<i64, PostPurchasePer
                 PostPurchasePersistenceError::NumericOutOfRange("ledger amount"),
             )
         })?;
-    if total <= 0 || total > 1_000_000_000_000 {
+    if total <= 0 || total > bookkeeping_domain::MAX_YEN {
         return Err(PostPurchasePersistenceError::NumericOutOfRange(
             "ledger amount",
         ));

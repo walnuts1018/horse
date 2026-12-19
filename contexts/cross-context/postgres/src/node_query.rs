@@ -575,7 +575,10 @@ pub async fn load_account_opening_balance_node(
             public::journals::table.on(public::journals::household_id
                 .eq(public::accounts::household_id)
                 .and(public::journals::source_id.eq(public::accounts::id))
-                .and(public::journals::source_kind.eq("ACCOUNT_OPENING_BALANCE"))),
+                .and(
+                    public::journals::source_kind
+                        .eq(bookkeeping_domain::JournalSourceKind::AccountOpeningBalance.as_str()),
+                )),
         )
         .filter(public::accounts::household_id.eq(household_id))
         .filter(public::accounts::id.eq(account_id))
@@ -620,7 +623,10 @@ pub async fn load_account_opening_balance_nodes(
             public::journals::table.on(public::journals::household_id
                 .eq(public::accounts::household_id)
                 .and(public::journals::source_id.eq(public::accounts::id))
-                .and(public::journals::source_kind.eq("ACCOUNT_OPENING_BALANCE"))),
+                .and(
+                    public::journals::source_kind
+                        .eq(bookkeeping_domain::JournalSourceKind::AccountOpeningBalance.as_str()),
+                )),
         )
         .filter(public::accounts::household_id.eq_any(household_ids))
         .filter(public::accounts::id.eq_any(account_ids))
@@ -768,7 +774,10 @@ pub async fn load_transfer_ledger_entry_result_by_transfer_id(
         .map_err(|error| NodeQueryError::Pool(error.to_string()))?;
     let ledger_entry_id = public::ledger_entries::table
         .filter(public::ledger_entries::household_id.eq(household_id))
-        .filter(public::ledger_entries::source_kind.eq("transfer"))
+        .filter(
+            public::ledger_entries::source_kind
+                .eq(bookkeeping_domain::JournalSourceKind::Transfer.as_str()),
+        )
         .filter(public::ledger_entries::source_id.eq(transfer_id))
         .select(public::ledger_entries::id)
         .first::<Uuid>(&mut *conn)

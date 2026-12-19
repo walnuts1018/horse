@@ -624,7 +624,12 @@ mod tests {
     #[test]
     fn signed_delta_magnitude_covers_full_range() {
         // magnitude()内のexpectが数学的に保証されることを境界値で固定する。
-        for delta in [1, -1, 1_000_000_000_000, -1_000_000_000_000] {
+        for delta in [
+            1,
+            -1,
+            bookkeeping_domain::MAX_YEN,
+            -bookkeeping_domain::MAX_YEN,
+        ] {
             let parsed = SignedYenDelta::new(delta).unwrap();
             assert_eq!(parsed.magnitude().value(), delta.abs());
         }
