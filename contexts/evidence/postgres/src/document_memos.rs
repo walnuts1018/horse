@@ -156,7 +156,7 @@ pub async fn update(
         .bind::<Array<SqlUuid>, _>(&ids)
         .load::<LockedRow>(conn)
         .await?;
-        let household = rows.first().ok_or(Error::NotFound)?.household_id;
+        let household = rows.as_slice().first().ok_or(Error::NotFound)?.household_id;
         if rows.len() != ids.len() || rows.iter().any(|row| row.household_id != household) {
             return Err(Error::NotFound);
         }
