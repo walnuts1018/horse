@@ -2,6 +2,7 @@ mod category_colors;
 mod household_export;
 mod mcp;
 mod merchant_aliases;
+mod observation_review;
 mod purchase_correction_approvals;
 mod purchase_correction_baseline;
 mod purchase_memo;
@@ -134,6 +135,11 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/purchases/merchant-spending/{household}",
             get(merchant_aliases::spending),
+        )
+        .route(
+            "/purchases/observation-review/{household}",
+            get(observation_review::list)
+                .merge(post(observation_review::unlink).route_layer(same_origin.clone())),
         )
         .route("/events", get(events))
         .route(

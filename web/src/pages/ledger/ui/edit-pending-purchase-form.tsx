@@ -6,14 +6,10 @@ import {
   type Purchase,
   type PurchaseItem,
 } from "../../../shared/api";
-import {
-  errorMessage,
-  formatTokyoDateTimeLocal,
-  formatYen,
-  parseTokyoDateTimeLocal,
-} from "../../../shared/lib";
+import { errorMessage, formatYen, parseTokyoDateTimeLocal } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { editPendingPurchase, type EditPendingPurchaseInput } from "../api/edit-pending-purchase";
+import { recordedDateFields } from "../model/detail-correction";
 import { previewMemberBurdens } from "../model/preview-member-burdens";
 
 type Row = {
@@ -96,7 +92,12 @@ export function EditPendingPurchaseForm({
   onSaved: () => Promise<void> | void;
 }) {
   const [merchant, setMerchant] = useState(purchase.merchant);
-  const [occurredAt, setOccurredAt] = useState(formatTokyoDateTimeLocal(purchase.occurredAt));
+  const [original] = useState(() => ({
+    ...recordedDateFields(purchase),
+    occurredAt: purchase.occurredAt,
+  }));
+  const [day, setDay] = useState(original.day);
+  const [time, setTime] = useState(original.time);
   const [payerId, setPayerId] = useState(
     purchase.payer?.kind === "SHARED" ? "shared" : (purchase.payer?.memberId ?? ""),
   );
@@ -113,7 +114,12 @@ export function EditPendingPurchaseForm({
     event.preventDefault();
     if (saving.current) return;
     setError("");
-    const parsedDate = parseTokyoDateTimeLocal(occurredAt);
+    const clock = time.length === 5 ? `${time}:00` : time || "00:00:00";
+    const timeUnchanged =
+      clock === (original.time.length === 5 ? `${original.time}:00` : original.time) ||
+      (!time && !original.time);
+    const local = `${day}T${clock}`;
+    const parsedDate = day ? parseTokyoDateTimeLocal(local) : null;
     if (!parsedDate) {
       setError("購入日時を確認してください。");
       return;
@@ -122,8 +128,11 @@ export function EditPendingPurchaseForm({
       householdId: household.id,
       purchaseId: purchase.id,
       expectedRevision,
-      occurredAt: parsedDate,
-      datePrecision: purchase.datePrecision === "DATE_ONLY" ? "DATE_ONLY" : "DATE_TIME",
+      occurredAt:
+        day === original.day && timeUnchanged
+          ? original.occurredAt
+          : `${local}${timeUnchanged && time ? original.fraction : ""}+09:00`,
+      datePrecision: time ? "DATE_TIME" : "DATE_ONLY",
       merchant,
       recording: {
         payer:
@@ -163,12 +172,21 @@ export function EditPendingPurchaseForm({
           />
         </label>
         <label>
-          購入日時
+          購入日
           <input
-            type="datetime-local"
-            value={occurredAt}
+            type="date"
+            value={day}
             required
-            onChange={(event) => setOccurredAt(event.currentTarget.value)}
+            onChange={(event) => setDay(event.currentTarget.value)}
+          />
+        </label>
+        <label>
+          購入時刻（任意）
+          <input
+            type="time"
+            step={1}
+            value={time}
+            onChange={(event) => setTime(event.currentTarget.value)}
           />
         </label>
         <label>

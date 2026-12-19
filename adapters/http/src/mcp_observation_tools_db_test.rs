@@ -134,6 +134,40 @@ async fn exercise(pool: &PgPool) {
     assert_eq!(made_link["state"], "linked");
     assert_eq!(made_link["linked_entity_id"], purchase.to_string());
 
+    let principal = || Principal {
+        household_id: household,
+        member_id: member,
+        subject: &actor.0,
+    };
+    let linked = storage::list_by_state(
+        pool,
+        principal(),
+        storage::ObservationListState::Linked,
+        None,
+        40,
+    )
+    .await
+    .unwrap();
+    assert_eq!(linked["observations"][0]["observation_id"], *id);
+    assert_eq!(linked["observations"][0]["version"], made_link["version"]);
+    assert_eq!(
+        linked["observations"][0]["linked_purchase_merchant"],
+        "Market"
+    );
+    let denied = storage::list_by_state(
+        pool,
+        Principal {
+            household_id: household,
+            member_id: outsider,
+            subject: "observations-outsider",
+        },
+        storage::ObservationListState::Linked,
+        None,
+        40,
+    )
+    .await;
+    assert!(matches!(denied, Err(Error::NotFound)));
+
     let response = crate::purchase_evidence_representation(pool, member, purchase).await;
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "private, no-store");
@@ -194,6 +228,29 @@ async fn exercise(pool: &PgPool) {
     .unwrap();
     assert_eq!(ignored["state"], "ignored");
     assert_eq!(ignored["ignore_reason"], "購入対象外");
+    let ignored_rows = storage::list_by_state(
+        pool,
+        principal(),
+        storage::ObservationListState::Ignored,
+        None,
+        40,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ignored_rows["observations"][0]["ignore_reason"],
+        "購入対象外"
+    );
+    let remaining = storage::list_by_state(
+        pool,
+        principal(),
+        storage::ObservationListState::Linked,
+        None,
+        40,
+    )
+    .await
+    .unwrap();
+    assert_eq!(remaining["observations"], json!([]));
     assert_eq!(
         call(
             "list_unmatched_observations",

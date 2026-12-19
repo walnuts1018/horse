@@ -241,6 +241,7 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
         minimum_amount: None,
         maximum_amount: None,
         amount_target: PurchaseAmountTarget::Purchase,
+        highest_amount_first: false,
     };
     QUERY_COUNT.store(0, Ordering::Relaxed);
     let first = search
@@ -468,6 +469,60 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
             .await
             .unwrap();
     }
+    let newer_purchase = all.rows.first().unwrap().id;
+    {
+        let conn = &mut *pool.get().await.unwrap();
+        diesel::update(purchases::table)
+            .filter(purchases::id.eq(newer_purchase))
+            .set(purchases::review_status.eq("pending"))
+            .execute(conn)
+            .await
+            .unwrap();
+        insert_into(purchase_items::table)
+            .values((
+                purchase_items::id.eq(Uuid::now_v7()),
+                purchase_items::household_id.eq(household_id),
+                purchase_items::purchase_id.eq(newer_purchase),
+                purchase_items::name.eq("Tea"),
+                purchase_items::amount_yen.eq(100_i64),
+            ))
+            .execute(conn)
+            .await
+            .unwrap();
+    }
+    let review_filter = PurchaseSearchFilter {
+        review_status: Some(bookkeeping_domain::review::ReviewStatus::Pending),
+        highest_amount_first: true,
+        ..filter.clone()
+    };
+    let review_page = search
+        .query(member_id, review_filter.clone(), None, None, Some(1), None)
+        .await
+        .unwrap();
+    assert_eq!(review_page.total_count, 2);
+    assert!(review_page.has_extra);
+    let top = &review_page.rows[0];
+    assert_eq!(top.id, oldest_purchase);
+    let next = search
+        .query(
+            member_id,
+            review_filter,
+            Some(
+                bookkeeping_application::purchase_search_query::PurchaseSearchCursor {
+                    id: top.id,
+                    occurred_at: Some(top.occurred_at),
+                    total_yen: Some(top.purchase.total_yen),
+                },
+            ),
+            None,
+            Some(1),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(next.rows[0].id, newer_purchase);
+    assert!(!next.has_extra);
+
     let filtered = search
         .query(
             member_id,

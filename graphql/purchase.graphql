@@ -90,6 +90,7 @@ input PurchaseFilter {
   minimumAmount: Long
   maximumAmount: Long
   amountTarget: PurchaseAmountTarget
+  highestAmountFirst: Boolean
 }
 
 type PurchaseEdge {

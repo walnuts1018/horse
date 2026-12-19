@@ -430,6 +430,8 @@ struct Observation {
     linked_entity_kind: Option<String>,
     #[diesel(sql_type = Nullable<SqlUuid>)]
     linked_entity_id: Option<Uuid>,
+    #[diesel(sql_type = Nullable<Text>)]
+    linked_purchase_merchant: Option<String>,
     #[diesel(sql_type = Nullable<SqlUuid>)]
     last_action_id: Option<Uuid>,
     #[diesel(sql_type = Nullable<Text>)]
@@ -471,6 +473,7 @@ impl Observation {
             "state": state,
             "linked_entity_kind": self.linked_entity_kind,
             "linked_entity_id": self.linked_entity_id,
+            "linked_purchase_merchant": self.linked_purchase_merchant,
             "ignore_reason": self.ignore_reason.as_ref().filter(|_| state == "ignored"),
             "version": self.version(),
         })
@@ -486,12 +489,14 @@ const OBSERVATION_QUERY: &str = "
         o.raw_observation->'data'->>'occurred_on' AS occurred_on,
         o.raw_observation->'data'->'source_period' AS source_period,
         c.id AS confirmation_id, c.entity_kind AS linked_entity_kind, c.entity_id AS linked_entity_id,
+        p.merchant AS linked_purchase_merchant,
         a.id AS last_action_id, CASE WHEN a.action = 'ignore' THEN a.reason END AS ignore_reason
  FROM source_observations o
  JOIN source_documents d ON d.household_id = o.household_id AND d.id = o.source_document_id
  LEFT JOIN source_confirmations c
    ON c.household_id = o.household_id AND c.source_document_id = o.source_document_id
    AND c.source_reference = o.source_reference AND c.status = 'confirmed'
+ LEFT JOIN purchases p ON p.household_id = o.household_id AND p.id = c.purchase_id
  LEFT JOIN LATERAL (
       SELECT id, action, reason FROM source_observation_actions
       WHERE household_id = o.household_id AND observation_id = o.id
@@ -518,12 +523,41 @@ pub async fn list_unmatched(
     after: Option<Uuid>,
     limit: i64,
 ) -> Result<Value, Error> {
+    list_by_state(
+        pool,
+        principal,
+        ObservationListState::Unmatched,
+        after,
+        limit,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+pub enum ObservationListState {
+    Unmatched,
+    Linked,
+    Ignored,
+}
+
+pub async fn list_by_state(
+    pool: &PgPool,
+    principal: Principal<'_>,
+    state: ObservationListState,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Result<Value, Error> {
+    let predicate = match state {
+        ObservationListState::Unmatched => "c.id IS NULL AND a.action IS DISTINCT FROM 'ignore'",
+        ObservationListState::Linked => "c.id IS NOT NULL",
+        ObservationListState::Ignored => "c.id IS NULL AND a.action = 'ignore'",
+    };
     let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
     conn.transaction::<_, Error, _>(async move |conn| {
         authorize(conn, &principal).await?;
         let mut rows = sql_query(format!(
             "{OBSERVATION_QUERY}
-             AND c.id IS NULL AND a.action IS DISTINCT FROM 'ignore'
+             AND {predicate}
              AND ($2 IS NULL OR o.id < $2)
              ORDER BY o.id DESC LIMIT $3"
         ))

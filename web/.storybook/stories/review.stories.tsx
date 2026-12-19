@@ -59,11 +59,13 @@ function ReviewStory({
   initiallyDeleted = false,
   withEvidence = false,
   missingPayer = false,
+  firstPageOnly = false,
 }: {
   empty?: boolean;
   initiallyDeleted?: boolean;
   withEvidence?: boolean;
   missingPayer?: boolean;
+  firstPageOnly?: boolean;
 }) {
   const [records, setRecords] = useState<Purchase[]>(() => {
     if (empty) return [];
@@ -117,6 +119,8 @@ function ReviewStory({
           }}
           refresh={fn()}
           loading={false}
+          hasMore={firstPageOnly}
+          totalCount={firstPageOnly ? 124 : undefined}
           refreshError=""
         />
       </ReviewPage>
@@ -299,3 +303,5 @@ function SwitchableReviewStory() {
 export const Swipeable: Story = {
   render: () => <SwitchableReviewStory />,
 };
+
+export const FirstPageOnly: Story = { args: { firstPageOnly: true } };

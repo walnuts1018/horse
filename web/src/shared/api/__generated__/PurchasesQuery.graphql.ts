@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<24009ced5b3cececf272229862c55eae>>
+ * @generated SignedSource<<dbdd231babe56f549e62de4b4b38c0f4>>
  * @lightSyntaxTransform
  */
 
@@ -23,6 +23,7 @@ export type PurchaseFilter = {
   categoryId?: string | null | undefined;
   from?: string | null | undefined;
   hasEvidence?: boolean | null | undefined;
+  highestAmountFirst?: boolean | null | undefined;
   householdId: string;
   maximumAmount?: number | null | undefined;
   minimumAmount?: number | null | undefined;

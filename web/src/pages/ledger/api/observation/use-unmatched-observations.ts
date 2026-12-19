@@ -23,6 +23,7 @@ type Options = {
   sourceKind?: SourceKind;
   state?: UnmatchedObservationState;
   first?: number;
+  fetchPolicy?: "network-only" | "store-or-network";
 };
 
 export function useUnmatchedObservations(householdId: string, options: Options = {}) {
@@ -40,7 +41,7 @@ export function useUnmatchedObservations(householdId: string, options: Options =
   const query = useLazyLoadQuery<UnmatchedObservationsQuery>(
     unmatchedObservationsQuery,
     variables,
-    { fetchPolicy: "store-or-network" },
+    { fetchPolicy: options.fetchPolicy ?? "store-or-network" },
   );
   const { data, hasNext, isLoadingNext, loadNext, refetch } = usePaginationFragment<
     UnmatchedObservationsQuery,

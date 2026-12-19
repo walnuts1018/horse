@@ -54,6 +54,7 @@ type Options = {
   maximumAmount?: number | null;
   amountTarget?: PurchaseAmountTarget | null;
   loadAll?: boolean;
+  highestAmountFirst?: boolean;
 };
 
 type RelayPurchaseCorrection =
@@ -115,6 +116,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         minimumAmount: options.minimumAmount,
         maximumAmount: options.maximumAmount,
         amountTarget: options.amountTarget,
+        highestAmountFirst: options.highestAmountFirst,
       },
       first,
     }),
@@ -141,6 +143,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       options.minimumAmount,
       options.maximumAmount,
       options.amountTarget,
+      options.highestAmountFirst,
     ],
   );
   const membershipFilters = useMemo(

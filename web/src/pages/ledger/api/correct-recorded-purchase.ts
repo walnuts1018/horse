@@ -110,7 +110,7 @@ export async function createCorrectionDraft(
     expectedRevision: number;
     idempotencyKey: string;
     reason: string;
-    patch: CorrectionDetailPatch;
+    patch: CorrectionDetailPatch | { cancel: true };
   },
 ) {
   const response = await fetch(`/purchases/${encodeURIComponent(purchaseId)}/correction-draft`, {
@@ -121,6 +121,9 @@ export async function createCorrectionDraft(
   });
   if (response.status === 409) {
     throw new Error("会計が更新されました。閉じて最新の内容を開き直してください。");
+  }
+  if (response.status === 422) {
+    throw new Error("締め済みの期間、統合済みの会計、または旧方式の記録は取り消せません。");
   }
   if (!response.ok) throw new Error("訂正内容を確認できませんでした。");
   return z.object({ proposalId: z.string() }).parse(await response.json());

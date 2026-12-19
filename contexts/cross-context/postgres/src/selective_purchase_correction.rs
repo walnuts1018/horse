@@ -6,8 +6,11 @@ use bookkeeping_application::{
 use bookkeeping_domain::{MAX_YEN, purchase_payer::PurchasePayer, review::ReviewStatus};
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use diesel::{
-    ExpressionMethods, OptionalExtension, QueryDsl, delete, dsl::sql, insert_into,
-    sql_types::Jsonb, update,
+    ExpressionMethods, OptionalExtension, QueryDsl, delete,
+    dsl::sql,
+    insert_into,
+    sql_types::{Bool, Jsonb, Uuid as SqlUuid},
+    update,
 };
 use diesel_async::RunQueryDsl;
 use horse_authorization::{Operation, authorize};
@@ -32,6 +35,7 @@ pub enum Error {
     NotFound,
     Conflict,
     Invalid,
+    CancellationUnavailable,
     Persistence,
 }
 
@@ -58,6 +62,8 @@ fn public_error(error: TxError) -> Error {
 pub struct CorrectionPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     merchant: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cancel: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     occurred_on: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -181,6 +187,7 @@ pub(crate) struct PatchPlan {
     fields: Value,
     merchant: String,
     precision: String,
+    cancelled: bool,
     pub(crate) occurred_at: DateTime<Utc>,
     pub(crate) total: i64,
     payer: Option<PurchasePayer>,
@@ -274,7 +281,11 @@ pub async fn inspect(
         Box::pin(async move {
             let household = authorize_purchase(conn, actor, purchase).await?;
             if eligible(conn, household, purchase).await?.financial_history {
-                return Err(reject(Error::Invalid));
+                return Err(reject(if patch.cancel == Some(true) {
+                    Error::CancellationUnavailable
+                } else {
+                    Error::Invalid
+                }));
             }
             let planned = plan(conn, household, purchase, revision, &patch, Utc::now()).await?;
             Ok((household, planned.display))
@@ -315,6 +326,57 @@ pub(crate) async fn plan(
         || current.review_status != ReviewStatus::Confirmed
     {
         return Err(reject(Error::Conflict));
+    }
+    if let Some(cancel) = patch.cancel {
+        if !cancel
+            || patch.merchant.is_some()
+            || patch.occurred_on.is_some()
+            || patch.occurred_at.is_some()
+            || patch.payer.is_some()
+            || !patch.items.is_empty()
+            || patch.all_member_allocations.is_some()
+        {
+            return Err(invalid());
+        }
+        let month = current
+            .occurred_at
+            .with_timezone(&TOKYO_OFFSET)
+            .date_naive()
+            .with_day(1)
+            .ok_or_else(invalid)?;
+        if bookkeeping_postgres::period_lock::is_period_frozen(conn, household, month).await? {
+            return Err(reject(Error::CancellationUnavailable));
+        }
+        let destination = diesel::select(
+            sql::<Bool>("EXISTS (SELECT 1 FROM purchase_merges WHERE household_id = ")
+                .bind::<SqlUuid, _>(household)
+                .sql(" AND destination_id = ")
+                .bind::<SqlUuid, _>(purchase)
+                .sql(")"),
+        )
+        .get_result::<bool>(conn)
+        .await?;
+        if destination {
+            return Err(reject(Error::CancellationUnavailable));
+        }
+        let next = revision.checked_add(1).ok_or_else(invalid)?;
+        return Ok(PatchPlan {
+            household,
+            purchase,
+            revision,
+            fields: json!({"reviewStatus":next}),
+            cancelled: true,
+            merchant: current.merchant.clone(),
+            precision: current.date_precision.clone(),
+            occurred_at: current.occurred_at,
+            total: 0,
+            payer: None,
+            items: Vec::new(),
+            display: json!({
+                "cancelled":true, "merchant":current.merchant,
+                "occurredAt":current.occurred_at, "datePrecision":current.date_precision
+            }),
+        });
     }
     let original_payer = current.payer.ok_or_else(invalid)?;
     let payer = patch
@@ -554,6 +616,7 @@ pub(crate) async fn plan(
         revision,
         fields: Value::Object(fields),
         precision: precision.clone(),
+        cancelled: false,
         occurred_at,
         total,
         merchant: merchant.clone(),
@@ -594,6 +657,44 @@ pub(crate) async fn apply(
         .revision
         .checked_add(1)
         .ok_or_else(|| reject(Error::Conflict))?;
+    if plan.cancelled {
+        let changed = update(
+            purchases::table
+                .find(plan.purchase)
+                .filter(purchases::household_id.eq(plan.household))
+                .filter(purchases::revision.eq(plan.revision))
+                .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str())),
+        )
+        .set((
+            purchases::review_status.eq(ReviewStatus::Deleted.as_str()),
+            purchases::confirmed_by_member_id.eq(None::<Uuid>),
+            purchases::confirmed_at.eq(None::<DateTime<Utc>>),
+            purchases::revision.eq(revision),
+            purchases::updated_at.eq(now),
+            purchases::field_revisions
+                .eq(sql::<Jsonb>("field_revisions || ").bind::<Jsonb, _>(&plan.fields)),
+        ))
+        .execute(conn)
+        .await?;
+        if changed != 1 {
+            return Err(reject(Error::Conflict));
+        }
+        insert_ui_change(
+            conn,
+            plan.household,
+            plan.purchase,
+            revision,
+            actor,
+            now,
+            purchase_updated(["reviewStatus", "corrections"]).with_payload(json!({
+                "before":{"reviewStatus":"confirmed"},
+                "after":{"reviewStatus":"deleted"},
+                "cancellation":true
+            })),
+        )
+        .await?;
+        return Ok(());
+    }
     let changed = update(
         purchases::table
             .find(plan.purchase)

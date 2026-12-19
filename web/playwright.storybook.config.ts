@@ -15,6 +15,11 @@ export default defineConfig({
   projects: [
     { name: "320px", use: { viewport: { width: 320, height: 700 }, hasTouch: true } },
     { name: "390px", use: { viewport: { width: 390, height: 820 }, hasTouch: true } },
+    {
+      name: "1280px",
+      testMatch: "**/spending-analysis-layout.spec.ts",
+      use: { viewport: { width: 1280, height: 900 } },
+    },
   ],
   webServer: {
     command:

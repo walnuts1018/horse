@@ -72,7 +72,10 @@ export function PurchaseReviewQueue({
   renderEditor: (props: EditorOptions) => ReactNode;
   review: Reviewer;
 }) {
-  const data = useHouseholdPurchases(household.id, 100, { reviewStatus: "PENDING", loadAll: true });
+  const data = useHouseholdPurchases(household.id, 25, {
+    reviewStatus: "PENDING",
+    highestAmountFirst: true,
+  });
   const recovery = useHouseholdPurchases(household.id, 25, { reviewStatus: "DELETED" });
   const refresh = () => {
     data.refresh();
@@ -110,7 +113,10 @@ export function PurchaseReviewQueue({
       renderEditor={renderEditor}
       review={review}
       purchases={data.purchases}
-      loading={data.hasNextPage}
+      loading={data.loadingMore || data.refreshing}
+      totalCount={data.totalCount}
+      hasMore={data.hasNextPage}
+      onLoadMore={data.hasNextPage && !data.refreshError ? data.loadMore : undefined}
       refresh={refresh}
       deleted={recovery.purchases}
       deletedHasNext={recovery.hasNextPage}
@@ -132,6 +138,9 @@ export function PurchaseReviewQueueView({
   review,
   purchases,
   loading,
+  totalCount,
+  hasMore = false,
+  onLoadMore,
   refresh,
   refreshError,
   subscriptionError = "",
@@ -152,6 +161,9 @@ export function PurchaseReviewQueueView({
   review: Reviewer;
   purchases: readonly Purchase[];
   loading: boolean;
+  totalCount?: number;
+  hasMore?: boolean;
+  onLoadMore?: () => void;
   refresh: () => void;
   refreshError: string;
   subscriptionError?: string;
@@ -175,6 +187,18 @@ export function PurchaseReviewQueueView({
   const heading = useRef<HTMLHeadingElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const pending = pendingPurchasesByAmount(purchases, handled);
+  const locallyHandled = purchases.filter(
+    ({ id, reviewStatus }) => reviewStatus === "PENDING" && handled.has(id),
+  ).length;
+  const remaining = Math.max(
+    pending.length,
+    (totalCount ?? pending.length + locallyHandled) - locallyHandled,
+  );
+  useEffect(() => {
+    if (pending.length <= 5 && hasMore && !loading && !refreshError && onLoadMore) {
+      queueMicrotask(onLoadMore);
+    }
+  }, [hasMore, loading, onLoadMore, pending.length, refreshError]);
   const next = pending.at(0);
   const [reviewed, setReviewed] = useState<Purchase>();
   const selected = reviewed && pending.find(({ id }) => id === reviewed.id);
@@ -246,12 +270,11 @@ export function PurchaseReviewQueueView({
     }
   }
 
-  if (loading && !refreshError) return <output>取引を読み込んでいます…</output>;
   return (
     <>
       {refreshError && <InlineError message={refreshError} />}
       {refreshError && (
-        <button className="button button-soft" type="button" onClick={refresh}>
+        <button className="button button-soft" type="button" onClick={onLoadMore ?? refresh}>
           再読み込み
         </button>
       )}
@@ -275,6 +298,7 @@ export function PurchaseReviewQueueView({
         entries={deleted
           .filter(
             (purchase) =>
+              purchase.status === "DRAFT" &&
               purchase.reviewStatus === "DELETED" &&
               !restored.has(recoveryKey({ purchase, expectedRevision: purchase.revision })),
           )
@@ -288,12 +312,16 @@ export function PurchaseReviewQueueView({
       />
       {!active ? (
         <h2 ref={heading} tabIndex={-1}>
-          {refreshError ? "取引を取得できませんでした" : "未確認の取引はありません"}
+          {refreshError
+            ? "取引を取得できませんでした"
+            : hasMore || loading
+              ? "次の取引を読み込んでいます…"
+              : "未確認の取引はありません"}
         </h2>
       ) : (
         <>
           <div className="review-queue-state">
-            <output>未確認 {pending.length}件</output>
+            <output>未確認 {remaining}件</output>
             <ReviewBatch
               household={household}
               purchases={pending}

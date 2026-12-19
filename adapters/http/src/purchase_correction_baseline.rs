@@ -216,6 +216,10 @@ fn draft_error(error: selective::Error) -> Response {
             StatusCode::BAD_REQUEST,
             "変更した項目と負担割合を確認してください。変更がない場合は訂正できません。",
         ),
+        selective::Error::CancellationUnavailable => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "締め済みの期間、統合済みの会計、または旧方式の記録は取り消せません。",
+        ),
         selective::Error::Persistence => (
             StatusCode::SERVICE_UNAVAILABLE,
             "訂正を処理できませんでした。",

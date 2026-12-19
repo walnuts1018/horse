@@ -274,6 +274,74 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
         .await
         .unwrap();
     assert_eq!(owner, vec![601, 51]);
+
+    let moved = patch_proposal(
+        4,
+        "move-next-month",
+        json!({"occurredAt":"2026-02-01T00:10:00+09:00"}),
+    )
+    .await;
+    let moved_preview = apply_patch(moved).await;
+    assert_eq!(
+        moved_preview["settlement_before"],
+        moved_preview["settlement_after"],
+    );
+    let category_sum = async |start: chrono::NaiveDate, end: chrono::NaiveDate| {
+        #[derive(diesel::QueryableByName)]
+        struct Total {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            amount: i64,
+        }
+
+        let mut connection = pool.get().await.unwrap();
+        diesel::sql_query(
+            "SELECT COALESCE(sum(amount_yen),0)::bigint AS amount
+             FROM category_spending_facts
+             WHERE purchase_id = $1
+               AND (occurred_at AT TIME ZONE 'Asia/Tokyo')::date >= $2
+               AND (occurred_at AT TIME ZONE 'Asia/Tokyo')::date < $3",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(purchase_a)
+        .bind::<diesel::sql_types::Date, _>(start)
+        .bind::<diesel::sql_types::Date, _>(end)
+        .get_result::<Total>(&mut *connection)
+        .await
+        .unwrap()
+        .amount
+    };
+    let month = |month| chrono::NaiveDate::from_ymd_opt(2026, month, 1).unwrap();
+    assert_eq!(category_sum(month(1), month(2)).await, 0);
+    assert_eq!(category_sum(month(2), month(3)).await, 1302);
+
+    let cancellation = patch_proposal(5, "cancel-recorded", json!({"cancel":true})).await;
+    let mut request = json!({"household_id":actor.household_id,"proposal_ids":[cancellation]});
+    let preview = run_mcp(PREVIEW, request.clone()).await.unwrap();
+    assert_eq!(preview["changes"][0]["before_yen"], 1302);
+    assert_eq!(preview["changes"][0]["after_yen"], 0);
+    assert_ne!(preview["settlement_before"], preview["settlement_after"]);
+    assert_eq!(category_sum(month(2), month(3)).await, 1302);
+    request["preview_id"] = preview["preview_id"].clone();
+    assert_eq!(run_mcp(APPLY, request.clone()).await.unwrap(), preview);
+    assert_eq!(run_mcp(APPLY, request).await.unwrap(), preview);
+    assert_eq!(category_sum(month(2), month(3)).await, 0);
+    assert_eq!(
+        purchases::table
+            .find(purchase_a)
+            .select((purchases::review_status, purchases::revision))
+            .first::<(String, i64)>(&mut *conn)
+            .await
+            .unwrap(),
+        ("deleted".to_owned(), 6),
+    );
+    assert_eq!(
+        purchase_items::table
+            .find(untouched)
+            .select(purchase_items::amount_yen)
+            .first::<i64>(&mut *conn)
+            .await
+            .unwrap(),
+        101,
+    );
     drop(conn);
     postgres.terminate().await.unwrap();
 }

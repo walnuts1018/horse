@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Route, type APIRequestContext, type Page } from "@playwright/test";
 import { z } from "zod";
 
 const sessionToken = "horse-e2e-session-token";
@@ -603,11 +603,29 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
     true,
   );
   const homeUrl = `/households/${householdId}`;
+  let releaseDashboard!: () => void;
+  const holdDashboard = new Promise<void>((resolve) => {
+    releaseDashboard = resolve;
+  });
+  const routeDashboard = async (route: Route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes("query HomeDashboardQuery")) await holdDashboard;
+    await route.continue();
+  };
+  await page.route("**/graphql", routeDashboard);
   await page.goto(homeUrl);
-  const firstPurchase = page.getByRole("region", { name: "最初の買い物" });
-  const startPurchase = firstPurchase.getByRole("link", { name: "買い物を追加" });
-  await expect(startPurchase).toBeInViewport();
-  await expect(page.getByRole("region", { name: "今月の家計" })).toHaveCount(0);
+  const startPurchase = page.getByRole("link", { name: "買い物を追加" });
+  let startY: number | undefined;
+  try {
+    await expect(startPurchase).toBeInViewport();
+    startY = (await startPurchase.boundingBox())?.y;
+  } finally {
+    releaseDashboard();
+  }
+  await expect(page.getByRole("link", { name: /月の支出/ })).toBeVisible();
+  expect((await startPurchase.boundingBox())?.y).toBe(startY);
+  await page.unroute("**/graphql", routeDashboard);
+  await expect(page.getByText("買い物はまだありません")).toBeVisible();
   await expect(page.getByRole("heading", { name: "初期設定" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     width,
@@ -665,8 +683,40 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   await page.goto(homeUrl);
   await expect(page.getByRole("heading", { name: "最近の買い物" })).toBeVisible();
   await expect(page.getByRole("region", { name: "今月の家計" })).toBeVisible();
-  await expect(firstPurchase).toHaveCount(0);
+  await expect(page.getByText("買い物はまだありません")).toHaveCount(0);
+  await expect(startPurchase).toBeInViewport();
   expect(pageErrors).toEqual([]);
+});
+
+test("確定済み会計は精算への影響を確認してから帳簿で取り消せる", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "取消の家計簿");
+  await postPurchase(request, {
+    householdId,
+    idempotencyKey: crypto.randomUUID(),
+    occurredAt: "2026-01-10T00:00:00Z",
+    merchant: "取消確認用の店",
+    recording: { payer: { kind: "SHARED" } },
+    items: [{ name: "品目", amountYen: 800 }],
+  });
+  const ledgerUrl = `/households/${householdId}/ledger`;
+  await page.goto(ledgerUrl);
+  await page.getByRole("button", { name: /取消確認用の店/ }).click();
+  const remove = page.getByRole("button", { name: "会計を取り消す", exact: true });
+  await remove.click();
+  const dialog = page.getByRole("alertdialog", { name: "確定済みの会計を取り消しますか？" });
+  await expect(dialog.getByText(/取消確認用の店.*800/)).toBeVisible();
+  await expect(dialog.getByText("共用口座の記録上の残り")).toBeVisible();
+  await dialog.getByRole("button", { name: "戻る" }).click();
+  await expect(page.getByRole("button", { name: /取消確認用の店/ })).toBeVisible();
+  await remove.click();
+  await dialog.getByRole("button", { name: "取り消す", exact: true }).click();
+  await expect(page.getByText("会計を取り消しました。", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: /取消確認用の店/ })).toHaveCount(0);
 });
 
 test("帳簿検索は変換中に更新せず、結果を待つ間も入力欄と一覧を残す", async ({

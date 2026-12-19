@@ -136,6 +136,7 @@ async fn chart_and_ledger_use_the_same_jst_category_facts() {
                     minimum_amount: None,
                     maximum_amount: None,
                     amount_target: PurchaseAmountTarget::Purchase,
+                    highest_amount_first: false,
                 },
                 None,
                 None,

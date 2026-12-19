@@ -51,6 +51,7 @@ pub struct PurchaseFilter {
     minimum_amount: Option<Long>,
     maximum_amount: Option<Long>,
     amount_target: Option<PurchaseAmountTarget>,
+    highest_amount_first: Option<bool>,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -202,6 +203,7 @@ pub async fn graphql_purchases(
             minimum_amount: filter.minimum_amount.map(|value| value.0),
             maximum_amount: filter.maximum_amount.map(|value| value.0),
             amount_target,
+            highest_amount_first: filter.highest_amount_first.unwrap_or(false),
         },
         after_cursor,
         before_cursor,
@@ -230,7 +232,14 @@ pub async fn graphql_purchases(
             );
         }
         edges.push(PurchaseEdge {
-            cursor: encode_purchase_cursor(row.occurred_at, row.id),
+            cursor: encode_purchase_cursor(
+                row.occurred_at,
+                row.id,
+                filter
+                    .highest_amount_first
+                    .unwrap_or(false)
+                    .then_some(row.purchase.total_yen),
+            ),
             node,
         });
     }
@@ -284,6 +293,18 @@ fn decode_purchase_cursor(
     let payload = decoded
         .strip_prefix("Purchase:")
         .ok_or_else(|| Error::new("invalid cursor"))?;
+    let (total_yen, payload) = match payload.strip_prefix("Amount:") {
+        Some(payload) => {
+            let (total_yen, position) = payload
+                .split_once('|')
+                .ok_or_else(|| Error::new("invalid cursor"))?;
+            let total_yen = total_yen
+                .parse::<i64>()
+                .map_err(|_| Error::new("invalid cursor"))?;
+            (Some(total_yen), position)
+        }
+        None => (None, payload),
+    };
     let (position, id) = match payload.split_once('|') {
         Some((position, id)) => {
             let occurred_at = ChronoDateTime::parse_from_rfc3339(position)
@@ -294,20 +315,28 @@ fn decode_purchase_cursor(
         None => (None, payload),
     };
     let id = Uuid::parse_str(id).map_err(|_| Error::new("invalid cursor"))?;
-    if id.is_nil() {
+    if id.is_nil() || (total_yen.is_some() && position.is_none()) {
         return Err(Error::new("invalid cursor"));
     }
     Ok(
         bookkeeping_application::purchase_search_query::PurchaseSearchCursor {
             id,
             occurred_at: position,
+            total_yen,
         },
     )
 }
 
-fn encode_purchase_cursor(occurred_at: ChronoDateTime<Utc>, id: Uuid) -> String {
+fn encode_purchase_cursor(
+    occurred_at: ChronoDateTime<Utc>,
+    id: Uuid,
+    total_yen: Option<i64>,
+) -> String {
     let position = occurred_at.to_rfc3339_opts(SecondsFormat::AutoSi, true);
-    URL_SAFE_NO_PAD.encode(format!("Purchase:{position}|{id}"))
+    URL_SAFE_NO_PAD.encode(match total_yen {
+        Some(total_yen) => format!("Purchase:Amount:{total_yen}|{position}|{id}"),
+        None => format!("Purchase:{position}|{id}"),
+    })
 }
 
 fn has_item_filters(

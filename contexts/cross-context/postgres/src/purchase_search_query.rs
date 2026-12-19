@@ -6,7 +6,7 @@ use diesel::{
     OptionalExtension, PgTextExpressionMethods, QueryDsl,
     dsl::{exists, max, sql},
     result::Error as DieselError,
-    sql_types::{Bool, Nullable, Text, Uuid as SqlUuid},
+    sql_types::{BigInt, Bool, Nullable, Text, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
 use std::collections::HashMap;
@@ -49,6 +49,7 @@ pub struct PurchaseSearchFilter {
     pub minimum_amount: Option<i64>,
     pub maximum_amount: Option<i64>,
     pub amount_target: PurchaseAmountTarget,
+    pub highest_amount_first: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,6 +62,7 @@ pub enum PurchaseAmountTarget {
 pub struct PurchaseSearchCursor {
     pub id: Uuid,
     pub occurred_at: Option<DateTime<Utc>>,
+    pub total_yen: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -137,6 +139,7 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
                 pending_reason: filter.pending_reason,
                 minimum_amount: filter.minimum_amount,
                 maximum_amount: filter.maximum_amount,
+                highest_amount_first: filter.highest_amount_first,
                 amount_target: match filter.amount_target {
                     ApplicationAmountTarget::Purchase => PurchaseAmountTarget::Purchase,
                     ApplicationAmountTarget::Item => PurchaseAmountTarget::Item,
@@ -145,6 +148,7 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
             let cursor = |cursor: ApplicationCursor| PurchaseSearchCursor {
                 id: cursor.id,
                 occurred_at: cursor.occurred_at,
+                total_yen: cursor.total_yen,
             };
             let mut conn = self
                 .pool
@@ -390,6 +394,9 @@ async fn purchases(
     last: Option<i32>,
 ) -> Result<PurchaseSearchPage, PurchaseSearchQueryError> {
     let (page_size, backward) = page_size(first, last)?;
+    if filter.highest_amount_first && filter.review_status != Some(ReviewStatus::Pending) {
+        return Err(PurchaseSearchQueryError::InvalidFilter);
+    }
     if filter.category_id.is_some() && filter.uncategorized {
         return Err(PurchaseSearchQueryError::InvalidFilter);
     }
@@ -682,30 +689,55 @@ async fn purchases(
         .first::<Option<i64>>(conn)
         .await?
         .unwrap_or_default();
+    // 確認画面は未確認会計の合計金額で並べるため、ページ境界にも同じ品目合計を使う。
+    const TOTAL: &str = "(SELECT COALESCE(SUM(i.amount_yen), 0)::bigint FROM purchase_items i WHERE i.purchase_id = purchases.id)";
     if let Some(after) = after {
+        let total = after.total_yen;
         let (occurred_at, id) = resolve_cursor(conn, filter.household_id, after).await?;
-        query = query.filter(
-            purchases::occurred_at
-                .lt(occurred_at)
-                .or(purchases::occurred_at
-                    .eq(occurred_at)
-                    .and(purchases::id.lt(id))),
-        );
+        let older = purchases::occurred_at
+            .lt(occurred_at)
+            .or(purchases::occurred_at
+                .eq(occurred_at)
+                .and(purchases::id.lt(id)));
+        query = match (filter.highest_amount_first, total) {
+            (true, Some(total)) => query.filter(
+                sql::<BigInt>(TOTAL)
+                    .lt(total)
+                    .or(sql::<BigInt>(TOTAL).eq(total).and(older)),
+            ),
+            (false, None) => query.filter(older),
+            _ => return Err(PurchaseSearchQueryError::InvalidCursor),
+        };
     }
     if let Some(before) = before {
+        let total = before.total_yen;
         let (occurred_at, id) = resolve_cursor(conn, filter.household_id, before).await?;
-        query = query.filter(
-            purchases::occurred_at
-                .gt(occurred_at)
-                .or(purchases::occurred_at
-                    .eq(occurred_at)
-                    .and(purchases::id.gt(id))),
-        );
+        let newer = purchases::occurred_at
+            .gt(occurred_at)
+            .or(purchases::occurred_at
+                .eq(occurred_at)
+                .and(purchases::id.gt(id)));
+        query = match (filter.highest_amount_first, total) {
+            (true, Some(total)) => query.filter(
+                sql::<BigInt>(TOTAL)
+                    .gt(total)
+                    .or(sql::<BigInt>(TOTAL).eq(total).and(newer)),
+            ),
+            (false, None) => query.filter(newer),
+            _ => return Err(PurchaseSearchQueryError::InvalidCursor),
+        };
+    }
+    if filter.highest_amount_first {
+        query = if backward {
+            query.order_by(sql::<BigInt>(TOTAL).asc())
+        } else {
+            query.order_by(sql::<BigInt>(TOTAL).desc())
+        };
     }
     let limit = i64::try_from(page_size + 1).expect("page size is bounded");
     let mut rows = if backward {
         query
-            .order_by(purchases::occurred_at.asc())
+            .then_order_by(purchases::occurred_at.asc())
             .then_order_by(purchases::id.asc())
             .limit(limit)
             .select((purchases::id, purchases::occurred_at))
@@ -713,7 +745,7 @@ async fn purchases(
             .await?
     } else {
         query
-            .order_by(purchases::occurred_at.desc())
+            .then_order_by(purchases::occurred_at.desc())
             .then_order_by(purchases::id.desc())
             .limit(limit)
             .select((purchases::id, purchases::occurred_at))

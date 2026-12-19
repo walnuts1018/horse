@@ -25,7 +25,10 @@ export type DetailDraft = {
   allWeights?: Record<string, string>;
 };
 
-export function recordedDateFields(original: EditableCorrectionBaseline) {
+export function recordedDateFields(original: {
+  occurredAt: string;
+  datePrecision?: string | null;
+}) {
   const [day = "", clock = ""] = formatTokyoDateTimeLocal(original.occurredAt).split("T");
   if (!clock || original.datePrecision === "DATE_ONLY") return { day, time: "", fraction: "" };
   // 日付だけを訂正しても記録済みの時刻の精度を落とさないよう、入力に出さない小数秒も保持する。

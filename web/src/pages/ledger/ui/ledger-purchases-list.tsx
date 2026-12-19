@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 
-import type { Household, Purchase } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
 
 import { useHouseholdPurchases } from "../../../entities/purchase";
-import { formatTokyoDateTimeLocal, formatYen } from "../../../shared/lib";
+import { makeIdempotencyKey, type Household, type Purchase } from "../../../shared/api";
+import { errorMessage, formatTokyoDateTimeLocal, formatYen } from "../../../shared/lib";
 import { InlineError, useConfirm } from "../../../shared/ui";
+import { reviewPurchase } from "../api/review-purchase";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { canSelectLedgerItems } from "../model/ledger-item-selection";
 import { purchaseSelectionAction, type LedgerSelectionProps } from "../model/ledger-selection-mode";
@@ -21,6 +22,7 @@ import { PurchaseEditForm } from "./purchase-edit-form";
 import { PurchaseEvidence } from "./purchase-evidence";
 import { PurchaseItemEditor } from "./purchase-item-editor";
 import { PurchaseOverview } from "./purchase-overview";
+import { PurchaseRemovalAction } from "./purchase-removal-action";
 import { PurchaseReviewActions } from "./purchase-review-actions";
 
 import styles from "./ledger-search.module.css";
@@ -114,6 +116,44 @@ export function LedgerPurchasesList({
     refreshing || memoEditingId !== null,
     purchases.find(({ id }) => id === expanded)?.hasEvidence,
   );
+  const [removal, setRemoval] = useState<{
+    purchaseId: string;
+    householdId: string;
+    restoreRevision?: number;
+    restoreKey: string;
+  } | null>(null);
+  const [restorePending, setRestorePending] = useState(false);
+  const [removalError, setRemovalError] = useState("");
+  const removalBusy = useRef(false);
+  const currentRemoval = removal?.householdId === household.id ? removal : null;
+  const refreshAfterRemoval = async () => {
+    try {
+      await refresh();
+    } catch (cause) {
+      setRemovalError(errorMessage(cause));
+    }
+  };
+  const restoreRemoval = async () => {
+    if (removalBusy.current || !currentRemoval?.restoreRevision) return;
+    removalBusy.current = true;
+    setRestorePending(true);
+    setRemovalError("");
+    try {
+      await reviewPurchase({
+        purchaseId: currentRemoval.purchaseId,
+        expectedRevision: currentRemoval.restoreRevision,
+        decision: "REOPEN",
+        idempotencyKey: currentRemoval.restoreKey,
+      });
+      setRemoval(null);
+      await refreshAfterRemoval();
+    } catch (cause) {
+      setRemovalError(errorMessage(cause));
+    } finally {
+      removalBusy.current = false;
+      setRestorePending(false);
+    }
+  };
   const visibleExpanded = purchases.some(({ id }) => id === expanded) ? expanded : null;
   const [lastReview, setLastReview] = useState<{
     purchaseId: string;
@@ -210,6 +250,24 @@ export function LedgerPurchasesList({
   const selectingItems = selectionMode?.kind === "items";
   return (
     <>
+      {currentRemoval && (
+        <section className="ledger-review-result" aria-label="会計の操作結果">
+          <output>
+            {currentRemoval.restoreRevision ? "会計を削除しました。" : "会計を取り消しました。"}
+          </output>
+          {currentRemoval.restoreRevision && (
+            <button
+              className="text-button"
+              type="button"
+              disabled={restorePending}
+              onClick={() => void restoreRemoval()}
+            >
+              元に戻す
+            </button>
+          )}
+          {removalError && <InlineError message={removalError} />}
+        </section>
+      )}
       {reviewComplete && (
         <section
           ref={reviewResult}
@@ -425,6 +483,29 @@ export function LedgerPurchasesList({
                             setEditingRecordedDirty(false);
                             setAdjusting(null);
                             await refresh();
+                          }}
+                        />
+                      )}
+                      {!selectionMode && (
+                        <PurchaseRemovalAction
+                          householdId={household.id}
+                          purchase={purchase}
+                          disabled={
+                            memoEditingId !== null ||
+                            adjusting !== null ||
+                            editingPending !== null ||
+                            editing !== null
+                          }
+                          onRemoved={(restoreRevision) => {
+                            setRemoval({
+                              purchaseId: purchase.id,
+                              householdId: household.id,
+                              restoreRevision,
+                              restoreKey: makeIdempotencyKey(),
+                            });
+                            setRemovalError("");
+                            onFiltersChange({ purchaseId: "" });
+                            void refreshAfterRemoval();
                           }}
                         />
                       )}

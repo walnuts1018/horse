@@ -18,7 +18,7 @@ test("一括確定の前に件数・合計・未精算額を表示する", async
   await page.goto(
     "/iframe.html?id=" + encodeURIComponent("画面-確認--estimate") + "&viewMode=story",
   );
-  await page.getByRole("button", { name: "一括確定" }).click();
+  await page.getByRole("button", { name: /件を一括確定/ }).click();
   const modal = page.getByRole("alertdialog", { name: "2件を確定" });
   await expect(modal.getByText(/合計 .*4,080/)).toBeVisible();
   await expect(modal.getByText(/.0 → .2,040/)).toBeVisible();
@@ -270,4 +270,14 @@ test("支払元が未確認の理由を読み、確認画面で支払元を編�
   await edit.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("支払元", { exact: true })).toBeVisible();
+});
+
+test("次のページを待たずに取引を確認でき、一括確定の対象が分かる", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" + encodeURIComponent("画面-確認--first-page-only") + "&viewMode=story",
+  );
+  await expect(page.getByRole("heading", { name: "中央市場" })).toBeVisible();
+  await expect(page.getByText("未確認 124件")).toBeVisible();
+  await expect(page.getByRole("button", { name: "2件を一括確定" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "確定", exact: true })).toBeEnabled();
 });

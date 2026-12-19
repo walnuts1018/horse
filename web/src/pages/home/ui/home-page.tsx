@@ -1,12 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, ClipboardCheck, Plus, ShoppingBasket } from "lucide-react";
-import { startTransition, useEffect, useMemo, useState } from "react";
+import { ChevronRight, Plus } from "lucide-react";
+import { startTransition, Suspense, useEffect, useMemo, useState } from "react";
 import { useLazyLoadQuery } from "react-relay";
 
 import type { Household, HomeDashboardQuery, Purchase } from "../../../shared/api";
 
 import { useHouseholdPurchases } from "../../../entities/purchase";
 import { japanMonth, formatYen } from "../../../shared/lib";
+import { RetryBoundary } from "../../../shared/ui";
 import { homeDashboardQuery } from "../model/home-summary";
 import { HomeMcpSetup } from "./home-mcp-setup";
 
@@ -33,7 +34,71 @@ export function HomePage({
   household: Household;
   onNavigateToPurchase: () => void;
 }) {
-  const { purchases } = useHouseholdPurchases(household.id, 8);
+  return (
+    <div className="home-page">
+      <header className="home-toolbar">
+        <h1>{household.name}</h1>
+        <AddPurchaseLink householdId={household.id} onActivate={onNavigateToPurchase} />
+      </header>
+      <section className="home-metrics" aria-label="今月の家計">
+        <RetryBoundary
+          key={household.id}
+          className="home-metrics-error"
+          message="今月の集計を取得できませんでした"
+        >
+          <Suspense fallback={<HomeMetricsPlaceholder />}>
+            <HomeMetrics householdId={household.id} />
+          </Suspense>
+        </RetryBoundary>
+      </section>
+      <section className="home-recent" aria-labelledby="recent-purchases">
+        <div className="section-heading">
+          <h2 id="recent-purchases">最近の買い物</h2>
+          <Link
+            className="text-button"
+            to="/households/$householdId/ledger"
+            params={{ householdId: household.id }}
+          >
+            すべて見る <ChevronRight size={15} aria-hidden="true" />
+          </Link>
+        </div>
+        <RetryBoundary
+          key={household.id}
+          className="home-recent-status"
+          message="買い物を取得できませんでした"
+        >
+          <Suspense
+            fallback={
+              <div className="panel home-recent-status" role="status">
+                読み込み中…
+              </div>
+            }
+          >
+            <RecentPurchases householdId={household.id} />
+          </Suspense>
+        </RetryBoundary>
+      </section>
+      <HomeMcpSetup />
+    </div>
+  );
+}
+
+function HomeMetricsPlaceholder() {
+  return (
+    <div className="home-metrics-placeholder" role="status" aria-label="今月の集計を取得中">
+      <div className="home-metric">
+        <span>未確認の買い物</span>
+        <strong>—</strong>
+      </div>
+      <div className="home-metric">
+        <span>今月の支出</span>
+        <strong>—</strong>
+      </div>
+    </div>
+  );
+}
+
+function HomeMetrics({ householdId }: { householdId: string }) {
   const [today, setToday] = useState(() => new Date());
   const [refreshKey, setRefreshKey] = useState(0);
   const currentMonth = japanMonth(today);
@@ -59,14 +124,14 @@ export function HomePage({
   }, []);
   const dashboardVariables = useMemo(
     () => ({
-      householdId: household.id,
+      householdId,
       from: currentMonth,
       to: currentMonth,
     }),
-    [currentMonth, household.id],
+    [currentMonth, householdId],
   );
   const dashboard = useLazyLoadQuery<HomeDashboardQuery>(homeDashboardQuery, dashboardVariables, {
-    fetchPolicy: "network-only",
+    fetchPolicy: "store-and-network",
     fetchKey: refreshKey,
   });
   const monthTotal = sum(
@@ -74,86 +139,42 @@ export function HomePage({
       .filter((entry) => entry.period === currentMonth)
       .map((entry) => entry.amountYen),
   );
-  const hasRecords =
-    purchases.length > 0 || dashboard.pendingPurchases.totalCount > 0 || monthTotal !== 0;
   return (
-    <div className="home-page">
-      <header className="home-toolbar">
-        <h1>{household.name}</h1>
-        {hasRecords && (
-          <AddPurchaseLink householdId={household.id} onActivate={onNavigateToPurchase} />
-        )}
-      </header>
-      {hasRecords ? (
-        <>
-          {dashboard.pendingPurchases.totalCount > 0 && (
-            <Link
-              className="home-review-link"
-              to="/households/$householdId/review"
-              params={{ householdId: household.id }}
-              search={{ tab: "purchases" }}
-            >
-              <ClipboardCheck size={19} aria-hidden="true" />
-              <span>未確認の買い物</span>
-              <span className="home-review-count">{dashboard.pendingPurchases.totalCount}件</span>
-              <ChevronRight size={16} aria-hidden="true" />
-            </Link>
-          )}
-          <section className="home-metrics" aria-label="今月の家計">
-            <Link
-              className="home-metric"
-              to="/households/$householdId/analysis"
-              params={{ householdId: household.id }}
-              search={{ month: currentMonth }}
-            >
-              <span>{Number(currentMonth.slice(5))}月の支出</span>
-              <strong>{formatYen(monthTotal)}</strong>
-              <ChevronRight size={16} aria-hidden="true" />
-            </Link>
-          </section>
-          {purchases.length > 0 ? (
-            <section aria-labelledby="recent-purchases">
-              <div className="section-heading">
-                <h2 id="recent-purchases">最近の買い物</h2>
-                <Link
-                  className="text-button"
-                  to="/households/$householdId/ledger"
-                  params={{ householdId: household.id }}
-                >
-                  すべて見る <ChevronRight size={15} aria-hidden="true" />
-                </Link>
-              </div>
-              <div className="panel recent-panel">
-                {purchases.slice(0, 8).map((purchase) => (
-                  <PurchaseRow key={purchase.id} householdId={household.id} purchase={purchase} />
-                ))}
-              </div>
-            </section>
-          ) : (
-            <section className="panel empty-state" aria-label="最近の買い物">
-              <p style={{ margin: 0 }}>まだ買い物の記録がありません</p>
-              <Link
-                className="button button-primary"
-                to="/households/$householdId/new"
-                params={{ householdId: household.id }}
-                onClick={onNavigateToPurchase}
-              >
-                <Plus size={17} aria-hidden="true" /> 最初の買い物を追加
-              </Link>
-            </section>
-          )}
-        </>
-      ) : (
-        <section className="home-first-purchase" aria-labelledby="first-purchase-title">
-          <span className="home-first-purchase-icon" aria-hidden="true">
-            <ShoppingBasket size={26} strokeWidth={1.6} />
-          </span>
-          <h2 id="first-purchase-title">最初の買い物</h2>
-          <AddPurchaseLink householdId={household.id} onActivate={onNavigateToPurchase} />
-        </section>
-      )}
-      <HomeMcpSetup />
+    <>
+      <Link
+        className="home-metric"
+        to="/households/$householdId/review"
+        params={{ householdId }}
+        search={{ tab: "purchases" }}
+      >
+        <span>未確認の買い物</span>
+        <strong>{dashboard.pendingPurchases.totalCount}件</strong>
+        <ChevronRight size={16} aria-hidden="true" />
+      </Link>
+      <Link
+        className="home-metric"
+        to="/households/$householdId/analysis"
+        params={{ householdId }}
+        search={{ month: currentMonth }}
+      >
+        <span>{Number(currentMonth.slice(5))}月の支出</span>
+        <strong>{formatYen(monthTotal)}</strong>
+        <ChevronRight size={16} aria-hidden="true" />
+      </Link>
+    </>
+  );
+}
+
+function RecentPurchases({ householdId }: { householdId: string }) {
+  const { purchases } = useHouseholdPurchases(householdId, 8);
+  return purchases.length ? (
+    <div className="panel recent-panel">
+      {purchases.slice(0, 8).map((purchase) => (
+        <PurchaseRow key={purchase.id} householdId={householdId} purchase={purchase} />
+      ))}
     </div>
+  ) : (
+    <p className="panel home-recent-status">買い物はまだありません</p>
   );
 }
 

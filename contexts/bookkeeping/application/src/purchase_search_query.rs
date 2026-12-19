@@ -28,6 +28,7 @@ pub struct PurchaseSearchFilter {
     pub minimum_amount: Option<i64>,
     pub maximum_amount: Option<i64>,
     pub amount_target: PurchaseAmountTarget,
+    pub highest_amount_first: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -74,6 +75,7 @@ pub enum PurchaseAmountTarget {
 pub struct PurchaseSearchCursor {
     pub id: Uuid,
     pub occurred_at: Option<DateTime<Utc>>,
+    pub total_yen: Option<i64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -89,7 +89,7 @@ export function ReviewBatch({
         disabled={submitting || disabled || eligible.length < 2}
         onClick={() => void request()}
       >
-        {submitting && !selected ? "計算中…" : "一括確定"}
+        {submitting && !selected ? "計算中…" : `${eligible.length}件を一括確定`}
       </button>
       {error && <InlineError message={error} />}
       <ConfirmDialog
