@@ -302,7 +302,7 @@ pub(super) async fn execute(
     let input = Value::Object(input.unwrap_or_default());
     let household = |id| {
         households.iter().find(|entry| entry.household_id == id).ok_or_else(|| {
-            ErrorData::invalid_params("household_id is not available to this user. Call get_household_context without arguments.", None)
+            ErrorData::invalid_params("household_id is not available to this user. Call get_household_context without arguments.", Some(json!({ "code": "HOUSEHOLD_UNAVAILABLE" })))
         })
     };
 
@@ -330,6 +330,7 @@ pub(super) async fn execute(
             }
             let context = store::context_settings(pool, entry).await?;
             json!({ "household_id": id, "household": data["household"],
+                    "viewer_role": context["viewer_role"],
                     "burden_defaults": context["burden_defaults"],
                     "payment_hints": context["payment_hints"] })
         }

@@ -101,8 +101,17 @@ async fn authenticate(
         Err(AssertionError::Invalid) => return StatusCode::UNAUTHORIZED.into_response(),
         Err(AssertionError::Unavailable) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let rows = match list_households_for_oidc_subject(&state.pool, &subject).await {
-        Ok(rows) if rows.is_empty() => return StatusCode::FORBIDDEN.into_response(),
+    request.headers_mut().remove(&state.header_name);
+    route_verified_subject(&state.pool, subject, request, next).await
+}
+
+async fn route_verified_subject(
+    pool: &PgPool,
+    subject: String,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let rows = match list_households_for_oidc_subject(pool, &subject).await {
         Ok(rows) => rows,
         Err(error) => {
             tracing::warn!(?error, "MCP household authorization unavailable");
@@ -118,7 +127,6 @@ async fn authenticate(
             })
             .collect(),
     );
-    request.headers_mut().remove(&state.header_name);
     request
         .extensions_mut()
         .insert(super::VerifiedMcpActor(subject));
@@ -178,5 +186,102 @@ mod tests {
         assert_eq!(assertion_header(&headers, &name), Some("000123456789"));
         headers.append(name.clone(), HeaderValue::from_static("000123456789"));
         assert!(assertion_header(&headers, &name).is_none());
+    }
+
+    #[tokio::test]
+    async fn verified_user_without_households_can_connect_but_cannot_review_purchases() {
+        use axum::body::{Body, to_bytes};
+        use horse_graphql_api::{MutationRoot, QueryRoot, Schema, subscriptions::SubscriptionRoot};
+        use serde_json::{Value, json};
+        use tower::ServiceExt;
+        use uuid::Uuid;
+
+        let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+        horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+        let pool = horse_postgres_common::connect(postgres.connection_url())
+            .await
+            .unwrap();
+        let schema = Schema::build(QueryRoot, MutationRoot, SubscriptionRoot).finish();
+        let service = super::super::tool_service_router(
+            pool.clone(),
+            schema,
+            ["horse.example", "horse.internal"],
+        )
+        .route_layer(middleware::from_fn(move |request, next| {
+            let pool = pool.clone();
+            async move {
+                route_verified_subject(&pool, "no-household-subject".to_owned(), request, next)
+                    .await
+            }
+        }));
+        let rpc = async |method: &str, params: Value| {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::HOST, "horse.example")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header("mcp-protocol-version", "2025-11-25")
+                .body(Body::from(
+                    json!({
+                        "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+                    })
+                    .to_string(),
+                ))
+                .unwrap();
+            let response = service.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            serde_json::from_slice::<Value>(
+                &to_bytes(response.into_body(), 128 * 1024).await.unwrap(),
+            )
+            .unwrap()
+        };
+
+        let initialized = rpc(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-11-25", "capabilities": {},
+                "clientInfo": {"name":"test", "version":"1"}
+            }),
+        )
+        .await;
+        assert!(
+            initialized["result"]["serverInfo"]["name"] == "horse",
+            "{initialized}"
+        );
+        let tools = rpc("tools/list", json!({})).await;
+        assert!(
+            tools["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "get_household_context")
+        );
+        let household_list = rpc(
+            "tools/call",
+            json!({
+                "name": "get_household_context", "arguments": {},
+            }),
+        )
+        .await;
+        assert_eq!(
+            household_list["result"]["structuredContent"]["households"],
+            json!([]),
+            "{household_list}"
+        );
+        let forbidden = rpc(
+            "tools/call",
+            json!({
+                "name": "preview_purchase_review", "arguments": {
+                    "household_id": Uuid::from_u128(1), "action": "confirm",
+                    "purchases": [{"purchase_id": Uuid::from_u128(2), "revision": 1}]
+                }
+            }),
+        )
+        .await;
+        assert_eq!(
+            forbidden["error"]["message"], "This user cannot review purchases in this household.",
+            "{forbidden}"
+        );
     }
 }

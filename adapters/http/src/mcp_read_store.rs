@@ -249,7 +249,7 @@ pub(super) async fn context_settings(
     let result = sql_query(
         r"
         WITH allowed AS (
-            SELECT 1 FROM household_members
+            SELECT role FROM household_members
             WHERE household_id = $1 AND member_id = $2 AND left_at IS NULL
         ), histories AS (
             SELECT effective_from, version,
@@ -260,6 +260,7 @@ pub(super) async fn context_settings(
             GROUP BY effective_from, version
         )
         SELECT jsonb_build_object(
+            'viewer_role', (SELECT role FROM allowed),
             'burden_defaults', jsonb_build_object(
                 'effective', (SELECT to_jsonb(h) FROM histories h
                     WHERE h.effective_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tokyo')::date

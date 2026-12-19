@@ -15,30 +15,30 @@ use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_postgres_common::schema::public::{
     evidence_links, household_members, purchase_items, purchases,
 };
-use household_application::membership::{
-    HouseholdMembershipHandler, SetMcpPurchaseReviewPermission,
-};
-use household_postgres::household_membership::PostgresHouseholdMembership;
 use uuid::Uuid;
 
 #[tokio::test]
-async fn review_requires_permission_and_an_unchanged_single_use_preview() {
+async fn active_household_members_can_review_using_an_unchanged_single_use_preview() {
     let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
     horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
     let pool = horse_postgres_common::connect(postgres.connection_url())
         .await
         .unwrap();
     let ids = |value| Uuid::from_u128(value);
-    let (household, owner, member, purchase) = (ids(1), ids(2), ids(3), ids(4));
+    let (household, owner, member, purchase, other_household) =
+        (ids(1), ids(2), ids(3), ids(4), ids(6));
     let mut conn = pool.get().await.unwrap();
     conn.batch_execute(
-        "INSERT INTO households (id, name) VALUES ('00000000-0000-0000-0000-000000000001', '生活費');
+        "INSERT INTO households (id, name) VALUES
+             ('00000000-0000-0000-0000-000000000001', '生活費'),
+             ('00000000-0000-0000-0000-000000000006', '別の家計簿');
          INSERT INTO members (id, oidc_subject, display_name) VALUES
              ('00000000-0000-0000-0000-000000000002', 'owner-subject', 'Owner'),
              ('00000000-0000-0000-0000-000000000003', 'member-subject', 'Member');
          INSERT INTO household_members (household_id, member_id, role) VALUES
              ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'OWNER'),
-             ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000003', 'MEMBER');
+             ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000003', 'MEMBER'),
+             ('00000000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-000000000002', 'OWNER');
          INSERT INTO purchases (id, household_id, occurred_at, merchant, status, revision, allocation_rule_version, created_by, review_status, created_by_kind)
              VALUES ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001',
                      '2026-01-01T00:00:00Z', 'Market', 'DRAFT', 1, 0, '00000000-0000-0000-0000-000000000002', 'pending', 'agent');
@@ -69,35 +69,32 @@ async fn review_requires_permission_and_an_unchanged_single_use_preview() {
         purchases: vec![target],
         agent_display_name: Some("AIアプリ1".into()),
     };
-    let membership = PostgresHouseholdMembership::new(pool.clone());
-    let permission = |actor_id, enabled| SetMcpPurchaseReviewPermission {
-        household_id: household,
-        actor_id,
-        member_id: member,
-        enabled,
+    let unauthorized = PreviewRequest {
+        actor: ReviewActor {
+            household_id: other_household,
+            member_id: member,
+        },
+        ..request()
     };
-
     assert!(matches!(
-        preview(&pool, request()).await,
+        preview(&pool, unauthorized).await,
         Err(McpReviewError::PermissionRequired)
     ));
-    assert!(
-        membership
-            .set_mcp_purchase_review_permission(permission(member, true))
-            .await
-            .is_err()
-    );
-    membership
-        .set_mcp_purchase_review_permission(permission(owner, true))
-        .await
-        .unwrap();
-    assert_eq!(
-        membership
-            .list_mcp_purchase_review_permissions(household, owner)
-            .await
-            .unwrap(),
-        [member]
-    );
+    let other_household_owner = ReviewActor {
+        household_id: other_household,
+        member_id: owner,
+    };
+    assert!(matches!(
+        preview(
+            &pool,
+            PreviewRequest {
+                actor: other_household_owner,
+                ..request()
+            }
+        )
+        .await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
 
     let original = preview(&pool, request()).await.unwrap();
     let execution = |from: &ReviewPreview| {
@@ -136,19 +133,30 @@ async fn review_requires_permission_and_an_unchanged_single_use_preview() {
     wrong_actor.actor.member_id = owner;
     assert!(matches!(
         execute(&pool, wrong_actor).await,
-        Err(McpReviewError::PermissionRequired)
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    let mut wrong_household = execution(&original);
+    wrong_household.actor = other_household_owner;
+    assert!(matches!(
+        execute(&pool, wrong_household).await,
+        Err(McpReviewError::ConflictingPreview)
     ));
 
-    membership
-        .set_mcp_purchase_review_permission(permission(owner, false))
+    diesel::update(household_members::table.find((household, member)))
+        .set(household_members::left_at.eq(Some(chrono::Utc::now())))
+        .execute(&mut *conn)
         .await
         .unwrap();
     assert!(matches!(
         execute(&pool, execution(&original)).await,
         Err(McpReviewError::PermissionRequired)
     ));
-    membership
-        .set_mcp_purchase_review_permission(permission(owner, true))
+    diesel::update(household_members::table.find((household, member)))
+        .set((
+            household_members::left_at.eq(None::<chrono::DateTime<chrono::Utc>>),
+            household_members::joined_at.eq(chrono::Utc::now()),
+        ))
+        .execute(&mut *conn)
         .await
         .unwrap();
     assert!(matches!(
@@ -354,19 +362,6 @@ async fn review_requires_permission_and_an_unchanged_single_use_preview() {
             .await
             .unwrap(),
         350
-    );
-
-    diesel::update(household_members::table.find((household, member)))
-        .set(household_members::joined_at.eq(chrono::Utc::now()))
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    assert!(
-        membership
-            .list_mcp_purchase_review_permissions(household, owner)
-            .await
-            .unwrap()
-            .is_empty()
     );
 }
 

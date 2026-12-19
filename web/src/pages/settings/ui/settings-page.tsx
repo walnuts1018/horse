@@ -12,7 +12,6 @@ import {
 import { ManageCategoriesSection } from "./manage-categories-section";
 import { ManageDefaultAllocationSection } from "./manage-default-allocation-section";
 import { ManageHouseholdInvitations } from "./manage-household-invitations";
-import { ManageMcpReviewPermissions } from "./manage-mcp-review-permissions";
 import { ManagePaymentIdentifiers } from "./manage-payment-identifiers";
 import { SettingsDataSection } from "./settings-data-section";
 import { SettingsMembersSection } from "./settings-members-section";
@@ -155,14 +154,6 @@ export function SettingsPage({
             onNotice={onNotice}
             onPendingChange={(pending) => changes.setPending("invitations", pending)}
             onInvitationFormSaved={() => changes.markFormClean("create-invitation")}
-          />
-        )}
-        {isOwner && (
-          <ManageMcpReviewPermissions
-            key={household.id}
-            householdId={household.id}
-            members={household.members}
-            enabled={activeTab === "members"}
           />
         )}
       </Tabs.Panel>

@@ -21,7 +21,6 @@ pub mod household_membership;
 pub mod household_query;
 pub mod ledger_entry;
 pub mod ledger_query;
-mod mcp_review_permissions;
 pub mod member_allocation;
 pub mod member_pool;
 pub mod monthly_spending_query;
@@ -259,14 +258,6 @@ pub struct QueryRoot;
 
 #[Object(name = "Query")]
 impl QueryRoot {
-    async fn mcp_purchase_review_permissions(
-        &self,
-        ctx: &Context<'_>,
-        household_id: ID,
-    ) -> Result<Vec<ID>> {
-        mcp_review_permissions::list(ctx, household_id).await
-    }
-
     async fn payment_identifiers(
         &self,
         ctx: &Context<'_>,
@@ -736,16 +727,6 @@ pub struct MutationRoot;
 
 #[Object]
 impl MutationRoot {
-    async fn set_mcp_purchase_review_permission(
-        &self,
-        ctx: &Context<'_>,
-        household_id: ID,
-        member_id: ID,
-        enabled: bool,
-    ) -> Result<bool> {
-        mcp_review_permissions::set(ctx, household_id, member_id, enabled).await
-    }
-
     async fn save_payment_identifier(
         &self,
         ctx: &Context<'_>,

@@ -272,7 +272,5 @@ export type {
   ReviewBatchMutation$variables,
 } from "./__generated__/ReviewBatchMutation.graphql";
 
-export type { McpReviewPermissionsMutation } from "./__generated__/McpReviewPermissionsMutation.graphql";
-export type { McpReviewPermissionsQuery } from "./__generated__/McpReviewPermissionsQuery.graphql";
 
 export { inlineEvidenceKinds, type PurchaseEvidence } from "./purchase-evidence";

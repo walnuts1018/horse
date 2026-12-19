@@ -1,7 +1,0 @@
-extend type Query {
-  mcpPurchaseReviewPermissions(householdId: ID!): [ID!]!
-}
-
-extend type Mutation {
-  setMcpPurchaseReviewPermission(householdId: ID!, memberId: ID!, enabled: Boolean!): Boolean!
-}

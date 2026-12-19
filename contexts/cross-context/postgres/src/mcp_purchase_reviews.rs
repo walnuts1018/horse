@@ -12,6 +12,7 @@ use diesel::{
     sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
+use horse_authorization::{Operation, authorize};
 use horse_postgres_common::{
     AsyncPgConnection, PgPool, TransactionError, with_serializable_transaction,
 };
@@ -228,47 +229,87 @@ pub async fn preview(
 ) -> Result<ReviewPreview, McpReviewError> {
     let targets = canonical_targets(request.purchases)?;
     let agent_display_name = agent_name(request.agent_display_name)?;
-    with_serializable_transaction(pool, move |conn| Box::pin(async move {
-        let actor = request.actor;
-        let grant = lock_grant(conn, actor).await?;
-        sql_query("DELETE FROM mcp_purchase_review_previews WHERE grant_id = $1 AND expires_at <= clock_timestamp()")
-            .bind::<SqlUuid, _>(grant).execute(conn).await?;
-        let active = sql_query("SELECT count(*) AS count FROM mcp_purchase_review_previews WHERE grant_id = $1")
-            .bind::<SqlUuid, _>(grant).get_result::<ActiveCount>(conn).await?.count;
-        if active >= 25 {
-            return Err(rejected(McpReviewError::TooManyPreviews));
-        }
-        let preview_id = Uuid::new_v4();
-        let (household_name, purchases) = load_review_rows(conn, actor.household_id, &targets).await?;
-        let total_yen = total(&purchases)?;
-        let impact = match conn.transaction::<(), TxError, _>(async |conn| {
-            let impact = apply_and_measure(conn, actor, request.action, preview_id, &targets).await?;
-            // 本番と同じレビューで精算差を算出するため、見積り中の変更はセーブポイントで取り消す。
-            Err(TransactionError::Workflow(Exit::Preview(impact)))
-        }).await {
-            Err(TransactionError::Workflow(Exit::Preview(impact))) => impact,
-            Err(error) => return Err(error),
-            Ok(()) => return Err(rejected(McpReviewError::Persistence)),
-        };
-        let expires_at = sql_query("SELECT clock_timestamp() + interval '5 minutes' AS expires_at")
-            .get_result::<Expiry>(conn).await?.expires_at;
-        let mut preview = ReviewPreview {
-            preview_id, expires_at, household_name, action: request.action, agent_display_name,
-            count: targets.len(), purchases, total_yen, impact, summary: String::new(),
-        };
-        preview.summary = render_summary(&preview);
-        sql_query(
-            "INSERT INTO mcp_purchase_review_previews (id, grant_id, action, expires_at, payload)
-             VALUES ($1, $2, $3, $4, $5)",
-        )
-        .bind::<SqlUuid, _>(preview_id)
-        .bind::<SqlUuid, _>(grant)
-        .bind::<Text, _>(request.action.as_str())
-        .bind::<Timestamptz, _>(expires_at)
-        .bind::<Jsonb, _>(encode_json(&preview)?)
-        .execute(conn).await?;
-        Ok(preview)
-    })).await.map_err(map_error)
+    with_serializable_transaction(pool, move |conn| {
+        Box::pin(async move {
+            let actor = request.actor;
+            let joined_at = authorize_review(conn, actor).await?;
+            sql_query(
+                "DELETE FROM mcp_purchase_review_previews
+             WHERE household_id = $1 AND member_id = $2
+               AND (expires_at <= clock_timestamp() OR membership_joined_at <> $3)",
+            )
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<SqlUuid, _>(actor.member_id)
+            .bind::<Timestamptz, _>(joined_at)
+            .execute(conn)
+            .await?;
+            let active = sql_query(
+                "SELECT count(*) AS count FROM mcp_purchase_review_previews
+             WHERE household_id = $1 AND member_id = $2",
+            )
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<SqlUuid, _>(actor.member_id)
+            .get_result::<ActiveCount>(conn)
+            .await?
+            .count;
+            if active >= 25 {
+                return Err(rejected(McpReviewError::TooManyPreviews));
+            }
+            let preview_id = Uuid::new_v4();
+            let (household_name, purchases) =
+                load_review_rows(conn, actor.household_id, &targets).await?;
+            let total_yen = total(&purchases)?;
+            let impact = match conn
+                .transaction::<(), TxError, _>(async |conn| {
+                    let impact =
+                        apply_and_measure(conn, actor, request.action, preview_id, &targets)
+                            .await?;
+                    // 本番と同じレビューで精算差を算出するため、見積り中の変更はセーブポイントで取り消す。
+                    Err(TransactionError::Workflow(Exit::Preview(impact)))
+                })
+                .await
+            {
+                Err(TransactionError::Workflow(Exit::Preview(impact))) => impact,
+                Err(error) => return Err(error),
+                Ok(()) => return Err(rejected(McpReviewError::Persistence)),
+            };
+            let expires_at =
+                sql_query("SELECT clock_timestamp() + interval '5 minutes' AS expires_at")
+                    .get_result::<Expiry>(conn)
+                    .await?
+                    .expires_at;
+            let mut preview = ReviewPreview {
+                preview_id,
+                expires_at,
+                household_name,
+                action: request.action,
+                agent_display_name,
+                count: targets.len(),
+                purchases,
+                total_yen,
+                impact,
+                summary: String::new(),
+            };
+            preview.summary = render_summary(&preview);
+            sql_query(
+                "INSERT INTO mcp_purchase_review_previews
+               (id, household_id, member_id, membership_joined_at, action, expires_at, payload)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind::<SqlUuid, _>(preview_id)
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<SqlUuid, _>(actor.member_id)
+            .bind::<Timestamptz, _>(joined_at)
+            .bind::<Text, _>(request.action.as_str())
+            .bind::<Timestamptz, _>(expires_at)
+            .bind::<Jsonb, _>(encode_json(&preview)?)
+            .execute(conn)
+            .await?;
+            Ok(preview)
+        })
+    })
+    .await
+    .map_err(map_error)
 }
 
 pub async fn execute(
@@ -280,14 +321,18 @@ pub async fn execute(
         return Err(McpReviewError::InvalidInput);
     }
     with_serializable_transaction(pool, move |conn| Box::pin(async move {
-        let grant = lock_grant(conn, request.actor).await?;
+        let actor = request.actor;
+        let joined_at = authorize_review(conn, actor).await?;
         let stored = sql_query(
             "SELECT payload FROM mcp_purchase_review_previews
-             WHERE id = $1 AND grant_id = $2 AND action = $3 AND expires_at > clock_timestamp()
+             WHERE id = $1 AND household_id = $2 AND member_id = $3 AND membership_joined_at = $4
+               AND action = $5 AND expires_at > clock_timestamp()
              FOR UPDATE",
         )
         .bind::<SqlUuid, _>(request.preview_id)
-        .bind::<SqlUuid, _>(grant)
+        .bind::<SqlUuid, _>(actor.household_id)
+        .bind::<SqlUuid, _>(actor.member_id)
+        .bind::<Timestamptz, _>(joined_at)
         .bind::<Text, _>(request.action.as_str())
         .get_result::<StoredPreview>(conn).await.optional()?
         .ok_or_else(|| rejected(McpReviewError::ConflictingPreview))?;
@@ -331,14 +376,20 @@ pub async fn execute(
     })).await.map_err(map_error)
 }
 
-async fn lock_grant(conn: &mut AsyncPgConnection, actor: ReviewActor) -> Result<Uuid, TxError> {
-    household_postgres::mcp_purchase_review_permission::lock_grant(
+async fn authorize_review(
+    conn: &mut AsyncPgConnection,
+    actor: ReviewActor,
+) -> Result<DateTime<Utc>, TxError> {
+    let (role, joined_at) = household_postgres::household_access::active_membership_for_share(
         conn,
         actor.household_id,
         actor.member_id,
     )
     .await?
-    .ok_or_else(|| rejected(McpReviewError::PermissionRequired))
+    .ok_or_else(|| rejected(McpReviewError::PermissionRequired))?;
+    authorize(Some(&role), Operation::FinancialData)
+        .map_err(|_| rejected(McpReviewError::PermissionRequired))?;
+    Ok(joined_at)
 }
 
 #[derive(QueryableByName)]

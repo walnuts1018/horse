@@ -222,10 +222,7 @@ fn invalid_input() -> ErrorData {
 }
 
 fn permission_required() -> ErrorData {
-    ErrorData::invalid_params(
-        "This user does not have MCP purchase review permission in this household.",
-        None,
-    )
+    ErrorData::invalid_params("This user cannot review purchases in this household.", None)
 }
 
 fn tool_error(error: McpReviewError) -> ErrorData {
