@@ -337,7 +337,7 @@ export function SettlementLoans({
         </button>
       )}
       {(selectedLoan || pendingIntent) && (
-        <form className="transfer-form" onSubmit={saveRepayment}>
+        <form className="transfer-form" aria-label="返済の記録" onSubmit={saveRepayment}>
           {error && <InlineError message={error} />}
           {success && <output className="settlement-confirmation">{success}</output>}
           <label>

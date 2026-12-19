@@ -8,8 +8,12 @@ import {
   getFundingIntent,
   saveFundingIntent,
 } from "../../src/pages/settlement/model/pending-ledger-mutations";
+import { isRecord } from "../../src/shared/lib";
 import { mockStoryApi, storyHousehold, storyViewerId, StorySurface } from "./fixtures";
 import { householdGraphql } from "./household-data";
+
+const rejectedRepaymentAmount = 1200;
+const correctedRepaymentAmount = 600;
 
 const meta = {
   title: "画面/精算",
@@ -27,7 +31,7 @@ const meta = {
     const graphql = Array.isArray(parameters.settlementBalances)
       ? withBalances(parameters.settlementBalances)
       : householdGraphql;
-    let repaymentAttempts = 0;
+    let rejectedRepaymentKey: string | undefined;
     const savedEventSource = globalThis.EventSource;
     class FixtureEventSource extends EventTarget {
       onopen: (() => void) | null = null;
@@ -136,17 +140,35 @@ const meta = {
         }),
         ...(parameters.legacyFunding && { SettlementRecordFundingMutation: recordLegacyFunding }),
         ...(parameters.rejectRepaymentOnce && {
-          SettlementRecordRepaymentMutation: () => {
-            repaymentAttempts += 1;
+          SettlementRecordRepaymentMutation: ({ input }: Record<string, unknown>) => {
+            if (!isRecord(input) || typeof input.idempotencyKey !== "string") {
+              throw new Error("Expected a repayment with an idempotency key");
+            }
+            if (rejectedRepaymentKey === undefined) {
+              if (input.amountYen !== rejectedRepaymentAmount) {
+                throw new Error("Expected the original repayment amount");
+              }
+              rejectedRepaymentKey = input.idempotencyKey;
+              return {
+                recordRepayment: {
+                  __typename: "RecordRepaymentUserError",
+                  __isMutationError: "RecordRepaymentUserError",
+                  code: "CONFLICT",
+                  message: "貸付残高が更新されました。",
+                },
+              };
+            }
+            if (
+              input.amountYen !== correctedRepaymentAmount ||
+              input.idempotencyKey === rejectedRepaymentKey
+            ) {
+              throw new Error("Expected a corrected repayment with a new idempotency key");
+            }
             return {
-              recordRepayment:
-                repaymentAttempts === 1
-                  ? {
-                      __typename: "MutationError",
-                      code: "CONFLICT",
-                      message: "貸付残高が更新されました。",
-                    }
-                  : { __typename: "RecordRepaymentSuccess", result: { id: "story-repayment" } },
+              recordRepayment: {
+                __typename: "RecordRepaymentSuccess",
+                result: { __typename: "RepaymentTransferLedgerEntry", id: "story-repayment" },
+              },
             };
           },
         }),
@@ -337,15 +359,17 @@ export const RepaymentRejected: Story = {
   parameters: { rejectRepaymentOnce: true },
   args: { household: { ...storyHousehold, id: "story-repayment-rejected" } },
   play: async ({ canvas }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "返済を記録", exact: true }));
-    const amount = canvas.getByRole("textbox", { name: /^金額/ });
-    await userEvent.type(amount, "1200");
-    await userEvent.click(canvas.getByRole("button", { name: "返済を記録", exact: true }).last());
-    await expect(await canvas.findByText("貸付残高が更新されました。")).toBeVisible();
+    await userEvent.click(await canvas.findByRole("button", { name: /^返済を記録$/ }));
+    const form = within(await canvas.findByRole("form", { name: "返済の記録" }));
+    const amount = form.getByRole("textbox", { name: /^金額/ });
+    await userEvent.type(amount, String(rejectedRepaymentAmount));
+    await userEvent.click(form.getByRole("button", { name: /^返済を記録$/ }));
+    await expect(await form.findByText("貸付残高が更新されました。")).toBeVisible();
     await expect(amount).toBeEnabled();
+    await expect(amount).toHaveValue(String(rejectedRepaymentAmount));
     await userEvent.clear(amount);
-    await userEvent.type(amount, "600");
-    await userEvent.click(canvas.getByRole("button", { name: "返済を記録", exact: true }).last());
+    await userEvent.type(amount, String(correctedRepaymentAmount));
+    await userEvent.click(form.getByRole("button", { name: /^返済を記録$/ }));
     await expect(await canvas.findByText("返済を記録しました")).toBeVisible();
   },
 };
