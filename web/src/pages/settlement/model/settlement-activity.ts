@@ -5,11 +5,21 @@ import { fetchQuery, graphql } from "react-relay";
 import { getRelayEnvironment, type SettlementActivityQuery } from "../../../shared/api";
 
 const query = graphql`
-  query SettlementActivityQuery($householdId: ID!, $first: Int, $after: String) {
-    settlementActivity(householdId: $householdId, first: $first, after: $after) {
+  query SettlementActivityQuery(
+    $householdId: ID!
+    $first: Int
+    $after: String
+    $kinds: [SettlementActivityKind!]
+  ) {
+    settlementActivity(householdId: $householdId, first: $first, after: $after, kinds: $kinds) {
       edges {
         node {
           id
+          recordId
+          revision
+          editable
+          fromMemberId
+          toMemberId
           kind
           occurredAt
           amountYen
@@ -31,14 +41,27 @@ const query = graphql`
 export type SettlementActivityEntry =
   SettlementActivityQuery["response"]["settlementActivity"]["edges"][number]["node"];
 
-function readActivity(householdId: string, after: string | null, signal: AbortSignal) {
+export type ActivityFilter =
+  | ""
+  | "SHARED_DEPOSIT"
+  | "SETTLEMENT_TRANSFER"
+  | "GIFT"
+  | "LOAN"
+  | "REPAYMENT";
+
+function readActivity(
+  householdId: string,
+  after: string | null,
+  filter: ActivityFilter,
+  signal: AbortSignal,
+) {
   let abort: (() => void) | undefined;
   return new Promise<SettlementActivityQuery["response"]["settlementActivity"]>(
     (resolve, reject) => {
       const subscription = fetchQuery<SettlementActivityQuery>(
         getRelayEnvironment(),
         query,
-        { householdId, first: 40, after },
+        { householdId, first: 40, after, kinds: filter ? [filter] : null },
         { fetchPolicy: "network-only" },
       ).subscribe({
         next: (result) => resolve(result.settlementActivity),
@@ -57,14 +80,14 @@ function readActivity(householdId: string, after: string | null, signal: AbortSi
   });
 }
 
-export function useSettlementActivity(householdId: string) {
+export function useSettlementActivity(householdId: string, filter: ActivityFilter) {
   const client = useQueryClient();
   const refresh = useCallback(() => {
     void client.invalidateQueries({ queryKey: ["settlement-activity", householdId] });
   }, [client, householdId]);
   const result = useInfiniteQuery({
-    queryKey: ["settlement-activity", householdId],
-    queryFn: ({ pageParam, signal }) => readActivity(householdId, pageParam, signal),
+    queryKey: ["settlement-activity", householdId, filter],
+    queryFn: ({ pageParam, signal }) => readActivity(householdId, pageParam, filter, signal),
     initialPageParam: null as string | null,
     getNextPageParam: ({ pageInfo }): string | null =>
       pageInfo.hasNextPage ? (pageInfo.endCursor ?? null) : null,

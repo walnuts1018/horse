@@ -5,6 +5,7 @@ mod merchant_aliases;
 mod purchase_correction_approvals;
 mod purchase_correction_baseline;
 mod purchase_memo;
+mod transfer_revision;
 pub use mcp::gateway::{McpGatewayConfig, router as mcp_gateway_router};
 
 use async_graphql::{Data, http::ALL_WEBSOCKET_PROTOCOLS};
@@ -146,6 +147,10 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/purchases/{id}/correction-draft",
             post(purchase_correction_baseline::draft).layer(same_origin.clone()),
+        )
+        .route(
+            "/transfers/{id}/revision",
+            post(transfer_revision::apply).layer(same_origin.clone()),
         )
         .route(
             "/purchases/{id}/memo",

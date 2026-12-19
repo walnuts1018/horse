@@ -1,8 +1,13 @@
-import type { SettlementActivityEntry } from "../model/settlement-activity";
+import { Pencil, Undo2 } from "lucide-react";
+import { useState } from "react";
+
+import type { Household } from "../../../shared/api";
+import type { ActivityFilter, SettlementActivityEntry } from "../model/settlement-activity";
 
 import { formatTokyoDate } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { formatSettlementYen, settlementPeriodLabel } from "../model/settlement-view";
+import { SettlementTransferRevision } from "./settlement-transfer-revision";
 
 const activityLabels = {
   SHARED_DEPOSIT: "共用への入金",
@@ -20,6 +25,10 @@ const activityDate = new Intl.DateTimeFormat("ja-JP", {
 });
 
 export function SettlementLedger({
+  household,
+  filter,
+  onFilter,
+  onRevised,
   entries,
   error,
   moreError,
@@ -29,6 +38,10 @@ export function SettlementLedger({
   loadMore,
   retry,
 }: {
+  household: Household;
+  filter: ActivityFilter;
+  onFilter: (filter: ActivityFilter) => void;
+  onRevised: (action: "update" | "cancel") => void;
   entries: SettlementActivityEntry[];
   error: boolean;
   moreError: boolean;
@@ -38,6 +51,11 @@ export function SettlementLedger({
   loadMore: () => void;
   retry: () => void;
 }) {
+  const [revision, setRevision] = useState<{
+    entry: SettlementActivityEntry;
+    action: "update" | "cancel";
+    trigger: HTMLElement;
+  } | null>(null);
   const months = new Map<string, SettlementActivityEntry[]>();
   const seen = new Set<string>();
   for (const entry of entries) {
@@ -51,7 +69,33 @@ export function SettlementLedger({
 
   return (
     <section className="panel settlement-activity" aria-labelledby="settlement-activity-title">
-      <h2 id="settlement-activity-title">入出金履歴</h2>
+      <div className="settlement-activity-heading">
+        <h2 id="settlement-activity-title">入出金履歴</h2>
+        <select
+          aria-label="入出金の種類で絞り込む"
+          value={filter}
+          onChange={(event) => {
+            const kind = event.currentTarget.value;
+            switch (kind) {
+              case "":
+              case "SHARED_DEPOSIT":
+              case "SETTLEMENT_TRANSFER":
+              case "GIFT":
+              case "LOAN":
+              case "REPAYMENT":
+                onFilter(kind);
+                break;
+            }
+          }}
+        >
+          <option value="">すべての入出金</option>
+          <option value="SHARED_DEPOSIT">共用への入金</option>
+          <option value="SETTLEMENT_TRANSFER">精算送金</option>
+          <option value="GIFT">贈与</option>
+          <option value="LOAN">貸付</option>
+          <option value="REPAYMENT">返済</option>
+        </select>
+      </div>
       {loading && <output>読み込み中…</output>}
       {!loading && !error && !entries.length && <p>履歴がありません</p>}
       {[...months].map(([month, records]) => (
@@ -82,14 +126,50 @@ export function SettlementLedger({
                     <span className="settlement-activity-description">{entry.description}</span>
                   )}
                 </div>
-                <strong className="settlement-number">
-                  {formatSettlementYen(entry.amountYen)}
-                </strong>
+                <div className="settlement-activity-trailing">
+                  <strong className="settlement-number">
+                    {formatSettlementYen(entry.amountYen)}
+                  </strong>
+                  {entry.editable && entry.state === "ACTIVE" && (
+                    <div className="settlement-activity-actions">
+                      <button
+                        className="icon-button"
+                        type="button"
+                        aria-label={`${activityLabels[entry.kind]}を編集`}
+                        onClick={(event) =>
+                          setRevision({ entry, action: "update", trigger: event.currentTarget })
+                        }
+                      >
+                        <Pencil size={16} aria-hidden="true" />
+                      </button>
+                      <button
+                        className="icon-button"
+                        type="button"
+                        aria-label={`${activityLabels[entry.kind]}を取り消す`}
+                        onClick={(event) =>
+                          setRevision({ entry, action: "cancel", trigger: event.currentTarget })
+                        }
+                      >
+                        <Undo2 size={16} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
         </section>
       ))}
+      {revision && (
+        <SettlementTransferRevision
+          household={household}
+          entry={revision.entry}
+          action={revision.action}
+          trigger={revision.trigger}
+          onClose={() => setRevision(null)}
+          onSaved={onRevised}
+        />
+      )}
       {error && (
         <div className="settlement-activity-controls">
           <InlineError

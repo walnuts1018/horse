@@ -284,7 +284,7 @@ pub(super) async fn execute(
                     personal::Revise {
                         household_id: args.household_id,
                         actor_id,
-                        original_kind,
+                        original_kind: Some(original_kind),
                         transfer_id: args.transfer_id,
                         expected_revision: args.expected_revision,
                         reason: args.reason,
@@ -335,7 +335,7 @@ pub(super) async fn execute(
                     personal::Revise {
                         household_id: args.household_id,
                         actor_id,
-                        original_kind,
+                        original_kind: Some(original_kind),
                         transfer_id: args.transfer_id,
                         expected_revision: args.expected_revision,
                         reason: args.reason,

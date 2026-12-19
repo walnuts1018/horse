@@ -701,3 +701,39 @@ details[open] > .settlement-disclosure-row > svg {
   justify-content: center;
   gap: 0.5rem;
 }
+
+.settlement-activity-heading,
+.settlement-activity-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settlement-activity-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.settlement-activity-heading select {
+  max-inline-size: 100%;
+}
+
+.settlement-activity-trailing {
+  display: grid;
+  justify-items: end;
+}
+
+.settlement-activity-actions .icon-button {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+.transfer-revision-fields {
+  margin-block: var(--space-3);
+}
+
+.transfer-revision-fields input,
+.transfer-revision-fields select {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}

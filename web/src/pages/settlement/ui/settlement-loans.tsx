@@ -11,6 +11,7 @@ import {
   getTransferIntent,
   saveTransferIntent,
   type TransferIntent,
+  type SettlementIntentScope,
 } from "../model/pending-ledger-mutations";
 import {
   formatSettlementYen as yen,
@@ -22,6 +23,7 @@ const currentTimestamp = () => new Date().toISOString();
 
 export function SettlementLoans({
   household,
+  intentScope,
   refreshSignal,
   canRecordLoan,
   canManageRepayments,
@@ -31,6 +33,7 @@ export function SettlementLoans({
   onUnsavedChanges,
 }: {
   household: Household;
+  intentScope: SettlementIntentScope;
   refreshSignal: number;
   canRecordLoan: boolean;
   canManageRepayments: boolean;
@@ -111,9 +114,16 @@ export function SettlementLoans({
   }, [load]);
 
   useEffect(() => {
-    //保存済み返済意図の復元と同期setStateはeffect直後ではなくマイクロタスクで走らせる
+    let active = true;
     queueMicrotask(() => {
-      const intent = getTransferIntent(household.id);
+      if (!active) return;
+      let intent: TransferIntent | null;
+      try {
+        intent = getTransferIntent(intentScope);
+      } catch (reason) {
+        setError(errorMessage(reason));
+        return;
+      }
       if (intent?.input.kind === "REPAYMENT") {
         setPendingIntent(intent);
         onPendingIntentChange(true);
@@ -133,7 +143,10 @@ export function SettlementLoans({
         setDestinationAccountId("");
       }
     });
-  }, [household.id, onPendingIntentChange]);
+    return () => {
+      active = false;
+    };
+  }, [intentScope, onPendingIntentChange]);
 
   useEffect(() => {
     //未保存状態の親への通知はeffect直後ではなくマイクロタスクで行う
@@ -157,7 +170,7 @@ export function SettlementLoans({
     setError("");
     setSuccess("");
     try {
-      const existingIntent = getTransferIntent(household.id);
+      const existingIntent = getTransferIntent(intentScope);
       if (existingIntent && existingIntent.input.kind !== "REPAYMENT") {
         throw new Error("保存待ちの送金を先に完了してください");
       }
@@ -182,7 +195,7 @@ export function SettlementLoans({
                 loanId: selectedLoan!.id,
               },
             };
-      saveTransferIntent(household.id, intent);
+      saveTransferIntent(intentScope, intent);
       setPendingIntent(intent);
       onPendingIntentChange(true);
       const input = intent.input;
@@ -199,7 +212,7 @@ export function SettlementLoans({
         idempotencyKey: input.idempotencyKey,
         loanId: input.loanId,
       });
-      clearTransferIntent(household.id);
+      clearTransferIntent(intentScope);
       setPendingIntent(null);
       onPendingIntentChange(false);
       setAmount("");

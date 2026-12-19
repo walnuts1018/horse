@@ -18,11 +18,12 @@ export const Route = createFileRoute("/households/$householdId/settlement")({
 });
 
 function HouseholdSettlement() {
-  const { household, reportUnsavedChanges } = useHouseholdRouteContext();
-  if (!household) return null;
+  const { household, viewerId, reportUnsavedChanges } = useHouseholdRouteContext();
+  if (!household || !viewerId) return null;
   return (
     <SettlementPage
-      key={household.id}
+      key={JSON.stringify([viewerId, household.id])}
+      viewerId={viewerId}
       household={household}
       onUnsavedChanges={reportUnsavedChanges}
     />

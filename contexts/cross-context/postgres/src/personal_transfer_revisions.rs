@@ -165,7 +165,7 @@ impl Change {
 pub struct Revise {
     pub household_id: Uuid,
     pub actor_id: Uuid,
-    pub original_kind: Kind,
+    pub original_kind: Option<Kind>,
     pub transfer_id: Uuid,
     pub expected_revision: i64,
     pub idempotency_key: String,
@@ -236,7 +236,7 @@ async fn revise_in_transaction(
         .checked_add(1)
         .ok_or(Error::InvalidInput)?;
     let state = command.change.state();
-    let original_kind = command.original_kind.stored();
+    let original_kind = command.original_kind.map(Kind::stored);
     let prior = sql_query(
         "SELECT r.transfer_id AS id, t.kind AS original_kind, r.kind, r.revision, r.state,
                 r.from_member_id, r.to_member_id, r.amount_yen, r.occurred_at, r.description,
@@ -252,7 +252,7 @@ async fn revise_in_transaction(
     if let Some(prior) = prior {
         let original = prior.transfer;
         if original.id != command.transfer_id
-            || original.original_kind != original_kind
+            || original_kind.is_some_and(|kind| original.original_kind != kind)
             || original.revision != revision
             || original.state != state
             || prior.recorded_by_member_id != command.actor_id
@@ -267,7 +267,7 @@ async fn revise_in_transaction(
         });
     }
     let current = load_current(conn, command.household_id, command.transfer_id).await?;
-    if current.original_kind != original_kind {
+    if original_kind.is_some_and(|kind| current.original_kind != kind) {
         return Err(Error::NotFound);
     }
     if current.revision != command.expected_revision || current.state != "active" {

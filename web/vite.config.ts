@@ -25,6 +25,7 @@ export default defineConfig({
               "/documents": proxy(`${apiOrigin}/documents`),
               "/documents/**": proxy(`${apiOrigin}/documents/**`),
               "/purchases/**": proxy(`${apiOrigin}/purchases/**`),
+              "/transfers/**": proxy(`${apiOrigin}/transfers/**`),
             },
           }
         : {},

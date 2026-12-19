@@ -8,17 +8,20 @@ import {
   getTransferIntent,
   saveTransferIntent,
   type TransferIntent,
+  type SettlementIntentScope,
 } from "./pending-ledger-mutations";
 import { parseSettlementYen } from "./settlement-view";
 
 export function useSettlementTransfer({
   household,
+  intentScope,
   setPending,
   setError,
   setSuccess,
   onRecorded,
 }: {
   household: Household;
+  intentScope: SettlementIntentScope;
   setPending: (pending: boolean) => void;
   setError: (error: string) => void;
   setSuccess: (success: string) => void;
@@ -48,7 +51,7 @@ export function useSettlementTransfer({
     //保存済み送金意図の復元と同期setStateはeffect直後ではなくマイクロタスクで走らせる
     queueMicrotask(() => {
       try {
-        const transfer = getTransferIntent(household.id);
+        const transfer = getTransferIntent(intentScope);
         setPendingTransfer(transfer?.input.kind === "REPAYMENT" ? null : transfer);
         if (transfer) {
           const input = transfer.input;
@@ -71,7 +74,7 @@ export function useSettlementTransfer({
         setError(errorMessage(reason));
       }
     });
-  }, [household.id, setError]);
+  }, [intentScope, setError]);
 
   const markUnsaved = () => setHasUnsavedTransfer(true);
   const toggle = () => {
@@ -102,7 +105,7 @@ export function useSettlementTransfer({
     setError("");
     setSuccess("");
     try {
-      const existingIntent = getTransferIntent(household.id);
+      const existingIntent = getTransferIntent(intentScope);
       if (existingIntent?.input.kind === "REPAYMENT") {
         throw new Error("貸付残高から返済を再試行してください");
       }
@@ -132,13 +135,13 @@ export function useSettlementTransfer({
           kind: transferKind,
         },
       };
-      saveTransferIntent(household.id, intent);
+      saveTransferIntent(intentScope, intent);
       setPendingTransfer(intent);
       if (intent.input.kind === "REPAYMENT") {
         throw new Error("貸付残高から返済を再試行してください");
       }
       await recordSettlementTransfer(intent.input);
-      clearTransferIntent(household.id);
+      clearTransferIntent(intentScope);
       setPendingTransfer(null);
       setTransferAmount("");
       setTransferDate(null);
@@ -152,7 +155,7 @@ export function useSettlementTransfer({
     } catch (reason) {
       // 業務エラーで失敗した intent を残すと、入力を直しても同じ失敗が再送され続けるため破棄する。
       if (reason instanceof MutationUserError) {
-        clearTransferIntent(household.id);
+        clearTransferIntent(intentScope);
         setPendingTransfer(null);
       }
       setError(errorMessage(reason));

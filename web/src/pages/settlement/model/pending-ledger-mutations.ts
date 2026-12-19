@@ -37,8 +37,15 @@ export type TransferIntent = {
   input: TransferIntentInput;
 };
 
-function storageKey(householdId: string, operation: string, subjectId = "") {
-  return `horse:settlement:${operation}:${encodeURIComponent(householdId)}:${encodeURIComponent(subjectId)}`;
+export type SettlementIntentScope = {
+  viewerId: string;
+  householdId: string;
+};
+
+function storageKey(scope: SettlementIntentScope, operation: string, subjectId = "") {
+  if (!scope.viewerId || !scope.householdId) throw new Error("ログインし直してください");
+  // Older keys lack the requesting user's identity; they cannot be retried safely.
+  return `horse:settlement:v2:${JSON.stringify([scope.viewerId, scope.householdId, operation, subjectId])}`;
 }
 
 function readIntent(key: string): unknown {
@@ -127,28 +134,41 @@ function isTransferIntent(value: unknown): value is TransferIntent {
   );
 }
 
-export function getFundingIntent(householdId: string, memberId: string) {
-  const intent = readIntent(storageKey(householdId, "funding", memberId));
-  return isFundingIntent(intent) ? intent : null;
+export function getFundingIntent(scope: SettlementIntentScope, memberId: string) {
+  const intent = readIntent(storageKey(scope, "funding", memberId));
+  return isFundingIntent(intent) &&
+    intent.input.householdId === scope.householdId &&
+    intent.input.memberId === memberId &&
+    intent.input.idempotencyKey === intent.idempotencyKey
+    ? intent
+    : null;
 }
 
-export function saveFundingIntent(householdId: string, memberId: string, intent: FundingIntent) {
-  writeIntent(storageKey(householdId, "funding", memberId), intent);
+export function saveFundingIntent(
+  scope: SettlementIntentScope,
+  memberId: string,
+  intent: FundingIntent,
+) {
+  writeIntent(storageKey(scope, "funding", memberId), intent);
 }
 
-export function clearFundingIntent(householdId: string, memberId: string) {
-  window.localStorage.removeItem(storageKey(householdId, "funding", memberId));
+export function clearFundingIntent(scope: SettlementIntentScope, memberId: string) {
+  window.localStorage.removeItem(storageKey(scope, "funding", memberId));
 }
 
-export function getTransferIntent(householdId: string) {
-  const intent = readIntent(storageKey(householdId, "transfer"));
-  return isTransferIntent(intent) ? intent : null;
+export function getTransferIntent(scope: SettlementIntentScope) {
+  const intent = readIntent(storageKey(scope, "transfer"));
+  return isTransferIntent(intent) &&
+    intent.input.householdId === scope.householdId &&
+    intent.input.idempotencyKey === intent.idempotencyKey
+    ? intent
+    : null;
 }
 
-export function saveTransferIntent(householdId: string, intent: TransferIntent) {
-  writeIntent(storageKey(householdId, "transfer"), intent);
+export function saveTransferIntent(scope: SettlementIntentScope, intent: TransferIntent) {
+  writeIntent(storageKey(scope, "transfer"), intent);
 }
 
-export function clearTransferIntent(householdId: string) {
-  window.localStorage.removeItem(storageKey(householdId, "transfer"));
+export function clearTransferIntent(scope: SettlementIntentScope) {
+  window.localStorage.removeItem(storageKey(scope, "transfer"));
 }

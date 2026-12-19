@@ -169,10 +169,15 @@ export const householdGraphql = {
   HouseholdLedgerQuery: ledger,
   HouseholdLedgerPaginationQuery: ledger,
   LoanBalancesQuery: () => ({ loanBalances: pageConnection([storyLoan]) }),
-  SettlementActivityQuery: ({ after }: Record<string, unknown>) => {
-    const fromMember = { fromMemberName: "太郎", toMemberName: null };
+  SettlementActivityQuery: ({ after, kinds }: Record<string, unknown>) => {
+    const fromMember = { fromMemberName: "太郎", toMemberName: null, toMemberId: null };
     const settlement = {
       id: "activity-settlement",
+      recordId: "00000000-0000-0000-0000-000000000051",
+      revision: 1,
+      editable: true,
+      fromMemberId: storyHousehold.members[0]?.id ?? "",
+      toMemberId: storyHousehold.members[1]?.id ?? "",
       kind: "SETTLEMENT_TRANSFER",
       state: "ACTIVE",
       amountYen: 600,
@@ -187,6 +192,7 @@ export const householdGraphql = {
           {
             ...settlement,
             id: "activity-loan",
+            editable: false,
             kind: "LOAN",
             amountYen: 2000,
             occurredAt: "2026-10-01T01:00:00Z",
@@ -199,6 +205,7 @@ export const householdGraphql = {
             ...settlement,
             ...fromMember,
             id: "activity-shared",
+            recordId: "00000000-0000-0000-0000-000000000052",
             kind: "SHARED_DEPOSIT",
             amountYen: 2100,
             occurredAt: "2026-11-30T15:00:00Z",
@@ -207,6 +214,7 @@ export const householdGraphql = {
           {
             ...settlement,
             id: "activity-cancelled",
+            editable: false,
             kind: "GIFT",
             state: "CANCELLED",
             amountYen: 400,
@@ -216,7 +224,9 @@ export const householdGraphql = {
         ];
     return {
       settlementActivity: {
-        edges: records.map((node) => ({ node, cursor: node.id })),
+        edges: records
+          .filter((record) => !Array.isArray(kinds) || kinds.includes(record.kind))
+          .map((node) => ({ node, cursor: node.id })),
         pageInfo: { endCursor: records.at(-1)?.id ?? null, hasNextPage: !after },
       },
     };

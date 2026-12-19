@@ -13,6 +13,7 @@ import {
   getFundingIntent,
   saveFundingIntent,
   type FundingIntent,
+  type SettlementIntentScope,
 } from "./pending-ledger-mutations";
 import { parseSettlementYen } from "./settlement-view";
 
@@ -26,6 +27,7 @@ const emptyDraft: FundingDraft = { memberId: "", amount: "", date: null };
 
 export function useSettlementFunding({
   household,
+  intentScope,
   settlement,
   setPending,
   setError,
@@ -33,6 +35,7 @@ export function useSettlementFunding({
   onRecorded,
 }: {
   household: Household;
+  intentScope: SettlementIntentScope;
   settlement: Settlement | null;
   setPending: (pending: boolean) => void;
   setError: (error: string) => void;
@@ -81,7 +84,7 @@ export function useSettlementFunding({
       try {
         const funding: Record<string, FundingIntent> = {};
         for (const member of household.members) {
-          const intent = getFundingIntent(household.id, member.id);
+          const intent = getFundingIntent(intentScope, member.id);
           if (intent) funding[member.id] = intent;
         }
         setPendingFunding(funding);
@@ -92,7 +95,7 @@ export function useSettlementFunding({
     return () => {
       active = false;
     };
-  }, [household.id, household.members, setError]);
+  }, [household.members, intentScope, setError]);
 
   const patchDraft = (patch: Partial<FundingDraft>) => {
     setEntryError("");
@@ -109,7 +112,7 @@ export function useSettlementFunding({
     const id = intent.input.memberId;
     let intentSaved = !fromDraft;
     const clear = () => {
-      clearFundingIntent(household.id, id);
+      clearFundingIntent(intentScope, id);
       setPendingFunding((current) => {
         const next = { ...current };
         delete next[id];
@@ -117,7 +120,7 @@ export function useSettlementFunding({
       });
     };
     try {
-      saveFundingIntent(household.id, id, intent);
+      saveFundingIntent(intentScope, id, intent);
       intentSaved = true;
       setPendingFunding((current) => ({ ...current, [id]: intent }));
       if ("poolId" in intent.input) {
@@ -155,7 +158,7 @@ export function useSettlementFunding({
     const currentDate = formatTokyoDate(now);
     if (formIssue || amountYen === null || occurredAt === null || date > currentDate) return;
     try {
-      if (getFundingIntent(household.id, memberId)) {
+      if (getFundingIntent(intentScope, memberId)) {
         setEntryError("先にこのメンバーの未送信の入金を再試行してください");
         return;
       }
@@ -181,7 +184,7 @@ export function useSettlementFunding({
 
   const retry = async (id: string) => {
     try {
-      const intent = getFundingIntent(household.id, id);
+      const intent = getFundingIntent(intentScope, id);
       if (intent) await send(intent, false);
     } catch (reason) {
       setError(errorMessage(reason));

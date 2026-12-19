@@ -3,13 +3,18 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 
 import { SettlementPage } from "../../src/pages/settlement";
+import {
+  clearFundingIntent,
+  getFundingIntent,
+  saveFundingIntent,
+} from "../../src/pages/settlement/model/pending-ledger-mutations";
 import { mockStoryApi, storyHousehold, storyViewerId, StorySurface } from "./fixtures";
 import { householdGraphql } from "./household-data";
 
 const meta = {
   title: "画面/精算",
   component: SettlementPage,
-  args: { household: storyHousehold, onUnsavedChanges: fn() },
+  args: { household: storyHousehold, viewerId: storyViewerId, onUnsavedChanges: fn() },
   parameters: { layout: "fullscreen" },
   decorators: [
     (Story) => (
@@ -89,7 +94,7 @@ const meta = {
       window.addEventListener("horse:resume-settlement", resume);
     }
     if (parameters.legacyFunding) {
-      localStorage.setItem(legacyFundingKey, JSON.stringify(legacyFundingIntent));
+      saveFundingIntent(legacyFundingScope, storyViewerId, legacyFundingIntent);
     }
     const restore = mockStoryApi({
       graphql: {
@@ -138,7 +143,7 @@ const meta = {
       window.removeEventListener("horse:pause-settlement", pause);
       window.removeEventListener("horse:resume-settlement", resume);
       resume();
-      if (parameters.legacyFunding) localStorage.removeItem(legacyFundingKey);
+      if (parameters.legacyFunding) clearFundingIntent(legacyFundingScope, storyViewerId);
     };
   },
 } satisfies Meta<typeof SettlementPage>;
@@ -196,7 +201,7 @@ export const Deposit: Story = {
 };
 
 const legacyHousehold = { ...storyHousehold, id: "story-settlement-legacy" };
-const legacyFundingKey = `horse:settlement:funding:${legacyHousehold.id}:${encodeURIComponent(storyViewerId)}`;
+const legacyFundingScope = { viewerId: storyViewerId, householdId: legacyHousehold.id };
 const legacyFundingIntent = {
   idempotencyKey: "story-legacy-in-flight",
   input: {
@@ -228,7 +233,7 @@ export const LegacyPendingDeposit: Story = {
       input: legacyFundingIntent.input,
     });
     await expect(recordDeposit).not.toHaveBeenCalled();
-    await expect(localStorage.getItem(legacyFundingKey)).toBeNull();
+    await expect(getFundingIntent(legacyFundingScope, storyViewerId)).toBeNull();
   },
 };
 

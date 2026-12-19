@@ -51,12 +51,14 @@ const BASIC_DATASETS: &[&str] = &[
     "budget_versions",
     "categories",
     "correction_member_burdens",
+    "evidence_link_rationale_revisions",
     "evidence_links",
     "funding_obligations",
     "funding_schedules",
     "household_member_allocation_defaults",
     "journal_entries",
     "ledger_entries",
+    "merchant_aliases",
     "payment_identifiers",
     "pool_funding_rules",
     "pool_funding_shares",
@@ -74,9 +76,12 @@ const BASIC_DATASETS: &[&str] = &[
     "purchase_items",
     "purchase_member_allocation_weights",
     "purchase_member_burdens",
+    "purchase_memo_revisions",
+    "purchase_merge_sources",
     "purchase_payers",
     "purchase_payment_funding_snapshots",
     "purchase_payments",
+    "purchase_timestamp_corrections",
     "purchases",
     "recorded_purchase_adjustment_member_deltas",
     "recorded_purchase_adjustments",
@@ -112,6 +117,17 @@ const CUSTOM_DATASETS: &[(&str, &str)] = &[
     (
         "journals",
         "SELECT to_jsonb(t) - 'idempotency_key' AS record FROM journals t WHERE household_id = $1",
+    ),
+    (
+        "mcp_purchase_correction_proposals",
+        "SELECT (to_jsonb(t) - 'idempotency_key' - 'approval') ||
+                jsonb_build_object('approval', approval - 'preview_id') AS record
+         FROM mcp_purchase_correction_proposals t
+         WHERE household_id = $1 AND (approval IS NOT NULL OR NOT (proposed ? 'webPatch'))",
+    ),
+    (
+        "purchase_merges",
+        "SELECT to_jsonb(t) - 'idempotency_key' AS record FROM purchase_merges t WHERE household_id = $1",
     ),
     (
         "shared_deposits",
@@ -453,7 +469,18 @@ mod tests {
                 ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000011', 'MEMBER');
             INSERT INTO categories(household_id, id, name) VALUES
                 ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000021', '=first-category'),
-                ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000022', 'other-category');",
+                ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000022', 'other-category');
+            INSERT INTO merchant_aliases (household_id, alias_name, display_name)
+            VALUES ('00000000-0000-0000-0000-000000000001', 'first-alias', 'first-merchant'),
+                   ('00000000-0000-0000-0000-000000000002', 'other-alias', 'other-merchant');
+            INSERT INTO purchases (id, household_id, occurred_at, merchant, status, review_status, created_by, allocation_rule_version)
+            VALUES ('00000000-0000-0000-0000-000000000031', '00000000-0000-0000-0000-000000000001', '2026-05-02T00:00:00Z', 'first-alias', 'POSTED', 'confirmed', '00000000-0000-0000-0000-000000000010', 0),
+                   ('00000000-0000-0000-0000-000000000032', '00000000-0000-0000-0000-000000000002', '2026-05-02T00:00:00Z', 'other-alias', 'POSTED', 'confirmed', '00000000-0000-0000-0000-000000000011', 0);
+            INSERT INTO purchase_memo_revisions (household_id, purchase_id, revision, text, edited_by_member_id)
+            SELECT household_id, id, 1, merchant || '-memo', created_by FROM purchases;
+            INSERT INTO mcp_purchase_correction_proposals (id, household_id, purchase_id, proposed_by, base_revision, idempotency_key, reason, previous, proposed)
+            VALUES ('00000000-0000-0000-0000-000000000041', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000031', '00000000-0000-0000-0000-000000000010', 1, 'private-idempotency', 'exported-proposal', '{}', '{}'),
+                   ('00000000-0000-0000-0000-000000000042', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000031', '00000000-0000-0000-0000-000000000010', 1, 'preview-idempotency', 'private-preview', '{}', jsonb_build_object('webPatch', '{}'::jsonb));",
         ).await.unwrap();
         drop(conn);
         let first = Uuid::from_u128(1);
@@ -486,7 +513,23 @@ mod tests {
                 .len(),
             2
         );
+        let datasets = &data["datasets"];
+        assert_eq!(
+            datasets["merchant_aliases"][0]["display_name"],
+            "first-merchant"
+        );
+        assert_eq!(
+            datasets["purchase_memo_revisions"][0]["text"],
+            "first-alias-memo"
+        );
+        assert_eq!(
+            datasets["mcp_purchase_correction_proposals"][0]["reason"],
+            "exported-proposal"
+        );
         let payload = String::from_utf8(json.to_vec()).unwrap();
+        for excluded in ["other-alias", "private-idempotency", "private-preview"] {
+            assert!(!payload.contains(excluded), "{excluded}");
+        }
         assert!(!payload.contains("private-oidc-id"));
         assert!(!payload.contains("other-category"));
 
@@ -500,6 +543,12 @@ mod tests {
         let csv = to_bytes(authorized_csv.into_body(), 65_536).await.unwrap();
         let mut reader = csv::Reader::from_reader(csv.as_ref());
         let rows = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        assert!(rows.iter().any(|row| {
+            row.get(0) == Some("purchase_memo_revisions")
+                && row
+                    .get(5)
+                    .is_some_and(|json| json.contains("first-alias-memo"))
+        }));
         let categories = rows
             .iter()
             .filter(|row| row.get(0) == Some("categories"))

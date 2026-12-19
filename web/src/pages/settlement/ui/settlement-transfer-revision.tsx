@@ -1,0 +1,279 @@
+import { useRef, useState } from "react";
+
+import { makeIdempotencyKey, type Household } from "../../../shared/api";
+import { errorMessage, formatTokyoDate, parseTokyoDateTimeLocal } from "../../../shared/lib";
+import { ConfirmDialog, InlineError } from "../../../shared/ui";
+import type { SettlementActivityEntry } from "../model/settlement-activity";
+import { formatSettlementYen, parseSettlementYen } from "../model/settlement-view";
+
+const clock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Tokyo",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function localTime(iso: string) {
+  return `${formatTokyoDate(iso)}T${clock.format(new Date(iso))}`;
+}
+
+export function SettlementTransferRevision({
+  household,
+  entry,
+  action,
+  onClose,
+  onSaved,
+  trigger,
+}: {
+  household: Household;
+  entry: SettlementActivityEntry;
+  action: "update" | "cancel";
+  onClose: () => void;
+  onSaved: (action: "update" | "cancel") => void;
+  trigger: HTMLElement;
+}) {
+  const deposit = entry.kind === "SHARED_DEPOSIT";
+  const cancelling = action === "cancel";
+  const initialKind = deposit
+    ? "shared_deposit"
+    : entry.kind === "GIFT"
+      ? "gift"
+      : "settlement_transfer";
+  const initialTime = localTime(entry.occurredAt);
+  const [kind, setKind] = useState(initialKind);
+  const [from, setFrom] = useState(entry.fromMemberId);
+  const [to, setTo] = useState(entry.toMemberId ?? "");
+  const [amount, setAmount] = useState(String(entry.amountYen));
+  const [occurred, setOccurred] = useState(initialTime);
+  const [description, setDescription] = useState(entry.description ?? "");
+  const [reason, setReason] = useState("");
+  const [confirming, setConfirming] = useState(cancelling);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const attempt = useRef<{ body: string; key: string } | null>(null);
+  const parsedAmount = parseSettlementYen(amount);
+  const timestamp = occurred === initialTime ? entry.occurredAt : parseTokyoDateTimeLocal(occurred);
+  const validMember = (id: string) => household.members.some((member) => member.id === id);
+  const changed =
+    kind !== initialKind ||
+    from !== entry.fromMemberId ||
+    to !== (entry.toMemberId ?? "") ||
+    parsedAmount !== entry.amountYen ||
+    occurred !== initialTime ||
+    description.trim() !== (entry.description ?? "");
+  const settlementChanged =
+    !cancelling &&
+    (kind !== initialKind ||
+      from !== entry.fromMemberId ||
+      to !== (entry.toMemberId ?? "") ||
+      parsedAmount !== entry.amountYen ||
+      occurred !== initialTime);
+  const issue = cancelling
+    ? ""
+    : !changed
+      ? "変更はありません。"
+      : parsedAmount === null || !timestamp || Date.parse(timestamp) > Date.now()
+        ? "金額と日時を確認してください。"
+        : !validMember(from) || (!deposit && (!validMember(to) || from === to))
+          ? "送金する人と受け取る人を確認してください。"
+          : "";
+  const reasonIssue = !reason.trim() ? "変更の理由を入力してください。" : "";
+  const hint = issue || reasonIssue;
+  const person = (id: string, fallback: string) =>
+    household.members.find((member) => member.id === id)?.displayName ?? fallback;
+
+  async function save() {
+    if (pending || hint || conflict) return;
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    const fields = {
+      household_id: household.id,
+      expected_revision: entry.revision,
+      action,
+      shared_deposit: deposit,
+      reason: reason.trim(),
+      replacement: cancelling
+        ? null
+        : {
+            kind,
+            from_member_id: from,
+            to_member_id: deposit ? null : to,
+            amount_yen: parsedAmount,
+            occurred_at: timestamp,
+            description: description.trim(),
+          },
+    };
+    const body = JSON.stringify(fields);
+    if (attempt.current?.body !== body) {
+      attempt.current = { body, key: makeIdempotencyKey() };
+    }
+    setPending(true);
+    setError("");
+    try {
+      const response = await fetch(`/transfers/${encodeURIComponent(entry.recordId)}/revision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...fields, idempotency_key: attempt.current.key }),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        if (response.status === 409 || response.status === 404) setConflict(true);
+        throw new Error(
+          typeof payload === "object" &&
+            payload !== null &&
+            "error" in payload &&
+            typeof payload.error === "string"
+            ? payload.error
+            : "変更を保存できませんでした。",
+        );
+      }
+      if (
+        typeof payload !== "object" ||
+        payload === null ||
+        !("revision" in payload) ||
+        payload.revision !== entry.revision + 1
+      ) {
+        throw new Error("保存の結果を確認できませんでした。");
+      }
+      onSaved(action);
+      onClose();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const members = (selected: string, name: string) => (
+    <>
+      {!validMember(selected) && selected && <option value={selected}>{name}（退会済み）</option>}
+      {household.members.map(({ id, displayName }) => (
+        <option key={id} value={id}>
+          {displayName}
+        </option>
+      ))}
+    </>
+  );
+  const original = `${formatTokyoDate(entry.occurredAt)} · ${entry.fromMemberName}${entry.toMemberName ? ` → ${entry.toMemberName}` : ""} · ${formatSettlementYen(entry.amountYen)}`;
+  const next = `${occurred.replace("T", " ")} · ${person(from, entry.fromMemberName)}${deposit ? "" : ` → ${person(to, entry.toMemberName ?? "")}`} · ${formatSettlementYen(parsedAmount ?? 0)}`;
+
+  return (
+    <ConfirmDialog
+      open
+      title={cancelling ? "入出金の記録を取り消す" : "入出金を編集"}
+      description={original}
+      tone={cancelling ? "danger" : "primary"}
+      confirmLabel={
+        pending ? "保存中…" : cancelling ? "記録を取り消す" : confirming ? "保存" : "変更を確認"
+      }
+      cancelLabel={confirming && !cancelling && !conflict ? "編集に戻る" : "閉じる"}
+      confirmDisabled={pending || Boolean(hint) || conflict}
+      cancelDisabled={pending}
+      finalFocus={() => (trigger.isConnected ? trigger : null)}
+      onOpenChange={(open) => {
+        if (open || pending) return;
+        if (confirming && !cancelling && !conflict) setConfirming(false);
+        else onClose();
+      }}
+      onConfirm={() => void save()}
+    >
+      <div className="dialog-form transfer-revision-fields">
+        {confirming ? (
+          <>
+            {!cancelling && <p>{next}</p>}
+            {cancelling ? (
+              <p>
+                {entry.affectsSettlement
+                  ? "この記録を精算から除きます。"
+                  : "この記録を取り消します。"}{" "}
+                実際の入出金は行われません。
+              </p>
+            ) : settlementChanged && (entry.affectsSettlement || kind === "settlement_transfer") ? (
+              <p>保存後に精算を再計算します。</p>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {!deposit && (
+              <label className="settlement-account-select">
+                <span>送金の種類</span>
+                <select
+                  value={kind}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    if (value === "gift" || value === "settlement_transfer") setKind(value);
+                  }}
+                >
+                  <option value="settlement_transfer">精算送金</option>
+                  <option value="gift">贈与（精算対象外）</option>
+                </select>
+              </label>
+            )}
+            <label className="settlement-account-select">
+              <span>{deposit ? "入金した人" : "送金した人"}</span>
+              <select value={from} onChange={(event) => setFrom(event.currentTarget.value)}>
+                {members(from, entry.fromMemberName)}
+              </select>
+            </label>
+            {!deposit && (
+              <label className="settlement-account-select">
+                <span>受け取った人</span>
+                <select value={to} onChange={(event) => setTo(event.currentTarget.value)}>
+                  {members(to, entry.toMemberName ?? "")}
+                </select>
+              </label>
+            )}
+            <label className="settlement-account-select">
+              <span>日時（日本時間）</span>
+              <input
+                type="datetime-local"
+                value={occurred}
+                onChange={(event) => setOccurred(event.currentTarget.value)}
+              />
+            </label>
+            <label className="settlement-account-select">
+              <span>金額（円）</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={amount}
+                onChange={(event) => setAmount(event.currentTarget.value)}
+              />
+            </label>
+            <label className="settlement-account-select">
+              <span>メモ</span>
+              <input
+                type="text"
+                maxLength={200}
+                value={description}
+                onChange={(event) => setDescription(event.currentTarget.value)}
+              />
+            </label>
+          </>
+        )}
+        {(!confirming || cancelling) && (
+          <label className="settlement-account-select">
+            <span>{cancelling ? "取消理由" : "変更の理由"}</span>
+            <input
+              type="text"
+              maxLength={200}
+              value={reason}
+              disabled={pending || conflict}
+              onChange={(event) => setReason(event.currentTarget.value)}
+            />
+          </label>
+        )}
+        {error ? (
+          <InlineError message={error} />
+        ) : (
+          <p className="settlement-action-hint" aria-live="polite">
+            {hint}
+          </p>
+        )}
+      </div>
+    </ConfirmDialog>
+  );
+}

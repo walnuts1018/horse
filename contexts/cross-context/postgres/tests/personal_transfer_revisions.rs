@@ -119,7 +119,7 @@ async fn explicit_gift_correction_and_advance_cancellation_change_effective_sett
     let correct_gift = || Revise {
         household_id,
         actor_id: member,
-        original_kind: Kind::Gift,
+        original_kind: None,
         transfer_id: gift,
         expected_revision: 1,
         idempotency_key: "gift-was-settlement".to_owned(),
@@ -147,7 +147,7 @@ async fn explicit_gift_correction_and_advance_cancellation_change_effective_sett
 
     let cancel_advance = || Revise {
         transfer_id: advance,
-        original_kind: Kind::Settlement,
+        original_kind: Some(Kind::Settlement),
         idempotency_key: "cancel-advance".to_owned(),
         reason: "Duplicate advance".to_owned(),
         change: Change::Cancel,
