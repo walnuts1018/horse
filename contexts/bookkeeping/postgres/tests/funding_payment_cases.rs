@@ -12,7 +12,7 @@ use bookkeeping_postgres::{
     settlement_query,
 };
 use chrono::{NaiveDate, TimeZone, Utc};
-use diesel::{ExpressionMethods, QueryDsl, insert_into};
+use diesel::{ExpressionMethods, JoinOnDsl, QueryDsl, insert_into};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_postgres_common::{AsyncPgConnection, connect};
 use horse_test_infra::{TestPostgres, apply_migrations};
