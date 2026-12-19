@@ -237,7 +237,7 @@ pub enum McpReviewError {
 #[derive(Debug)]
 enum Exit {
     Rejected(McpReviewError),
-    Preview(ReviewImpact),
+    Preview(Box<ReviewImpact>),
 }
 
 type TxError = TransactionError<Exit>;
@@ -352,11 +352,11 @@ pub async fn preview(
                         apply_and_measure(conn, actor, request.action, preview_id, &targets)
                             .await?;
                     // 本番と同じレビューで精算差を算出するため、見積り中の変更はセーブポイントで取り消す。
-                    Err(TransactionError::Workflow(Exit::Preview(impact)))
+                    Err(TransactionError::Workflow(Exit::Preview(Box::new(impact))))
                 })
                 .await
             {
-                Err(TransactionError::Workflow(Exit::Preview(impact))) => impact,
+                Err(TransactionError::Workflow(Exit::Preview(impact))) => *impact,
                 Err(error) => return Err(error),
                 Ok(()) => return Err(rejected(McpReviewError::Persistence)),
             };
