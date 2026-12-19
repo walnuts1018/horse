@@ -197,6 +197,25 @@ pub fn decide_rename_household(
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteHouseholdDecision {
+    pub actor_id: ActorId,
+    pub household_id: HouseholdId,
+}
+
+// 家計簿の削除は世帯と全データを消すため、オーナーだけに許可する。
+pub fn decide_delete_household(
+    actor_id: ActorId,
+    household_id: HouseholdId,
+    actor_role: Option<&str>,
+) -> Result<DeleteHouseholdDecision, MembershipError> {
+    authorize(actor_role, Operation::ManageHousehold).map_err(|_| MembershipError::Forbidden)?;
+    Ok(DeleteHouseholdDecision {
+        actor_id,
+        household_id,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +243,20 @@ mod tests {
             decide_rename_household(actor_id, household_id, &too_long_japanese, Some("OWNER")),
             Err(MembershipError::InvalidName)
         );
+    }
+
+    #[test]
+    fn only_owners_can_delete_a_household() {
+        let actor_id = ActorId::new(Uuid::from_u128(1).to_string()).unwrap();
+        let household_id = HouseholdId::new(Uuid::from_u128(2).to_string()).unwrap();
+        assert!(
+            decide_delete_household(actor_id, household_id, Some("OWNER")).is_ok()
+        );
+        for role in [Some("MEMBER"), None] {
+            assert_eq!(
+                decide_delete_household(actor_id, household_id, role),
+                Err(MembershipError::Forbidden)
+            );
+        }
     }
 }

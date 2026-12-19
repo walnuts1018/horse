@@ -5,6 +5,7 @@ mod allocation;
 pub mod close_period;
 mod correction;
 pub mod create_account;
+pub mod description;
 pub mod funding_record;
 mod journal;
 mod money;
@@ -50,6 +51,7 @@ pub use create_account::{
     CreateAccountCommand, CreateAccountDecision, CreateAccountError, OpeningBalance,
     decide_create_account,
 };
+pub use description::{Description, DescriptionError};
 pub use funding_record::{
     FundingAccount, FundingAccountKind, FundingCommandContext, FundingJournalLine, FundingPoolKind,
     FundingRecordedEvent, RecordFundingCommand, RecordFundingDecision, RecordFundingError,

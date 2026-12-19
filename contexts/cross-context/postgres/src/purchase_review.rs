@@ -191,6 +191,7 @@ async fn review_in_transaction(
     };
 
     update(purchases::table.find(command.purchase_id))
+        .filter(purchases::household_id.eq(household_id))
         .set((
             purchases::review_status.eq(outcome.status.as_str()),
             purchases::confirmed_by_member_id.eq(confirmer),

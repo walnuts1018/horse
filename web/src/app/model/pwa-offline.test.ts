@@ -84,6 +84,8 @@ it("builds a scoped outbox purchase using both saved and currently entered items
   expect(makeInput(draft, scope, "account", "purchase-id")).toMatchObject({
     idempotencyKey: "purchase-id",
     householdId: "household",
+    // 入力はAsia/Tokyoの壁時計として解釈する。
+    occurredAt: "2026-12-18T10:00:00.000Z",
     merchant: "店舗",
     items: [
       { name: "牛乳", amountYen: 200 },
@@ -91,10 +93,21 @@ it("builds a scoped outbox purchase using both saved and currently entered items
     ],
     paymentAllocations: [{ paymentAccountId: "account", amountYen: 250 }],
   });
+  expect(() => makeInput({ ...draft, occurredAt: "invalid" }, scope, "account", "purchase-id")).toThrow(
+    "購入日時",
+  );
   expect(() => makeInput(draft, scope, "foreign-account", "purchase-id")).toThrow("決済元");
   expect(() => makeInput({ ...draft, itemAmount: "" }, scope, "account", "purchase-id")).toThrow(
     "品目名と金額",
   );
+});
+
+it("renders and parses offline datetimes in Asia/Tokyo independent of the process timezone", () => {
+  const tokyo = runInNewContext(
+    asset("offline-shell.js").replace("void start();", "tokyoDateTimeLocal;"),
+  );
+  expect(tokyo(new Date("2026-03-01T03:00:00Z"))).toBe("2026-03-01T12:00");
+  expect(tokyo(new Date("2026-12-31T15:30:00Z"))).toBe("2027-01-01T00:30");
 });
 
 it("serves the offline shell script from Cache Storage without intercepting API navigation", async () => {

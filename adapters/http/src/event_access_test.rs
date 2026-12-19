@@ -163,3 +163,25 @@ async fn stream_access_requires_both_a_current_session_and_active_membership() {
     );
     postgres.terminate().await.unwrap();
 }
+
+#[tokio::test]
+async fn transient_polling_errors_keep_the_stream_alive_with_backoff() {
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    // マイグレーションを適用しないことで、ポーリング中の一時的なDBエラーを再現する。
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    let mut state = super::EventsStreamState::new(
+        pool,
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        [3; 32],
+        0,
+    );
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), state.next_event())
+        .await
+        .expect("stream must not end on a transient database error")
+        .expect("stream must yield a keepalive");
+    assert!(event.is_ok());
+    assert_eq!(state.retry_delay(), std::time::Duration::from_secs(2));
+}

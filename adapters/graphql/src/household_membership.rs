@@ -1,14 +1,19 @@
 use async_graphql::{Context, ID, InputObject, Result, SimpleObject, Union};
 use household_application::membership::{
-    AddHouseholdMemberCommand, HouseholdMembershipHandler, LeaveHouseholdCommand,
-    MembershipHandlerError, RemoveHouseholdMemberCommand, RenameHouseholdCommand,
-    TransferOwnerCommand,
+    AddHouseholdMemberCommand, DeleteHouseholdCommand, HouseholdMembershipHandler,
+    LeaveHouseholdCommand, MembershipHandlerError, RemoveHouseholdMemberCommand,
+    RenameHouseholdCommand, TransferOwnerCommand,
 };
 use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, InputObject)]
 pub struct LeaveHouseholdInput {
+    household_id: ID,
+}
+
+#[derive(Clone, Debug, InputObject)]
+pub struct DeleteHouseholdInput {
     household_id: ID,
 }
 
@@ -42,6 +47,11 @@ pub struct LeaveHouseholdSuccess {
 }
 
 #[derive(Clone, Debug, SimpleObject)]
+pub struct DeleteHouseholdSuccess {
+    household_id: ID,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
 pub struct RemoveHouseholdMemberSuccess {
     household_id: ID,
 }
@@ -66,6 +76,12 @@ pub struct RenameHouseholdSuccess {
 
 #[derive(Clone, Debug, SimpleObject)]
 pub struct LeaveHouseholdUserError {
+    pub code: crate::MutationErrorCode,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct DeleteHouseholdUserError {
     pub code: crate::MutationErrorCode,
     pub message: String,
 }
@@ -98,6 +114,12 @@ pub struct RenameHouseholdUserError {
 pub enum LeaveHouseholdResult {
     Success(LeaveHouseholdSuccess),
     UserError(LeaveHouseholdUserError),
+}
+
+#[derive(Union)]
+pub enum DeleteHouseholdResult {
+    Success(DeleteHouseholdSuccess),
+    UserError(DeleteHouseholdUserError),
 }
 
 #[derive(Union)]
@@ -147,6 +169,34 @@ pub async fn leave_household(
         .into()),
         Err(error) => match user_error_code(&error) {
             Some(code) => Ok(leave_error(code).into()),
+            None => Err(crate::internal_error(error)),
+        },
+    }
+}
+
+pub async fn delete_household(
+    ctx: &Context<'_>,
+    input: DeleteHouseholdInput,
+) -> Result<DeleteHouseholdResult> {
+    let actor = crate::actor(ctx)?;
+    let household_id = match crate::decode_household_id(&input.household_id) {
+        Ok(id) => id,
+        Err(_) => return Ok(delete_error(crate::MutationErrorCode::BadInput).into()),
+    };
+    match ctx
+        .data::<Arc<dyn HouseholdMembershipHandler>>()?
+        .delete_household(DeleteHouseholdCommand {
+            actor_id: actor.0.to_string(),
+            household_id: household_id.to_string(),
+        })
+        .await
+    {
+        Ok(deleted) => Ok(DeleteHouseholdSuccess {
+            household_id: encode_node_id("Household", &deleted)?.into(),
+        }
+        .into()),
+        Err(error) => match user_error_code(&error) {
+            Some(code) => Ok(delete_error(code).into()),
             None => Err(crate::internal_error(error)),
         },
     }
@@ -308,6 +358,13 @@ fn error_message(code: crate::MutationErrorCode) -> String {
 
 fn leave_error(code: crate::MutationErrorCode) -> LeaveHouseholdUserError {
     LeaveHouseholdUserError {
+        code,
+        message: error_message(code),
+    }
+}
+
+fn delete_error(code: crate::MutationErrorCode) -> DeleteHouseholdUserError {
+    DeleteHouseholdUserError {
         code,
         message: error_message(code),
     }

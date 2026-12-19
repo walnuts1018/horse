@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use async_graphql::Result;
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use cross_context_application::node_financial_batch::{
     NodeFinancialBatchInput, NodeFinancialBatchProjection, NodeFinancialBatchQuery,
 };
@@ -13,6 +13,13 @@ use crate::{
     pool_mutations::{FundingScheduleCadence, FundingScheduleObject},
 };
 
+// 1ヶ月後を月末でクランプして返す。翌月1日に(日-1)日を足すと、1月31日が3月3日になるなど
+// 翌々月へはみ出し、予算の実績集計に翌々月の購入が混入する。
+pub(crate) fn next_month(now: DateTime<Utc>) -> Result<DateTime<Utc>> {
+    now.checked_add_months(chrono::Months::new(1))
+        .ok_or_else(|| crate::internal_error("invalid next month date"))
+}
+
 pub(crate) async fn load_node_financial_batch(
     query: &dyn NodeFinancialBatchQuery,
     household_ids: &[Uuid],
@@ -21,16 +28,7 @@ pub(crate) async fn load_node_financial_batch(
     loan_balance_ids: &[Uuid],
 ) -> Result<HashMap<(String, Uuid), Node>> {
     let now = Utc::now();
-    let next_month = if now.month() == 12 {
-        NaiveDate::from_ymd_opt(now.year() + 1, 1, 1)
-    } else {
-        NaiveDate::from_ymd_opt(now.year(), now.month() + 1, 1)
-    }
-    .ok_or_else(|| crate::internal_error("invalid next month"))?;
-    let end_date = next_month
-        .checked_add_signed(Duration::days(i64::from(now.day() - 1)))
-        .ok_or_else(|| crate::internal_error("invalid next month date"))?;
-    let period_end = DateTime::<Utc>::from_naive_utc_and_offset(end_date.and_time(now.time()), Utc);
+    let period_end = next_month(now)?;
     let projection = query
         .load(NodeFinancialBatchInput {
             household_ids: household_ids.to_vec(),
@@ -148,4 +146,30 @@ fn map_projection(
         );
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeZone, Utc};
+
+    use super::next_month;
+
+    #[test]
+    fn next_month_clamps_to_the_end_of_short_months() {
+        let january_31 = Utc.with_ymd_and_hms(2026, 1, 31, 12, 0, 0).unwrap();
+        assert_eq!(
+            next_month(january_31).unwrap(),
+            Utc.with_ymd_and_hms(2026, 2, 28, 12, 0, 0).unwrap()
+        );
+        let leap_january_31 = Utc.with_ymd_and_hms(2024, 1, 31, 12, 0, 0).unwrap();
+        assert_eq!(
+            next_month(leap_january_31).unwrap(),
+            Utc.with_ymd_and_hms(2024, 2, 29, 12, 0, 0).unwrap()
+        );
+        let december_31 = Utc.with_ymd_and_hms(2026, 12, 31, 12, 0, 0).unwrap();
+        assert_eq!(
+            next_month(december_31).unwrap(),
+            Utc.with_ymd_and_hms(2027, 1, 31, 12, 0, 0).unwrap()
+        );
+    }
 }

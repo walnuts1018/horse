@@ -1,4 +1,4 @@
-use super::load_document_header;
+use super::{load_document_header, parse_household_id, require_household_member};
 use chrono::Utc;
 use diesel::{ExpressionMethods, insert_into};
 use diesel_async::RunQueryDsl;
@@ -186,5 +186,114 @@ async fn uploaded_documents_are_deduplicated_within_each_household_without_extra
     let document: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(document["name"], "a-first.pdf");
     assert_eq!(document["duplicate"], true);
+    postgres.terminate().await.unwrap();
+}
+
+#[test]
+fn household_id_parsing_distinguishes_missing_or_malformed_ids_from_valid_ones() {
+    use axum::http::StatusCode;
+    use horse_graphql_api::node_id::{NodeKind, encode};
+
+    assert_eq!(
+        parse_household_id(None),
+        Err((StatusCode::BAD_REQUEST, "invalid household id"))
+    );
+    assert_eq!(
+        parse_household_id(Some("not-a-node-id")),
+        Err((StatusCode::BAD_REQUEST, "invalid household id"))
+    );
+    assert_eq!(
+        parse_household_id(Some(encode(NodeKind::Household, Uuid::nil()).as_str())),
+        Err((StatusCode::BAD_REQUEST, "invalid household id"))
+    );
+    let household_id = Uuid::now_v7();
+    assert_eq!(
+        parse_household_id(Some(encode(NodeKind::Household, household_id).as_str())),
+        Ok(household_id)
+    );
+}
+
+#[test]
+fn relay_uuid_decoding_rejects_nil_uuids_and_mismatched_kinds() {
+    use super::decode_relay_uuid;
+    use horse_graphql_api::node_id::{NodeKind, encode};
+
+    assert_eq!(
+        decode_relay_uuid(encode(NodeKind::Purchase, Uuid::nil()).as_str(), "Purchase"),
+        None
+    );
+    let purchase_id = Uuid::now_v7();
+    assert_eq!(
+        decode_relay_uuid(encode(NodeKind::Purchase, purchase_id).as_str(), "Purchase"),
+        Some(purchase_id)
+    );
+    assert_eq!(
+        decode_relay_uuid(
+            encode(NodeKind::PurchaseItem, purchase_id).as_str(),
+            "Purchase"
+        ),
+        None
+    );
+}
+
+#[tokio::test]
+async fn valid_household_id_without_membership_is_rejected_as_not_found() {
+    use axum::http::StatusCode;
+
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    let member_id = Uuid::now_v7();
+    let outsider_id = Uuid::now_v7();
+    let household_id = Uuid::now_v7();
+    let mut conn = pool.get().await.unwrap();
+    for (id, subject) in [
+        (member_id, "membership-member"),
+        (outsider_id, "membership-outsider"),
+    ] {
+        insert_into(members::table)
+            .values((
+                members::id.eq(id),
+                members::oidc_subject.eq(subject),
+                members::display_name.eq(subject),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+    insert_into(households::table)
+        .values((
+            households::id.eq(household_id),
+            households::name.eq("Membership household"),
+        ))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    insert_into(household_members::table)
+        .values((
+            household_members::household_id.eq(household_id),
+            household_members::member_id.eq(member_id),
+            household_members::role.eq("OWNER"),
+        ))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    assert!(
+        require_household_member(&mut conn, household_id, member_id)
+            .await
+            .is_ok()
+    );
+    let unjoined = require_household_member(&mut conn, household_id, outsider_id)
+        .await
+        .unwrap_err();
+    assert_eq!(unjoined.status(), StatusCode::NOT_FOUND);
+    let missing = require_household_member(&mut conn, Uuid::now_v7(), member_id)
+        .await
+        .unwrap_err();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    drop(conn);
     postgres.terminate().await.unwrap();
 }

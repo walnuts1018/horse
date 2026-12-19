@@ -1,6 +1,6 @@
 use async_graphql::{Context, Result};
 use bookkeeping_application::ledger_entry_batch_query::LedgerEntryBatchQuery;
-use chrono::{Datelike, Duration, NaiveDate, Utc};
+use chrono::Utc;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -47,19 +47,9 @@ pub(crate) async fn load(
         .map(|row| row.id)
         .collect::<Vec<_>>();
     let now = Utc::now();
-    let next_month = if now.month() == 12 {
-        NaiveDate::from_ymd_opt(now.year() + 1, 1, 1)
-    } else {
-        NaiveDate::from_ymd_opt(now.year(), now.month() + 1, 1)
-    }
-    .ok_or_else(|| crate::internal_error("invalid next month"))?;
-    let period_end = chrono::DateTime::<Utc>::from_naive_utc_and_offset(
-        next_month
-            .checked_add_signed(Duration::days(i64::from(now.day() - 1)))
-            .ok_or_else(|| crate::internal_error("invalid next month date"))?
-            .and_time(now.time()),
-        Utc,
-    );
+    // 期間は予算実績の絞り込みにのみ使われ、この呼び出しでは予算IDを渡さないため値自体は影響しないが、
+    // NodeFinancialBatchInputが期間を必須とするため正しい翌月境界を渡す。
+    let period_end = crate::node_financial_batch::next_month(now)?;
     let financial = ctx
         .data::<std::sync::Arc<
             dyn cross_context_application::node_financial_batch::NodeFinancialBatchQuery,

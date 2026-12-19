@@ -71,13 +71,36 @@ function matchesObservedDraft(observed, persisted, storageKey) {
   return mayReplaceDraft(observed, persisted, storageKey);
 }
 
+// アプリ本体と同じくAsia/Tokyoの壁時計で日時入力を扱う。ブラウザのタイムゾーンで変換すると送信日時がずれる。
+function tokyoDateTimeLocal(date = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en", {
+      timeZone: "Asia/Tokyo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(date)
+      .map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+function parseTokyoDateTimeLocal(value) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return undefined;
+  const withSeconds = value.length === 16 ? `${value}:00` : value;
+  const date = new Date(`${withSeconds}+09:00`);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 function emptyDraft(storageKey) {
-  const now = new Date();
-  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
   return {
     storageKey,
     merchant: "",
-    occurredAt: now.toISOString().slice(0, 16),
+    occurredAt: tokyoDateTimeLocal(),
     itemName: "",
     itemAmount: "",
     categoryId: "",
@@ -88,8 +111,8 @@ function emptyDraft(storageKey) {
 function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
   if (!scope.accounts.some(({ id }) => id === paymentAccountId))
     throw new Error("決済元を選んでください。");
-  const date = new Date(draft.occurredAt);
-  if (!Number.isFinite(date.getTime())) throw new Error("購入日時を確認してください。");
+  const date = parseTokyoDateTimeLocal(draft.occurredAt);
+  if (!date) throw new Error("購入日時を確認してください。");
   const rows = draft.items.slice();
   if (draft.itemName.trim() || draft.itemAmount.trim()) {
     rows.push({

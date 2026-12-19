@@ -1,9 +1,9 @@
-use std::{env, error::Error, net::SocketAddr, sync::Arc, time::Duration};
+use std::{error::Error, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::middleware;
 use horse_auth::{AuthConfig, AuthService};
 use horse_graphql_api::schema;
-use horse_http_api::{Config, McpGatewayConfig, mcp_gateway_router, router};
+use horse_http_api::{Config, mcp_gateway_router, router};
 use horse_object_storage::ObjectStore;
 use horse_observability::Telemetry;
 use horse_postgres_common::connect;
@@ -11,6 +11,9 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
+use crate::config::AppConfig;
+
+mod config;
 mod telemetry;
 
 #[tokio::main]
@@ -18,25 +21,18 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let telemetry = Telemetry::init("horse-api", filter)?;
 
-    let database_url = env::var("DATABASE_URL")?;
-    let port = env::var("PORT")
-        .ok()
-        .and_then(|value| value.parse::<u16>().ok())
-        .unwrap_or(8080);
-    let pool = connect(database_url).await?;
-    let public_origin = env::var("PUBLIC_ORIGIN").unwrap_or_default();
-    let frontend_origin = env::var("FRONTEND_ORIGIN").unwrap_or_default();
-    let gateway = configured_mcp_gateway(port, &public_origin)?;
-    let oidc_issuer = env::var("OIDC_ISSUER_URL").unwrap_or_default();
+    let config = AppConfig::from_env()?;
+    let pool = connect(config.database_url.clone()).await?;
+    let gateway = config.mcp_gateway;
     let auth = AuthService::new(
         pool.clone(),
         AuthConfig {
-            issuer_url: oidc_issuer.clone(),
-            client_id: env::var("OIDC_CLIENT_ID").unwrap_or_default(),
-            client_secret: env::var("OIDC_CLIENT_SECRET").unwrap_or_default(),
-            redirect_url: env::var("OIDC_REDIRECT_URL").unwrap_or_default(),
-            public_origin: public_origin.clone(),
-            frontend_origin: frontend_origin.clone(),
+            issuer_url: config.oidc.issuer_url,
+            client_id: config.oidc.client_id,
+            client_secret: config.oidc.client_secret,
+            redirect_url: config.oidc.redirect_url,
+            public_origin: config.public_origin.clone(),
+            frontend_origin: config.frontend_origin.clone(),
         },
     )
     .await?;
@@ -291,7 +287,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             None
         }
     };
-    let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await?;
+    let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], config.port))).await?;
     let mcp_service = if let Some((mcp_port, gateway_config)) = gateway {
         let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], mcp_port))).await?;
         Some((
@@ -308,8 +304,8 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         router(
             pool,
             Config {
-                public_origin,
-                frontend_origin,
+                public_origin: config.public_origin,
+                frontend_origin: config.frontend_origin,
                 auth,
                 object_store,
                 shutdown: Some(signal.clone()),
@@ -371,51 +367,5 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
-    }
-}
-
-fn configured_mcp_gateway(
-    web_port: u16,
-    public_origin: &str,
-) -> std::io::Result<Option<(u16, McpGatewayConfig)>> {
-    use std::io::{Error, ErrorKind};
-    let read = |name| optional_env(name).map_err(Error::other);
-    let Some(port) = read("MCP_GATEWAY_PORT")? else {
-        return Ok(None);
-    };
-    let port = port
-        .parse::<u16>()
-        .ok()
-        .filter(|port| *port != 0 && *port != web_port)
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::InvalidInput,
-                "MCP_GATEWAY_PORT must differ from PORT",
-            )
-        })?;
-    let origin = read("MCP_GATEWAY_PUBLIC_ORIGIN")?;
-    let backend_host = read("MCP_GATEWAY_HOST")?;
-    let required = |name| {
-        read(name)?
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, format!("{name} is required")))
-    };
-    let issuer = required("MCP_POMERIUM_ISSUER")?;
-    let audience = required("MCP_POMERIUM_AUDIENCE")?;
-    let jwks_url = required("MCP_POMERIUM_JWKS_URL")?;
-    let config = McpGatewayConfig::new(
-        origin.as_deref().unwrap_or(public_origin),
-        backend_host.as_deref(),
-        &issuer,
-        &audience,
-        &jwks_url,
-    )?;
-    Ok(Some((port, config)))
-}
-
-fn optional_env(name: &str) -> Result<Option<String>, env::VarError> {
-    match env::var(name) {
-        Ok(value) => Ok(Some(value)),
-        Err(env::VarError::NotPresent) => Ok(None),
-        Err(error) => Err(error),
     }
 }

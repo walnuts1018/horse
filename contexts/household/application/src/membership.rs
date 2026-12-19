@@ -2,8 +2,8 @@ use std::{future::Future, pin::Pin};
 
 use household_domain::membership::{self, ActorId, HouseholdId, MemberId};
 pub use household_domain::membership::{
-    AddHouseholdMemberDecision, MembershipChange, MembershipChangeDecision, MembershipError,
-    MembershipFacts, RenameHouseholdDecision,
+    AddHouseholdMemberDecision, DeleteHouseholdDecision, MembershipChange,
+    MembershipChangeDecision, MembershipError, MembershipFacts, RenameHouseholdDecision,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +48,12 @@ pub struct RenameHouseholdCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteHouseholdCommand {
+    pub actor_id: String,
+    pub household_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenamedHousehold {
     pub household_id: String,
     pub name: String,
@@ -88,6 +94,11 @@ pub trait HouseholdMembershipHandler: Send + Sync {
         &'a self,
         command: RenameHouseholdCommand,
     ) -> Pin<Box<dyn Future<Output = Result<RenamedHousehold, MembershipHandlerError>> + Send + 'a>>;
+
+    fn delete_household<'a>(
+        &'a self,
+        command: DeleteHouseholdCommand,
+    ) -> Pin<Box<dyn Future<Output = Result<String, MembershipHandlerError>> + Send + 'a>>;
 }
 
 pub trait LeaveHouseholdOperations {
@@ -195,4 +206,28 @@ pub async fn transfer_owner<O: TransferHouseholdOwnerOperations>(
         facts.target_role.as_deref(),
     )?;
     operations.persist(decision).await
+}
+
+pub trait DeleteHouseholdOperations {
+    type Error: From<MembershipError>;
+
+    async fn load_actor_role(
+        &mut self,
+        household_id: &str,
+        actor_id: &str,
+    ) -> Result<Option<String>, Self::Error>;
+    async fn delete(&mut self, decision: DeleteHouseholdDecision) -> Result<String, Self::Error>;
+}
+
+pub async fn delete_household<O: DeleteHouseholdOperations>(
+    operations: &mut O,
+    command: DeleteHouseholdCommand,
+) -> Result<String, O::Error> {
+    let actor_id = ActorId::new(&command.actor_id)?;
+    let household_id = HouseholdId::new(&command.household_id)?;
+    let actor_role = operations
+        .load_actor_role(&command.household_id, &command.actor_id)
+        .await?;
+    let decision = membership::decide_delete_household(actor_id, household_id, actor_role.as_deref())?;
+    operations.delete(decision).await
 }

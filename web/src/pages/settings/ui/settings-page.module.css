@@ -455,3 +455,24 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.dangerZone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid var(--danger, #b3261e);
+  border-radius: 8px;
+}
+
+.dangerZone b,
+.dangerZone small {
+  display: block;
+}
+
+.dangerZone small {
+  color: var(--muted);
+}

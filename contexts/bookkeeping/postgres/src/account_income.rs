@@ -277,7 +277,7 @@ pub async fn persist_record_account_income(
                     incomes::account_id.eq(account_id),
                     incomes::occurred_at.eq(input.occurred_at),
                     incomes::amount_yen.eq(decision.amount.value()),
-                    incomes::description.eq(&decision.description),
+                    incomes::description.eq(decision.description.as_str()),
                     incomes::created_at.eq(now),
                 ))
                 .returning((
@@ -433,7 +433,6 @@ pub async fn persist_link_statement_income(
                 statement_occurred_at: statement_occurred_at
                     .to_rfc3339_opts(SecondsFormat::AutoSi, true),
                 statement_kind: entry.kind,
-                bank_statement: true,
                 statement_has_region: entry.has_region,
             })
             .map_err(map_link_workflow_error)?;
@@ -496,7 +495,6 @@ async fn validate_statement_income_source<E: EvidenceOperations + ?Sized>(
             .to_rfc3339_opts(SecondsFormat::AutoSi, true),
         statement_occurred_at: statement_occurred_at.to_rfc3339_opts(SecondsFormat::AutoSi, true),
         statement_kind: entry.kind,
-        bank_statement: true,
         statement_has_region: entry.has_region,
     })
     .map_err(map_link_workflow_error)?;

@@ -207,10 +207,7 @@ pub async fn update_purchase(
             result: load_purchase(ctx, actor.0, value.household_id, value.purchase_id).await?,
         })
         .into()),
-        Err(error) => match purchase_edit_error(error)? {
-            Some(code) => Ok(update_error(code).into()),
-            None => unreachable!(),
-        },
+        Err(error) => Ok(update_error(purchase_edit_error(error)?).into()),
     }
 }
 
@@ -256,10 +253,7 @@ pub async fn update_purchase_item(
             };
             Ok(Box::new(UpdatePurchaseItemSuccess { result: item }).into())
         }
-        Err(error) => match purchase_edit_error(error)? {
-            Some(code) => Ok(update_item_error(code).into()),
-            None => unreachable!(),
-        },
+        Err(error) => Ok(update_item_error(purchase_edit_error(error)?).into()),
     }
 }
 
@@ -314,10 +308,7 @@ pub async fn bulk_update_purchase_items(
             }
             Ok(Box::new(BulkUpdatePurchaseItemsSuccess { items }).into())
         }
-        Err(error) => match purchase_edit_error(error)? {
-            Some(code) => Ok(bulk_update_error(code).into()),
-            None => unreachable!(),
-        },
+        Err(error) => Ok(bulk_update_error(purchase_edit_error(error)?).into()),
     }
 }
 
@@ -351,10 +342,7 @@ pub async fn bulk_delete_purchase_items(
                 .collect(),
         }
         .into()),
-        Err(error) => match purchase_edit_error(error)? {
-            Some(code) => Ok(bulk_delete_error(code).into()),
-            None => unreachable!(),
-        },
+        Err(error) => Ok(bulk_delete_error(purchase_edit_error(error)?).into()),
     }
 }
 
@@ -703,12 +691,12 @@ fn error_message(code: MutationErrorCode) -> String {
 
 fn purchase_edit_error(
     error: bookkeeping_application::purchase_edit_mutations::PurchaseEditFailure,
-) -> Result<Option<MutationErrorCode>> {
+) -> Result<MutationErrorCode> {
     use bookkeeping_application::purchase_edit_mutations::PurchaseEditFailure as Failure;
     match error {
-        Failure::InvalidInput => Ok(Some(MutationErrorCode::BadInput)),
-        Failure::NotFound => Ok(Some(MutationErrorCode::NotFound)),
-        Failure::Conflict => Ok(Some(MutationErrorCode::Conflict)),
+        Failure::InvalidInput => Ok(MutationErrorCode::BadInput),
+        Failure::NotFound => Ok(MutationErrorCode::NotFound),
+        Failure::Conflict => Ok(MutationErrorCode::Conflict),
         Failure::Infrastructure(error) => Err(crate::internal_error(error)),
     }
 }

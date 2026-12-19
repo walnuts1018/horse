@@ -29,8 +29,7 @@ export function purchaseChangeAffectsMembership(
   const hasField = (field: PurchaseChange["changedFields"][number]) =>
     change.changedFields.includes(field);
   const hasSearch = Boolean(filters.search?.trim());
-  const hasAmountFilter =
-    filters.minimumAmount !== undefined || filters.maximumAmount !== undefined;
+  const hasAmountFilter = filters.minimumAmount != null || filters.maximumAmount != null;
   const hasCategoryFilter = Boolean(filters.categoryId) || Boolean(filters.uncategorized);
   const hasPurchaseLevelFilter =
     Boolean(filters.origin) || Boolean(filters.reviewStatus) || filters.hasEvidence !== undefined;
@@ -40,8 +39,8 @@ export function purchaseChangeAffectsMembership(
     case "POSTED":
       return true;
     case "CORRECTED":
-      // 訂正は返金の合計だけを変え、金額絞り込みの対象額は変えない。
-      return !hasAmountFilter;
+      // 一覧は訂正額と返金可能額も表示するため、金額絞り込みの有無に関わらず再取得する。
+      return true;
     case "UPDATED":
       return (
         hasPurchaseLevelFilter ||

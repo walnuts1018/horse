@@ -26,6 +26,7 @@ import {
 } from "../../../shared/lib";
 import { useConfirm } from "../../../shared/ui";
 import { readLedgerPurchase } from "../api/read-ledger-purchase";
+import { loadConflictBaseline } from "./conflict-baseline";
 import {
   createLedgerItemDraft,
   ledgerItemFieldPatch,
@@ -253,10 +254,12 @@ export function useLedgerPurchaseEditor({
         (reason instanceof ApiError && reason.code === "CONFLICT") ||
         errorMessage(reason).toLowerCase().includes("conflict")
       ) {
-        try {
-          const latest = await latestPurchase(purchase.id);
-          await refresh();
-          if (latest) {
+        await loadConflictBaseline({
+          readLatest: () => latestPurchase(purchase.id),
+          refresh,
+          fallbackMessage: errorMessage(reason),
+          reportError: setEditError,
+          apply: (latest) => {
             installServerBaseline(latest, baselinePurchaseDraftRef.current);
             updateDirtyState();
             const serverItem = latest.items.find((candidate) => candidate.id === itemId);
@@ -285,10 +288,8 @@ export function useLedgerPurchaseEditor({
                 onDirtyChange(false);
               },
             });
-          } else setEditError(errorMessage(reason));
-        } catch {
-          setEditError(`${errorMessage(reason)}（最新の記録を取得できませんでした）`);
-        }
+          },
+        });
       } else setEditError(errorMessage(reason));
     } finally {
       savingPurchaseRef.current = false;
@@ -622,6 +623,7 @@ export function useLedgerPurchaseEditor({
     }
     savingPurchaseRef.current = true;
     setSavingPurchase(true);
+    setEditError("");
     let failed = false;
     try {
       await mutateSavePurchaseItemEdits({
@@ -653,67 +655,71 @@ export function useLedgerPurchaseEditor({
         (reason instanceof ApiError && reason.code === "CONFLICT") ||
         errorMessage(reason).toLowerCase().includes("conflict")
       ) {
-        const latest = await latestPurchase(purchase.id);
-        await refresh();
-        if (latest)
-          changeConflict({
-            label: "買い物と品目",
-            localValue: `${patch.merchant} · ${purchaseOccurredAtLabel(patch.occurredAt, purchase.datePrecision)}`,
-            serverValue: `${latest.merchant} · ${purchaseOccurredAtLabel(latest.occurredAt, latest.datePrecision)}`,
-            retry: async () => {
-              const latestItemRevisions = new Map(
-                latest.items.map((item) => [item.id, item.revision]),
-              );
-              setSavingPurchase(true);
-              savingPurchaseRef.current = true;
-              try {
-                await mutateSavePurchaseItemEdits({
-                  input: {
-                    purchaseId: latest.id,
-                    purchaseBaseRevision: latest.revision,
-                    ...(hasPurchaseChanges ? { purchasePatch } : {}),
-                    items: items.map((item) =>
-                      Object.assign({}, item, {
-                        baseRevision: latestItemRevisions.get(item.itemId) ?? item.baseRevision,
-                      }),
-                    ),
-                  },
-                });
-                await refresh();
-                const refreshed = await latestPurchase(latest.id);
-                if (refreshed) installServerBaseline(refreshed, purchaseDraft);
-                const savedSnapshot = ledgerPurchaseEditorSnapshot(purchaseDraft, itemDrafts);
-                initialDraftSnapshot.current = savedSnapshot;
-                const hasLaterChanges = isLedgerPurchaseEditorDirty(
-                  savedSnapshot,
-                  latestPurchaseDraft.current,
-                  latestItemDrafts.current,
+        await loadConflictBaseline({
+          readLatest: () => latestPurchase(purchase.id),
+          refresh,
+          fallbackMessage: errorMessage(reason),
+          reportError: setEditError,
+          apply: (latest) =>
+            changeConflict({
+              label: "買い物と品目",
+              localValue: `${patch.merchant} · ${purchaseOccurredAtLabel(patch.occurredAt, purchase.datePrecision)}`,
+              serverValue: `${latest.merchant} · ${purchaseOccurredAtLabel(latest.occurredAt, latest.datePrecision)}`,
+              retry: async () => {
+                const latestItemRevisions = new Map(
+                  latest.items.map((item) => [item.id, item.revision]),
                 );
-                setDirty(hasLaterChanges);
+                setSavingPurchase(true);
+                savingPurchaseRef.current = true;
+                try {
+                  await mutateSavePurchaseItemEdits({
+                    input: {
+                      purchaseId: latest.id,
+                      purchaseBaseRevision: latest.revision,
+                      ...(hasPurchaseChanges ? { purchasePatch } : {}),
+                      items: items.map((item) =>
+                        Object.assign({}, item, {
+                          baseRevision: latestItemRevisions.get(item.itemId) ?? item.baseRevision,
+                        }),
+                      ),
+                    },
+                  });
+                  await refresh();
+                  const refreshed = await latestPurchase(latest.id);
+                  if (refreshed) installServerBaseline(refreshed, purchaseDraft);
+                  const savedSnapshot = ledgerPurchaseEditorSnapshot(purchaseDraft, itemDrafts);
+                  initialDraftSnapshot.current = savedSnapshot;
+                  const hasLaterChanges = isLedgerPurchaseEditorDirty(
+                    savedSnapshot,
+                    latestPurchaseDraft.current,
+                    latestItemDrafts.current,
+                  );
+                  setDirty(hasLaterChanges);
+                  changeConflict(null);
+                  onDirtyChange(hasLaterChanges);
+                } catch (retryError) {
+                  // 競合解決の再送はイベントハンドラから呼ばれるため、失敗を放置すると未処理のrejectになる。
+                  setEditError(errorMessage(retryError));
+                } finally {
+                  savingPurchaseRef.current = false;
+                  setSavingPurchase(false);
+                }
+              },
+              discard: async () => {
+                await refresh();
                 changeConflict(null);
-                onDirtyChange(hasLaterChanges);
-              } catch (retryError) {
-                // 競合解決の再送はイベントハンドラから呼ばれるため、失敗を放置すると未処理のrejectになる。
-                setEditError(errorMessage(retryError));
-              } finally {
-                savingPurchaseRef.current = false;
-                setSavingPurchase(false);
-              }
-            },
-            discard: async () => {
-              await refresh();
-              changeConflict(null);
-              setEditing(null);
-              inlineItemIdRef.current = null;
-              initialDraftSnapshot.current = null;
-              latestPurchaseDraft.current = null;
-              baselinePurchaseRef.current = null;
-              baselinePurchaseDraftRef.current = null;
-              baselineItemDraftsRef.current = {};
-              setDirty(false);
-              onDirtyChange(false);
-            },
-          });
+                setEditing(null);
+                inlineItemIdRef.current = null;
+                initialDraftSnapshot.current = null;
+                latestPurchaseDraft.current = null;
+                baselinePurchaseRef.current = null;
+                baselinePurchaseDraftRef.current = null;
+                baselineItemDraftsRef.current = {};
+                setDirty(false);
+                onDirtyChange(false);
+              },
+            }),
+        });
       } else setEditError(errorMessage(reason));
     } finally {
       savingPurchaseRef.current = false;

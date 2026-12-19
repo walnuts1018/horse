@@ -171,6 +171,13 @@ export function App() {
     setNotice({ message, kind });
     noticeTimeout.current = window.setTimeout(() => setNotice(null), 3200);
   }, []);
+  // アンマウント後にタイマーが発火してsetNoticeを呼ばないよう、保留中の通知タイマーを破棄する。
+  useEffect(
+    () => () => {
+      if (noticeTimeout.current !== undefined) window.clearTimeout(noticeTimeout.current);
+    },
+    [],
+  );
 
   const session = useHouseholdSession({
     householdId,
@@ -290,7 +297,6 @@ export function App() {
       }))
     )
       return;
-    clearOfflineDraftScope();
     if (hadUnsavedChanges) unsavedChangesRegistry.clearAll();
     setLoggingOut(true);
     try {
@@ -299,6 +305,9 @@ export function App() {
         credentials: "include",
       });
       if (!response.ok) throw new Error("ログアウトできませんでした");
+      // ログアウトが成功したときだけオフライン下書きのスコープを消す。
+      // 失敗時に消すと、ログイン状態が続いているのにオフライン画面から下書きが見えなくなる。
+      clearOfflineDraftScope();
       unsavedChangesRegistry.clearAll();
       window.location.reload();
     } catch (reason) {
@@ -558,32 +567,25 @@ export function App() {
             </div>
             <div className="topbar-actions">
               {isMobileViewport === true && renderHouseholdMenu("mobile-household-chip")}
-              {syncLabel && (
-                <Link
-                  className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
-                  to="/households/$householdId/new"
-                  params={{ householdId: householdId ?? "" }}
-                  onClick={(event) => {
-                    if (!household) {
-                      event.preventDefault();
-                      return;
-                    }
-                    onNavigateToPurchase();
-                  }}
-                  aria-label={syncLabel}
-                  aria-disabled={!household}
-                  tabIndex={household ? undefined : -1}
-                >
-                  {!outbox.online ? (
-                    <WifiOff size={15} />
-                  ) : failedOutboxCount ? (
-                    <AlertCircle size={15} />
-                  ) : (
-                    <CloudUpload size={15} />
-                  )}
-                  <span>{syncLabel}</span>
-                </Link>
-              )}
+              {syncLabel &&
+                (householdId && household ? (
+                  <Link
+                    className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
+                    to="/households/$householdId/new"
+                    params={{ householdId }}
+                    onClick={onNavigateToPurchase}
+                    aria-label={syncLabel}
+                  >
+                    {syncPillContent}
+                  </Link>
+                ) : (
+                  <span
+                    className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
+                    aria-label={syncLabel}
+                  >
+                    {syncPillContent}
+                  </span>
+                ))}
             </div>
           </header>
           {outbox.reloadMessage && (
@@ -596,6 +598,7 @@ export function App() {
           )}
           {pendingInvitation && (
             <section className="invitation-prompt" aria-label="家計簿への招待">
+              <p>家計簿への招待が届いています。参加しますか？</p>
               <button
                 className="button button-primary"
                 type="button"

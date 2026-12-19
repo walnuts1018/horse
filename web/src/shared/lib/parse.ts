@@ -29,11 +29,8 @@ export function parseDateTimeInput(value: string): string | null {
   return date.toISOString();
 }
 
-/** UTCのISO日時をAsia/Tokyoのdatetime-local入力値へ変換する。 */
-export function formatTokyoDateTimeLocal(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const parts = Object.fromEntries(
+const tokyoDateTimeParts = (date: Date) =>
+  Object.fromEntries(
     new Intl.DateTimeFormat("en", {
       timeZone: "Asia/Tokyo",
       year: "numeric",
@@ -46,7 +43,21 @@ export function formatTokyoDateTimeLocal(iso: string): string {
       .formatToParts(date)
       .map((part) => [part.type, part.value]),
   );
+
+/** UTCのISO日時をAsia/Tokyoのdatetime-local入力値へ変換する。 */
+export function formatTokyoDateTimeLocal(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = tokyoDateTimeParts(date);
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+/** UTCのISO日時をAsia/Tokyoのdate入力値(YYYY-MM-DD)へ変換する。 */
+export function formatTokyoDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = tokyoDateTimeParts(date);
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 /** Asia/Tokyoのdatetime-local入力値をUTCのISO文字列へ変換する。不正な日時はnullを返す。 */

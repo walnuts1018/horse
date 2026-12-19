@@ -6,7 +6,8 @@ use diesel::{
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use horse_household_change::UiChangeDescriptor;
 use household_application::membership::{
-    AddHouseholdMemberCommand, AddedHouseholdMember, HouseholdMembershipHandler,
+    AddHouseholdMemberCommand, AddedHouseholdMember, DeleteHouseholdCommand,
+    DeleteHouseholdDecision, DeleteHouseholdOperations, HouseholdMembershipHandler,
     LeaveHouseholdCommand, MembershipChange, MembershipChangeDecision, MembershipError,
     MembershipFacts, MembershipHandlerError, RemoveHouseholdMemberCommand, RenameHouseholdCommand,
     RenamedHousehold, TransferHouseholdOwnerOperations, TransferOwnerCommand,
@@ -110,6 +111,18 @@ impl HouseholdMembershipHandler for PostgresHouseholdMembership {
             rename_household_inner(&self.pool, command)
                 .await
                 .map_err(|error| to_handler_error(map_workflow_failure(error)))
+        })
+    }
+
+    fn delete_household<'a>(
+        &'a self,
+        command: DeleteHouseholdCommand,
+    ) -> Pin<Box<dyn Future<Output = Result<String, MembershipHandlerError>> + Send + 'a>> {
+        Box::pin(async move {
+            delete_household_workflow(&self.pool, command)
+                .await
+                .map(|change| change.household_id)
+                .map_err(to_handler_error)
         })
     }
 }
@@ -334,6 +347,51 @@ impl TransferHouseholdOwnerOperations for PostgresMembershipOperations<'_> {
     }
 }
 
+impl DeleteHouseholdOperations for PostgresMembershipOperations<'_> {
+    type Error = HouseholdMembershipError;
+
+    async fn load_actor_role(
+        &mut self,
+        household_id: &str,
+        actor_id: &str,
+    ) -> Result<Option<String>, Self::Error> {
+        use public::{household_members as members, households};
+        let household_id = parse_uuid(household_id, "household_id")?;
+        let actor_id = parse_uuid(actor_id, "actor_id")?;
+        // 削除対象の世帯行を先にロックし、権限確認から削除までの間に別の変更が割り込まないようにする。
+        households::table
+            .filter(households::id.eq(household_id))
+            .for_update()
+            .select(households::id)
+            .first::<Uuid>(&mut *self.conn)
+            .await
+            .optional()?
+            .ok_or(HouseholdMembershipError::HouseholdNotFound)?;
+        members::table
+            .filter(members::household_id.eq(household_id))
+            .filter(members::member_id.eq(actor_id))
+            .filter(members::left_at.is_null())
+            .select(members::role)
+            .first::<String>(&mut *self.conn)
+            .await
+            .optional()
+            .map_err(Into::into)
+    }
+
+    async fn delete(&mut self, decision: DeleteHouseholdDecision) -> Result<String, Self::Error> {
+        use public::households;
+        let household_id = decision.household_id.value();
+        // 家計簿に属する行は households への外部キーが ON DELETE CASCADE なので、世帯行の削除でまとめて消える。
+        let deleted = diesel::delete(households::table.filter(households::id.eq(household_id)))
+            .execute(&mut *self.conn)
+            .await?;
+        if deleted != 1 {
+            return Err(HouseholdMembershipError::HouseholdNotFound);
+        }
+        Ok(household_id.to_string())
+    }
+}
+
 pub async fn leave_household(
     pool: &PgPool,
     command: LeaveHouseholdCommand,
@@ -555,10 +613,39 @@ async fn rename_household_inner(
         .await
 }
 
+pub async fn delete_household_workflow(
+    pool: &PgPool,
+    command: DeleteHouseholdCommand,
+) -> Result<PersistedMembershipChange, WorkflowFailure<MembershipError, HouseholdMembershipError>> {
+    delete_household_inner(pool, command)
+        .await
+        .map_err(map_workflow_failure)
+}
+
+async fn delete_household_inner(
+    pool: &PgPool,
+    command: DeleteHouseholdCommand,
+) -> Result<PersistedMembershipChange, HouseholdMembershipError> {
+    let mut pooled = pool
+        .get()
+        .await
+        .map_err(|error| HouseholdMembershipError::Pool(error.to_string()))?;
+    (*pooled)
+        .transaction::<PersistedMembershipChange, HouseholdMembershipError, _>(async |conn| {
+            let mut operations = PostgresMembershipOperations::new(conn);
+            let household_id = household_application::membership::delete_household(
+                &mut operations,
+                command,
+            )
+            .await?;
+            Ok(PersistedMembershipChange { household_id })
+        })
+        .await
+}
+
 fn map_workflow_failure(
     error: HouseholdMembershipError,
-) -> WorkflowFailure<MembershipError, HouseholdMembershipError> {
-    match error {
+) -> WorkflowFailure<MembershipError, HouseholdMembershipError> {    match error {
         HouseholdMembershipError::InvalidUuid(_) => {
             WorkflowFailure::Decision(MembershipError::InvalidIdentifier)
         }

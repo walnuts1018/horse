@@ -28,6 +28,7 @@ import { errorMessage } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { readObservationMatches, type ObservationMatch } from "../api/observation/matches";
 import { readLinkablePurchases } from "../api/read-linkable-purchases";
+import { LatestRequest } from "../model/latest-request";
 
 type LinkMode =
   | "purchase_evidence"
@@ -115,6 +116,8 @@ export function ObservationLinker({
   const [candidatePages, setCandidatePages] = useState<
     Partial<Record<CandidateMode, CandidatePageInfo>>
   >({});
+  // モード切替で複数の取得が並行するため、最新のリクエストだけを状態へ反映する。
+  const [requests] = useState(() => new LatestRequest());
 
   const { mutate: correctPurchaseFromStatement } = useCorrectPurchaseFromStatementMutation();
   const { mutate: linkRefundCorrection } = useLinkStatementRefundCorrectionMutation();
@@ -125,6 +128,9 @@ export function ObservationLinker({
   useEffect(() => () => onDirtyChange(observationId, false), [observationId, onDirtyChange]);
 
   const discard = () => {
+    requests.invalidate();
+    setLoading(false);
+    setCandidateLoading(false);
     setOpen(false);
     setSelectedPurchaseId("");
     setSelectedMatches(new Set());
@@ -138,8 +144,13 @@ export function ObservationLinker({
   };
 
   const loadCandidatesForMode = async (targetMode: LinkMode, after?: string) => {
+    const requestId = requests.begin();
+    const isCurrent = () => requests.isCurrent(requestId);
+    // 前の取得が残したフラグを最新リクエストが引き継がないよう、開始時に両方リセットする。
+    setLoading(false);
+    setCandidateLoading(false);
     if (targetMode === "purchase_evidence" || targetMode === "purchase_correction") {
-      if (purchases.length > 0 || loading) return;
+      if (purchases.length > 0) return;
       setLoading(true);
       setError("");
       try {
@@ -147,20 +158,21 @@ export function ObservationLinker({
           readObservationMatches(observation.documentId, observation.sourceReference),
           readLinkablePurchases(household.id, ""),
         ]);
+        if (!isCurrent()) return;
         setMatches(observationMatches);
         setPurchases(purchasePage.purchases);
         setPurchaseSearchTerm("");
         setPurchaseAfter(purchasePage.after);
         setPurchaseHasNextPage(purchasePage.hasNextPage);
       } catch (reason) {
-        setError(errorMessage(reason));
+        if (isCurrent()) setError(errorMessage(reason));
       } finally {
-        setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
       return;
     }
 
-    if (loading || candidateLoading || (!after && candidatePages[targetMode])) return;
+    if (!after && candidatePages[targetMode]) return;
     if (after) setCandidateLoading(true);
     else setLoading(true);
     setError("");
@@ -178,6 +190,7 @@ export function ObservationLinker({
           },
           { fetchPolicy: "network-only" },
         ).toPromise();
+        if (!isCurrent()) return;
         if (!result) throw new Error("返金訂正候補を読み込めませんでした");
         const page = result.statementRefundCorrections;
         pageInfo = page.pageInfo;
@@ -195,6 +208,7 @@ export function ObservationLinker({
           variables,
           { fetchPolicy: "network-only" },
         ).toPromise();
+        if (!isCurrent()) return;
         if (!result) throw new Error("送金・返済候補を読み込めませんでした");
         pageInfo = result.ledger.pageInfo;
         const transfers = result.ledger.edges
@@ -212,6 +226,7 @@ export function ObservationLinker({
           variables,
           { fetchPolicy: "network-only" },
         ).toPromise();
+        if (!isCurrent()) return;
         if (!result) throw new Error("口座移動候補を読み込めませんでした");
         const page = result.accountMovements;
         pageInfo = page.pageInfo;
@@ -229,6 +244,7 @@ export function ObservationLinker({
           variables,
           { fetchPolicy: "network-only" },
         ).toPromise();
+        if (!isCurrent()) return;
         if (!result) throw new Error("外部入金候補を読み込めませんでした");
         const page = result.accountIncomes;
         pageInfo = page.pageInfo;
@@ -242,10 +258,12 @@ export function ObservationLinker({
       }
       setCandidatePages((current) => ({ ...current, [targetMode]: pageInfo }));
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (isCurrent()) setError(errorMessage(reason));
     } finally {
-      if (after) setCandidateLoading(false);
-      else setLoading(false);
+      if (isCurrent()) {
+        setLoading(false);
+        setCandidateLoading(false);
+      }
     }
   };
 

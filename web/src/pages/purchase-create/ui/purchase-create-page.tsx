@@ -7,6 +7,8 @@ import { readHouseholdPurchases } from "../../../entities/purchase";
 import { type Household, type Purchase } from "../../../shared/api";
 import {
   errorMessage,
+  formatTokyoDateTimeLocal,
+  parseTokyoDateTimeLocal,
   usePurchaseOutbox,
   type PurchaseDraft,
   formatYen,
@@ -34,11 +36,8 @@ import { PurchaseItemsComposer } from "./purchase-items-composer";
 import "./purchase-create-page.css";
 import styles from "./purchase-create-page.module.css";
 
-const localDateTime = () => {
-  const now = new Date();
-  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-  return now.toISOString().slice(0, 16);
-};
+// 送信時に parseTokyoDateTimeLocal で解釈する値なので、初期値もAsia/Tokyoの壁時計で揃える。
+const localDateTime = () => formatTokyoDateTimeLocal(new Date().toISOString());
 const sum = (numbers: number[]) => numbers.reduce((total, value) => total + value, 0);
 
 type PurchaseCreatePageProps = {
@@ -409,15 +408,18 @@ function PurchaseCreatePageContent({
       setSharing(false);
     }
   };
-  const purchaseDate = new Date(occurredAt);
-  const dateSummary = Number.isNaN(purchaseDate.getTime())
-    ? "日時未設定"
-    : purchaseDate.toLocaleString("ja-JP", {
+  // occurredAtはAsia/Tokyoの壁時計なので、ブラウザのタイムゾーンで解釈すると表示がずれる。
+  const occurredAtIso = parseTokyoDateTimeLocal(occurredAt);
+  const purchaseDate = occurredAtIso ? new Date(occurredAtIso) : null;
+  const dateSummary = purchaseDate
+    ? purchaseDate.toLocaleString("ja-JP", {
+        timeZone: "Asia/Tokyo",
         month: "numeric",
         day: "numeric",
         hour: "2-digit",
         minute: "2-digit",
-      });
+      })
+    : "日時未設定";
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (

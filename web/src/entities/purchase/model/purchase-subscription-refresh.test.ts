@@ -52,11 +52,25 @@ describe("purchaseChangeAffectsMembership", () => {
     ).toBe(true);
   });
 
-  it("does not refetch amount-filtered lists when a purchase correction changes only refund totals", () => {
+  it("refetches corrections even when an amount filter is active", () => {
     const corrected = purchaseChange("CORRECTED", ["CORRECTION"]);
 
-    expect(purchaseChangeAffectsMembership(corrected, { minimumAmount: 100 })).toBe(false);
-    expect(purchaseChangeAffectsMembership(corrected, { maximumAmount: 500 })).toBe(false);
+    expect(purchaseChangeAffectsMembership(corrected, { minimumAmount: 100 })).toBe(true);
+    expect(purchaseChangeAffectsMembership(corrected, { maximumAmount: 500 })).toBe(true);
+  });
+
+  it("treats null amount bounds as no amount filter", () => {
+    const noAmountFilter = { minimumAmount: null, maximumAmount: null };
+
+    expect(purchaseChangeAffectsMembership(itemUpdated(["AMOUNT_YEN"]), noAmountFilter)).toBe(
+      false,
+    );
+    expect(
+      purchaseChangeAffectsMembership(itemUpdated(["AMOUNT_YEN"]), {
+        ...noAmountFilter,
+        minimumAmount: 100,
+      }),
+    ).toBe(true);
   });
 });
 

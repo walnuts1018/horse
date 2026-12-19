@@ -283,7 +283,7 @@ pub async fn persist_record_account_movement(
                     movements::from_account_id.eq(from_account_id),
                     movements::to_account_id.eq(to_account_id),
                     movements::amount_yen.eq(decision.amount.value()),
-                    movements::description.eq(&decision.description),
+                    movements::description.eq(decision.description.as_str()),
                     movements::created_at.eq(now),
                 ))
                 .returning((
@@ -462,7 +462,6 @@ impl StatementMovementEntry {
             .map_err(|_| AccountMovementPersistenceError::StatementMovementMismatch)?
             .with_timezone(&Utc);
         Ok(StatementMovementObservation {
-            bank_statement: true,
             has_region: self.has_region,
             kind: self.kind.clone(),
             amount_yen: self.amount_yen,
@@ -504,7 +503,7 @@ async fn validate_record_statement_source<E: EvidenceOperations + ?Sized>(
         kind: decision.kind,
         occurred_at_unix_micros: occurred_at.timestamp_micros(),
         amount,
-        description: decision.description.clone(),
+        description: decision.description.as_str().to_owned(),
         accounting_period: decision.accounting_period.clone(),
         statement_source: Some(source.clone()),
     })
@@ -699,9 +698,6 @@ fn map_statement_workflow_error(
     use bookkeeping_domain::account_movement::AccountMovementError as WorkflowError;
 
     match error {
-        WorkflowError::StatementNotBankMovement => {
-            AccountMovementPersistenceError::StatementIsNotBankMovement
-        }
         WorkflowError::StatementMovementMismatch | WorkflowError::StatementAccountMismatch => {
             AccountMovementPersistenceError::StatementMovementMismatch
         }

@@ -1,8 +1,6 @@
-use crate::{OpenAccountingPeriod, PositiveYen};
+use crate::{Description, OpenAccountingPeriod, PositiveYen};
 
 use crate::{AccountId, MemberId, Side};
-
-const MAX_DESCRIPTION_BYTES: usize = 240;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountMovementKind {
@@ -62,7 +60,6 @@ pub struct StatementMovementSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatementMovementObservation {
-    pub bank_statement: bool,
     pub has_region: bool,
     pub kind: String,
     pub amount_yen: i64,
@@ -111,7 +108,7 @@ pub struct RecordAccountMovementDecision {
     pub kind: AccountMovementKind,
     pub occurred_at_unix_micros: i64,
     pub amount: PositiveYen,
-    pub description: String,
+    pub description: Description,
     pub accounting_period: OpenAccountingPeriod,
     pub journal_lines: [AccountMovementJournalLine; 2],
     pub changed_fields: [&'static str; 5],
@@ -126,7 +123,6 @@ pub enum AccountMovementError {
     InvalidDescription,
     AmountOutOfRange,
     InvalidStatementSource,
-    StatementNotBankMovement,
     StatementMovementMismatch,
     StatementAccountMismatch,
 }
@@ -138,9 +134,8 @@ pub fn decide_record_account_movement(
         return Err(AccountMovementError::AmountOutOfRange);
     }
     let trimmed_description = command.description.trim();
-    if trimmed_description.len() > MAX_DESCRIPTION_BYTES {
-        return Err(AccountMovementError::InvalidDescription);
-    }
+    let parsed_description = Description::parse(trimmed_description)
+        .map_err(|_| AccountMovementError::InvalidDescription)?;
     if command.from_account_id == command.to_account_id {
         return Err(AccountMovementError::SameAccount);
     }
@@ -177,9 +172,10 @@ pub fn decide_record_account_movement(
     }
 
     let description = if trimmed_description.is_empty() {
-        command.kind.as_str().to_owned()
+        Description::parse(command.kind.as_str())
+            .map_err(|_| AccountMovementError::InvalidDescription)?
     } else {
-        trimmed_description.to_owned()
+        parsed_description
     };
     Ok(RecordAccountMovementDecision {
         actor_id: command.actor_id,
@@ -269,9 +265,6 @@ fn validate_statement_movement(
     {
         return Err(AccountMovementError::InvalidStatementSource);
     }
-    if !statement.bank_statement {
-        return Err(AccountMovementError::StatementNotBankMovement);
-    }
     if !statement.has_region {
         return Err(AccountMovementError::StatementMovementMismatch);
     }
@@ -344,7 +337,7 @@ mod tests {
             decide_record_account_movement(command(AccountMovementKind::Transfer)).unwrap();
         assert_eq!(decision.journal_lines[0].side, Side::Debit);
         assert_eq!(decision.journal_lines[1].side, Side::Credit);
-        assert_eq!(decision.description, "transfer");
+        assert_eq!(decision.description.as_str(), "transfer");
     }
 
     #[test]
@@ -360,7 +353,6 @@ mod tests {
     #[test]
     fn statement_transfer_checks_signed_direction_and_amount() {
         let statement = StatementMovementObservation {
-            bank_statement: true,
             has_region: true,
             kind: "ACCOUNT_TRANSFER".to_owned(),
             amount_yen: -500,

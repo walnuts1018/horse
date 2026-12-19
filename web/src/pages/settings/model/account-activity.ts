@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import { makeIdempotencyKey, MutationUserError } from "../../../shared/api";
-import { errorMessage, parsePositiveYen, parseTokyoDateTimeLocal } from "../../../shared/lib";
+import {
+  errorMessage,
+  formatTokyoDateTimeLocal,
+  parsePositiveYen,
+  parseTokyoDateTimeLocal,
+} from "../../../shared/lib";
 import {
   readAccountActivity,
   readMoreAccountIncomes,
@@ -22,15 +27,9 @@ import {
   type AccountMovementIntent,
 } from "./pending-account-mutations";
 
-const localDateTime = () => {
-  const date = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000);
-  return date.toISOString().slice(0, 16);
-};
-
-const localDateTimeFromIso = (value: string) => {
-  const date = new Date(Date.parse(value) - new Date().getTimezoneOffset() * 60_000);
-  return date.toISOString().slice(0, 16);
-};
+// 入力欄も送信時の parseTokyoDateTimeLocal もAsia/Tokyoとして扱うため、初期値と復元値も同じ基準で作る。
+const localDateTime = () => formatTokyoDateTimeLocal(new Date().toISOString());
+const localDateTimeFromIso = (value: string) => formatTokyoDateTimeLocal(value);
 
 export function useAccountActivity({
   householdId,

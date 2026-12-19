@@ -303,7 +303,13 @@ impl SubscriptionQuery for PostgresSubscriptionQuery {
         )
         .await
         .map(|_| true)
-        .map_err(|error| format!("{error:?}"))
+        .or_else(|error| match error {
+            // 非存在と未認可を同じ結果にすることで、呼び出し元がIDの存在有無を区別できないようにする。
+            bookkeeping_postgres::shared_draft::SharedPurchaseDraftPersistenceError::DraftNotFound => {
+                Ok(false)
+            }
+            error => Err(format!("{error:?}")),
+        })
     }
 }
 

@@ -428,23 +428,31 @@ pub async fn review_purchase(
             MutationErrorCode::Conflict,
             "最新の会計を読み込んでから再試行してください。",
         )),
-        Err(WorkflowFailure::Decision(Rejection::ClosedPeriod)) => Ok(review_error(
-            MutationErrorCode::Conflict,
-            "締め済み期間の会計は訂正仕訳で変更してください。",
-        )),
-        Err(WorkflowFailure::Decision(rejection)) => Ok(review_error(
-            MutationErrorCode::BadInput,
-            match rejection {
-                Rejection::InvalidInput => "入力を確認してください。",
-                Rejection::MissingItems => "会計に品目を追加してください。",
-                Rejection::AllocationMismatch => "品目の負担配分と金額を一致させてください。",
-                Rejection::PaymentMismatch => "決済の合計と品目の合計を一致させてください。",
-                Rejection::UnknownPayment => {
-                    "決済を入力するか、支払い方法が未確認であることを明示してください。"
+        Err(WorkflowFailure::Decision(rejection)) => {
+            let (code, message) = match rejection {
+                Rejection::ClosedPeriod => (
+                    MutationErrorCode::Conflict,
+                    "締め済み期間の会計は訂正仕訳で変更してください。",
+                ),
+                Rejection::InvalidInput => (MutationErrorCode::BadInput, "入力を確認してください。"),
+                Rejection::MissingItems => {
+                    (MutationErrorCode::BadInput, "会計に品目を追加してください。")
                 }
-                Rejection::ClosedPeriod => unreachable!(),
-            },
-        )),
+                Rejection::AllocationMismatch => (
+                    MutationErrorCode::BadInput,
+                    "品目の負担配分と金額を一致させてください。",
+                ),
+                Rejection::PaymentMismatch => (
+                    MutationErrorCode::BadInput,
+                    "決済の合計と品目の合計を一致させてください。",
+                ),
+                Rejection::UnknownPayment => (
+                    MutationErrorCode::BadInput,
+                    "決済を入力するか、支払い方法が未確認であることを明示してください。",
+                ),
+            };
+            Ok(review_error(code, message))
+        }
         Err(WorkflowFailure::Infrastructure(error)) => Err(crate::internal_error(error)),
     }
 }

@@ -92,9 +92,22 @@ pub async fn sleep_retry_backoff(attempt: u32) {
     tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
 }
 
-pub async fn with_serializable_retry<T, E>(
+#[derive(Clone, Copy)]
+enum IsolationLevel {
+    ReadCommitted,
+    Serializable,
+}
+
+/// トランザクション分離レベルを指定して、直列化失敗・デッドロック時にリトライする。
+/// リトライ待機の前にコネクションをプールへ返すため、競合が続いても他のリクエストがプールを枯渇しない。
+/// 呼び出し元が持つ可変状態はcontextとして渡す。クロージャに捕捉させると、接続のライフタイムに対する
+/// 高階トレイト境界を満たせず、状態の借用がfutureに残ってしまうため。
+async fn with_isolation_retry<T, E, C>(
     pool: &PgPool,
+    isolation_level: IsolationLevel,
+    context: &mut C,
     mut operation: impl for<'connection> FnMut(
+        &'connection mut C,
         &'connection mut AsyncPgConnection,
     ) -> Pin<
         Box<dyn Future<Output = Result<T, TransactionError<E>>> + Send + 'connection>,
@@ -103,16 +116,22 @@ pub async fn with_serializable_retry<T, E>(
 where
     T: Send,
     E: Send,
+    C: Send,
 {
     const MAX_ATTEMPTS: u32 = 4;
     let mut attempt = 0_u32;
     loop {
         let mut pooled = pool.get().await.map_err(TransactionError::Pool)?;
-        let result = pooled
-            .build_transaction()
-            .serializable()
-            .run(async |conn| operation(conn).await)
-            .await;
+        let result = {
+            let transaction = pooled.build_transaction();
+            let mut transaction = match isolation_level {
+                IsolationLevel::ReadCommitted => transaction.read_committed(),
+                IsolationLevel::Serializable => transaction.serializable(),
+            };
+            transaction
+                .run(async |conn| operation(context, conn).await)
+                .await
+        };
         match result {
             Err(TransactionError::Database(ref err))
                 if attempt + 1 < MAX_ATTEMPTS && is_retryable_serialization_or_deadlock(err) =>
@@ -125,6 +144,42 @@ where
             other => return other,
         }
     }
+}
+
+pub async fn with_serializable_retry<T, E, C>(
+    pool: &PgPool,
+    context: &mut C,
+    operation: impl for<'connection> FnMut(
+        &'connection mut C,
+        &'connection mut AsyncPgConnection,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<T, TransactionError<E>>> + Send + 'connection>,
+    > + Send,
+) -> Result<T, TransactionError<E>>
+where
+    T: Send,
+    E: Send,
+    C: Send,
+{
+    with_isolation_retry(pool, IsolationLevel::Serializable, context, operation).await
+}
+
+pub async fn with_read_committed_retry<T, E, C>(
+    pool: &PgPool,
+    context: &mut C,
+    operation: impl for<'connection> FnMut(
+        &'connection mut C,
+        &'connection mut AsyncPgConnection,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<T, TransactionError<E>>> + Send + 'connection>,
+    > + Send,
+) -> Result<T, TransactionError<E>>
+where
+    T: Send,
+    E: Send,
+    C: Send,
+{
+    with_isolation_retry(pool, IsolationLevel::ReadCommitted, context, operation).await
 }
 
 pub async fn connect(database_url: impl Into<String>) -> Result<PgPool, PoolError> {

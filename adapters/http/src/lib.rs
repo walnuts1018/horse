@@ -46,37 +46,78 @@ struct ApiState {
 }
 
 pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Router {
+    let state = ApiState {
+        pool,
+        config,
+        graphql_schema,
+    };
+    // Origin検証をルート定義側で強制し、状態変更ルートを追加したときに各ハンドラで呼び忘れないようにする。
+    let same_origin = axum::middleware::from_fn_with_state(state.clone(), require_same_origin);
     Router::new()
-        .route("/graphql", get(graphql_ws).post(graphql))
+        .route(
+            "/graphql",
+            get(graphql_ws).post(graphql).layer(same_origin.clone()),
+        )
         .route("/healthz", get(health))
         .route("/readyz", get(ready))
         .route("/auth/login", get(login))
         .route("/auth/callback", get(callback))
         .route("/auth/me", get(me))
-        .route("/auth/logout", axum::routing::post(logout))
+        .route(
+            "/auth/logout",
+            axum::routing::post(logout).layer(same_origin.clone()),
+        )
         .route(
             "/documents",
             get(list_documents)
-                .post(upload_document)
+                .post(upload_document.layer(same_origin.clone()))
                 .layer(axum::extract::DefaultBodyLimit::max(42 << 20)),
         )
         .route("/documents/{id}/content", get(document_content))
         .route("/documents/{id}/matches", get(document_matches))
         .route(
             "/documents/{id}",
-            get(read_document).delete(delete_document),
+            get(read_document).delete(delete_document.layer(same_origin.clone())),
         )
-        .route("/documents/{id}/confirm", post(confirm_document_evidence))
+        .route(
+            "/documents/{id}/confirm",
+            post(confirm_document_evidence).layer(same_origin.clone()),
+        )
         .route("/events", get(events))
         .route(
             "/purchases/{id}/evidence",
-            get(read_purchase_evidence).post(link_purchase_evidence),
+            get(read_purchase_evidence).post(link_purchase_evidence.layer(same_origin.clone())),
         )
-        .with_state(ApiState {
-            pool,
-            config,
-            graphql_schema,
-        })
+        .with_state(state)
+}
+
+/// 状態変更を伴うリクエストのOriginを検証するミドルウェア。
+async fn require_same_origin(
+    State(state): State<ApiState>,
+    request: Request<Body>,
+    next: axum::middleware::Next,
+) -> Response {
+    if !same_origin(request.headers(), &state.config) {
+        return (StatusCode::FORBIDDEN, "request origin rejected").into_response();
+    }
+    next.run(request).await
+}
+
+/// Cookieセッションから認証済み主体を取り出すExtractor。
+/// ハンドラの引数で要求するため、認証解決を個別に呼び忘れない。
+struct SessionPrincipal(horse_auth::Principal);
+
+impl axum::extract::FromRequestParts<ApiState> for SessionPrincipal {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &ApiState,
+    ) -> Result<Self, Self::Rejection> {
+        require_session_principal(state, &parts.headers)
+            .await
+            .map(SessionPrincipal)
+    }
 }
 
 async fn graphql_ws(
@@ -85,10 +126,6 @@ async fn graphql_ws(
     protocol: GraphQLProtocol,
     websocket: WebSocketUpgrade,
 ) -> Response {
-    if !same_origin(&headers, &state.config) {
-        return (StatusCode::FORBIDDEN, "request origin rejected").into_response();
-    }
-
     if state.config.auth.is_none() {
         return unauthenticated_graphql();
     }
@@ -131,10 +168,6 @@ async fn graphql_ws(
 }
 
 async fn graphql(State(state): State<ApiState>, request: Request<Body>) -> Response {
-    if !same_origin(request.headers(), &state.config) {
-        return (StatusCode::FORBIDDEN, "request origin rejected").into_response();
-    }
-
     if state.config.auth.is_none() {
         return unauthenticated_graphql();
     }
@@ -299,17 +332,15 @@ async fn callback(
 }
 
 fn callback_error_response(error: OidcError, state_clear: &Cookie) -> Response {
-    if let OidcError::InvalidGrant { ref redirect_to } = error {
-        tracing::warn!(
-            status = StatusCode::SEE_OTHER.as_u16(),
-            "OIDC authorization code rejected; restarting login"
-        );
-        return restart_login_response(redirect_to, state_clear);
-    }
-
     let status = match &error {
+        OidcError::InvalidGrant { redirect_to } => {
+            tracing::warn!(
+                status = StatusCode::SEE_OTHER.as_u16(),
+                "OIDC authorization code rejected; restarting login"
+            );
+            return restart_login_response(redirect_to, state_clear);
+        }
         OidcError::InvalidResponse | OidcError::InvalidState => StatusCode::BAD_REQUEST,
-        OidcError::InvalidGrant { .. } => unreachable!(),
         OidcError::AuthenticationFailed | OidcError::SessionExpired => StatusCode::UNAUTHORIZED,
         OidcError::TransientProvider(_) => {
             tracing::error!(error = ?error, "OIDC callback provider request failed");
@@ -393,24 +424,44 @@ async fn health() -> StatusCode {
     StatusCode::OK
 }
 
+/// 世帯メンバーであることを確認する。
+/// 構文上有効なhouseholdIdに対してのみ呼ばれるため、404は未所属または世帯の不存在を表し、DB障害は503にする。
+async fn require_household_member(
+    connection: &mut diesel_async::AsyncPgConnection,
+    household_id: uuid::Uuid,
+    member_id: uuid::Uuid,
+) -> Result<(), Response> {
+    use horse_postgres_common::schema::public::household_members;
+    let member = household_members::table
+        .filter(household_members::household_id.eq(household_id))
+        .filter(household_members::member_id.eq(member_id))
+        .filter(household_members::left_at.is_null())
+        .select(household_members::member_id)
+        .first::<uuid::Uuid>(connection)
+        .await;
+    match member {
+        Ok(_) => Ok(()),
+        Err(diesel::result::Error::NotFound) => {
+            Err((StatusCode::NOT_FOUND, "household not found").into_response())
+        }
+        Err(error) => {
+            tracing::error!(error = ?error, "Household membership lookup failed");
+            Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
+        }
+    }
+}
+
 async fn upload_document(
     State(state): State<ApiState>,
-    headers: HeaderMap,
+    SessionPrincipal(principal): SessionPrincipal,
     mut multipart: Multipart,
 ) -> Response {
-    if !same_origin(&headers, &state.config) {
-        return (StatusCode::FORBIDDEN, "request origin rejected").into_response();
-    }
     let Some(store) = &state.config.object_store else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             "document storage unavailable",
         )
             .into_response();
-    };
-    let principal = match require_session_principal(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
     };
 
     let mut household_id = None;
@@ -426,8 +477,16 @@ async fn upload_document(
         };
         let name = field.name().unwrap_or_default().to_owned();
         match name.as_str() {
-            "householdId" => household_id = field.text().await.ok(),
-            "sourceKind" => source_kind = field.text().await.ok(),
+            "householdId" => match field.text().await {
+                Ok(value) => household_id = Some(value),
+                Err(_) => {
+                    return (StatusCode::BAD_REQUEST, "invalid household id").into_response();
+                }
+            },
+            "sourceKind" => match field.text().await {
+                Ok(value) => source_kind = Some(value),
+                Err(_) => return (StatusCode::BAD_REQUEST, "invalid source kind").into_response(),
+            },
             "file" => {
                 filename = field.file_name().unwrap_or_default().to_owned();
                 content_type = field.content_type().unwrap_or_default().to_owned();
@@ -441,9 +500,9 @@ async fn upload_document(
             _ => {}
         }
     }
-    let household_id = match household_id.and_then(|value| uuid::Uuid::parse_str(&value).ok()) {
-        Some(id) => id,
-        None => return (StatusCode::NOT_FOUND, "household not found").into_response(),
+    let household_id = match parse_household_id(household_id.as_deref()) {
+        Ok(id) => id,
+        Err((status, message)) => return (status, message).into_response(),
     };
     let source_kind = match source_kind.as_deref() {
         Some("receipt" | "order" | "email" | "card" | "bank") => source_kind.unwrap_or_default(),
@@ -456,7 +515,6 @@ async fn upload_document(
         Some(mime_type) => mime_type,
         None => return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
     };
-    use horse_postgres_common::schema::public::household_members;
     let mut pooled = match state.pool.get().await {
         Ok(pooled) => pooled,
         Err(error) => {
@@ -464,22 +522,10 @@ async fn upload_document(
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
-    let member = household_members::table
-        .filter(household_members::household_id.eq(household_id))
-        .filter(household_members::member_id.eq(principal.member_id))
-        .filter(household_members::left_at.is_null())
-        .select(household_members::member_id)
-        .first::<uuid::Uuid>(&mut *pooled)
-        .await;
-    match member {
-        Ok(_) => {}
-        Err(diesel::result::Error::NotFound) => {
-            return (StatusCode::NOT_FOUND, "household not found").into_response();
-        }
-        Err(error) => {
-            tracing::error!(error = ?error, "Document household membership lookup failed");
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
+    if let Err(response) =
+        require_household_member(&mut pooled, household_id, principal.member_id).await
+    {
+        return response;
     }
     drop(pooled);
     let (object_key, sha256) = match store.put(household_id, mime_type, &data).await {
@@ -562,19 +608,12 @@ async fn delete_unreferenced_object(pool: &PgPool, store: &ObjectStore, object_k
 
 async fn list_documents(
     State(state): State<ApiState>,
-    headers: HeaderMap,
+    SessionPrincipal(principal): SessionPrincipal,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    let principal = match require_session_principal(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
-    let household_id = match query
-        .get("householdId")
-        .and_then(|value| decode_household_id(value))
-    {
-        Some(id) => id,
-        None => return (StatusCode::NOT_FOUND, "household not found").into_response(),
+    let household_id = match parse_household_id(query.get("householdId").map(String::as_str)) {
+        Ok(id) => id,
+        Err(response) => return response.into_response(),
     };
     let first = match query.get("first") {
         None => 50,
@@ -637,24 +676,15 @@ async fn list_documents(
         },
         None => None,
     };
-    use horse_postgres_common::schema::public::{household_members, source_documents};
+    use horse_postgres_common::schema::public::source_documents;
     let mut pooled = match state.pool.get().await {
         Ok(pooled) => pooled,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let member = household_members::table
-        .filter(household_members::household_id.eq(household_id))
-        .filter(household_members::member_id.eq(principal.member_id))
-        .filter(household_members::left_at.is_null())
-        .select(household_members::member_id)
-        .first::<uuid::Uuid>(&mut *pooled)
-        .await;
-    match member {
-        Ok(_) => {}
-        Err(diesel::result::Error::NotFound) => {
-            return (StatusCode::NOT_FOUND, "household not found").into_response();
-        }
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    if let Err(response) =
+        require_household_member(&mut pooled, household_id, principal.member_id).await
+    {
+        return response;
     }
     let mut documents_query = source_documents::table
         .filter(source_documents::household_id.eq(household_id))
@@ -1151,133 +1181,13 @@ fn decode_document_cursor(
     Some((created_at, id))
 }
 
-async fn document_relationships(
-    connection: &mut diesel_async::AsyncPgConnection,
-    household_id: uuid::Uuid,
-    document_id: uuid::Uuid,
-) -> Result<(Vec<Value>, Vec<Value>, Option<Value>), diesel::result::Error> {
-    use horse_postgres_common::schema::public::{
-        purchase_corrections, source_document_attachments, source_documents,
-    };
-    let confirmation_rows =
-        load_latest_confirmed_sources(connection, household_id, &[document_id]).await?;
-    let correction_ids = confirmation_rows
-        .iter()
-        .filter_map(|row| row.correction_id)
-        .collect::<Vec<_>>();
-    let corrections_by_id = if correction_ids.is_empty() {
-        std::collections::HashMap::new()
-    } else {
-        purchase_corrections::table
-            .filter(purchase_corrections::household_id.eq(household_id))
-            .filter(purchase_corrections::id.eq_any(correction_ids))
-            .select((purchase_corrections::id, purchase_corrections::purchase_id))
-            .load::<(uuid::Uuid, uuid::Uuid)>(connection)
-            .await?
-            .into_iter()
-            .collect::<std::collections::HashMap<_, _>>()
-    };
-    let confirmations = confirmation_rows
-        .into_iter()
-        .map(|source| {
-            let resolved_purchase = source.purchase_id.or_else(|| {
-                source
-                    .correction_id
-                    .and_then(|id| corrections_by_id.get(&id).copied())
-            });
-            let mut confirmation = json!({
-                "sourceReference": source.source_reference,
-                "purchaseId": resolved_purchase.map(|id| id.to_string()).unwrap_or_default(),
-            });
-            if let Some(id) = source.correction_id {
-                confirmation["correctionId"] = json!(id);
-            }
-            if let Some(id) = source.account_movement_id {
-                confirmation["accountMovementId"] = json!(id);
-            }
-            if let Some(id) = source.account_income_id {
-                confirmation["accountIncomeId"] = json!(id);
-            }
-            if let Some(id) = source.transfer_id {
-                confirmation["transferId"] = json!(id);
-            }
-            confirmation
-        })
-        .collect::<Vec<_>>();
-    let children = source_document_attachments::table
-        .filter(source_document_attachments::household_id.eq(household_id))
-        .filter(source_document_attachments::parent_document_id.eq(document_id))
-        .order_by(source_document_attachments::attachment_index.asc())
-        .select((
-            source_document_attachments::child_document_id,
-            source_document_attachments::filename,
-            source_document_attachments::mime_type,
-        ))
-        .load::<(uuid::Uuid, String, String)>(connection)
-        .await?;
-    let child_ids = children
-        .iter()
-        .map(|(child_id, _, _)| *child_id)
-        .collect::<Vec<_>>();
-    let child_names = if child_ids.is_empty() {
-        std::collections::HashMap::new()
-    } else {
-        source_documents::table
-            .filter(source_documents::household_id.eq(household_id))
-            .filter(source_documents::id.eq_any(&child_ids))
-            .select((source_documents::id, source_documents::original_filename))
-            .load::<(uuid::Uuid, String)>(connection)
-            .await?
-            .into_iter()
-            .collect::<std::collections::HashMap<_, _>>()
-    };
-    let mut attachments = Vec::with_capacity(children.len());
-    for (child_id, filename, mime_type) in children {
-        attachments.push(json!({
-            "id": child_id,
-            "name": child_names.get(&child_id).cloned().unwrap_or_default(),
-            "filename": filename,
-            "mimeType": mime_type
-        }));
-    }
-    let parent_relation = source_document_attachments::table
-        .filter(source_document_attachments::household_id.eq(household_id))
-        .filter(source_document_attachments::child_document_id.eq(document_id))
-        .order_by(source_document_attachments::parent_document_id.asc())
-        .order_by(source_document_attachments::attachment_index.asc())
-        .select((
-            source_document_attachments::parent_document_id,
-            source_document_attachments::filename,
-            source_document_attachments::attachment_index,
-        ))
-        .first::<(uuid::Uuid, String, i32)>(connection)
-        .await
-        .optional()?;
-    let attachment_parent = if let Some((parent_id, filename, index)) = parent_relation {
-        let name = source_documents::table
-            .filter(source_documents::household_id.eq(household_id))
-            .filter(source_documents::id.eq(parent_id))
-            .select(source_documents::original_filename)
-            .first::<String>(connection)
-            .await?;
-        Some(json!({"id": parent_id, "name": name, "filename": filename, "index": index}))
-    } else {
-        None
-    };
-    Ok((confirmations, attachments, attachment_parent))
-}
-
 async fn read_document(
     State(state): State<ApiState>,
     Path(raw_id): Path<String>,
-    headers: HeaderMap,
+    SessionPrincipal(principal): SessionPrincipal,
 ) -> Response {
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
-    };
-    let principal = match require_session_principal(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
     };
     document_representation(&state.pool, principal.member_id, document_id, false).await
 }
@@ -1288,7 +1198,6 @@ async fn document_representation(
     document_id: uuid::Uuid,
     duplicate: bool,
 ) -> Response {
-    use horse_postgres_common::schema::public::evidence_links;
     let mut pooled = match pool.get().await {
         Ok(pooled) => pooled,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -1299,28 +1208,26 @@ async fn document_representation(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let has_evidence = diesel::select(diesel::dsl::exists(
-        evidence_links::table
-            .filter(evidence_links::household_id.eq(household_id))
-            .filter(evidence_links::source_document_id.eq(document_id)),
-    ))
-    .get_result::<bool>(&mut *pooled)
-    .await;
-    let has_evidence = match has_evidence {
-        Ok(value) => value,
+    // 一覧と単一取得でJSONの形がずれないよう、関連情報は一覧と同じバッチ処理から取り出す。
+    let batch = match load_document_list_batch(&mut pooled, household_id, &[document_id]).await {
+        Ok(batch) => batch,
         Err(error) => {
-            tracing::error!(error = ?error, "Document evidence lookup failed");
+            tracing::error!(error = ?error, "Document relationships lookup failed");
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
-    let (confirmations, attachments, attachment_parent) =
-        match document_relationships(&mut pooled, household_id, document_id).await {
-            Ok(relationships) => relationships,
-            Err(error) => {
-                tracing::error!(error = ?error, "Document relationships lookup failed");
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-            }
-        };
+    let has_evidence = batch.evidence_doc_ids.contains(&document_id);
+    let confirmations = batch
+        .confirmations_by_doc
+        .get(&document_id)
+        .cloned()
+        .unwrap_or_default();
+    let attachments = batch
+        .attachments_by_doc
+        .get(&document_id)
+        .cloned()
+        .unwrap_or_default();
+    let attachment_parent = batch.parent_by_doc.get(&document_id).cloned();
     let mut document = json!({
         "id": document_id,
         "householdId": household_id,
@@ -1387,20 +1294,13 @@ async fn load_document_header(
 async fn delete_document(
     State(state): State<ApiState>,
     Path(raw_id): Path<String>,
-    headers: HeaderMap,
+    SessionPrincipal(principal): SessionPrincipal,
 ) -> Response {
-    if !same_origin(&headers, &state.config) {
-        return (StatusCode::FORBIDDEN, "request origin rejected").into_response();
-    }
     let Some(store) = &state.config.object_store else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
-    };
-    let principal = match require_session_principal(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
     };
     use horse_postgres_common::schema::public::{
         evidence_links, household_members, source_confirmations, source_document_attachments,
@@ -1414,7 +1314,15 @@ async fn delete_document(
         .transaction::<(String, Option<String>), diesel::result::Error, _>(async |conn| {
             let document = source_documents::table
                 .filter(source_documents::id.eq(document_id))
+                // 所属を確認する前に他世帯の行をロックしないよう、取得条件自体にメンバーシップを含める。
+                .filter(diesel::dsl::exists(
+                    household_members::table
+                        .filter(household_members::household_id.eq(source_documents::household_id))
+                        .filter(household_members::member_id.eq(principal.member_id))
+                        .filter(household_members::left_at.is_null()),
+                ))
                 .for_update()
+                .of(source_documents::table)
                 .select((
                     source_documents::household_id,
                     source_documents::object_key,
@@ -1424,17 +1332,6 @@ async fn delete_document(
                 .first::<(uuid::Uuid, String, Option<String>, Value)>(conn)
                 .await?;
             let household_id = document.0;
-            let member_exists = diesel::select(diesel::dsl::exists(
-                household_members::table
-                    .filter(household_members::household_id.eq(household_id))
-                    .filter(household_members::member_id.eq(principal.member_id))
-                    .filter(household_members::left_at.is_null()),
-            ))
-            .get_result::<bool>(conn)
-            .await?;
-            if !member_exists {
-                return Err(diesel::result::Error::NotFound);
-            }
             let has_evidence = diesel::select(diesel::dsl::exists(
                 evidence_links::table
                     .filter(evidence_links::household_id.eq(household_id))
@@ -1525,18 +1422,15 @@ async fn delete_document(
 }
 
 fn decode_household_id(value: &str) -> Option<uuid::Uuid> {
-    if let Ok(id) = uuid::Uuid::parse_str(value) {
-        return Some(id);
-    }
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    let decoded = URL_SAFE_NO_PAD.decode(value).ok()?;
-    let separator = decoded.iter().position(|byte| *byte == b':')?;
-    let (type_name, payload) = decoded.split_at(separator);
-    let payload = &payload[1..];
-    if type_name != b"Household" || payload.len() != 16 {
-        return None;
-    }
-    uuid::Uuid::from_slice(payload).ok()
+    horse_graphql_api::node_id::decode(value, horse_graphql_api::node_id::NodeKind::Household).ok()
+}
+
+/// householdIdを取り出す。
+/// 欠落や形式不正はクライアントの入力不備なので400とし、存在しない世帯の404と区別する。
+fn parse_household_id(value: Option<&str>) -> Result<uuid::Uuid, (StatusCode, &'static str)> {
+    value
+        .and_then(decode_household_id)
+        .ok_or((StatusCode::BAD_REQUEST, "invalid household id"))
 }
 
 fn document_mime(filename: &str, declared: &str, data: &[u8]) -> Option<&'static str> {
@@ -1574,17 +1468,13 @@ fn document_mime(filename: &str, declared: &str, data: &[u8]) -> Option<&'static
 async fn document_content(
     State(state): State<ApiState>,
     Path(raw_id): Path<String>,
-    headers: HeaderMap,
+    SessionPrincipal(principal): SessionPrincipal,
 ) -> Response {
     let Some(store) = &state.config.object_store else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
-    };
-    let principal = match require_session_principal(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
     };
     use horse_postgres_common::schema::public::{household_members, source_documents};
     let mut pooled = match state.pool.get().await {
@@ -1662,14 +1552,10 @@ fn build_document_content_response(data: Vec<u8>, mime_type: &str) -> Response {
 async fn read_purchase_evidence(
     State(state): State<ApiState>,
     Path(raw_purchase_id): Path<String>,
-    headers: HeaderMap,
+    SessionPrincipal(principal): SessionPrincipal,
 ) -> Response {
     let Some(purchase_id) = decode_relay_uuid(&raw_purchase_id, "Purchase") else {
         return StatusCode::NOT_FOUND.into_response();
-    };
-    let principal = match require_session_principal(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
     };
     use horse_postgres_common::schema::public::{
         evidence_links, household_members, purchases, source_documents,
@@ -1768,25 +1654,11 @@ async fn read_purchase_evidence(
 }
 
 fn decode_relay_uuid(value: &str, expected_type: &str) -> Option<uuid::Uuid> {
-    if let Ok(id) = uuid::Uuid::parse_str(value) {
-        return Some(id);
-    }
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    let bytes = URL_SAFE_NO_PAD.decode(value).ok()?;
-    let separator = bytes.iter().position(|byte| *byte == b':')?;
-    let (type_name, payload) = bytes.split_at(separator);
-    if type_name != expected_type.as_bytes() || payload.len() != 17 || payload[0] != b':' {
-        return None;
-    }
-    uuid::Uuid::from_slice(&payload[1..]).ok()
+    horse_graphql_api::node_id::decode_str(value, expected_type).ok()
 }
 
 fn encode_relay_uuid(type_name: &str, id: uuid::Uuid) -> String {
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    let mut bytes = type_name.as_bytes().to_vec();
-    bytes.push(b':');
-    bytes.extend_from_slice(id.as_bytes());
-    URL_SAFE_NO_PAD.encode(bytes)
+    horse_graphql_api::node_id::encode_str(type_name, id).0
 }
 
 /// JSONの任意文字列フィールドを読む。
@@ -1802,12 +1674,9 @@ fn optional_string_field<'a>(value: &'a Value, field: &str) -> Result<Option<&'a
 async fn confirm_document_evidence(
     State(state): State<ApiState>,
     Path(raw_document_id): Path<String>,
-    headers: HeaderMap,
+    SessionPrincipal(principal): SessionPrincipal,
     Json(input): Json<Value>,
 ) -> Response {
-    if !same_origin(&headers, &state.config) {
-        return (StatusCode::FORBIDDEN, "request origin rejected").into_response();
-    }
     let Some(document_id) = uuid::Uuid::parse_str(&raw_document_id).ok() else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -1835,10 +1704,6 @@ async fn confirm_document_evidence(
         .and_then(|value| decode_relay_uuid(value, "Purchase"));
     let Some(purchase_id) = purchase_id else {
         return (StatusCode::BAD_REQUEST, "invalid evidence confirmation").into_response();
-    };
-    let principal = match require_session_principal(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
     };
     confirm_purchase_sources(&state, purchase_id, principal.member_id, vec![source]).await
 }
@@ -1877,15 +1742,11 @@ const RECONCILIATION_MATCH_LIMIT: usize = 20;
 async fn document_matches(
     State(state): State<ApiState>,
     Path(raw_id): Path<String>,
-    headers: HeaderMap,
+    SessionPrincipal(principal): SessionPrincipal,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
-    };
-    let principal = match require_session_principal(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
     };
     use horse_postgres_common::schema::public::{
         household_members, source_documents, source_observations,
@@ -2546,12 +2407,9 @@ fn valid_evidence_source(source: &Value) -> bool {
 async fn link_purchase_evidence(
     State(state): State<ApiState>,
     Path(raw_purchase_id): Path<String>,
-    headers: HeaderMap,
+    SessionPrincipal(principal): SessionPrincipal,
     Json(input): Json<Value>,
 ) -> Response {
-    if !same_origin(&headers, &state.config) {
-        return (StatusCode::FORBIDDEN, "request origin rejected").into_response();
-    }
     let Some(purchase_id) = decode_relay_uuid(&raw_purchase_id, "Purchase") else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -2564,10 +2422,6 @@ async fn link_purchase_evidence(
     if sources.iter().any(|source| !valid_evidence_source(source)) {
         return (StatusCode::BAD_REQUEST, "invalid evidence source").into_response();
     }
-    let principal = match require_session_principal(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return response,
-    };
     confirm_purchase_sources(&state, purchase_id, principal.member_id, sources.clone()).await
 }
 
@@ -2589,21 +2443,18 @@ async fn confirm_purchase_sources(
         .transaction::<i64, diesel::result::Error, _>(async |conn| {
             let (household_id, revision) = purchases::table
                 .filter(purchases::id.eq(purchase_id))
+                // 所属を確認する前に他世帯の行をロックしないよう、取得条件自体にメンバーシップを含める。
+                .filter(diesel::dsl::exists(
+                    household_members::table
+                        .filter(household_members::household_id.eq(purchases::household_id))
+                        .filter(household_members::member_id.eq(member_id))
+                        .filter(household_members::left_at.is_null()),
+                ))
                 .for_update()
+                .of(purchases::table)
                 .select((purchases::household_id, purchases::revision))
                 .first::<(uuid::Uuid, i64)>(conn)
                 .await?;
-            let member_exists = diesel::select(diesel::dsl::exists(
-                household_members::table
-                    .filter(household_members::household_id.eq(household_id))
-                    .filter(household_members::member_id.eq(member_id))
-                    .filter(household_members::left_at.is_null()),
-            ))
-            .get_result::<bool>(conn)
-            .await?;
-            if !member_exists {
-                return Err(diesel::result::Error::NotFound);
-            }
             for source in &sources {
                 let document_id = source
                     .get("documentId")
@@ -2755,20 +2606,122 @@ type EventRow = (
     chrono::DateTime<chrono::Utc>,
 );
 
+pub(crate) struct EventsStreamState {
+    pool: PgPool,
+    household_id: uuid::Uuid,
+    member_id: uuid::Uuid,
+    session_token_hash: [u8; 32],
+    cursor: i64,
+    pending: std::collections::VecDeque<EventRow>,
+    retry_delay: std::time::Duration,
+}
+
+impl EventsStreamState {
+    pub(crate) fn new(
+        pool: PgPool,
+        household_id: uuid::Uuid,
+        member_id: uuid::Uuid,
+        session_token_hash: [u8; 32],
+        cursor: i64,
+    ) -> Self {
+        Self {
+            pool,
+            household_id,
+            member_id,
+            session_token_hash,
+            cursor,
+            pending: std::collections::VecDeque::new(),
+            retry_delay: std::time::Duration::from_secs(1),
+        }
+    }
+
+    pub(crate) fn retry_delay(&self) -> std::time::Duration {
+        self.retry_delay
+    }
+
+    fn reset_retry_delay(&mut self) {
+        self.retry_delay = std::time::Duration::from_secs(1);
+    }
+
+    fn take_retry_delay(&mut self) -> std::time::Duration {
+        let delay = self.retry_delay;
+        // 一時的なDB障害で全接続が同じ間隔で再試行すると負荷が集中するため、上限付きで間隔を広げる。
+        self.retry_delay = (self.retry_delay * 2).min(std::time::Duration::from_secs(5));
+        delay
+    }
+
+    pub(crate) async fn next_event(&mut self) -> Option<Result<Event, Infallible>> {
+        if self.pending.is_empty() {
+            match self.pool.get().await {
+                Ok(mut connection) => {
+                    let events = load_event_batch(
+                        &mut connection,
+                        self.household_id,
+                        self.member_id,
+                        &self.session_token_hash,
+                        self.cursor,
+                    )
+                    .await;
+                    drop(connection);
+                    match events {
+                        // アクセス権がなくなっていれば行が返らないため、ストリームを終了する。
+                        Ok((false, _)) => return None,
+                        Ok((true, events)) => {
+                            self.reset_retry_delay();
+                            self.pending.extend(events);
+                        }
+                        Err(error) => {
+                            // 一時的なDBエラーで切断すると全クライアントが再接続を繰り返すため、接続を維持して再試行する。
+                            tracing::warn!(error = ?error, "Event stream polling failed; retrying");
+                            tokio::time::sleep(self.take_retry_delay()).await;
+                            return Some(Ok(Event::default().comment("keepalive")));
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(error = ?error, "Event stream connection unavailable; retrying");
+                    tokio::time::sleep(self.take_retry_delay()).await;
+                    return Some(Ok(Event::default().comment("keepalive")));
+                }
+            }
+        }
+
+        if let Some((event_cursor, event_type, entity_id, revision, changed_fields, created_at)) =
+            self.pending.pop_front()
+        {
+            let event = json!({
+                "cursor": event_cursor,
+                "type": event_type,
+                "entityId": entity_id,
+                "revision": revision,
+                "changedFields": changed_fields.iter().flatten().collect::<Vec<_>>(),
+                "occurredAt": created_at,
+            });
+            let stream_event = Event::default()
+                .id(event_cursor.to_string())
+                .json_data(event)
+                .unwrap_or_else(|_| Event::default().comment("event encoding failed"));
+            self.cursor = event_cursor;
+            return Some(Ok(stream_event));
+        }
+
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        Some(Ok(Event::default().comment("keepalive")))
+    }
+}
+
 #[allow(clippy::result_large_err)]
 async fn events(
     State(state): State<ApiState>,
+    SessionPrincipal(principal): SessionPrincipal,
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response, Response> {
     if headers.contains_key(header::ORIGIN) && !same_origin(&headers, &state.config) {
         return Err(StatusCode::FORBIDDEN.into_response());
     }
-    let principal = require_session_principal(&state, &headers).await?;
-    let household_id = query
-        .get("householdId")
-        .and_then(|value| decode_household_id(value))
-        .ok_or_else(|| (StatusCode::NOT_FOUND, "household not found").into_response())?;
+    let household_id = parse_household_id(query.get("householdId").map(String::as_str))
+        .map_err(|(status, message)| (status, message).into_response())?;
     match event_access_valid(
         &state.pool,
         household_id,
@@ -2806,72 +2759,15 @@ async fn events(
     if cursor < 0 {
         return Err((StatusCode::BAD_REQUEST, "invalid event cursor").into_response());
     }
-    struct EventsStreamState {
-        pool: horse_postgres_common::PgPool,
-        household_id: uuid::Uuid,
-        member_id: uuid::Uuid,
-        session_token_hash: [u8; 32],
-        cursor: i64,
-        pending: std::collections::VecDeque<EventRow>,
-    }
-    let initial_state = EventsStreamState {
-        pool: state.pool.clone(),
+    let initial_state = EventsStreamState::new(
+        state.pool.clone(),
         household_id,
-        member_id: principal.member_id,
-        session_token_hash: principal.session_token_hash,
+        principal.member_id,
+        principal.session_token_hash,
         cursor,
-        pending: std::collections::VecDeque::new(),
-    };
+    );
     let stream = stream::unfold(initial_state, |mut state| async move {
-        if state.pending.is_empty() {
-            let connection_result = state.pool.get().await;
-            if let Ok(mut connection) = connection_result {
-                let events = load_event_batch(
-                    &mut connection,
-                    state.household_id,
-                    state.member_id,
-                    &state.session_token_hash,
-                    state.cursor,
-                )
-                .await;
-                drop(connection);
-                match events {
-                    // アクセス権がなくなっていれば行が返らないため、ストリームを終了する。
-                    Ok((false, _)) => return None,
-                    Ok((true, events)) => state.pending.extend(events),
-                    Err(error) => {
-                        tracing::error!(error = ?error, "Event stream polling failed");
-                        return None;
-                    }
-                }
-            } else {
-                drop(connection_result);
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                return Some((Ok(Event::default().comment("keepalive")), state));
-            }
-        }
-
-        if let Some((event_cursor, event_type, entity_id, revision, changed_fields, created_at)) =
-            state.pending.pop_front()
-        {
-            let event = json!({
-                "cursor": event_cursor,
-                "type": event_type,
-                "entityId": entity_id,
-                "revision": revision,
-                "changedFields": changed_fields.iter().flatten().collect::<Vec<_>>(),
-                "occurredAt": created_at,
-            });
-            let stream_event = Event::default()
-                .id(event_cursor.to_string())
-                .json_data(event)
-                .unwrap_or_else(|_| Event::default().comment("event encoding failed"));
-            state.cursor = event_cursor;
-            return Some((Ok(stream_event), state));
-        }
-
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        Some((Ok(Event::default().comment("keepalive")), state))
+        state.next_event().await.map(|event| (event, state))
     });
     let stream: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> =
         Box::pin(stream);
@@ -3073,10 +2969,6 @@ async fn me(State(state): State<ApiState>, headers: HeaderMap) -> Response {
 }
 
 async fn logout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !same_origin(&headers, &state.config) {
-        return with_no_store(StatusCode::FORBIDDEN.into_response());
-    }
-
     let cookie = cookie_header(&headers);
     if let Err(error) = revoke_cookie(&state.pool, &cookie).await {
         tracing::error!(error = ?error, "OIDC session revocation failed");

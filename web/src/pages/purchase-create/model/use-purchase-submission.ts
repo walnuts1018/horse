@@ -3,7 +3,12 @@ import { useRef, useState, type SyntheticEvent } from "react";
 import type { PaymentDraft } from "./purchase-payments";
 
 import { makeIdempotencyKey, type Household } from "../../../shared/api";
-import { enqueuePurchase, errorMessage, type PurchaseDraftItem } from "../../../shared/lib";
+import {
+  enqueuePurchase,
+  errorMessage,
+  parseTokyoDateTimeLocal,
+  type PurchaseDraftItem,
+} from "../../../shared/lib";
 import { convertPurchaseItems } from "./purchase-items";
 
 type SubmissionOverrides = {
@@ -65,7 +70,8 @@ export function usePurchaseSubmission({
       setMessage("品目を1つ以上追加してください");
       return;
     }
-    if (!Number.isFinite(new Date(occurredAt).getTime())) {
+    const occurredAtIso = parseTokyoDateTimeLocal(occurredAt);
+    if (!occurredAtIso) {
       setFieldError({ field: "occurredAt" });
       setMessage("");
       return;
@@ -129,7 +135,7 @@ export function usePurchaseSubmission({
         {
           idempotencyKey,
           householdId: household.id,
-          occurredAt: new Date(occurredAt).toISOString(),
+          occurredAt: occurredAtIso,
           merchant: merchant.trim(),
           origin: "MANUAL",
           paymentAllocations: paymentRows.map((payment) => ({

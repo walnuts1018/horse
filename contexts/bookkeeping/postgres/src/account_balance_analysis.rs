@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use diesel::{
-    ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl, result::Error as DieselError,
+    BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl,
+    result::Error as DieselError,
 };
 use diesel_async::RunQueryDsl;
 use std::collections::{BTreeMap, HashMap};
@@ -151,7 +152,12 @@ pub async fn account_balance_analysis_for_period(
     }
 
     let raw_changes = journals::journals
-        .inner_join(entries::journal_entries.on(entries::journal_id.eq(journals::id)))
+        .inner_join(
+            entries::journal_entries
+                .on(entries::journal_id
+                    .eq(journals::id)
+                    .and(entries::household_id.eq(journals::household_id))),
+        )
         .filter(journals::household_id.eq(household_id))
         .filter(entries::account_id.eq(Some(account_id)))
         .filter(journals::occurred_at.lt(end))

@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
 use async_graphql::{Context, ID, Result};
-use base64::Engine;
 use catalog_application::node_batch_query::{
     CatalogNodeBatch, CatalogNodeBatchInput, CatalogNodeBatchQuery,
 };
@@ -362,13 +361,7 @@ fn map_product_alias(
 }
 
 fn relay_id(type_name: &str, id: Uuid) -> Result<ID> {
-    let mut payload = Vec::with_capacity(type_name.len() + 17);
-    payload.extend_from_slice(type_name.as_bytes());
-    payload.push(b':');
-    payload.extend_from_slice(id.as_bytes());
-    Ok(ID(
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload)
-    ))
+    Ok(crate::node_id::encode_str(type_name, id))
 }
 
 fn graphql_revision(value: i64, type_name: &str) -> Result<i32> {

@@ -60,7 +60,8 @@ pub async fn persist_product_learning_in_transaction(
             .do_update()
             .set((
                 public::product_aliases::variant_id.eq(decision.variant_id.value()),
-                public::product_aliases::alias_text.eq(&decision.raw_name),
+                public::product_aliases::alias_text
+                    .eq(diesel::upsert::excluded(public::product_aliases::alias_text)),
                 public::product_aliases::revision.eq(public::product_aliases::revision + 1),
                 public::product_aliases::updated_at.eq(now),
             ))

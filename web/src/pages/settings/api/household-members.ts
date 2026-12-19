@@ -4,6 +4,7 @@ import {
   assertGraphQLMutationSuccess,
   commitGraphQLMutation,
   type AddHouseholdMemberMutation$data,
+  type DeleteHouseholdMutation$data,
   type LeaveHouseholdMutation$data,
   type RemoveHouseholdMemberMutation$data,
   type RenameHouseholdMutation$data,
@@ -17,6 +18,11 @@ type RemoveHouseholdMemberOperation = {
 
 type LeaveHouseholdOperation = {
   response: LeaveHouseholdMutation$data;
+  variables: { input: { householdId: string } };
+};
+
+type DeleteHouseholdOperation = {
+  response: DeleteHouseholdMutation$data;
   variables: { input: { householdId: string } };
 };
 
@@ -63,6 +69,21 @@ export function leaveHousehold(input: { householdId: string }): Promise<void> {
         "LeaveHouseholdSuccess",
         "家計簿から脱退できませんでした",
         "未対応の脱退結果です",
+      );
+    },
+  );
+}
+
+export function deleteHousehold(input: { householdId: string }): Promise<void> {
+  return commitGraphQLMutation<DeleteHouseholdOperation, void>(
+    deleteHouseholdMutation,
+    { input },
+    (response) => {
+      assertGraphQLMutationSuccess(
+        response.deleteHousehold,
+        "DeleteHouseholdSuccess",
+        "家計簿を削除できませんでした",
+        "未対応の削除結果です",
       );
     },
   );
@@ -207,6 +228,21 @@ export const renameHouseholdMutation = graphql`
       ... on RenameHouseholdSuccess {
         householdId
         name
+      }
+      ... on MutationError {
+        code
+        message
+      }
+    }
+  }
+`;
+
+export const deleteHouseholdMutation = graphql`
+  mutation DeleteHouseholdMutation($input: DeleteHouseholdInput!) {
+    deleteHousehold(input: $input) {
+      __typename
+      ... on DeleteHouseholdSuccess {
+        householdId
       }
       ... on MutationError {
         code

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatTokyoDate,
   formatTokyoDateTimeLocal,
   parseDateTimeInput,
   parseNonNegativeYen,
@@ -39,5 +40,24 @@ describe("date parsing", () => {
     expect(parseTokyoDateTimeLocal("2026-03-01T12:00")).toBe("2026-03-01T03:00:00.000Z");
     expect(parseTokyoDateTimeLocal("")).toBeNull();
     expect(parseTokyoDateTimeLocal("2026-13-01T12:00")).toBeNull();
+  });
+
+  it("round-trips datetime-local values regardless of the process timezone", () => {
+    for (const value of [
+      "2026-01-01T00:00",
+      "2026-03-01T12:00",
+      "2026-08-31T23:59",
+      "2026-12-31T09:05",
+    ]) {
+      const iso = parseTokyoDateTimeLocal(value);
+      expect(iso).not.toBeNull();
+      expect(formatTokyoDateTimeLocal(iso ?? "")).toBe(value);
+    }
+  });
+
+  it("formats date input values in Asia/Tokyo", () => {
+    expect(formatTokyoDate("2026-10-31T15:00:00Z")).toBe("2026-11-01");
+    expect(formatTokyoDate("2026-03-01T03:00:00Z")).toBe("2026-03-01");
+    expect(formatTokyoDate("invalid")).toBe("");
   });
 });

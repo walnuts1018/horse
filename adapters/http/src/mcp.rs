@@ -27,8 +27,8 @@ use uuid::Uuid;
 pub(crate) mod gateway;
 #[path = "mcp_pending_purchase_tool.rs"]
 mod pending_purchase_tool;
-#[path = "mcp_pomerium_assertion.rs"]
-mod pomerium_assertion;
+#[path = "mcp_jwt_assertion.rs"]
+mod jwt_assertion;
 #[path = "mcp_read_tools.rs"]
 mod read_tools;
 

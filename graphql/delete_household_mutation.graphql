@@ -1,0 +1,18 @@
+extend type Mutation {
+  deleteHousehold(input: DeleteHouseholdInput!): DeleteHouseholdResult!
+}
+
+input DeleteHouseholdInput {
+  householdId: ID! @nodeID(of: "Household")
+}
+
+union DeleteHouseholdResult = DeleteHouseholdSuccess | DeleteHouseholdUserError
+
+type DeleteHouseholdSuccess {
+  householdId: ID!
+}
+
+type DeleteHouseholdUserError implements MutationError {
+  code: MutationErrorCode!
+  message: String!
+}

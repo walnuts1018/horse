@@ -295,7 +295,7 @@ impl SubscriptionHub {
                     kind,
                     entity_kind,
                     entity_id: crate::node_query::encode_global_node_id(node_kind, entity_id),
-                    revision: revision as i32,
+                    revision: i32::try_from(revision).map_err(crate::internal_error)?,
                     changed_fields,
                     occurred_at: DateTime::from(created_at),
                     purchase,
@@ -598,6 +598,80 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[derive(Default)]
+    struct InaccessibleDraftQuery {
+        revision_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl SubscriptionQuery for InaccessibleDraftQuery {
+        async fn session_is_valid(
+            &self,
+            _: Uuid,
+            _: [u8; 32],
+        ) -> std::result::Result<bool, String> {
+            Ok(true)
+        }
+
+        async fn household_access(&self, _: Uuid, _: Uuid) -> std::result::Result<bool, String> {
+            Ok(true)
+        }
+
+        async fn latest_purchase_cursor(&self, _: Uuid) -> std::result::Result<i64, String> {
+            Ok(0)
+        }
+
+        async fn purchase_events(
+            &self,
+            _: Vec<(Uuid, i64)>,
+        ) -> std::result::Result<Vec<PurchaseEvent>, String> {
+            Ok(vec![])
+        }
+
+        async fn purchase_id_for_item(&self, _: Uuid) -> std::result::Result<Option<Uuid>, String> {
+            Ok(None)
+        }
+
+        async fn purchase_snapshot(
+            &self,
+            _: Uuid,
+            _: Uuid,
+        ) -> std::result::Result<Option<PurchaseSnapshot>, String> {
+            Ok(None)
+        }
+
+        async fn shared_draft_revision(
+            &self,
+            _: Uuid,
+            _: i64,
+        ) -> std::result::Result<Option<i64>, String> {
+            self.revision_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Some(1))
+        }
+
+        async fn shared_draft_is_accessible(
+            &self,
+            _: Uuid,
+            _: Uuid,
+        ) -> std::result::Result<bool, String> {
+            Ok(false)
+        }
+    }
+
+    #[tokio::test]
+    async fn inaccessible_draft_is_rejected_before_reading_its_revision() {
+        let query = InaccessibleDraftQuery::default();
+        let error = initial_draft_cursor(&query, Actor(Uuid::now_v7()), Uuid::now_v7(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, "shared purchase draft not found");
+        assert_eq!(
+            query.revision_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+    }
 }
 
 fn change_fields<'a>(
@@ -736,17 +810,7 @@ impl SubscriptionRoot {
         let draft_id = Uuid::parse_str(id.as_str())
             .map_err(|_| Error::new("invalid shared purchase draft ID"))?;
         authorize_session(query.as_ref(), actor, session_token_hash).await?;
-        let cursor = query
-            .shared_draft_revision(draft_id, -1)
-            .await
-            .map_err(crate::internal_error)?
-            .ok_or_else(|| Error::new("shared purchase draft not found"))?;
-        authorize_draft(query.as_ref(), actor, draft_id).await?;
-        let cursor = after
-            .filter(|value| !value.trim().is_empty())
-            .map(|value| parse_cursor(&value))
-            .transpose()?
-            .unwrap_or(cursor);
+        let cursor = initial_draft_cursor(query.as_ref(), actor, draft_id, after).await?;
         let (tx, rx) = mpsc::channel(1);
         let watch_id = hub.register_draft(draft_id, cursor, session_token_hash, tx)?;
         hub.start(Arc::clone(&query));
@@ -836,6 +900,27 @@ async fn authorize_household(
         .map_err(crate::internal_error)?
         .then_some(())
         .ok_or_else(|| Error::new("household access denied"))
+}
+
+// 下書きの存在確認より先に認可を行う。順序が逆だと、他世帯のIDを指定したときに
+// 拒否される前にDB参照が走り、存在有無を応答時間や負荷から推測できてしまう。
+async fn initial_draft_cursor(
+    query: &dyn SubscriptionQuery,
+    actor: Actor,
+    draft_id: Uuid,
+    after: Option<String>,
+) -> Result<i64> {
+    authorize_draft(query, actor, draft_id).await?;
+    let cursor = query
+        .shared_draft_revision(draft_id, -1)
+        .await
+        .map_err(crate::internal_error)?
+        .ok_or_else(|| Error::new("shared purchase draft not found"))?;
+    after
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| parse_cursor(&value))
+        .transpose()?
+        .map_or(Ok(cursor), Ok)
 }
 
 async fn authorize_draft(query: &dyn SubscriptionQuery, actor: Actor, id: Uuid) -> Result<()> {

@@ -7,7 +7,7 @@ import {
   type Pool,
   type SharedPoolSettlementPolicy,
 } from "../../../shared/api";
-import { errorMessage } from "../../../shared/lib";
+import { errorMessage, formatTokyoDate } from "../../../shared/lib";
 import { renameAccount } from "../api/account-name";
 import {
   createAccount,
@@ -114,10 +114,10 @@ export function useAccountSettings({
   const [cardLast4Drafts, setCardLast4Drafts] = useState<Record<string, string | undefined>>({});
   const [openingBalanceYen, setOpeningBalanceYen] = useState("");
   const openingBalanceAmount = parseOpeningBalance(openingBalanceYen);
-  const [openingBalanceAt, setOpeningBalanceAt] = useState(() => {
-    const date = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000);
-    return date.toISOString().slice(0, 10);
-  });
+  // 開始残高の日付は利用者のブラウザではなく家計簿の基準タイムゾーン(Asia/Tokyo)で初期化する。
+  const [openingBalanceAt, setOpeningBalanceAt] = useState(() =>
+    formatTokyoDate(new Date().toISOString()),
+  );
   const [fundingDrafts, setFundingDrafts] = useState<FundingDrafts>(() =>
     reconcileFundingDrafts(household, household.id, {}),
   );

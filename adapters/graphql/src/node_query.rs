@@ -1,11 +1,11 @@
 use async_graphql::{Context, Error, ID, Result};
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::NaiveDate;
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::ledger_entry;
+use crate::node_id::{self, NodeKind};
 
 pub async fn graphql_node(ctx: &Context<'_>, global_id: ID) -> Result<Option<ledger_entry::Node>> {
     graphql_node_with_households(ctx, global_id, None, None, None, None).await
@@ -19,7 +19,7 @@ async fn graphql_node_with_households(
     preloaded_settlements: Option<&HashMap<(Uuid, String), ledger_entry::Node>>,
     preloaded_observations: Option<&HashMap<(Uuid, String), ledger_entry::Node>>,
 ) -> Result<Option<ledger_entry::Node>> {
-    let decoded = decode_relay_id(&global_id)?;
+    let decoded = DecodedNodeId::decode(&global_id)?;
     graphql_node_from_decoded(
         ctx,
         &decoded,
@@ -31,19 +31,70 @@ async fn graphql_node_with_households(
     .await
 }
 
+/// 1つのRelay IDを一度だけデコードした結果。
+/// 種別ごとにpayloadの形式が異なるため、種別の判定とpayloadの解釈をここでまとめて行う。
+enum DecodedNodeId {
+    Settlement {
+        household_id: Uuid,
+        period: String,
+    },
+    UnmatchedObservation {
+        document_id: Uuid,
+        source_reference: String,
+    },
+    Uuid {
+        kind: NodeKind,
+        id: Uuid,
+    },
+}
+
+impl DecodedNodeId {
+    fn decode(global_id: &ID) -> Result<Self> {
+        let (kind, payload) = node_id::split(global_id.as_str()).map_err(|error| match error {
+            node_id::NodeIdError::UnknownKind => Error::new("unknown node type"),
+            _ => Error::new("invalid node ID"),
+        })?;
+        match kind {
+            NodeKind::Settlement => {
+                let (household_id, period) = decode_settlement_payload(&payload)?;
+                Ok(Self::Settlement {
+                    household_id,
+                    period,
+                })
+            }
+            NodeKind::UnmatchedObservation => {
+                let (document_id, source_reference) = decode_unmatched_payload(&payload)?;
+                Ok(Self::UnmatchedObservation {
+                    document_id,
+                    source_reference,
+                })
+            }
+            kind => Ok(Self::Uuid {
+                kind,
+                id: node_id::uuid_from_payload(&payload)
+                    .map_err(|_| Error::new("invalid node ID"))?,
+            }),
+        }
+    }
+}
+
 async fn graphql_node_from_decoded(
     ctx: &Context<'_>,
-    decoded: &DecodedRelayId,
+    decoded: &DecodedNodeId,
     known_households: Option<&[Uuid]>,
     preloaded_household_nodes: Option<&HashMap<(String, Uuid), ledger_entry::Node>>,
     preloaded_settlements: Option<&HashMap<(Uuid, String), ledger_entry::Node>>,
     preloaded_observations: Option<&HashMap<(Uuid, String), ledger_entry::Node>>,
 ) -> Result<Option<ledger_entry::Node>> {
-    match decoded.type_name.as_str() {
-        "UnmatchedObservation" => {
-            let (document_id, source_reference) = decode_unmatched_payload(&decoded.payload)?;
+    match decoded {
+        DecodedNodeId::UnmatchedObservation {
+            document_id,
+            source_reference,
+        } => {
             if let Some(observations) = preloaded_observations {
-                return Ok(observations.get(&(document_id, source_reference)).cloned());
+                return Ok(observations
+                    .get(&(*document_id, source_reference.clone()))
+                    .cloned());
             }
             let household_ids = match known_households {
                 Some(household_ids) => household_ids.to_vec(),
@@ -57,8 +108,8 @@ async fn graphql_node_from_decoded(
                     crate::unmatched_observations_query::resolve_unmatched_observation(
                         ctx,
                         household_id,
-                        document_id,
-                        &source_reference,
+                        *document_id,
+                        source_reference,
                     )
                     .await?
                 {
@@ -67,39 +118,28 @@ async fn graphql_node_from_decoded(
             }
             Ok(None)
         }
-        "Settlement" => {
+        DecodedNodeId::Settlement {
+            household_id,
+            period,
+        } => {
             if let Some(settlements) = preloaded_settlements {
-                let key = decode_settlement_payload(&decoded.payload)?;
-                return Ok(settlements.get(&key).cloned());
+                return Ok(settlements.get(&(*household_id, period.clone())).cloned());
             }
-            resolve_settlement_node(ctx, &decoded.payload).await
+            resolve_settlement_node(ctx, *household_id, period).await
         }
-        type_name => {
-            if !is_known_node_type(type_name) {
-                return Err(Error::new(format!("unknown node type {type_name:?}")));
+        DecodedNodeId::Uuid { kind, id } => {
+            if *kind == NodeKind::Household {
+                if let Some(node) = preloaded_household_nodes
+                    .and_then(|nodes| nodes.get(&(kind.as_str().to_owned(), *id)))
+                {
+                    return Ok(Some(node.clone()));
+                }
+                return crate::household_query::graphql_household(ctx, node_id::encode(*kind, *id))
+                    .await
+                    .map(|value| value.map(ledger_entry::Node::Household));
             }
-            let id = decode_uuid_payload(type_name, &decoded.payload)?;
-            if type_name == "Household"
-                && let Some(node) = preloaded_household_nodes
-                    .and_then(|nodes| nodes.get(&(type_name.to_owned(), id)))
-            {
-                return Ok(Some(node.clone()));
-            }
-            if type_name == "Household" {
-                return crate::household_query::graphql_household(
-                    ctx,
-                    encode_global_node_id("Household", id),
-                )
-                .await
-                .map(|value| value.map(ledger_entry::Node::Household));
-            }
-            if !is_supported_node_type(type_name) {
-                return Ok(None);
-            }
-            if let Some(nodes) = preloaded_household_nodes
-                && is_batched_node_type(type_name)
-            {
-                return Ok(nodes.get(&(type_name.to_owned(), id)).cloned());
+            if let Some(nodes) = preloaded_household_nodes {
+                return Ok(nodes.get(&(kind.as_str().to_owned(), *id)).cloned());
             }
             let household_ids = match known_households {
                 Some(household_ids) => household_ids.to_vec(),
@@ -109,13 +149,8 @@ async fn graphql_node_from_decoded(
                 }
             };
             for household_id in household_ids {
-                match resolve_graphql_node(ctx, household_id, type_name, id).await {
-                    Ok(node) => return Ok(Some(node)),
-                    Err(error) if error.message == "not found" => continue,
-                    Err(error) if error.message.starts_with("unsupported node type") => {
-                        return Ok(None);
-                    }
-                    Err(error) => return Err(error),
+                if let Some(node) = resolve_graphql_node(ctx, household_id, *kind, *id).await? {
+                    return Ok(Some(node));
                 }
             }
             Ok(None)
@@ -128,42 +163,6 @@ async fn active_household_ids(ctx: &Context<'_>, actor_id: Uuid) -> Result<Vec<U
         .list_household_ids(actor_id)
         .await
         .map_err(crate::internal_error)
-}
-
-struct DecodedRelayId {
-    type_name: String,
-    payload: Vec<u8>,
-}
-
-fn decode_relay_id(global_id: &ID) -> Result<DecodedRelayId> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(global_id.as_str())
-        .map_err(|_| Error::new("invalid node ID"))?;
-    let separator = bytes
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or_else(|| Error::new("invalid node ID"))?;
-    let (type_name, payload) = bytes.split_at(separator);
-    let payload = &payload[1..];
-    let type_name = std::str::from_utf8(type_name)
-        .map_err(|_| Error::new("invalid node ID"))?
-        .to_owned();
-    Ok(DecodedRelayId {
-        type_name,
-        payload: payload.to_vec(),
-    })
-}
-
-fn decode_uuid_payload(type_name: &str, payload: &[u8]) -> Result<Uuid> {
-    if payload.len() != 16 {
-        return Err(Error::new(format!("invalid {type_name} node ID payload")));
-    }
-    let id = Uuid::from_slice(payload)
-        .map_err(|_| Error::new(format!("invalid {type_name} node ID")))?;
-    if id.is_nil() {
-        return Err(Error::new(format!("invalid {type_name} node ID")));
-    }
-    Ok(id)
 }
 
 fn decode_unmatched_payload(payload: &[u8]) -> Result<(Uuid, String)> {
@@ -207,91 +206,20 @@ fn decode_unmatched_payload(payload: &[u8]) -> Result<(Uuid, String)> {
     Ok((document_id, source_reference))
 }
 
-fn is_known_node_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "Account"
-            | "AccountIncome"
-            | "AccountMovement"
-            | "AccountOpeningBalance"
-            | "AllocationRule"
-            | "Budget"
-            | "Category"
-            | "FundingSchedule"
-            | "Household"
-            | "HouseholdInvitation"
-            | "LoanBalance"
-            | "Member"
-            | "LedgerEntry"
-            | "Pool"
-            | "ProductAlias"
-            | "ProductConcept"
-            | "ProductVariant"
-            | "Purchase"
-            | "PurchaseCorrection"
-            | "PurchaseItem"
-            | "RecurringExpense"
-            | "Tag"
-    )
-}
-
-fn is_supported_node_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "AccountOpeningBalance"
-            | "AccountMovement"
-            | "AccountIncome"
-            | "Account"
-            | "Category"
-            | "Member"
-            | "Pool"
-            | "FundingSchedule"
-            | "Budget"
-            | "LoanBalance"
-            | "AllocationRule"
-            | "HouseholdInvitation"
-            | "ProductAlias"
-            | "ProductConcept"
-            | "ProductVariant"
-            | "Purchase"
-            | "PurchaseCorrection"
-            | "PurchaseItem"
-            | "RecurringExpense"
-            | "Tag"
-            | "LedgerEntry"
-    )
-}
-
 async fn resolve_settlement_node(
     ctx: &Context<'_>,
-    payload: &[u8],
+    household_id: Uuid,
+    period: &str,
 ) -> Result<Option<ledger_entry::Node>> {
-    let (household_id, period) = decode_settlement_payload(payload)?;
     let month = NaiveDate::parse_from_str(&format!("{period}-01"), "%Y-%m-%d")
         .map_err(|_| Error::new("invalid Settlement period"))?;
-    match crate::settlement_mutations::settlement(
+    let settlement = crate::settlement_mutations::settlement(
         ctx,
-        encode_global_node_id("Household", household_id),
+        node_id::encode(NodeKind::Household, household_id),
         crate::policy_mutations::YearMonth::from_naive_date(month),
     )
-    .await
-    {
-        Ok(crate::settlement_mutations::Settlement::OpenSettlement(value)) => {
-            Ok(Some(ledger_entry::Node::OpenSettlement(value)))
-        }
-        Ok(crate::settlement_mutations::Settlement::ClosedSettlement(value)) => {
-            Ok(Some(ledger_entry::Node::ClosedSettlement(value)))
-        }
-        Err(error)
-            if error
-                .message
-                .starts_with("settlement query returned no result") =>
-        {
-            Ok(None)
-        }
-        Err(error) if error.message == "not found" => Ok(None),
-        Err(error) => Err(error),
-    }
+    .await?;
+    Ok(settlement.map(map_settlement_node))
 }
 
 fn decode_settlement_payload(payload: &[u8]) -> Result<(Uuid, String)> {
@@ -337,86 +265,53 @@ pub async fn graphql_nodes(
     // 検証・分類・解決で同じIDを何度もデコードしないよう、先頭で一度だけデコードする。
     let decoded_ids = global_ids
         .iter()
-        .map(decode_relay_id)
+        .map(DecodedNodeId::decode)
         .collect::<Result<Vec<_>>>()?;
-    for decoded in &decoded_ids {
-        match decoded.type_name.as_str() {
-            "Settlement" => {
-                decode_settlement_payload(&decoded.payload)?;
-            }
-            "UnmatchedObservation" => {
-                decode_unmatched_payload(&decoded.payload)?;
-            }
-            type_name => {
-                if !is_known_node_type(type_name) {
-                    return Err(Error::new(format!("unknown node type {type_name:?}")));
-                }
-                decode_uuid_payload(type_name, &decoded.payload)?;
-            }
-        }
-    }
     let actor = crate::actor(ctx)?;
     let household_ids = active_household_ids(ctx, actor.0).await?;
     let mut household_node_ids = Vec::new();
     let mut settlement_keys = Vec::new();
     let mut observation_keys = Vec::new();
     for decoded in &decoded_ids {
-        if decoded.type_name == "Settlement" {
-            let key = decode_settlement_payload(&decoded.payload)?;
-            if !household_ids.contains(&key.0) {
-                continue;
+        match decoded {
+            DecodedNodeId::Settlement {
+                household_id,
+                period,
+            } => {
+                if !household_ids.contains(household_id) {
+                    continue;
+                }
+                let key = (*household_id, period.clone());
+                if !settlement_keys.contains(&key) {
+                    settlement_keys.push(key);
+                }
             }
-            if !settlement_keys.contains(&key) {
-                settlement_keys.push(key);
+            DecodedNodeId::UnmatchedObservation {
+                document_id,
+                source_reference,
+            } => {
+                let key = (*document_id, source_reference.clone());
+                if !observation_keys.contains(&key) {
+                    observation_keys.push(key);
+                }
             }
-            continue;
-        }
-        if decoded.type_name == "UnmatchedObservation" {
-            let key = decode_unmatched_payload(&decoded.payload)?;
-            if !observation_keys.contains(&key) {
-                observation_keys.push(key);
-            }
-            continue;
-        }
-        if matches!(
-            decoded.type_name.as_str(),
-            "Account"
-                | "Category"
-                | "Member"
-                | "Pool"
-                | "AccountOpeningBalance"
-                | "AccountMovement"
-                | "AccountIncome"
-                | "FundingSchedule"
-                | "Budget"
-                | "LoanBalance"
-                | "AllocationRule"
-                | "HouseholdInvitation"
-                | "ProductAlias"
-                | "ProductConcept"
-                | "ProductVariant"
-                | "RecurringExpense"
-                | "Tag"
-                | "LedgerEntry"
-                | "Purchase"
-                | "PurchaseItem"
-                | "PurchaseCorrection"
-                | "Household"
-        ) {
-            let id = decode_uuid_payload(&decoded.type_name, &decoded.payload)?;
-            household_node_ids.push((decoded.type_name.clone(), id));
+            DecodedNodeId::Uuid { kind, id } => household_node_ids.push((*kind, *id)),
         }
     }
     let household_types = household_node_ids
         .iter()
-        .filter(|(type_name, _)| {
+        .filter(|(kind, _)| {
             matches!(
-                type_name.as_str(),
-                "Account" | "Category" | "Member" | "Pool"
+                kind,
+                NodeKind::Account | NodeKind::Category | NodeKind::Member | NodeKind::Pool
             )
         })
         .collect::<Vec<_>>();
-    let requested_household_ids = requested_ids(&household_node_ids, "Household");
+    let requested_household_ids = requested_ids(&household_node_ids, NodeKind::Household);
+    let string_requested = household_node_ids
+        .iter()
+        .map(|(kind, id)| (kind.as_str().to_owned(), *id))
+        .collect::<Vec<_>>();
     // 各バッチローダは同じ要求ID群から独立して読み込むため、直列に待たず並列に実行する。
     let household_nodes = async {
         let mut household_nodes = HashMap::new();
@@ -428,23 +323,25 @@ pub async fn graphql_nodes(
             )
             .await?
             {
-                for (type_name, id) in &household_types {
+                for (kind, id) in &household_types {
                     if let Some(node) =
                         crate::household_lifecycle::resolve_household_node_from_model(
-                            &household, type_name, *id,
+                            &household,
+                            kind.as_str(),
+                            *id,
                         )
                     {
                         household_nodes
-                            .entry(((*type_name).clone(), *id))
+                            .entry((kind.as_str().to_owned(), *id))
                             .or_insert(node);
                     }
                 }
-                let Ok(id) = decode_global_node_id(&household.id, "Household") else {
+                let Ok(id) = node_id::decode(&household.id, NodeKind::Household) else {
                     continue;
                 };
                 if requested_household_ids.contains(&id) {
                     household_nodes.insert(
-                        ("Household".to_owned(), id),
+                        (NodeKind::Household.as_str().to_owned(), id),
                         ledger_entry::Node::Household(household),
                     );
                 }
@@ -452,7 +349,7 @@ pub async fn graphql_nodes(
         }
         Ok::<_, Error>(household_nodes)
     };
-    let account_nodes = load_account_nodes(ctx, &household_ids, &household_node_ids);
+    let account_nodes = load_account_nodes(ctx, &household_ids, &string_requested);
     let financial_nodes = async {
         crate::node_financial_batch::load_node_financial_batch(
             ctx.data::<std::sync::Arc<
@@ -460,29 +357,29 @@ pub async fn graphql_nodes(
             >>()?
             .as_ref(),
             &household_ids,
-            &requested_ids(&household_node_ids, "FundingSchedule"),
-            &requested_ids(&household_node_ids, "Budget"),
-            &requested_ids(&household_node_ids, "LoanBalance"),
+            &requested_ids(&household_node_ids, NodeKind::FundingSchedule),
+            &requested_ids(&household_node_ids, NodeKind::Budget),
+            &requested_ids(&household_node_ids, NodeKind::LoanBalance),
         )
         .await
     };
     let catalog_nodes =
-        crate::node_batch_catalog_planning::load(ctx, &household_ids, &household_node_ids);
+        crate::node_batch_catalog_planning::load(ctx, &household_ids, &string_requested);
     let ledger_nodes = async {
         crate::node_ledger_entry_batch::load(
             ctx,
             &household_ids,
-            &requested_ids(&household_node_ids, "LedgerEntry"),
+            &requested_ids(&household_node_ids, NodeKind::LedgerEntry),
         )
         .await
         .map(|nodes| {
             nodes
                 .into_iter()
-                .map(|(id, node)| (("LedgerEntry".to_owned(), id), node))
+                .map(|(id, node)| ((NodeKind::LedgerEntry.as_str().to_owned(), id), node))
                 .collect::<HashMap<_, _>>()
         })
     };
-    let purchase_nodes = crate::node_purchase_batch::load(ctx, &household_ids, &household_node_ids);
+    let purchase_nodes = crate::node_purchase_batch::load(ctx, &household_ids, &string_requested);
     let settlements = async {
         crate::settlement_mutations::load_settlements_for_nodes(
             ctx.data::<Arc<dyn cross_context_application::settlement_workflow::SettlementWorkflow>>()?
@@ -539,10 +436,10 @@ pub async fn graphql_nodes(
     Ok(result)
 }
 
-fn requested_ids(requested: &[(String, Uuid)], type_name: &str) -> Vec<Uuid> {
+fn requested_ids(requested: &[(NodeKind, Uuid)], kind: NodeKind) -> Vec<Uuid> {
     let mut ids = Vec::new();
-    for (requested_type, id) in requested {
-        if requested_type == type_name && !ids.contains(id) {
+    for (requested_kind, id) in requested {
+        if *requested_kind == kind && !ids.contains(id) {
             ids.push(*id);
         }
     }
@@ -559,9 +456,9 @@ pub(crate) async fn load_account_nodes(
         )?
         .load(
             household_ids,
-            &requested_ids(requested, "AccountOpeningBalance"),
-            &requested_ids(requested, "AccountMovement"),
-            &requested_ids(requested, "AccountIncome"),
+            &requested_ids_str(requested, "AccountOpeningBalance"),
+            &requested_ids_str(requested, "AccountMovement"),
+            &requested_ids_str(requested, "AccountIncome"),
         )
         .await
         .map_err(crate::internal_error)?;
@@ -630,6 +527,16 @@ pub(crate) async fn load_account_nodes(
     Ok(result)
 }
 
+fn requested_ids_str(requested: &[(String, Uuid)], type_name: &str) -> Vec<Uuid> {
+    let mut ids = Vec::new();
+    for (requested_type, id) in requested {
+        if requested_type == type_name && !ids.contains(id) {
+            ids.push(*id);
+        }
+    }
+    ids
+}
+
 fn account_kind(value: &str) -> Result<crate::account_mutations::AccountKind> {
     match value {
         "BANK" => Ok(crate::account_mutations::AccountKind::Bank),
@@ -642,68 +549,38 @@ fn account_kind(value: &str) -> Result<crate::account_mutations::AccountKind> {
     }
 }
 
-fn is_batched_node_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "Account"
-            | "Category"
-            | "Member"
-            | "Pool"
-            | "AccountOpeningBalance"
-            | "AccountMovement"
-            | "AccountIncome"
-            | "FundingSchedule"
-            | "Budget"
-            | "LoanBalance"
-            | "AllocationRule"
-            | "HouseholdInvitation"
-            | "ProductAlias"
-            | "ProductConcept"
-            | "ProductVariant"
-            | "RecurringExpense"
-            | "Tag"
-            | "LedgerEntry"
-            | "Purchase"
-            | "PurchaseItem"
-            | "PurchaseCorrection"
-            | "Household"
-    )
-}
-
-pub(crate) async fn resolve_graphql_node(
+/// 世帯に所属していることを確認したうえで、指定ノードを1件読み込む。
+/// ノードが存在しない場合は`Ok(None)`を返し、内部障害だけを`Err`にする。
+async fn resolve_graphql_node(
     ctx: &Context<'_>,
     household_id: Uuid,
-    type_name: &str,
+    kind: NodeKind,
     id: Uuid,
-) -> Result<ledger_entry::Node> {
+) -> Result<Option<ledger_entry::Node>> {
     let actor = crate::actor(ctx)?;
     let household_query =
         ctx.data::<Arc<dyn household_application::household_query::HouseholdQuery>>()?;
-    let household = household_query
-        .load_household(actor.0, household_id)
-        .await
-        .map_err(|error| match error {
-            household_application::household_query::HouseholdQueryError::HouseholdNotFound => {
-                Error::new("not found")
-            }
-            error => crate::internal_error(error),
-        })?;
+    let household = match household_query.load_household(actor.0, household_id).await {
+        Ok(household) => household,
+        Err(household_application::household_query::HouseholdQueryError::HouseholdNotFound) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(crate::internal_error(error)),
+    };
+    let key = (kind.as_str().to_owned(), id);
+    let requested = std::slice::from_ref(&key);
 
-    match type_name {
-        "FundingSchedule" | "Budget" | "LoanBalance" => {
-            let funding_schedule_ids = (type_name == "FundingSchedule")
-                .then_some(id)
-                .into_iter()
-                .collect::<Vec<_>>();
-            let budget_ids = (type_name == "Budget")
-                .then_some(id)
-                .into_iter()
-                .collect::<Vec<_>>();
-            let loan_balance_ids = (type_name == "LoanBalance")
-                .then_some(id)
-                .into_iter()
-                .collect::<Vec<_>>();
-            crate::node_financial_batch::load_node_financial_batch(
+    match kind {
+        NodeKind::Household => Ok(Some(ledger_entry::Node::Household(
+            crate::household_lifecycle::map_household(household)?,
+        ))),
+        NodeKind::FundingSchedule | NodeKind::Budget | NodeKind::LoanBalance => {
+            let (funding_schedule_ids, budget_ids, loan_balance_ids) = match kind {
+                NodeKind::FundingSchedule => (vec![id], Vec::new(), Vec::new()),
+                NodeKind::Budget => (Vec::new(), vec![id], Vec::new()),
+                _ => (Vec::new(), Vec::new(), vec![id]),
+            };
+            Ok(crate::node_financial_batch::load_node_financial_batch(
                 ctx.data::<std::sync::Arc<
                     dyn cross_context_application::node_financial_batch::NodeFinancialBatchQuery,
                 >>()?
@@ -714,85 +591,60 @@ pub(crate) async fn resolve_graphql_node(
                 &loan_balance_ids,
             )
             .await?
-            .remove(&(type_name.to_owned(), id))
-            .ok_or_else(|| Error::new("not found"))
+            .remove(&key))
         }
-        "AllocationRule"
-        | "HouseholdInvitation"
-        | "ProductAlias"
-        | "ProductConcept"
-        | "ProductVariant"
-        | "RecurringExpense"
-        | "Tag" => crate::node_batch_catalog_planning::load(
-            ctx,
-            &[household_id],
-            &[(type_name.to_owned(), id)],
-        )
-        .await?
-        .remove(&(type_name.to_owned(), id))
-        .ok_or_else(|| Error::new("not found")),
-        "Account" | "Category" | "Member" | "Pool" => {
+        NodeKind::AllocationRule
+        | NodeKind::HouseholdInvitation
+        | NodeKind::ProductAlias
+        | NodeKind::ProductConcept
+        | NodeKind::ProductVariant
+        | NodeKind::RecurringExpense
+        | NodeKind::Tag => {
+            Ok(
+                crate::node_batch_catalog_planning::load(ctx, &[household_id], requested)
+                    .await?
+                    .remove(&key),
+            )
+        }
+        NodeKind::Account | NodeKind::Category | NodeKind::Member | NodeKind::Pool => {
             let household = crate::household_lifecycle::map_household(household)?;
-            crate::household_lifecycle::resolve_household_node_from_model(&household, type_name, id)
-                .ok_or_else(|| Error::new("not found"))
+            Ok(
+                crate::household_lifecycle::resolve_household_node_from_model(
+                    &household,
+                    kind.as_str(),
+                    id,
+                ),
+            )
         }
-        "AccountOpeningBalance" => {
-            let account = load_account_nodes(ctx, &[household_id], &[(type_name.to_owned(), id)])
+        NodeKind::AccountOpeningBalance | NodeKind::AccountMovement | NodeKind::AccountIncome => {
+            Ok(load_account_nodes(ctx, &[household_id], requested)
                 .await?
-                .remove(&(type_name.to_owned(), id))
-                .ok_or_else(|| Error::new("not found"))?;
-            Ok(account)
+                .remove(&key))
         }
-        "Purchase" | "PurchaseItem" | "PurchaseCorrection" => {
-            crate::node_purchase_batch::load(ctx, &[household_id], &[(type_name.to_owned(), id)])
+        NodeKind::Purchase | NodeKind::PurchaseItem | NodeKind::PurchaseCorrection => Ok(
+            crate::node_purchase_batch::load(ctx, &[household_id], requested)
                 .await?
-                .remove(&(type_name.to_owned(), id))
-                .ok_or_else(|| Error::new("not found"))
+                .remove(&key),
+        ),
+        NodeKind::LedgerEntry => {
+            Ok(
+                crate::node_ledger_entry_batch::load(ctx, &[household_id], &[id])
+                    .await?
+                    .remove(&id),
+            )
         }
-        "AccountMovement" => {
-            load_account_nodes(ctx, &[household_id], &[(type_name.to_owned(), id)])
-                .await?
-                .remove(&(type_name.to_owned(), id))
-                .ok_or_else(|| Error::new("not found"))
-        }
-        "AccountIncome" => load_account_nodes(ctx, &[household_id], &[(type_name.to_owned(), id)])
-            .await?
-            .remove(&(type_name.to_owned(), id))
-            .ok_or_else(|| Error::new("not found")),
-        "LedgerEntry" => crate::node_ledger_entry_batch::load(ctx, &[household_id], &[id])
-            .await?
-            .remove(&id)
-            .ok_or_else(|| Error::new("not found")),
-        _ => Err(Error::new(format!("unsupported node type {type_name}"))),
+        // SettlementとUnmatchedObservationはUUIDではなく期間や参照を含むpayloadを持つため、
+        // DecodedNodeIdの段階で別の経路に解決され、ここには到達しない。
+        NodeKind::Settlement | NodeKind::UnmatchedObservation => Err(Error::new("invalid node ID")),
     }
 }
 
 pub(crate) fn decode_global_node_id(value: &ID, expected_type: &str) -> Result<Uuid> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value.as_str())
-        .map_err(|_| Error::new("invalid node ID"))?;
-    let separator = bytes
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or_else(|| Error::new("invalid node ID"))?;
-    let (type_name, raw_id) = bytes.split_at(separator);
-    let raw_id = &raw_id[1..];
-    if type_name != expected_type.as_bytes() || raw_id.len() != 16 {
-        return Err(Error::new("invalid node ID"));
-    }
-    let id = Uuid::from_slice(raw_id).map_err(|_| Error::new("invalid node ID"))?;
-    if id.is_nil() {
-        return Err(Error::new("invalid node ID"));
-    }
-    Ok(id)
+    node_id::decode_str(value.as_str(), expected_type).map_err(|_| Error::new("invalid node ID"))
 }
 
 pub(crate) fn encode_global_node_id(type_name: &str, id: Uuid) -> ID {
-    let mut payload = Vec::with_capacity(type_name.len() + 17);
-    payload.extend_from_slice(type_name.as_bytes());
-    payload.push(b':');
-    payload.extend_from_slice(id.as_bytes());
-    ID(URL_SAFE_NO_PAD.encode(payload))
+    node_id::encode_str(type_name, id)
 }
 
 #[cfg(test)]

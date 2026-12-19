@@ -397,16 +397,18 @@ pub async fn persist_post_purchase_in_transaction(
         .execute(&mut *conn)
         .await?;
 
-    for line in decision.journal_lines() {
-        let line_no = i32::try_from(line.line_no())
-            .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("journal line_no"))?;
-        let amount = line.amount().value();
-        let (account_id, pool_id) = match line.target() {
-            PostingTarget::Account(id) => (Some(parse_uuid(id.as_str(), "account_id")?), None),
-            PostingTarget::Pool(id) => (None, Some(parse_uuid(id.as_str(), "pool_id")?)),
-        };
-        diesel::insert_into(public::journal_entries::table)
-            .values((
+    let journal_entry_rows = decision
+        .journal_lines()
+        .iter()
+        .map(|line| {
+            let line_no = i32::try_from(line.line_no())
+                .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("journal line_no"))?;
+            let amount = line.amount().value();
+            let (account_id, pool_id) = match line.target() {
+                PostingTarget::Account(id) => (Some(parse_uuid(id.as_str(), "account_id")?), None),
+                PostingTarget::Pool(id) => (None, Some(parse_uuid(id.as_str(), "pool_id")?)),
+            };
+            Ok((
                 public::journal_entries::household_id.eq(household_id),
                 public::journal_entries::journal_id.eq(journal_id),
                 public::journal_entries::line_no.eq(line_no),
@@ -425,18 +427,26 @@ pub async fn persist_post_purchase_in_transaction(
                 }),
                 public::journal_entries::memo.eq(line.memo()),
             ))
+        })
+        .collect::<Result<Vec<_>, PostPurchasePersistenceError>>()?;
+    if !journal_entry_rows.is_empty() {
+        diesel::insert_into(public::journal_entries::table)
+            .values(&journal_entry_rows)
             .execute(&mut *conn)
             .await?;
     }
 
-    for snapshot in decision.member_burden_snapshots() {
-        let amount = snapshot.amount.value();
-        let rule_version = i32::try_from(snapshot.funding_rule_version)
-            .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("funding_rule_version"))?;
-        let weight = i64::try_from(snapshot.funding_weight)
-            .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("funding_weight"))?;
-        diesel::insert_into(public::purchase_member_burdens::table)
-            .values((
+    let member_burden_rows = decision
+        .member_burden_snapshots()
+        .iter()
+        .map(|snapshot| {
+            let amount = snapshot.amount.value();
+            let rule_version = i32::try_from(snapshot.funding_rule_version).map_err(|_| {
+                PostPurchasePersistenceError::NumericOutOfRange("funding_rule_version")
+            })?;
+            let weight = i64::try_from(snapshot.funding_weight)
+                .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("funding_weight"))?;
+            Ok((
                 public::purchase_member_burdens::household_id.eq(household_id),
                 public::purchase_member_burdens::purchase_id.eq(purchase_id),
                 public::purchase_member_burdens::item_id
@@ -452,19 +462,27 @@ pub async fn persist_post_purchase_in_transaction(
                     .eq(snapshot.settlement_policy.map(|policy| policy.as_str())),
                 public::purchase_member_burdens::snapshot_source.eq("POSTED"),
             ))
+        })
+        .collect::<Result<Vec<_>, PostPurchasePersistenceError>>()?;
+    if !member_burden_rows.is_empty() {
+        diesel::insert_into(public::purchase_member_burdens::table)
+            .values(&member_burden_rows)
             .execute(&mut *conn)
             .await?;
     }
 
-    for snapshot in decision.payment_funding_snapshots() {
-        let line_no = i32::try_from(snapshot.line_no)
-            .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("payment line_no"))?;
-        let rule_version = i32::try_from(snapshot.funding_rule_version)
-            .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("funding_rule_version"))?;
-        let weight = i64::try_from(snapshot.funding_weight)
-            .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("funding_weight"))?;
-        diesel::insert_into(public::purchase_payment_funding_snapshots::table)
-            .values((
+    let payment_funding_rows = decision
+        .payment_funding_snapshots()
+        .iter()
+        .map(|snapshot| {
+            let line_no = i32::try_from(snapshot.line_no)
+                .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("payment line_no"))?;
+            let rule_version = i32::try_from(snapshot.funding_rule_version).map_err(|_| {
+                PostPurchasePersistenceError::NumericOutOfRange("funding_rule_version")
+            })?;
+            let weight = i64::try_from(snapshot.funding_weight)
+                .map_err(|_| PostPurchasePersistenceError::NumericOutOfRange("funding_weight"))?;
+            Ok((
                 public::purchase_payment_funding_snapshots::household_id.eq(household_id),
                 public::purchase_payment_funding_snapshots::purchase_id.eq(purchase_id),
                 public::purchase_payment_funding_snapshots::payment_line_no.eq(line_no),
@@ -480,6 +498,11 @@ pub async fn persist_post_purchase_in_transaction(
                     .eq(snapshot.settlement_policy.map(|policy| policy.as_str())),
                 public::purchase_payment_funding_snapshots::snapshot_source.eq("POSTED"),
             ))
+        })
+        .collect::<Result<Vec<_>, PostPurchasePersistenceError>>()?;
+    if !payment_funding_rows.is_empty() {
+        diesel::insert_into(public::purchase_payment_funding_snapshots::table)
+            .values(&payment_funding_rows)
             .execute(&mut *conn)
             .await?;
     }

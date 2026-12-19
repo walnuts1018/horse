@@ -201,26 +201,20 @@ pub async fn persist_record_transfer_in_transaction(
             {
                 return Err(RecordTransferPersistenceError::IdempotencyConflict);
             }
-            let existing_transfer_id = ledger::ledger_entries
-                .filter(ledger::household_id.eq(household_id))
-                .filter(ledger::id.eq(resource_id))
-                .select(ledger::source_id)
-                .first::<Uuid>(&mut *conn)
-                .await?;
-            validate_statement_replay(
-                evidence,
-                &mut *conn,
-                household_id,
-                existing_transfer_id,
-                &input,
-            )
-            .await?;
             let (saved_journal_id, saved_transfer_id) = ledger::ledger_entries
                 .filter(ledger::household_id.eq(household_id))
                 .filter(ledger::id.eq(resource_id))
                 .select((ledger::journal_id, ledger::source_id))
                 .first::<(Uuid, Uuid)>(&mut *conn)
                 .await?;
+            validate_statement_replay(
+                evidence,
+                &mut *conn,
+                household_id,
+                saved_transfer_id,
+                &input,
+            )
+            .await?;
             let saved_transfer_id = public::transfers::table
                 .filter(public::transfers::household_id.eq(household_id))
                 .filter(public::transfers::id.eq(saved_transfer_id))

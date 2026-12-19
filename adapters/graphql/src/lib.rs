@@ -1,5 +1,4 @@
 use async_graphql::{Context, Enum, Error, ID, Interface, Object, Result, Schema as GraphqlSchema};
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use uuid::Uuid;
 
 pub mod account_balance_analysis;
@@ -16,7 +15,6 @@ pub mod category;
 pub mod financial_mutations;
 pub mod funding;
 pub mod funding_schedule_query;
-pub mod home_summary_query;
 pub mod household_lifecycle;
 pub mod household_membership;
 pub mod household_query;
@@ -204,7 +202,6 @@ pub fn schema(ports: Ports) -> Schema {
         .data(ports.settlement_workflow)
         .data(ports.account_financial_mutations)
         .data(ports.subscription_query)
-        .data(ports.home_summary_query)
         .data(ports.unmatched_observations_query)
         .data(ports.purchase_correction_query)
         .data(ports.create_pool)
@@ -346,7 +343,9 @@ impl QueryRoot {
         household_id: ID,
         period: policy_mutations::YearMonth,
     ) -> Result<settlement_mutations::Settlement> {
-        settlement_mutations::settlement(ctx, household_id, period).await
+        settlement_mutations::settlement(ctx, household_id, period)
+            .await?
+            .ok_or_else(|| Error::new("not found"))
     }
 
     async fn loan_balances(
@@ -544,14 +543,6 @@ impl QueryRoot {
         id: ID,
     ) -> Result<Option<household_lifecycle::Household>> {
         household_query::graphql_household(ctx, id).await
-    }
-
-    async fn home_summary(
-        &self,
-        ctx: &Context<'_>,
-        household_id: ID,
-    ) -> Result<home_summary_query::HomeSummary> {
-        home_summary_query::graphql_home_summary(ctx, household_id).await
     }
 
     async fn purchase_defaults(
@@ -768,6 +759,14 @@ impl MutationRoot {
         input: household_membership::LeaveHouseholdInput,
     ) -> Result<household_membership::LeaveHouseholdResult> {
         household_membership::leave_household(ctx, input).await
+    }
+
+    async fn delete_household(
+        &self,
+        ctx: &Context<'_>,
+        input: household_membership::DeleteHouseholdInput,
+    ) -> Result<household_membership::DeleteHouseholdResult> {
+        household_membership::delete_household(ctx, input).await
     }
 
     async fn remove_household_member(
@@ -1174,23 +1173,8 @@ pub fn encode_household_id(id: Uuid) -> ID {
 }
 
 pub fn decode_household_id(id: &ID) -> Result<Uuid> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(id.as_str())
-        .map_err(|_| Error::new("invalid Household node ID"))?;
-    let separator = bytes
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or_else(|| Error::new("invalid Household node ID"))?;
-    let (kind, payload_with_separator) = bytes.split_at(separator);
-    let payload = &payload_with_separator[1..];
-    if kind != b"Household" || payload.len() != 16 {
-        return Err(Error::new("invalid Household node ID"));
-    }
-    let id = Uuid::from_slice(payload).map_err(|_| Error::new("invalid Household node ID"))?;
-    if id.is_nil() {
-        return Err(Error::new("invalid Household node ID"));
-    }
-    Ok(id)
+    node_id::decode(id.as_str(), node_id::NodeKind::Household)
+        .map_err(|_| Error::new("invalid Household node ID"))
 }
 
 pub(crate) fn internal_error(error: impl std::fmt::Debug) -> Error {

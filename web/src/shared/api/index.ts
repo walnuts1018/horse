@@ -36,6 +36,7 @@ export type {
 } from "./__generated__/HouseholdInvitationsQuery.graphql";
 export type { RevokeHouseholdInvitationMutation$data } from "./__generated__/RevokeHouseholdInvitationMutation.graphql";
 export type { LeaveHouseholdMutation$data } from "./__generated__/LeaveHouseholdMutation.graphql";
+export type { DeleteHouseholdMutation$data } from "./__generated__/DeleteHouseholdMutation.graphql";
 export type { TransferHouseholdOwnerMutation$data } from "./__generated__/TransferHouseholdOwnerMutation.graphql";
 export type { RemoveHouseholdMemberMutation$data } from "./__generated__/RemoveHouseholdMemberMutation.graphql";
 export type { AddHouseholdMemberMutation$data } from "./__generated__/AddHouseholdMemberMutation.graphql";

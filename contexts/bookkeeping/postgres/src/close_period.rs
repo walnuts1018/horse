@@ -74,46 +74,39 @@ pub async fn close_period(
     })?;
     let (period_start, period_end) =
         period_bounds(year_month).map_err(classify_persistence_error)?;
-    const MAX_ATTEMPTS: u32 = 4;
     let period = period.to_owned();
-    let mut attempt = 0_u32;
-    let transaction_result = loop {
-        let mut pooled = pool.get().await.map_err(|error| {
-            classify_persistence_error(ClosePeriodPersistenceError::Pool(error.to_string()))
-        })?;
-        let period_arg = period.clone();
-        let policy_ref = &mut *policy;
-        // 家計ロックを待つ間に完了した記帳や月締めを集計に含めるため、ロック取得後の各クエリで最新のコミットを参照する。
-        let result = pooled
-            .build_transaction()
-            .read_committed()
-            .run(async |conn| {
+    let mut attempt = ClosePeriodAttempt {
+        household_id,
+        period_start,
+        period_end,
+        period,
+        expected_revision,
+        actor_id,
+        policy,
+    };
+    // 家計ロックを待つ間に完了した記帳や月締めを集計に含めるため、ロック取得後の各クエリで最新のコミットを参照する。
+    let transaction_result = horse_postgres_common::with_read_committed_retry(
+        pool,
+        &mut attempt,
+        |attempt, conn| {
+            Box::pin(async move {
                 let mut operations = PgClosePeriodOperations {
                     conn,
-                    household_id,
-                    period_start,
-                    period_end,
-                    period: period_arg,
-                    expected_revision,
-                    actor_id,
-                    policy: policy_ref,
+                    household_id: attempt.household_id,
+                    period_start: attempt.period_start,
+                    period_end: attempt.period_end,
+                    period: attempt.period.clone(),
+                    expected_revision: attempt.expected_revision,
+                    actor_id: attempt.actor_id,
+                    policy: &mut *attempt.policy,
                 };
                 close_period_workflow(&mut operations)
                     .await
                     .map_err(TransactionError::Workflow)
             })
-            .await;
-        match result {
-            Err(TransactionError::Database(ref err))
-                if attempt + 1 < MAX_ATTEMPTS
-                    && horse_postgres_common::is_retryable_serialization_or_deadlock(err) =>
-            {
-                attempt += 1;
-                horse_postgres_common::sleep_retry_backoff(attempt).await;
-            }
-            other => break other,
-        }
-    };
+        },
+    )
+    .await;
     match transaction_result {
         Ok(result) => Ok(result),
         Err(TransactionError::Workflow(error)) => Err(match error {
@@ -146,6 +139,16 @@ fn classify_persistence_error(
         | ClosePeriodPersistenceError::StalePurchase => WorkflowFailure::Conflict,
         error => WorkflowFailure::Infrastructure(error),
     }
+}
+
+struct ClosePeriodAttempt<'a, P> {
+    household_id: Uuid,
+    period_start: NaiveDate,
+    period_end: NaiveDate,
+    period: String,
+    expected_revision: u64,
+    actor_id: Uuid,
+    policy: &'a mut P,
 }
 
 struct PgClosePeriodOperations<'a, P> {
@@ -686,63 +689,73 @@ async fn persist_close_period_in_transaction(
         .execute(&mut *conn)
         .await?;
 
+    let mut settlement_line_rows = Vec::with_capacity(decision.settlements.len());
+    let mut adjustment_rows = Vec::new();
     for line in &decision.settlements {
         let member_id = parse_decision_uuid(line.member_id.as_str())?;
-        diesel::insert_into(public::settlement_run_lines::table)
-            .values((
-                public::settlement_run_lines::household_id.eq(household_id),
-                public::settlement_run_lines::settlement_run_id.eq(settlement_run_id),
-                public::settlement_run_lines::member_id.eq(member_id),
-                public::settlement_run_lines::member_name.eq(&line.member_name),
-                public::settlement_run_lines::scheduled_yen.eq(line.scheduled_yen),
-                public::settlement_run_lines::paid_yen.eq(line.paid_yen),
-                public::settlement_run_lines::carry_yen.eq(line.carry_yen),
-                public::settlement_run_lines::monthly_adjustment_yen
-                    .eq(line.monthly_adjustment_yen),
-                public::settlement_run_lines::advance_credit_yen.eq(line.advance_credit_yen),
-                public::settlement_run_lines::amount_due_yen.eq(line.amount_due_yen),
-            ))
-            .execute(&mut *conn)
-            .await?;
-
+        settlement_line_rows.push((
+            public::settlement_run_lines::household_id.eq(household_id),
+            public::settlement_run_lines::settlement_run_id.eq(settlement_run_id),
+            public::settlement_run_lines::member_id.eq(member_id),
+            public::settlement_run_lines::member_name.eq(&line.member_name),
+            public::settlement_run_lines::scheduled_yen.eq(line.scheduled_yen),
+            public::settlement_run_lines::paid_yen.eq(line.paid_yen),
+            public::settlement_run_lines::carry_yen.eq(line.carry_yen),
+            public::settlement_run_lines::monthly_adjustment_yen.eq(line.monthly_adjustment_yen),
+            public::settlement_run_lines::advance_credit_yen.eq(line.advance_credit_yen),
+            public::settlement_run_lines::amount_due_yen.eq(line.amount_due_yen),
+        ));
         if line.monthly_adjustment_yen != 0 {
-            diesel::insert_into(public::settlement_run_adjustments::table)
-                .values((
-                    public::settlement_run_adjustments::household_id.eq(household_id),
-                    public::settlement_run_adjustments::settlement_run_id.eq(settlement_run_id),
-                    public::settlement_run_adjustments::member_id.eq(member_id),
-                    public::settlement_run_adjustments::adjustment_kind.eq("MONTHLY"),
-                    public::settlement_run_adjustments::amount_yen.eq(line.monthly_adjustment_yen),
-                ))
-                .execute(&mut *conn)
-                .await?;
+            adjustment_rows.push((
+                public::settlement_run_adjustments::household_id.eq(household_id),
+                public::settlement_run_adjustments::settlement_run_id.eq(settlement_run_id),
+                public::settlement_run_adjustments::member_id.eq(member_id),
+                public::settlement_run_adjustments::adjustment_kind.eq("MONTHLY"),
+                public::settlement_run_adjustments::amount_yen.eq(line.monthly_adjustment_yen),
+            ));
         }
         if line.advance_credit_yen != 0 {
-            let credit = line.advance_credit_yen;
-            diesel::insert_into(public::settlement_run_adjustments::table)
-                .values((
-                    public::settlement_run_adjustments::household_id.eq(household_id),
-                    public::settlement_run_adjustments::settlement_run_id.eq(settlement_run_id),
-                    public::settlement_run_adjustments::member_id.eq(member_id),
-                    public::settlement_run_adjustments::adjustment_kind.eq("ADVANCE_CREDIT"),
-                    public::settlement_run_adjustments::amount_yen.eq(credit),
-                ))
-                .execute(&mut *conn)
-                .await?;
+            adjustment_rows.push((
+                public::settlement_run_adjustments::household_id.eq(household_id),
+                public::settlement_run_adjustments::settlement_run_id.eq(settlement_run_id),
+                public::settlement_run_adjustments::member_id.eq(member_id),
+                public::settlement_run_adjustments::adjustment_kind.eq("ADVANCE_CREDIT"),
+                public::settlement_run_adjustments::amount_yen.eq(line.advance_credit_yen),
+            ));
         }
     }
+    if !settlement_line_rows.is_empty() {
+        diesel::insert_into(public::settlement_run_lines::table)
+            .values(&settlement_line_rows)
+            .execute(&mut *conn)
+            .await?;
+    }
+    if !adjustment_rows.is_empty() {
+        diesel::insert_into(public::settlement_run_adjustments::table)
+            .values(&adjustment_rows)
+            .execute(&mut *conn)
+            .await?;
+    }
 
-    for snapshot in &decision.purchases {
-        let purchase_id = parse_decision_uuid(snapshot.id.as_str())?;
-        let purchase_revision = i64::try_from(snapshot.revision)
-            .map_err(|_| ClosePeriodPersistenceError::NumericOutOfRange("purchase revision"))?;
-        diesel::insert_into(public::settlement_run_purchase_snapshots::table)
-            .values((
+    let purchase_snapshot_rows = decision
+        .purchases
+        .iter()
+        .map(|snapshot| {
+            let purchase_id = parse_decision_uuid(snapshot.id.as_str())?;
+            let purchase_revision = i64::try_from(snapshot.revision).map_err(|_| {
+                ClosePeriodPersistenceError::NumericOutOfRange("purchase revision")
+            })?;
+            Ok((
                 public::settlement_run_purchase_snapshots::household_id.eq(household_id),
                 public::settlement_run_purchase_snapshots::settlement_run_id.eq(settlement_run_id),
                 public::settlement_run_purchase_snapshots::purchase_id.eq(purchase_id),
                 public::settlement_run_purchase_snapshots::purchase_revision.eq(purchase_revision),
             ))
+        })
+        .collect::<Result<Vec<_>, ClosePeriodPersistenceError>>()?;
+    if !purchase_snapshot_rows.is_empty() {
+        diesel::insert_into(public::settlement_run_purchase_snapshots::table)
+            .values(&purchase_snapshot_rows)
             .execute(&mut *conn)
             .await?;
     }
@@ -825,22 +838,19 @@ fn validate_decision(
 }
 
 fn settlement_line_is_valid(line: &SettlementLine) -> bool {
-    if line.member_name.trim().is_empty()
-        || !(0..=1_000_000_000_000).contains(&line.scheduled_yen)
-        || !(0..=1_000_000_000_000).contains(&line.paid_yen)
-        || !(-1_000_000_000_000..=1_000_000_000_000).contains(&line.carry_yen)
-        || !(-1_000_000_000_000..=1_000_000_000_000).contains(&line.monthly_adjustment_yen)
-        || !(0..=1_000_000_000_000).contains(&line.advance_credit_yen)
-    {
+    if line.member_name.trim().is_empty() {
         return false;
     }
-    line.scheduled_yen
-        .checked_add(line.carry_yen)
-        .and_then(|amount| amount.checked_add(line.monthly_adjustment_yen))
-        .and_then(|amount| amount.checked_sub(line.paid_yen))
-        .and_then(|amount| amount.checked_sub(line.advance_credit_yen))
-        .filter(|amount| (-3_000_000_000_000..=3_000_000_000_000).contains(amount))
-        == Some(line.amount_due_yen)
+    // 永続化前の決定をドメイン層と同じ範囲・同じ計算式で検証し、層ごとに許容額がずれないようにする。
+    let calculated =
+        bookkeeping_domain::settlement::calculate_settlement(bookkeeping_domain::settlement::SettlementInput {
+            scheduled_yen: line.scheduled_yen,
+            paid_yen: line.paid_yen,
+            previous_owed_yen: line.carry_yen,
+            monthly_adjustment_yen: line.monthly_adjustment_yen,
+            advance_credit_yen: line.advance_credit_yen,
+        });
+    matches!(calculated, Ok(amounts) if amounts.amount_due_yen == line.amount_due_yen)
 }
 
 fn validate_purchase_revisions(

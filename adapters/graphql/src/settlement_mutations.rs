@@ -167,15 +167,16 @@ pub async fn close_period(ctx: &Context<'_>, input: ClosePeriodInput) -> Result<
     }
 }
 
+/// 指定期間の精算を返す。存在しない場合は`Ok(None)`とし、呼び出し元がGraphQLのエラー形を決める。
 pub async fn settlement(
     ctx: &Context<'_>,
     household_id: ID,
     period: super::policy_mutations::YearMonth,
-) -> Result<Settlement> {
+) -> Result<Option<Settlement>> {
     let actor = crate::actor(ctx)?;
     let household_id = crate::decode_household_id(&household_id)?;
     let workflow = ctx.data::<std::sync::Arc<dyn SettlementWorkflow>>()?;
-    let result = workflow
+    let result = match workflow
         .get(
             actor.0,
             GetSettlementQuery {
@@ -184,8 +185,14 @@ pub async fn settlement(
             },
         )
         .await
-        .map_err(map_query_failure)?;
-    map_settlement_result(result)
+    {
+        Ok(result) => result,
+        Err(SettlementQueryFailure::NotFound) => return Ok(None),
+        Err(SettlementQueryFailure::Infrastructure(error)) => {
+            return Err(crate::internal_error(error));
+        }
+    };
+    map_settlement_result(result).map(Some)
 }
 
 pub(crate) async fn load_settlements_for_nodes(
