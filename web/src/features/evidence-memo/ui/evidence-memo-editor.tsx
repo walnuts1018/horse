@@ -2,15 +2,17 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { ApiError, type PurchaseEvidenceMemo } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
-import { updateEvidenceMemo } from "../api/update-evidence-memo";
 
-import styles from "./review-evidence-memo.module.css";
+import styles from "./evidence-memo-editor.module.css";
 
 type Draft = { text: string; revision: number; originalText: string };
 type Conflict = { latest?: PurchaseEvidenceMemo | null };
 
-export function ReviewEvidenceMemo({
-  documentId,
+export function EvidenceMemoEditor({
+  write,
+  allowEmpty = false,
+  editLabel = "メモを編集",
+  saveLabel = "メモを保存",
   label,
   memo,
   children,
@@ -20,7 +22,10 @@ export function ReviewEvidenceMemo({
   onSaved,
   readLatest,
 }: {
-  documentId: string;
+  write: (input: { text: string; expectedRevision: number }) => Promise<PurchaseEvidenceMemo>;
+  allowEmpty?: boolean;
+  editLabel?: string;
+  saveLabel?: string;
   label: string;
   memo: PurchaseEvidenceMemo;
   children: ReactNode;
@@ -60,13 +65,13 @@ export function ReviewEvidenceMemo({
     try {
       const latest = await readLatest();
       if (!latest?.editable) {
-        setError("この根拠メモは編集できなくなりました");
+        setError("この内容は編集できなくなりました");
         return;
       }
       setDraft({ text: latest.text, revision: latest.revision, originalText: latest.text });
       onEditingChange(true);
     } catch {
-      setError("最新の根拠メモを取得できませんでした");
+      setError("最新の内容を取得できませんでした");
     } finally {
       busy.current = false;
       setPending(false);
@@ -78,7 +83,7 @@ export function ReviewEvidenceMemo({
     setDraft(null);
     setConflict(undefined);
     setError("");
-    setNotice(saved ? "メモを保存しました" : "");
+    setNotice(saved ? "保存しました" : "");
     onEditingChange(false);
   };
 
@@ -88,7 +93,7 @@ export function ReviewEvidenceMemo({
       setConflict({ latest: await readLatest() });
     } catch {
       setConflict({});
-      setError("最新の根拠メモを取得できませんでした");
+      setError("最新の内容を取得できませんでした");
     }
   };
 
@@ -121,7 +126,7 @@ export function ReviewEvidenceMemo({
     base &&
     editable &&
     !invalidText &&
-    draft.text.trim() !== "" &&
+    (allowEmpty || draft.text.trim() !== "") &&
     (conflict !== undefined || draft.text !== draft.originalText);
   const save = async () => {
     if (!canSave || busy.current) return;
@@ -129,9 +134,7 @@ export function ReviewEvidenceMemo({
     setPending(true);
     setError("");
     try {
-      await onSaved(
-        await updateEvidenceMemo(documentId, { text: draft.text, expectedRevision: base.revision }),
-      );
+      await onSaved(await write({ text: draft.text, expectedRevision: base.revision }));
       close(true);
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 409) {
@@ -159,7 +162,7 @@ export function ReviewEvidenceMemo({
             disabled={disabled || pending}
             onClick={() => void begin()}
           >
-            メモを編集
+            {pending ? "読み込み中…" : editLabel}
           </button>
         )}
         {notice && <output>{notice}</output>}
@@ -190,12 +193,12 @@ export function ReviewEvidenceMemo({
       {invalidText && <p id={limitId}>{invalidText}</p>}
       {conflict?.latest && (
         <output className={styles.conflict}>
-          <strong>最新の根拠メモ</strong>
+          <strong>最新の内容</strong>
           <span>{conflict.latest.text}</span>
         </output>
       )}
       {conflict?.latest === null || conflict?.latest?.editable === false ? (
-        <p role="alert">この根拠メモは編集できなくなりました</p>
+        <p role="alert">この内容は編集できなくなりました</p>
       ) : null}
       {error && <p role="alert">{error}</p>}
       <div className={styles.actions}>
@@ -218,7 +221,7 @@ export function ReviewEvidenceMemo({
           キャンセル
         </button>
         <button className="button button-primary" type="submit" disabled={pending || !canSave}>
-          {pending ? "保存中…" : conflict ? "入力した内容で保存" : "メモを保存"}
+          {pending ? "保存中…" : conflict ? "入力した内容で保存" : saveLabel}
         </button>
       </div>
     </form>

@@ -1,6 +1,7 @@
 import type { Purchase, PurchaseEvidence, PurchaseEvidenceMemo } from "../../../shared/api";
 
-import { ReviewEvidenceMemo } from "./review-evidence-memo";
+import { EvidenceMemoEditor, updateEvidenceMemo } from "../../../features/evidence-memo";
+import { isRecord } from "../../../shared/lib";
 
 const inlineLabel = {
   text: "メモ",
@@ -9,18 +10,15 @@ const inlineLabel = {
   personal_statement: "本人申告",
 } as const;
 
-function inference(observation: unknown) {
-  if (
-    typeof observation !== "object" ||
-    observation === null ||
-    !("origin" in observation) ||
-    observation.origin !== "mcp" ||
-    !("rationale" in observation) ||
-    typeof observation.rationale !== "string"
-  )
-    return null;
-
-  const confidence = "confidence" in observation ? observation.confidence : null;
+function inference({ observation, rationale }: PurchaseEvidence) {
+  const facts = isRecord(observation) ? observation : {};
+  const text =
+    rationale?.text ??
+    (rationale === undefined && facts.origin === "mcp" && typeof facts.rationale === "string"
+      ? facts.rationale
+      : "");
+  if (!text) return null;
+  const confidence = facts.confidence;
   const label =
     confidence === "high"
       ? "推定(高)"
@@ -28,8 +26,10 @@ function inference(observation: unknown) {
         ? "推定(中)"
         : confidence === "low"
           ? "推定(低)"
-          : "推定";
-  return { label, text: observation.rationale };
+          : facts.origin === "mcp"
+            ? "推定"
+            : "関連付けの理由";
+  return { label, text };
 }
 
 export function ReviewEvidence({
@@ -67,8 +67,9 @@ export function ReviewEvidence({
     const content = `/documents/${encodeURIComponent(id)}/content`;
     const targets = [...new Set(links.map(({ itemId }) => targetName(itemId)))];
     const reasons = new Map(
-      links.flatMap(({ itemId, observation }) => {
-        const reason = inference(observation);
+      links.flatMap((entry) => {
+        const { itemId } = entry;
+        const reason = inference(entry);
         if (!reason) return [];
         const reasonLabel =
           targets.length > 1 ? `${targetName(itemId)}: ${reason.label}` : reason.label;
@@ -80,8 +81,8 @@ export function ReviewEvidence({
     return (
       <article className="review-evidence" key={id}>
         {memo ? (
-          <ReviewEvidenceMemo
-            documentId={id}
+          <EvidenceMemoEditor
+            write={(request) => updateEvidenceMemo(id, request)}
             label={label}
             memo={memo}
             editing={memoActions.editingId === id}
@@ -94,7 +95,7 @@ export function ReviewEvidence({
             readLatest={() => memoActions.readLatest(id)}
           >
             <EvidenceText label={label} text={memo.text} />
-          </ReviewEvidenceMemo>
+          </EvidenceMemoEditor>
         ) : inline ? (
           <EvidenceText label={label} text={inline.text} />
         ) : (

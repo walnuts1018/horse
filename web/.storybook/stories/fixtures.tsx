@@ -127,14 +127,17 @@ export function mockStoryApi({
     const url = new URL(resource instanceof Request ? resource.url : resource, location.href);
     if (
       url.origin !== location.origin ||
-      !/^\/(?:graphql|auth|documents|api)(?:\/|$)/u.test(url.pathname)
+      !/^\/(?:graphql|auth|documents|purchases|api)(?:\/|$)/u.test(url.pathname)
     ) {
       return originalFetch(resource, options);
     }
 
     const request = new Request(resource, options);
     if (url.pathname !== "/graphql") {
-      return (await http?.(request)) ?? new Response(null, { status: 404 });
+      const response = await http?.(request);
+      if (response) return response;
+      if (url.pathname.startsWith("/purchases/")) return originalFetch(resource, options);
+      return new Response(null, { status: 404 });
     }
 
     if (request.headers.get("accept") === "text/event-stream") {
