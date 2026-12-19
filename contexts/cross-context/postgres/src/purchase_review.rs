@@ -87,6 +87,7 @@ pub(crate) async fn review_in_transaction(
         status: match command.decision {
             ReviewPurchaseDecision::Confirm { .. } => ReviewStatus::Confirmed,
             ReviewPurchaseDecision::Reject => ReviewStatus::Rejected,
+            ReviewPurchaseDecision::Delete => ReviewStatus::Deleted,
             ReviewPurchaseDecision::Reopen => ReviewStatus::Pending,
         },
     };
@@ -192,6 +193,12 @@ pub(crate) async fn review_in_transaction(
             })
         }
         ReviewPurchaseDecision::Reject => HumanReviewDecision::Reject,
+        ReviewPurchaseDecision::Delete if status == "DRAFT" && command.payer.is_none() => {
+            HumanReviewDecision::Delete
+        }
+        ReviewPurchaseDecision::Delete => {
+            return Err(decision(ReviewPurchaseRejection::InvalidInput));
+        }
         ReviewPurchaseDecision::Reopen => {
             return Err(decision(ReviewPurchaseRejection::InvalidInput));
         }
@@ -270,6 +277,7 @@ async fn reopen_in_transaction(
         || ![
             ReviewStatus::Confirmed.as_str(),
             ReviewStatus::Rejected.as_str(),
+            ReviewStatus::Deleted.as_str(),
         ]
         .contains(&review_status)
     {
@@ -278,12 +286,17 @@ async fn reopen_in_transaction(
 
     // 転記済みの却下は仕訳を反転し、支払元を同時に変えた確定は元の支払元を上書きする。
     // 購入の状態だけで元に戻せる操作を記録し、その操作以降に更新されていない場合に限って取り消す。
-    let event = household_events::table
+    let mut event_query = household_events::table
         .filter(household_events::household_id.eq(household_id))
         .filter(household_events::entity_kind.eq("purchase"))
         .filter(household_events::entity_id.eq(command.purchase_id))
         .filter(household_events::revision.eq(command.expected_revision))
-        .filter(household_events::actor_id.eq(command.actor_id))
+        .into_boxed();
+    // 削除は未転記の取引だけに限るため、家計簿の確認権限を持つメンバーが取引を復帰できる。
+    if review_status != ReviewStatus::Deleted.as_str() {
+        event_query = event_query.filter(household_events::actor_id.eq(command.actor_id));
+    }
+    let event = event_query
         .order(household_events::cursor.desc())
         .select(household_events::payload)
         .first::<serde_json::Value>(conn)

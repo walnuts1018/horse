@@ -1,11 +1,12 @@
-use bookkeeping_application::actual_settlement::{
-    ActualSettlement, Payer, PurchaseExpense, calculate_actual_settlement,
-};
+use bookkeeping_application::actual_settlement::ActualSettlement;
 use chrono::{DateTime, Utc};
-use cross_context_postgres::settlement_query::live_outstanding;
+use cross_context_postgres::{
+    pending_settlement::{PendingFilters as PendingQuery, pending_rows, pending_totals},
+    settlement_query::live_outstanding,
+};
 use diesel::{
     QueryableByName, sql_query,
-    sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
+    sql_types::{Text, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
 use horse_postgres_common::{AsyncPgConnection, PgPool};
@@ -64,32 +65,6 @@ impl PendingReason {
             Self::NeedsReview => "needs_review",
         }
     }
-}
-
-#[derive(QueryableByName)]
-struct PendingRow {
-    #[diesel(sql_type = SqlUuid)]
-    purchase_id: Uuid,
-    #[diesel(sql_type = BigInt)]
-    revision: i64,
-    #[diesel(sql_type = Text)]
-    merchant: String,
-    #[diesel(sql_type = Timestamptz)]
-    occurred_at: DateTime<Utc>,
-    #[diesel(sql_type = Text)]
-    status: String,
-    #[diesel(sql_type = Text)]
-    payer_kind: String,
-    #[diesel(sql_type = Nullable<SqlUuid>)]
-    payer_member_id: Option<Uuid>,
-    #[diesel(sql_type = BigInt)]
-    amount_yen: i64,
-    #[diesel(sql_type = Jsonb)]
-    burdens: Value,
-    #[diesel(sql_type = Jsonb)]
-    sources: Value,
-    #[diesel(sql_type = Text)]
-    reason: String,
 }
 
 #[derive(QueryableByName)]
@@ -185,8 +160,15 @@ pub(super) async fn list_pending(
         .map_err(|_| ErrorData::internal_error("The database is unavailable.", None))?;
     conn.build_transaction().repeatable_read().read_only().run(async |conn| {
         ensure_membership(conn, household).await?;
-        let rows = pending_rows(conn, household.household_id, &filters, None).await?;
-        let totals = pending_totals(&rows)?;
+        let query = PendingQuery {
+            merchant: filters.merchant.as_deref(),
+            source_kind: filters.source_kind.map(SourceKind::as_str),
+            reason: filters.reason.map(PendingReason::as_str),
+            minimum_amount_yen: filters.minimum_amount_yen,
+            maximum_amount_yen: filters.maximum_amount_yen,
+        };
+        let rows = pending_rows(conn, household.household_id, &query, None).await?;
+        let totals = pending_totals(&rows).map_err(|_| ReadError::Amount)?;
         let start = if let Some(after) = after {
             rows.iter().position(|row| row.purchase_id == after).ok_or(ReadError::InvalidCursor)? + 1
         } else { 0 };
@@ -226,12 +208,8 @@ pub(super) async fn get_settlement(
                 tracing::warn!(?reason, "Failed to project the current MCP settlement");
                 ReadError::Amount
             })?;
-        let rows = pending_rows(conn, household.household_id, &PendingFilters::default(), Some(as_of)).await?;
-        let totals = pending_totals(&rows)?;
-        // 現在の精算は支払い元がUNKNOWNの未転記分を別枠で集計済みのため、確定分へ二重に含めない。
-        let confirmed_unknown = confirmed.unknown_payer_yen.checked_sub(totals.already_in_current)
-            .filter(|value| *value >= 0)
-            .ok_or(ReadError::Amount)?;
+        let rows = pending_rows(conn, household.household_id, &PendingQuery::default(), Some(as_of)).await?;
+        let totals = pending_totals(&rows).map_err(|_| ReadError::Amount)?;
         let names = names(conn, household.household_id).await?;
         Ok(json!({
             "as_of": as_of,
@@ -242,146 +220,9 @@ pub(super) async fn get_settlement(
                 "known_payer_effect": actuals_json(&totals.known, &names),
                 "missing_burden_count": totals.missing,
             },
-            "unknown_payer": { "confirmed_yen": confirmed_unknown, "pending_yen": totals.unknown },
+            "unknown_payer": { "confirmed_yen": confirmed.unknown_payer_yen, "pending_yen": totals.unknown },
         }))
     }).await.map_err(error)
-}
-
-async fn pending_rows(
-    conn: &mut AsyncPgConnection,
-    household_id: Uuid,
-    filters: &PendingFilters,
-    as_of: Option<DateTime<Utc>>,
-) -> Result<Vec<PendingRow>, diesel::result::Error> {
-    sql_query(
-        r"
-        WITH candidate AS (
-            SELECT p.id, p.revision, p.merchant, p.occurred_at, p.status,
-                   payer.kind, payer.member_id,
-                   COALESCE(t.amount, 0) AS amount_yen
-            FROM purchases p
-            LEFT JOIN purchase_payers payer
-              ON payer.household_id = p.household_id AND payer.purchase_id = p.id
-            LEFT JOIN LATERAL (
-                SELECT sum(i.amount_yen)::bigint AS amount
-                FROM purchase_items i WHERE i.household_id = p.household_id AND i.purchase_id = p.id
-            ) t ON true
-            WHERE p.household_id = $1 AND p.review_status = 'pending'
-              AND ($2 IS NULL OR strpos(lower(p.merchant), lower($2)) > 0)
-              AND ($3 IS NULL OR COALESCE(t.amount, 0) >= $3)
-              AND ($4 IS NULL OR COALESCE(t.amount, 0) <= $4)
-              AND ($5 IS NULL OR p.occurred_at < $5)
-        ), review AS (
-            SELECT p.id AS purchase_id, p.revision, p.merchant, p.occurred_at, p.status,
-                   COALESCE(p.kind, 'UNSET') AS payer_kind, p.member_id AS payer_member_id,
-                   p.amount_yen, COALESCE(b.burdens, '[]'::jsonb) AS burdens,
-                   COALESCE(e.sources, '[]'::jsonb) AS sources,
-                   CASE
-                       WHEN p.kind IS NULL OR p.kind = 'UNKNOWN' THEN 'unknown_payer'
-                       WHEN NOT EXISTS (
-                           SELECT 1 FROM purchase_items i WHERE i.household_id = $1 AND i.purchase_id = p.id
-                       ) OR EXISTS (
-                           SELECT 1 FROM purchase_items i
-                           WHERE i.household_id = $1 AND i.purchase_id = p.id
-                             AND i.amount_yen IS DISTINCT FROM (
-                                 SELECT sum(a.amount_yen) FROM purchase_item_member_allocations a
-                                 WHERE a.household_id = i.household_id AND a.purchase_id = i.purchase_id
-                                   AND a.item_id = i.id
-                             )
-                       ) THEN 'missing_burden'
-                       ELSE 'needs_review'
-                   END AS reason
-            FROM candidate p
-            LEFT JOIN LATERAL (
-                SELECT jsonb_agg(jsonb_build_array(a.member_id, a.amount_yen) ORDER BY a.member_id) AS burdens
-                FROM (
-                    SELECT member_id, sum(amount_yen)::bigint AS amount_yen
-                    FROM purchase_item_member_allocations WHERE household_id = $1 AND purchase_id = p.id
-                    GROUP BY member_id
-                ) a
-            ) b ON true
-            LEFT JOIN LATERAL (
-                SELECT jsonb_agg(DISTINCT d.source_kind ORDER BY d.source_kind) AS sources
-                FROM source_documents d
-                JOIN (
-                    SELECT source_document_id FROM evidence_links WHERE household_id = $1 AND purchase_id = p.id
-                    UNION
-                    SELECT source_document_id FROM source_confirmations
-                    WHERE household_id = $1 AND purchase_id = p.id AND status = 'confirmed'
-                ) linked ON linked.source_document_id = d.id
-                WHERE d.household_id = $1
-            ) e ON true
-        )
-        SELECT purchase_id, revision, merchant, occurred_at, status, payer_kind, payer_member_id,
-               amount_yen, burdens, sources, reason
-        FROM review WHERE ($6 IS NULL OR reason = $6) AND ($7 IS NULL OR sources ? $7)
-        ORDER BY amount_yen DESC, occurred_at DESC, purchase_id
-        ",
-    )
-    .bind::<SqlUuid, _>(household_id)
-    .bind::<Nullable<Text>, _>(filters.merchant.as_deref())
-    .bind::<Nullable<BigInt>, _>(filters.minimum_amount_yen)
-    .bind::<Nullable<BigInt>, _>(filters.maximum_amount_yen)
-    .bind::<Nullable<Timestamptz>, _>(as_of)
-    .bind::<Nullable<Text>, _>(filters.reason.map(PendingReason::as_str))
-    .bind::<Nullable<Text>, _>(filters.source_kind.map(SourceKind::as_str))
-    .load(conn)
-    .await
-}
-
-struct PendingTotals {
-    total_yen: i64,
-    unknown: i64,
-    already_in_current: i64,
-    missing: usize,
-    known: ActualSettlement,
-}
-
-fn pending_totals(rows: &[PendingRow]) -> Result<PendingTotals, ReadError> {
-    let mut total_yen = 0_i64;
-    let mut unknown = 0_i64;
-    let mut already_in_current = 0_i64;
-    let mut missing = 0;
-    let mut expenses = Vec::new();
-    for row in rows {
-        total_yen = total_yen
-            .checked_add(row.amount_yen)
-            .ok_or(ReadError::Amount)?;
-        match row.reason.as_str() {
-            "unknown_payer" => {
-                let amount = row.amount_yen.checked_abs().ok_or(ReadError::Amount)?;
-                unknown = unknown.checked_add(amount).ok_or(ReadError::Amount)?;
-                if row.payer_kind == "UNKNOWN" && row.status == "DRAFT" {
-                    already_in_current = already_in_current
-                        .checked_add(amount)
-                        .ok_or(ReadError::Amount)?;
-                }
-            }
-            "missing_burden" => missing += 1,
-            _ => {
-                let payer = match (row.payer_kind.as_str(), row.payer_member_id) {
-                    ("MEMBER", Some(id)) => Payer::Member(id.to_string()),
-                    ("SHARED", None) => Payer::Shared,
-                    _ => return Err(ReadError::Amount),
-                };
-                let burdens_yen: Vec<(String, i64)> =
-                    serde_json::from_value(row.burdens.clone()).map_err(|_| ReadError::Amount)?;
-                expenses.push(PurchaseExpense {
-                    payments_yen: vec![(payer, row.amount_yen)],
-                    amount_yen: row.amount_yen,
-                    burdens_yen,
-                });
-            }
-        }
-    }
-    let known = calculate_actual_settlement(expenses, [], []).map_err(|_| ReadError::Amount)?;
-    Ok(PendingTotals {
-        total_yen,
-        unknown,
-        already_in_current,
-        missing,
-        known,
-    })
 }
 
 async fn names(

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<adb62fdefb913c34a9d26b8d7df76bb5>>
+ * @generated SignedSource<<62b6fbb225ec56c42ce3824c4c3e5043>>
  * @lightSyntaxTransform
  */
 
@@ -10,8 +10,8 @@
 import type { ConcreteRequest } from 'relay-runtime';
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type PurchasePayerKind = "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
-export type ReviewPurchaseDecision = "CONFIRM" | "REJECT" | "REOPEN" | "%future added value";
-export type ReviewPurchaseStatus = "CONFIRMED" | "PENDING" | "REJECTED" | "%future added value";
+export type ReviewPurchaseDecision = "CONFIRM" | "DELETE" | "REJECT" | "REOPEN" | "%future added value";
+export type ReviewPurchaseStatus = "CONFIRMED" | "DELETED" | "PENDING" | "REJECTED" | "%future added value";
 export type ReviewPurchaseInput = {
   confirmUnknownPayment?: boolean;
   decision: ReviewPurchaseDecision;

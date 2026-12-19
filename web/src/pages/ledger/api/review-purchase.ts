@@ -33,7 +33,12 @@ export function reviewPurchase(input: ReviewPurchaseCommand) {
       if (result.__typename === "ReviewPurchaseUserError") {
         throw new MutationUserError(result.message, result.code);
       }
-      const expectedStatus = { CONFIRM: "CONFIRMED", REJECT: "REJECTED", REOPEN: "PENDING" };
+      const expectedStatus = {
+        CONFIRM: "CONFIRMED",
+        REJECT: "REJECTED",
+        DELETE: "DELETED",
+        REOPEN: "PENDING",
+      };
       const status =
         input.decision === "%future added value" ? null : expectedStatus[input.decision];
       if (

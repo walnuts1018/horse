@@ -168,7 +168,7 @@ export type PurchaseItem = {
 };
 export type PurchaseDatePrecision = "DATE_TIME" | "DATE_ONLY";
 export type PurchaseDatePrecisionValue = PurchaseDatePrecision | "%future added value";
-export type PurchaseReviewStatus = "PENDING" | "CONFIRMED" | "REJECTED";
+export type PurchaseReviewStatus = "PENDING" | "CONFIRMED" | "REJECTED" | "DELETED";
 export type LedgerPurchasePayer = {
   kind: "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
   memberId?: string | null;

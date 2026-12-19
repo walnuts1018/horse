@@ -1,7 +1,8 @@
 pub use horse_postgres_common::{AsyncPgConnection, PgPool, schema};
 
 pub use bookkeeping_postgres::{
-    account_history_query, correct_purchase, purchase_corrections, settlement_query,
+    account_history_query, correct_purchase, pending_settlement, purchase_corrections,
+    settlement_query,
 };
 pub use household_postgres::{create_household, household_access};
 

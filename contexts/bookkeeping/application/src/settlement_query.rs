@@ -26,6 +26,7 @@ pub struct SettlementActuals {
     pub current: ActualSettlement,
     pub cumulative: ActualSettlement,
     pub member_names: BTreeMap<String, String>,
+    pub pending_unknown_payer_yen: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

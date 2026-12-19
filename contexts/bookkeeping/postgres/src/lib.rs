@@ -30,6 +30,7 @@ pub mod ledger_entry_batch_query;
 pub mod loan_balance_query;
 pub mod monthly_spending_query;
 pub mod payment_identifiers;
+pub mod pending_settlement;
 pub mod policy_data;
 pub mod post_purchase;
 pub mod post_purchase_loader;

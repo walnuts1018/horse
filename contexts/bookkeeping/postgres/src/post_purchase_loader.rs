@@ -92,6 +92,7 @@ pub async fn load_post_purchase_command<C: PostPurchaseReferenceData>(
     let period_hint = purchases::purchases
         .filter(purchases::id.eq(purchase_id))
         .filter(purchases::review_status.ne(ReviewStatus::Rejected.as_str()))
+        .filter(purchases::review_status.ne(ReviewStatus::Deleted.as_str()))
         .select((purchases::household_id, purchases::occurred_at))
         .first::<(Uuid, DateTime<Utc>)>(conn)
         .await
@@ -169,6 +170,7 @@ pub async fn load_post_purchase_command<C: PostPurchaseReferenceData>(
     let purchase = purchases::purchases
         .filter(purchases::id.eq(purchase_id))
         .filter(purchases::review_status.ne(ReviewStatus::Rejected.as_str()))
+        .filter(purchases::review_status.ne(ReviewStatus::Deleted.as_str()))
         .for_update()
         .select((
             purchases::household_id,

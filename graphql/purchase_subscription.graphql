@@ -39,6 +39,7 @@ enum PurchaseChangeField {
   ALLOCATIONS
   TAGS
   DELETED
+  OTHER
 }
 
 extend type Subscription {

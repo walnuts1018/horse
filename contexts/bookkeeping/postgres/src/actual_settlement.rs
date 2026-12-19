@@ -138,8 +138,7 @@ async fn load_actuals_through(
          LEFT JOIN purchase_payers payer
              ON payer.household_id = p.household_id AND payer.purchase_id = p.id
          WHERE p.household_id = $1 AND p.occurred_at < $2
-           AND ((p.status = 'POSTED' AND p.review_status = $3)
-                OR (payer.kind = 'UNKNOWN' AND p.status = 'DRAFT' AND p.review_status = 'pending'))
+           AND p.status = 'POSTED' AND p.review_status = $3
          GROUP BY p.id, payer.kind, payer.member_id",
     )
     .bind::<SqlUuid, _>(household_id)
@@ -302,6 +301,14 @@ async fn load_actuals_through(
     )
 }
 
+pub(crate) fn legacy_payer(policy: Option<&str>, member_id: Option<String>) -> Payer {
+    match (policy, member_id) {
+        (Some("BALANCE_TO_STANDARD" | "REIMBURSE_PERSONAL"), _) => Payer::Shared,
+        (None, Some(member_id)) => Payer::Member(member_id),
+        _ => Payer::Unknown,
+    }
+}
+
 fn assemble(
     month: Range<DateTime<Utc>>,
     cumulative_end: DateTime<Utc>,
@@ -315,11 +322,10 @@ fn assemble(
         || deposits.iter().any(|row| row.direct);
     let mut payments = BTreeMap::<Uuid, Vec<(Payer, i64)>>::new();
     for row in payment_rows {
-        let payer = match (row.settlement_policy.as_deref(), row.member_id) {
-            (Some("BALANCE_TO_STANDARD" | "REIMBURSE_PERSONAL"), _) => Payer::Shared,
-            (None, Some(member_id)) => Payer::Member(member_id.to_string()),
-            _ => Payer::Unknown,
-        };
+        let payer = legacy_payer(
+            row.settlement_policy.as_deref(),
+            row.member_id.map(|id| id.to_string()),
+        );
         payments
             .entry(row.purchase_id)
             .or_default()

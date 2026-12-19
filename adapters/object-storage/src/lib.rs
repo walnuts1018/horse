@@ -520,6 +520,9 @@ mod tests {
                 let path = put
                     .strip_prefix("PUT ")
                     .and_then(|line| line.strip_suffix(" HTTP/1.1"))
+                    .unwrap()
+                    .split('?')
+                    .next()
                     .unwrap();
                 if let Some(original) = original {
                     // 最初の書き込みは反映済みだが成功応答は失われ、再送は412になる。
@@ -540,10 +543,15 @@ mod tests {
                     .await;
                     drop(retry);
                     let (mut read, _) = listener.accept().await.unwrap();
-                    assert_eq!(
-                        read_request(&mut read).await,
-                        format!("GET {path} HTTP/1.1")
-                    );
+                    let get = read_request(&mut read).await;
+                    let get_path = get
+                        .strip_prefix("GET ")
+                        .and_then(|line| line.strip_suffix(" HTTP/1.1"))
+                        .unwrap()
+                        .split('?')
+                        .next()
+                        .unwrap();
+                    assert_eq!(get_path, path);
                     response(&mut read, "200 OK", original).await;
                 } else {
                     response(

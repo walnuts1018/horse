@@ -22,6 +22,7 @@ struct FundingPolicy {
     member_id: Uuid,
     schedule_id: Uuid,
     pool_id: Uuid,
+    forecast_unavailable: bool,
 }
 
 #[async_trait::async_trait]
@@ -73,6 +74,9 @@ impl PolicySettlementData for FundingPolicy {
         start: NaiveDate,
         _: NaiveDate,
     ) -> Result<Vec<FundingScheduleRow>, diesel::result::Error> {
+        if self.forecast_unavailable {
+            return Err(diesel::result::Error::NotFound);
+        }
         let schedule_start = NaiveDate::from_ymd_opt(2026, 9, 1).unwrap();
         if start >= schedule_start {
             Ok(vec![(
@@ -98,6 +102,9 @@ impl PolicySettlementData for FundingPolicy {
         _: NaiveDate,
         _: NaiveDate,
     ) -> Result<Vec<HouseholdFundingScheduleRow>, diesel::result::Error> {
+        if self.forecast_unavailable {
+            return Err(diesel::result::Error::NotFound);
+        }
         let household = households[0];
         Ok(vec![
             (
@@ -130,6 +137,9 @@ impl PolicySettlementData for FundingPolicy {
         _: &mut AsyncPgConnection,
         _: Uuid,
     ) -> Result<Option<NaiveDate>, diesel::result::Error> {
+        if self.forecast_unavailable {
+            return Err(diesel::result::Error::NotFound);
+        }
         Ok(Some(NaiveDate::from_ymd_opt(2026, 9, 1).unwrap()))
     }
 
@@ -236,6 +246,7 @@ async fn live_settlement_counts_actual_funding_without_changing_saved_snapshots(
         member_id,
         schedule_id,
         pool_id,
+        forecast_unavailable: true,
     };
     let preview = settlement_query::get_many(
         &pool,
@@ -251,9 +262,8 @@ async fn live_settlement_counts_actual_funding_without_changing_saved_snapshots(
     assert_eq!(preview[0].lines[0].scheduled_yen, 0);
     assert_eq!(preview[0].lines[0].amount_due_yen, 0);
     assert_eq!(preview[0].actuals.cumulative.shared_deposits_yen, 0);
-    assert_eq!(evidence.len(), 1);
-    assert_eq!(evidence[0].source_id, schedule_id.to_string());
-    assert_eq!(evidence[0].amount_yen, 10_000);
+    assert!(evidence.is_empty());
+    policy.forecast_unavailable = false;
 
     let monthly_payments: [(u32, &[i64]); 3] = [(9, &[]), (10, &[4_000]), (11, &[2_000, 3_000])];
     let expected_paid = [0, 4_000, 5_000];
@@ -294,6 +304,7 @@ async fn live_settlement_counts_actual_funding_without_changing_saved_snapshots(
                     member_id,
                     schedule_id,
                     pool_id,
+                    forecast_unavailable: false,
                 },
             )
             .await
@@ -365,17 +376,114 @@ async fn live_settlement_counts_actual_funding_without_changing_saved_snapshots(
     ))
     .await
     .unwrap();
+    for (review_status, status, payer, amount_yen) in [
+        ("confirmed", "POSTED", "SHARED", 1_000_i64),
+        ("pending", "DRAFT", "SHARED", 2_000),
+        ("pending", "DRAFT", "UNKNOWN", 500),
+    ] {
+        let purchase_id = Uuid::now_v7();
+        let item_id = Uuid::now_v7();
+        use public::{
+            purchase_item_member_allocations, purchase_items, purchase_payers, purchases,
+        };
+        insert_into(purchases::table)
+            .values((
+                purchases::id.eq(purchase_id),
+                purchases::household_id.eq(household_id),
+                purchases::occurred_at.eq(Utc.with_ymd_and_hms(2026, 11, 15, 1, 0, 0).unwrap()),
+                purchases::merchant.eq("Purchase"),
+                purchases::status.eq(status),
+                purchases::created_by.eq(member_id),
+                purchases::allocation_rule_version.eq(1),
+                purchases::review_status.eq(review_status),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        insert_into(purchase_items::table)
+            .values((
+                purchase_items::id.eq(item_id),
+                purchase_items::household_id.eq(household_id),
+                purchase_items::purchase_id.eq(purchase_id),
+                purchase_items::name.eq("Item"),
+                purchase_items::amount_yen.eq(amount_yen),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        insert_into(purchase_payers::table)
+            .values((
+                purchase_payers::household_id.eq(household_id),
+                purchase_payers::purchase_id.eq(purchase_id),
+                purchase_payers::kind.eq(payer),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        insert_into(purchase_item_member_allocations::table)
+            .values((
+                purchase_item_member_allocations::household_id.eq(household_id),
+                purchase_item_member_allocations::purchase_id.eq(purchase_id),
+                purchase_item_member_allocations::item_id.eq(item_id),
+                purchase_item_member_allocations::member_id.eq(member_id),
+                purchase_item_member_allocations::weight.eq(1),
+                purchase_item_member_allocations::amount_yen.eq(amount_yen),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
     let as_of = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
     let live = settlement_query::live_outstanding(&mut conn, household_id, as_of)
         .await
         .unwrap();
     assert_eq!(live.shared_deposits_yen, 9_000);
-    assert_eq!(live.shared_carry_yen, 9_000);
+    assert_eq!(live.shared_carry_yen, 8_000);
+    assert_eq!(live.unknown_payer_yen, 0);
     assert_eq!(
         live.members[&member_id.to_string()].shared_deposits_yen,
         9_000
     );
-    assert_eq!(live.members[&member_id.to_string()].net_yen, 9_000);
+    assert_eq!(live.members[&member_id.to_string()].net_yen, 8_000);
+    let pending = bookkeeping_postgres::pending_settlement::pending_totals(
+        &bookkeeping_postgres::pending_settlement::pending_rows(
+            &mut conn,
+            household_id,
+            &Default::default(),
+            Some(as_of),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        pending.known.members[&member_id.to_string()].net_yen,
+        -2_000
+    );
+    assert_eq!(pending.unknown, 500);
+    policy.forecast_unavailable = true;
+    let settled = settlement_query::get_many(
+        &pool,
+        &[GetSettlementQuery {
+            household_id: household_id.to_string(),
+            period: "2026-11".to_owned(),
+        }],
+        &mut policy,
+    )
+    .await
+    .unwrap();
+    let month = &settled[0];
+    assert_eq!(month.actuals.current.shared_deposits_yen, 5_000);
+    assert_eq!(month.actuals.current.shared_expenses_yen, 1_000);
+    assert_eq!(month.actuals.cumulative, live);
+    assert_eq!(month.actuals.pending_unknown_payer_yen, 500);
+    assert_eq!(month.lines[0].amount_due_yen, -8_000);
+    let reference = month.pending_preview.as_ref().unwrap();
+    assert_eq!(reference.lines[0].amount_due_yen, -6_000);
+    assert_eq!(
+        reference.difference_yen_by_member[&member_id.to_string()],
+        2_000
+    );
     assert_eq!(
         saved()
             .load::<(String, i64, i64, i64)>(&mut conn)

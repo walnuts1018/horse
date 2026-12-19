@@ -14,6 +14,7 @@ input ReviewPurchaseInput {
 enum ReviewPurchaseDecision {
   CONFIRM
   REJECT
+  DELETE
   REOPEN
 }
 
@@ -21,6 +22,7 @@ enum ReviewPurchaseStatus {
   PENDING
   CONFIRMED
   REJECTED
+  DELETED
 }
 
 union ReviewPurchaseResult = ReviewPurchaseSuccess | ReviewPurchaseUserError

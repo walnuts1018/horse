@@ -208,6 +208,11 @@ pub(crate) async fn load_settlements_for_nodes(
 }
 
 fn map_actuals(actuals: QueryActuals) -> Result<SettlementActuals> {
+    let unknown_payer_yen = actuals
+        .cumulative
+        .unknown_payer_yen
+        .checked_add(actuals.pending_unknown_payer_yen)
+        .ok_or_else(|| crate::internal_error("settlement amount out of range"))?;
     let current = actuals.current;
     let cumulative = actuals.cumulative;
     let mut members = actuals.member_names;
@@ -246,7 +251,7 @@ fn map_actuals(actuals: QueryActuals) -> Result<SettlementActuals> {
         shared_deposits_yen: Long(current.shared_deposits_yen),
         shared_expenses_yen: Long(current.shared_expenses_yen),
         shared_carry_yen: Long(cumulative.shared_carry_yen),
-        unknown_payer_yen: Long(cumulative.unknown_payer_yen),
+        unknown_payer_yen: Long(unknown_payer_yen),
     })
 }
 

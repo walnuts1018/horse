@@ -24,6 +24,7 @@ pub enum ReviewStatus {
     Pending,
     Confirmed,
     Rejected,
+    Deleted,
 }
 
 impl ReviewStatus {
@@ -32,6 +33,7 @@ impl ReviewStatus {
             Self::Pending => "pending",
             Self::Confirmed => "confirmed",
             Self::Rejected => "rejected",
+            Self::Deleted => "deleted",
         }
     }
 
@@ -74,6 +76,7 @@ pub enum ReviewState {
     Pending,
     Confirmed(ReviewConfirmation),
     Rejected,
+    Deleted,
 }
 
 impl ReviewState {
@@ -82,6 +85,7 @@ impl ReviewState {
             Self::Pending => ReviewStatus::Pending,
             Self::Confirmed(_) => ReviewStatus::Confirmed,
             Self::Rejected => ReviewStatus::Rejected,
+            Self::Deleted => ReviewStatus::Deleted,
         }
     }
 }
@@ -97,6 +101,7 @@ pub fn decide_review(
     Ok(match decision {
         HumanReviewDecision::Confirm(confirmation) => ReviewState::Confirmed(confirmation),
         HumanReviewDecision::Reject => ReviewState::Rejected,
+        HumanReviewDecision::Delete => ReviewState::Deleted,
     })
 }
 
@@ -104,6 +109,7 @@ pub fn decide_review(
 pub enum HumanReviewDecision {
     Confirm(ReviewConfirmation),
     Reject,
+    Delete,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,7 +147,7 @@ impl SettlementVisibility {
         match review {
             ReviewStatus::Pending => Self::PendingViewOnly,
             ReviewStatus::Confirmed => Self::BothViews,
-            ReviewStatus::Rejected => Self::Excluded,
+            ReviewStatus::Rejected | ReviewStatus::Deleted => Self::Excluded,
         }
     }
 }

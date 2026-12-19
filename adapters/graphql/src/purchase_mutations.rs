@@ -370,6 +370,7 @@ pub struct PostPurchaseUserError {
 pub enum ReviewPurchaseDecision {
     Confirm,
     Reject,
+    Delete,
     Reopen,
 }
 
@@ -378,6 +379,7 @@ pub enum ReviewPurchaseStatus {
     Pending,
     Confirmed,
     Rejected,
+    Deleted,
 }
 
 impl From<bookkeeping_domain::review::ReviewStatus> for ReviewPurchaseStatus {
@@ -386,6 +388,7 @@ impl From<bookkeeping_domain::review::ReviewStatus> for ReviewPurchaseStatus {
             bookkeeping_domain::review::ReviewStatus::Pending => Self::Pending,
             bookkeeping_domain::review::ReviewStatus::Confirmed => Self::Confirmed,
             bookkeeping_domain::review::ReviewStatus::Rejected => Self::Rejected,
+            bookkeeping_domain::review::ReviewStatus::Deleted => Self::Deleted,
         }
     }
 }
@@ -396,6 +399,7 @@ impl From<ReviewPurchaseStatus> for bookkeeping_domain::review::ReviewStatus {
             ReviewPurchaseStatus::Pending => Self::Pending,
             ReviewPurchaseStatus::Confirmed => Self::Confirmed,
             ReviewPurchaseStatus::Rejected => Self::Rejected,
+            ReviewPurchaseStatus::Deleted => Self::Deleted,
         }
     }
 }
@@ -473,7 +477,14 @@ pub async fn review_purchase(
         {
             (Decision::Reopen, 2)
         }
-        ReviewPurchaseDecision::Reject | ReviewPurchaseDecision::Reopen => {
+        ReviewPurchaseDecision::Delete
+            if !input.confirm_unknown_payment && input.payer.is_none() =>
+        {
+            (Decision::Delete, 3)
+        }
+        ReviewPurchaseDecision::Reject
+        | ReviewPurchaseDecision::Delete
+        | ReviewPurchaseDecision::Reopen => {
             return Ok(review_error(
                 MutationErrorCode::BadInput,
                 "この操作では支払元を変更できません。",

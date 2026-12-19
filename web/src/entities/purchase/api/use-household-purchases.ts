@@ -214,11 +214,12 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     attempt: number;
     error: string;
   } | null>(null);
-  const subscriptionError =
+  const currentSubscriptionState =
     subscriptionState?.householdId === householdId &&
     subscriptionState.attempt === subscriptionAttempt
-      ? subscriptionState.error
-      : "";
+      ? subscriptionState
+      : null;
+  const subscriptionError = currentSubscriptionState?.error ?? "";
   const retrySubscription = useCallback(() => {
     setSubscriptionState(null);
     setSubscriptionAttempt((attempt) => attempt + 1);
@@ -381,6 +382,9 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
           scheduleRefreshRef.current();
         }
       },
+      onCompleted: () => {
+        setSubscriptionState({ householdId, attempt: subscriptionAttempt, error: "" });
+      },
       onError: (reason) => {
         // 購読が恒久停止したことを画面に伝えないと、一覧が古いまま気付けない。
         setSubscriptionState({
@@ -413,6 +417,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     refreshError,
     refreshing,
     subscriptionError,
+    subscriptionNeedsReconnect: currentSubscriptionState !== null,
     retrySubscription,
     hasNextPage: hasNext,
     totalCount: data.purchases.totalCount,

@@ -1,3 +1,8 @@
+use bookkeeping_application::{
+    purchase_mutations::{ReviewPurchaseCommand, ReviewPurchaseDecision},
+    workflow_failure::WorkflowFailure,
+};
+use bookkeeping_domain::review::ReviewStatus;
 use cross_context_postgres::mcp_purchase_correction_proposals::{
     CorrectionProposalInput, record as record_proposal,
 };
@@ -7,7 +12,9 @@ use cross_context_postgres::mcp_purchase_reviews::{
 };
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
-use horse_postgres_common::schema::public::{household_members, purchases};
+use horse_postgres_common::schema::public::{
+    evidence_links, household_members, purchase_items, purchases,
+};
 use household_application::membership::{
     HouseholdMembershipHandler, SetMcpPurchaseReviewPermission,
 };
@@ -238,6 +245,115 @@ async fn review_requires_permission_and_an_unchanged_single_use_preview() {
             .await
             .unwrap(),
         ("Updated market".to_owned(), 3),
+    );
+
+    let draft = ids(6);
+    let linked_item = ids(7);
+    let link = ids(9);
+    conn.batch_execute(
+        "INSERT INTO purchases (id, household_id, occurred_at, merchant, status, revision, allocation_rule_version, created_by, review_status)
+         VALUES ('00000000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-000000000001',
+                 '2026-01-01T00:00:00Z', 'Draft market', 'DRAFT', 1, 0, '00000000-0000-0000-0000-000000000002', 'pending');
+         INSERT INTO purchase_items (id, household_id, purchase_id, name, amount_yen)
+         VALUES ('00000000-0000-0000-0000-000000000007', '00000000-0000-0000-0000-000000000001',
+                 '00000000-0000-0000-0000-000000000006', 'Receipt item', 350);
+         INSERT INTO source_documents (id, household_id, sha256, object_key, mime_type, source_kind, created_by)
+         VALUES ('00000000-0000-0000-0000-000000000008', '00000000-0000-0000-0000-000000000001',
+                 repeat('a', 64), 'fixture/receipt', 'image/jpeg', 'receipt', '00000000-0000-0000-0000-000000000002');
+         INSERT INTO evidence_links (id, household_id, source_document_id, entity_kind, entity_id, item_id, created_by)
+         VALUES ('00000000-0000-0000-0000-000000000009', '00000000-0000-0000-0000-000000000001',
+                 '00000000-0000-0000-0000-000000000008', 'purchase', '00000000-0000-0000-0000-000000000006',
+                 '00000000-0000-0000-0000-000000000007', '00000000-0000-0000-0000-000000000002');",
+    ).await.unwrap();
+    let deletion_target = ReviewTarget {
+        purchase_id: draft,
+        revision: 1,
+    };
+    let deletion = preview(
+        &pool,
+        PreviewRequest {
+            actor,
+            action: McpPurchaseReviewAction::Delete,
+            purchases: vec![deletion_target],
+            agent_display_name: None,
+        },
+    )
+    .await
+    .unwrap();
+    execute(
+        &pool,
+        ExecuteRequest {
+            actor,
+            action: McpPurchaseReviewAction::Delete,
+            preview_id: deletion.preview_id,
+            purchases: vec![deletion_target],
+            total_yen: 350,
+            summary: deletion.execution_arguments(household)["summary"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        purchases::table
+            .find(draft)
+            .select(purchases::review_status)
+            .first::<String>(&mut conn)
+            .await
+            .unwrap(),
+        "deleted"
+    );
+    let restore = ReviewPurchaseCommand {
+        actor_id: owner,
+        purchase_id: draft,
+        expected_revision: 2,
+        decision: ReviewPurchaseDecision::Reopen,
+        payer: None,
+        idempotency_key: "restore-draft".into(),
+        request_fingerprint: [5; 32],
+    };
+    use cross_context_postgres::purchase_review::review;
+    assert!(matches!(
+        review(
+            &pool,
+            ReviewPurchaseCommand {
+                actor_id: ids(901),
+                ..restore.clone()
+            }
+        )
+        .await,
+        Err(WorkflowFailure::NotFound)
+    ));
+    assert!(matches!(
+        review(
+            &pool,
+            ReviewPurchaseCommand {
+                expected_revision: 1,
+                ..restore.clone()
+            }
+        )
+        .await,
+        Err(WorkflowFailure::Conflict)
+    ));
+    let restored = review(&pool, restore.clone()).await.unwrap();
+    assert_eq!(restored.status, ReviewStatus::Pending);
+    assert_eq!(restored.revision, 3);
+    assert_eq!(review(&pool, restore).await.unwrap(), restored);
+    let link_exists = diesel::select(diesel::dsl::exists(evidence_links::table.find(link)))
+        .get_result::<bool>(&mut conn)
+        .await
+        .unwrap();
+    assert!(link_exists);
+    assert_eq!(
+        purchase_items::table
+            .find(linked_item)
+            .select(purchase_items::amount_yen)
+            .first::<i64>(&mut conn)
+            .await
+            .unwrap(),
+        350
     );
 
     diesel::update(household_members::table.find((household, member)))

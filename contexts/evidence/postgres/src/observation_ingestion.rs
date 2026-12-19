@@ -580,7 +580,7 @@ async fn lock_purchase(
 ) -> Result<i64, Error> {
     Ok(sql_query(
         "SELECT revision FROM purchases WHERE household_id = $1 AND id = $2
-           AND review_status <> 'rejected' FOR UPDATE",
+           AND review_status NOT IN ('rejected', 'deleted') FOR UPDATE",
     )
     .bind::<SqlUuid, _>(household)
     .bind::<SqlUuid, _>(purchase)

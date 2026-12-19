@@ -47,6 +47,7 @@ pub enum PurchaseChangeField {
     Allocations,
     Tags,
     Deleted,
+    Other,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -442,6 +443,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn purchase_updates_preserve_known_fields_and_report_unmapped_fields() {
+        use PurchaseChangeField::{Correction, Other, ReviewStatus, Status};
+
+        for (fields, expected) in [
+            (
+                vec!["reviewStatus", "status", "payer"],
+                vec![ReviewStatus, Status, Other],
+            ),
+            (vec!["corrections"], vec![Correction]),
+            (vec!["payer", "items"], vec![Other]),
+        ] {
+            assert_eq!(
+                change_fields("purchase.updated", "purchase", fields.into_iter()),
+                Some((
+                    PurchaseChangeKind::Updated,
+                    PurchaseChangeEntity::Purchase,
+                    expected
+                ))
+            );
+        }
+    }
+
     #[tokio::test]
     async fn polling_only_advances_watches_in_the_query_snapshot() {
         let household_a = Uuid::now_v7();
@@ -701,13 +725,13 @@ fn change_fields<'a>(
     };
     let mut mapped = Vec::new();
     for field in fields {
-        mapped.push(match field {
+        let field = match field {
             "occurredAt" => PurchaseChangeField::OccurredAt,
             "merchant" => PurchaseChangeField::Merchant,
             "paymentAllocations" => PurchaseChangeField::PaymentAllocations,
             "status" => PurchaseChangeField::Status,
             "reviewStatus" => PurchaseChangeField::ReviewStatus,
-            "correction" => PurchaseChangeField::Correction,
+            "correction" | "corrections" => PurchaseChangeField::Correction,
             "name" => PurchaseChangeField::Name,
             "amountYen" => PurchaseChangeField::AmountYen,
             "quantity" => PurchaseChangeField::Quantity,
@@ -717,8 +741,11 @@ fn change_fields<'a>(
             "allocations" => PurchaseChangeField::Allocations,
             "tags" => PurchaseChangeField::Tags,
             "deleted" => PurchaseChangeField::Deleted,
-            _ => return None,
-        });
+            _ => PurchaseChangeField::Other,
+        };
+        if field != PurchaseChangeField::Other || !mapped.contains(&field) {
+            mapped.push(field);
+        }
     }
     Some((kind, entity_kind, mapped))
 }

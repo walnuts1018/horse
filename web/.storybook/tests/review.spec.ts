@@ -26,3 +26,55 @@ test("一括確定の前に件数・合計・未精算額を表示する", async
   await modal.getByRole("button", { name: "戻る" }).click();
   await expect(page.getByRole("heading", { name: "中央市場" })).toBeVisible();
 });
+
+test("確認画面は購読停止を表示し、タブ復帰で取引を取り直す", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" + encodeURIComponent("画面-確認--reconnect") + "&viewMode=story",
+  );
+  const previous = page.getByRole("heading", { name: "駅前スーパー" });
+  await expect(previous).toBeVisible({ timeout: 15_000 });
+  await page.evaluate(() => window.dispatchEvent(new Event("horse:review-disconnect")));
+  const reconnect = page.getByRole("button", { name: "再接続" });
+  await expect(reconnect).toBeVisible();
+  await expect(page.getByRole("heading", { name: "復帰後の店" })).toHaveCount(0);
+  await page.evaluate(() => {
+    window.addEventListener(
+      "horse:review-refetch",
+      () => {
+        document.body.dataset.reviewRefetch = "started";
+      },
+      { once: true },
+    );
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-review-refetch", "started");
+  await expect(previous).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("horse:review-release")));
+  await expect(page.getByRole("heading", { name: "復帰後の店" })).toBeVisible();
+  await expect(reconnect).toHaveCount(0);
+});
+
+test("未確認の取引を削除し、削除済みから戻す", async ({ page }) => {
+  await page.goto("/iframe.html?id=" + encodeURIComponent("画面-確認--mobile") + "&viewMode=story");
+  await expect(page.getByRole("heading", { name: "中央市場" })).toBeVisible();
+  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await page
+    .getByRole("alertdialog", { name: "この取引を削除しますか？" })
+    .getByRole("button", { name: "削除する" })
+    .click();
+  await expect(page.getByRole("heading", { name: "駅前店" })).toBeFocused();
+  await page.getByText("削除済み (1件)", { exact: true }).click();
+  await page.getByRole("button", { name: "未確認に戻す" }).click();
+  await expect(page.getByRole("heading", { name: "中央市場" })).toBeVisible();
+});
+
+test("保存済みの削除は画面を開き直しても戻せる", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" + encodeURIComponent("画面-確認--with-deleted") + "&viewMode=story",
+  );
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "駅前店" })).toBeVisible();
+  await page.getByText("削除済み (1件)", { exact: true }).click();
+  await page.getByRole("button", { name: "未確認に戻す" }).click();
+  await expect(page.getByRole("heading", { name: "中央市場" })).toBeVisible();
+});

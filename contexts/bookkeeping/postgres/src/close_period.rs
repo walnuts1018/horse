@@ -231,6 +231,7 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
                 purchases::status
                     .eq("DRAFT")
                     .and(purchases::review_status.ne(ReviewStatus::Rejected.as_str()))
+                    .and(purchases::review_status.ne(ReviewStatus::Deleted.as_str()))
                     .or(purchases::status
                         .eq("POSTED")
                         .and(purchases::review_status.eq(ReviewStatus::Pending.as_str()))),

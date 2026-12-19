@@ -1,5 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  startTransition,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { purchaseOccurredAtLabel, useHouseholdPurchases } from "../../../entities/purchase";
 import {
@@ -15,14 +22,15 @@ import { ReviewBatch } from "./review-batch";
 
 import "./purchase-review.css";
 
-type Decision = "CONFIRM" | "REJECT";
+type Decision = "CONFIRM" | "REJECT" | "DELETE";
 export type ReviewCommand = {
   purchaseId: string;
   expectedRevision: number;
   idempotencyKey: string;
   decision: Decision | "REOPEN";
 };
-type UndoReceipt = { purchase: Purchase; idempotencyKey: string };
+type UndoReceipt = { purchase: Purchase; expectedRevision: number };
+const noDeletedPurchases: readonly Purchase[] = [];
 type Reviewer = (command: ReviewCommand) => Promise<void>;
 type EditorOptions = {
   purchase: Purchase;
@@ -65,6 +73,35 @@ export function PurchaseReviewQueue({
   review: Reviewer;
 }) {
   const data = useHouseholdPurchases(household.id, 100, { reviewStatus: "PENDING", loadAll: true });
+  const recovery = useHouseholdPurchases(household.id, 25, { reviewStatus: "DELETED" });
+  const refresh = () => {
+    data.refresh();
+    recovery.refresh();
+  };
+  const reconnect = () => {
+    if (data.subscriptionNeedsReconnect) data.retrySubscription();
+    if (recovery.subscriptionNeedsReconnect) recovery.retrySubscription();
+    startTransition(refresh);
+  };
+  const refreshAfterResume = useEffectEvent(reconnect);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onResume = () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      // 復帰時にfocusとvisibilitychangeが重なるため、同じ一覧を一度だけ取り直す。
+      clearTimeout(timer);
+      timer = setTimeout(() => refreshAfterResume(), 100);
+    };
+    window.addEventListener("focus", onResume);
+    window.addEventListener("online", onResume);
+    document.addEventListener("visibilitychange", onResume);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", onResume);
+      window.removeEventListener("online", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+    };
+  }, []);
   return (
     <PurchaseReviewQueueView
       household={household}
@@ -74,8 +111,15 @@ export function PurchaseReviewQueue({
       review={review}
       purchases={data.purchases}
       loading={data.hasNextPage}
-      refresh={data.refresh}
+      refresh={refresh}
+      deleted={recovery.purchases}
+      deletedHasNext={recovery.hasNextPage}
+      deletedLoadingMore={recovery.loadingMore}
+      deletedLoadMore={recovery.loadMore}
+      deletedError={recovery.moreError}
       refreshError={data.moreError}
+      subscriptionError={data.subscriptionError || recovery.subscriptionError}
+      reconnect={reconnect}
     />
   );
 }
@@ -90,6 +134,13 @@ export function PurchaseReviewQueueView({
   loading,
   refresh,
   refreshError,
+  subscriptionError = "",
+  reconnect,
+  deleted = noDeletedPurchases,
+  deletedHasNext = false,
+  deletedLoadingMore = false,
+  deletedLoadMore,
+  deletedError,
 }: {
   household: Household;
   onUnsavedChanges: (value: boolean) => void;
@@ -100,10 +151,19 @@ export function PurchaseReviewQueueView({
   loading: boolean;
   refresh: () => void;
   refreshError: string;
+  subscriptionError?: string;
+  reconnect?: () => void;
+  deleted?: readonly Purchase[];
+  deletedHasNext?: boolean;
+  deletedLoadingMore?: boolean;
+  deletedLoadMore?: () => void;
+  deletedError?: string;
 }) {
   const [handled, setHandled] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState("");
   const [undo, setUndo] = useState<UndoReceipt[]>([]);
+  const [restored, setRestored] = useState<ReadonlySet<string>>(new Set());
+  const restorationKeys = useRef(new Map<string, string>());
   const [undoBusy, setUndoBusy] = useState(false);
   const [queueBusy, setQueueBusy] = useState(false);
   const [awaitingRevision, setAwaitingRevision] = useState<{ id: string; revision: number }>();
@@ -130,15 +190,17 @@ export function PurchaseReviewQueueView({
     onUnsavedChanges(value);
   }
 
-  const markHandled = (rows: Purchase[], message: string) => {
+  const markHandled = (rows: Purchase[], message: string, decision: Decision = "CONFIRM") => {
     setNotice(message);
     setHandled((current) => new Set([...current, ...rows.map(({ id }) => id)]));
-    setUndo((current) => [
-      ...rows
-        .filter(({ status }) => status === "DRAFT")
-        .map((purchase) => ({ purchase, idempotencyKey: makeIdempotencyKey() })),
-      ...current,
-    ]);
+    if (decision !== "DELETE") {
+      setUndo((current) => [
+        ...rows
+          .filter(({ status }) => status === "DRAFT")
+          .map((purchase) => ({ purchase, expectedRevision: purchase.revision + 1 })),
+        ...current,
+      ]);
+    }
     setReviewed(undefined);
     reportDirty(false);
     setFocusRequest((current) => current + 1);
@@ -147,23 +209,30 @@ export function PurchaseReviewQueueView({
 
   async function reopen(receipt: UndoReceipt) {
     if (undoInFlight.current || queueBusy || dirty) return;
+    const key = recoveryKey(receipt);
+    const idempotencyKey = restorationKeys.current.get(key) ?? makeIdempotencyKey();
+    restorationKeys.current.set(key, idempotencyKey);
     undoInFlight.current = true;
     setUndoBusy(true);
     try {
       await review({
         purchaseId: receipt.purchase.id,
-        expectedRevision: receipt.purchase.revision + 1,
+        expectedRevision: receipt.expectedRevision,
         decision: "REOPEN",
-        idempotencyKey: receipt.idempotencyKey,
+        idempotencyKey,
       });
       setUndo((current) => current.filter((entry) => entry !== receipt));
+      setRestored((current) => new Set([...current, key]));
+      restorationKeys.current.delete(key);
       setHandled((current) => new Set([...current].filter((id) => id !== receipt.purchase.id)));
       setNotice("未確認に戻しました");
       refresh();
     } catch (error) {
       if (error instanceof MutationUserError && error.code === "CONFLICT") {
         setUndo((current) => current.filter((entry) => entry !== receipt));
-        setNotice("取引が更新されたため、元に戻せません。");
+        restorationKeys.current.delete(key);
+        setNotice("取引が更新されました。");
+        refresh();
       } else {
         setNotice(errorMessage(error));
       }
@@ -182,27 +251,37 @@ export function PurchaseReviewQueueView({
           再読み込み
         </button>
       )}
-      {notice && <output aria-live="polite">{notice}</output>}
-      {undo.length > 0 && (
-        <details>
-          <summary>確認を取り消す ({undo.length}件)</summary>
-          {undo.map((receipt) => (
-            <div key={receipt.idempotencyKey} className="review-overview">
-              <span>
-                {receipt.purchase.merchant || "店名なし"} · {formatYen(receipt.purchase.totalYen)}
-              </span>
-              <button
-                className="button button-soft"
-                type="button"
-                disabled={undoBusy || queueBusy || dirty}
-                onClick={() => void reopen(receipt)}
-              >
-                未確認に戻す
-              </button>
-            </div>
-          ))}
-        </details>
+      {!refreshError && subscriptionError && reconnect && (
+        <div className="review-overview">
+          <InlineError message="取引の自動更新が止まっています" />
+          <button className="button button-soft" type="button" onClick={reconnect}>
+            再接続
+          </button>
+        </div>
       )}
+      {notice && <output aria-live="polite">{notice}</output>}
+      <ReviewRecovery
+        title="確認を取り消す"
+        entries={undo}
+        disabled={undoBusy || queueBusy || dirty}
+        onRestore={reopen}
+      />
+      <ReviewRecovery
+        title="削除済み"
+        entries={deleted
+          .filter(
+            (purchase) =>
+              purchase.reviewStatus === "DELETED" &&
+              !restored.has(recoveryKey({ purchase, expectedRevision: purchase.revision })),
+          )
+          .map((purchase) => ({ purchase, expectedRevision: purchase.revision }))}
+        disabled={undoBusy || queueBusy || dirty}
+        onRestore={reopen}
+        error={deletedError}
+        onRetry={refresh}
+        onMore={deletedHasNext ? deletedLoadMore : undefined}
+        loadingMore={deletedLoadingMore}
+      />
       {!active ? (
         <h2 ref={heading} tabIndex={-1}>
           {refreshError ? "取引を取得できませんでした" : "未確認の取引はありません"}
@@ -250,12 +329,82 @@ export function PurchaseReviewQueueView({
             }}
             onConflict={refresh}
             onDecision={(decision) =>
-              markHandled([active], decision === "CONFIRM" ? "確定しました" : "却下しました")
+              markHandled(
+                [active],
+                {
+                  CONFIRM: "確定しました",
+                  REJECT: "却下しました",
+                  DELETE: "削除しました",
+                }[decision],
+                decision,
+              )
             }
           />
         </>
       )}
     </>
+  );
+}
+
+function recoveryKey({ purchase, expectedRevision }: UndoReceipt) {
+  return `${purchase.id}:${expectedRevision}`;
+}
+
+function ReviewRecovery({
+  title,
+  entries,
+  disabled,
+  onRestore,
+  error,
+  onRetry,
+  onMore,
+  loadingMore,
+}: {
+  title: string;
+  entries: UndoReceipt[];
+  disabled: boolean;
+  onRestore: (entry: UndoReceipt) => Promise<void>;
+  error?: string;
+  onRetry?: () => void;
+  onMore?: () => void;
+  loadingMore?: boolean;
+}) {
+  if (entries.length === 0 && !error && !onMore) return null;
+  return (
+    <details>
+      <summary>{onMore ? title : `${title} (${entries.length}件)`}</summary>
+      {entries.map((entry) => (
+        <div key={recoveryKey(entry)} className="review-overview">
+          <span>
+            {entry.purchase.merchant || "店名なし"} · {formatYen(entry.purchase.totalYen)}
+          </span>
+          <button
+            className="button button-soft"
+            type="button"
+            disabled={disabled}
+            onClick={() => void onRestore(entry)}
+          >
+            未確認に戻す
+          </button>
+        </div>
+      ))}
+      {error && <InlineError message={error} />}
+      {error && onRetry && (
+        <button type="button" className="button button-soft" onClick={onRetry}>
+          再読み込み
+        </button>
+      )}
+      {onMore && (
+        <button
+          type="button"
+          className="button button-soft"
+          disabled={loadingMore}
+          onClick={onMore}
+        >
+          さらに表示
+        </button>
+      )}
+    </details>
   );
 }
 
@@ -316,7 +465,8 @@ function PurchaseReviewCard({
       stale ||
       dirty ||
       editing ||
-      (decision === "CONFIRM" && !canConfirmPurchase(purchase))
+      (decision === "CONFIRM" && !canConfirmPurchase(purchase)) ||
+      (decision === "DELETE" && purchase.status !== "DRAFT")
     )
       return;
     if (attempt.current?.decision !== decision || attempt.current.revision !== purchase.revision) {
@@ -451,6 +601,16 @@ function PurchaseReviewCard({
         >
           却下
         </button>
+        {purchase.status === "DRAFT" && (
+          <button
+            className="button button-soft"
+            type="button"
+            disabled={blocked || submitting || editing || stale}
+            onClick={() => setDialog("DELETE")}
+          >
+            削除
+          </button>
+        )}
         <button
           className="button button-primary"
           type="button"
@@ -465,15 +625,15 @@ function PurchaseReviewCard({
         onOpenChange={(open) => {
           if (!open) setDialog(null);
         }}
-        title="この取引を却下しますか？"
+        title={dialog === "DELETE" ? "この取引を削除しますか？" : "この取引を却下しますか？"}
         description={purchase.status === "DRAFT" ? "" : "この画面から元に戻せません。"}
         cancelLabel="戻る"
-        confirmLabel="却下する"
+        confirmLabel={dialog === "DELETE" ? "削除する" : "却下する"}
         tone="danger"
         confirmDisabled={blocked || submitting || editing || stale}
         onConfirm={() => {
           setDialog(null);
-          void submit("REJECT");
+          if (dialog) void submit(dialog);
         }}
       />
     </>

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<513086af12ab381de111bd4b949112c0>>
+ * @generated SignedSource<<45128ca9cdd0d3fad2ef3810169b06ad>>
  * @lightSyntaxTransform
  */
 
@@ -14,7 +14,7 @@ export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value"
 export type PurchasePayerKind = "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
 export type PurchasePendingReason = "MISSING_ALLOCATION" | "NEEDS_REVIEW" | "UNKNOWN_PAYER" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
-export type ReviewPurchaseStatus = "CONFIRMED" | "PENDING" | "REJECTED" | "%future added value";
+export type ReviewPurchaseStatus = "CONFIRMED" | "DELETED" | "PENDING" | "REJECTED" | "%future added value";
 export type SourceKind = "BANK" | "CARD" | "EMAIL" | "ORDER" | "RECEIPT" | "%future added value";
 export type PurchaseFilter = {
   allocationMemberId?: string | null | undefined;

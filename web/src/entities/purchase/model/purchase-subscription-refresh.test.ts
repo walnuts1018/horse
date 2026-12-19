@@ -29,6 +29,16 @@ describe("purchaseChangeAffectsMembership", () => {
     ).toBe(true);
   });
 
+  it("refreshes the ledger for confirmations and fields it cannot classify", () => {
+    expect(
+      purchaseChangeAffectsMembership(updated(["REVIEW_STATUS", "STATUS", "OTHER"]), {
+        reviewStatus: "PENDING",
+      }),
+    ).toBe(true);
+    expect(purchaseChangeAffectsMembership(updated(["OTHER"]), {})).toBe(true);
+    expect(purchaseChangeAffectsMembership(updated(["CORRECTION"]), {})).toBe(true);
+  });
+
   it("refetches for posted purchases and purchase-level filters", () => {
     expect(purchaseChangeAffectsMembership(purchaseChange("POSTED", ["STATUS"]), {})).toBe(true);
     expect(purchaseChangeAffectsMembership(updated(["MERCHANT"]), { origin: "AI" })).toBe(true);

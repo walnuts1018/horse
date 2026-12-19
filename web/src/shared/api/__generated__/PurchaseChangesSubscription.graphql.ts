@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<142764b020da2a98edda88212dc499bd>>
+ * @generated SignedSource<<8888ad5d267742ed084dab72be1d727c>>
  * @lightSyntaxTransform
  */
 
@@ -9,12 +9,12 @@
 
 import type { ConcreteRequest } from 'relay-runtime';
 export type PurchaseChangeEntity = "PURCHASE" | "PURCHASE_ITEM" | "%future added value";
-export type PurchaseChangeField = "ALLOCATIONS" | "AMOUNT_YEN" | "CATEGORY_ID" | "CORRECTION" | "DELETED" | "MERCHANT" | "NAME" | "OCCURRED_AT" | "PAYMENT_ALLOCATIONS" | "PRINTED_UNIT_PRICE" | "PRODUCT_VARIANT_ID" | "QUANTITY" | "REVIEW_STATUS" | "STATUS" | "TAGS" | "%future added value";
+export type PurchaseChangeField = "ALLOCATIONS" | "AMOUNT_YEN" | "CATEGORY_ID" | "CORRECTION" | "DELETED" | "MERCHANT" | "NAME" | "OCCURRED_AT" | "OTHER" | "PAYMENT_ALLOCATIONS" | "PRINTED_UNIT_PRICE" | "PRODUCT_VARIANT_ID" | "QUANTITY" | "REVIEW_STATUS" | "STATUS" | "TAGS" | "%future added value";
 export type PurchaseChangeKind = "CORRECTED" | "CREATED" | "ITEM_DELETED" | "ITEM_UPDATED" | "POSTED" | "UPDATED" | "%future added value";
 export type PurchaseDatePrecision = "DATE_ONLY" | "DATE_TIME" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
-export type ReviewPurchaseStatus = "CONFIRMED" | "PENDING" | "REJECTED" | "%future added value";
+export type ReviewPurchaseStatus = "CONFIRMED" | "DELETED" | "PENDING" | "REJECTED" | "%future added value";
 export type SourceKind = "BANK" | "CARD" | "EMAIL" | "ORDER" | "RECEIPT" | "%future added value";
 export type PurchaseChangesSubscription$variables = {
   after?: string | null | undefined;

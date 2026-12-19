@@ -423,7 +423,9 @@ async fn purchases(
     }
     query = match filter.review_status {
         Some(status) => query.filter(purchases::review_status.eq(status.as_str())),
-        None => query.filter(purchases::review_status.ne(ReviewStatus::Rejected.as_str())),
+        None => query
+            .filter(purchases::review_status.ne(ReviewStatus::Rejected.as_str()))
+            .filter(purchases::review_status.ne(ReviewStatus::Deleted.as_str())),
     };
     if let Some(from) = filter.from {
         query = query.filter(purchases::occurred_at.ge(from));

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e8e8354adf54a9212fa1efc955754c8c>>
+ * @generated SignedSource<<25f2819daa20eab29461b4e974c3c760>>
  * @lightSyntaxTransform
  */
 
@@ -12,7 +12,7 @@ export type PurchaseDatePrecision = "DATE_ONLY" | "DATE_TIME" | "%future added v
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
 export type PurchasePayerKind = "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
-export type ReviewPurchaseStatus = "CONFIRMED" | "PENDING" | "REJECTED" | "%future added value";
+export type ReviewPurchaseStatus = "CONFIRMED" | "DELETED" | "PENDING" | "REJECTED" | "%future added value";
 export type SourceKind = "BANK" | "CARD" | "EMAIL" | "ORDER" | "RECEIPT" | "%future added value";
 import type { FragmentRefs } from "relay-runtime";
 export type PurchaseListFragment$data = {

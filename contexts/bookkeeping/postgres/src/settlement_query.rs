@@ -84,8 +84,7 @@ pub async fn get_many(
         .read_only()
         .run(async |conn| {
             let as_of = Utc::now();
-            let mut evidence =
-                load_evidence(conn, &ids, &starts, min_start, max_end, policy).await?;
+            let mut evidence = load_evidence(conn, &ids, &starts, min_start, max_end).await?;
             let mut unique_results = BTreeMap::new();
             for query in &unique {
                 let household = Uuid::parse_str(&query.household_id)
@@ -113,24 +112,35 @@ pub async fn get_many(
                     .into_iter()
                     .map(|(id, name, _)| (id.to_string(), name))
                     .collect();
+                let pending_rows = crate::pending_settlement::pending_rows(
+                    conn,
+                    household,
+                    &crate::pending_settlement::PendingFilters::default(),
+                    Some(as_of),
+                )
+                .await?;
+                let pending = crate::pending_settlement::pending_totals(&pending_rows)?;
                 let actuals = SettlementActuals {
                     current: actuals.current,
                     cumulative: actuals.cumulative,
                     member_names,
+                    pending_unknown_payer_yen: pending.unknown,
                 };
-                let preview = super::settlement_preview::calculate_review_preview_with_connection(
-                    conn,
-                    &query.household_id,
-                    &query.period,
-                    policy,
-                )
-                .await
-                .map_err(|error| SettlementQueryPersistenceError::Preview(format!("{error:?}")))?;
+                let difference_yen_by_member = pending
+                    .known
+                    .members
+                    .iter()
+                    .map(|(id, amounts)| {
+                        let due = amounts
+                            .net_yen
+                            .checked_neg()
+                            .ok_or(SettlementQueryPersistenceError::NumericOutOfRange)?;
+                        Ok((id.clone(), due))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, SettlementQueryPersistenceError>>()?;
                 let mut pending_lines = live_lines.clone();
-                // 参考額には差額だけを加え、以前に保存した精算額を繰り越さない。
                 for line in &mut pending_lines {
-                    if let Some(difference) = preview.difference_yen_by_member.get(&line.member_id)
-                    {
+                    if let Some(difference) = difference_yen_by_member.get(&line.member_id) {
                         line.amount_due_yen = line
                             .amount_due_yen
                             .checked_add(*difference)
@@ -149,7 +159,7 @@ pub async fn get_many(
                     pending_preview: Some(PendingSettlementQueryPreview {
                         lines: pending_lines,
                         evidence: evidence_for_view(&all_evidence, true),
-                        difference_yen_by_member: preview.difference_yen_by_member,
+                        difference_yen_by_member,
                     }),
                 };
                 unique_results.insert(key, result);
@@ -209,9 +219,7 @@ async fn load_evidence(
     starts: &BTreeMap<(Uuid, String), NaiveDate>,
     min_start: NaiveDate,
     max_end: NaiveDate,
-    policy: &mut impl super::settlement_preview::PolicySettlementData,
 ) -> Result<EvidenceByPeriod, SettlementQueryPersistenceError> {
-    use public::accounting_periods::dsl as accounting_periods;
     use public::funding_obligations::dsl as obligations;
     use public::ledger_entries::dsl as ledger;
     use public::purchase_items::dsl as items;
@@ -229,154 +237,21 @@ async fn load_evidence(
             obligations::household_id,
             obligations::period_start,
             obligations::member_id,
-            obligations::pool_id,
             obligations::id,
             obligations::amount_yen,
-            obligations::paid_yen,
         ))
-        .load::<(Uuid, NaiveDate, Uuid, Uuid, Uuid, i64, i64)>(conn)
+        .load::<(Uuid, NaiveDate, Uuid, Uuid, i64)>(conn)
         .await?;
-    let closed_rows = accounting_periods::accounting_periods
-        .filter(accounting_periods::household_id.eq_any(households))
-        .filter(accounting_periods::period_start.ge(min_start))
-        .filter(accounting_periods::period_start.lt(max_end))
-        .select((
-            accounting_periods::household_id,
-            accounting_periods::period_start,
-            accounting_periods::status,
-        ))
-        .load::<(Uuid, NaiveDate, String)>(conn)
-        .await?;
-    let closed_keys = closed_rows
-        .into_iter()
-        .filter(|row| row.2 == "CLOSED")
-        .map(|row| (row.0, period_string(row.1)))
-        .collect::<BTreeSet<_>>();
-    let schedule_rows = policy
-        .schedules_overlapping(conn, households, min_start, max_end)
-        .await?;
-    let mut members_by_household = BTreeMap::<Uuid, Vec<(Uuid, Option<DateTime<Utc>>)>>::new();
-    for &household in households {
-        let members = policy
-            .household_members_for_settlement(conn, household)
-            .await?
-            .into_iter()
-            .map(|(member_id, _, left_at)| (member_id, left_at))
-            .collect();
-        members_by_household.insert(household, members);
-    }
-    let tokyo = horse_postgres_common::TOKYO_OFFSET;
-    let mut schedule_totals = BTreeMap::<((Uuid, String), Uuid, Uuid), i64>::new();
-    for ((household, period), start) in starts {
-        if closed_keys.contains(&(*household, period.clone())) {
-            continue;
-        }
-        let end = next_month(*start)?;
-        let last_day = end
-            .pred_opt()
-            .ok_or(SettlementQueryPersistenceError::InvalidDate)?;
-        let period_start_at = start
-            .and_hms_opt(0, 0, 0)
-            .ok_or(SettlementQueryPersistenceError::InvalidDate)?
-            .and_local_timezone(tokyo)
-            .single()
-            .ok_or(SettlementQueryPersistenceError::InvalidDate)?
-            .with_timezone(&Utc);
-        let participants: BTreeSet<Uuid> = members_by_household
-            .get(household)
-            .into_iter()
-            .flatten()
-            .filter(|(_, left_at)| left_at.is_none_or(|left| left > period_start_at))
-            .map(|(member_id, _)| *member_id)
-            .collect();
-        let mut latest_schedules =
-            BTreeMap::<(Uuid, Uuid), (Uuid, i64, &str, NaiveDate, Option<NaiveDate>)>::new();
-        for (
-            schedule_household,
-            id,
-            member,
-            pool,
-            amount,
-            cadence,
-            schedule_start,
-            schedule_end,
-            active,
-        ) in &schedule_rows
-        {
-            if *schedule_household != *household
-                || !participants.contains(member)
-                || *schedule_start >= end
-                || schedule_end.is_some_and(|date| date < last_day)
-                || (!*active && schedule_end.is_none())
-            {
-                continue;
-            }
-            let key = (*member, *pool);
-            // 同じ開始日の入金予定は作成日時とIDの昇順で届くため、後続の候補を採用する。
-            if latest_schedules
-                .get(&key)
-                .is_none_or(|(_, _, _, selected_start, _)| schedule_start >= selected_start)
-            {
-                latest_schedules.insert(
-                    key,
-                    (
-                        *id,
-                        *amount,
-                        cadence.as_str(),
-                        *schedule_start,
-                        *schedule_end,
-                    ),
-                );
-            }
-        }
-        for ((member, pool), (id, amount, cadence, schedule_start, schedule_end)) in
-            latest_schedules
-        {
-            let yen = schedule_amount(*start, end, amount, cadence, schedule_start, schedule_end)?;
-            if yen > 0 {
-                let key = (*household, period.clone());
-                let total = schedule_totals
-                    .entry((key.clone(), member, pool))
-                    .or_default();
-                *total = total
-                    .checked_add(yen)
-                    .ok_or(SettlementQueryPersistenceError::NumericOutOfRange)?;
-                push_evidence(
-                    &mut result,
-                    key,
-                    SettlementEvidence {
-                        member_id: member.to_string(),
-                        kind: "SCHEDULED".into(),
-                        label: "入金予定".into(),
-                        amount_yen: yen,
-                        source_id: id.to_string(),
-                        purchase_id: None,
-                        occurred_at_micros: None,
-                    },
-                );
-            }
-        }
-    }
-    for (household, date, member, pool, id, amount, _) in obligation_rows {
-        let key = (household, period_string(date));
-        let scheduled = schedule_totals
-            .get(&(key.clone(), member, pool))
-            .copied()
-            .unwrap_or_default();
-        let evidence_amount = if closed_keys.contains(&key) {
-            amount
-        } else {
-            amount.saturating_sub(scheduled)
-        };
-        if evidence_amount > 0 {
+    for (household, date, member, id, amount) in obligation_rows {
+        if amount > 0 {
             push_evidence(
                 &mut result,
-                key,
+                (household, period_string(date)),
                 SettlementEvidence {
                     member_id: member.to_string(),
                     kind: "SCHEDULED".into(),
                     label: "確定済み入金予定".into(),
-                    amount_yen: evidence_amount,
+                    amount_yen: amount,
                     source_id: id.to_string(),
                     purchase_id: None,
                     occurred_at_micros: None,
@@ -445,11 +320,11 @@ async fn load_evidence(
         .await?;
     let transfer_entries = ledger_rows
         .iter()
-        .filter(|row| row.3 == "transfer")
+        .filter(|row| row.3 == bookkeeping_domain::JournalSourceKind::Transfer.as_str())
         .map(|row| row.1)
         .collect::<Vec<_>>();
     for (id, _, household, kind, occurred, description, amount, member) in &ledger_rows {
-        if kind == "FUNDING"
+        if kind == bookkeeping_domain::JournalSourceKind::Funding.as_str()
             && let Some(member) = member
         {
             for ((target, period), start) in starts {
@@ -651,45 +526,6 @@ fn accounting_period_start(instant: DateTime<Utc>) -> NaiveDate {
         .date_naive()
         .with_day(1)
         .expect("first day of a month exists")
-}
-
-fn schedule_amount(
-    start: NaiveDate,
-    end: NaiveDate,
-    amount: i64,
-    cadence: &str,
-    schedule_start: NaiveDate,
-    schedule_end: Option<NaiveDate>,
-) -> Result<i64, SettlementQueryPersistenceError> {
-    let schedule_end = schedule_end.unwrap_or(NaiveDate::MAX);
-    match cadence {
-        "MONTHLY" if schedule_start < end && schedule_end >= start => Ok(amount),
-        "MONTHLY" | "CUSTOM" => Ok(
-            if cadence == "CUSTOM"
-                && schedule_start >= start
-                && schedule_start < end
-                && schedule_end >= schedule_start
-            {
-                amount
-            } else {
-                0
-            },
-        ),
-        "WEEKLY" => {
-            let day_delta = (start - schedule_start).num_days().max(0);
-            let weeks = day_delta / 7 + if day_delta % 7 == 0 { 0 } else { 1 };
-            let mut occurrence = schedule_start + chrono::Duration::days(weeks * 7);
-            let mut total = 0_i64;
-            while occurrence < end && occurrence <= schedule_end {
-                total = total
-                    .checked_add(amount)
-                    .ok_or(SettlementQueryPersistenceError::InvalidDate)?;
-                occurrence += chrono::Duration::days(7);
-            }
-            Ok(total)
-        }
-        _ => Err(SettlementQueryPersistenceError::InvalidDate),
-    }
 }
 
 #[cfg(test)]

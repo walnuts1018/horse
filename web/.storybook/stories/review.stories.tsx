@@ -6,7 +6,7 @@ import { fn } from "storybook/test";
 import type { Purchase } from "../../src/shared/api";
 
 import { EditPendingPurchaseForm } from "../../src/pages/ledger";
-import { PurchaseReviewQueueView, ReviewPage } from "../../src/pages/review";
+import { PurchaseReviewQueue, PurchaseReviewQueueView, ReviewPage } from "../../src/pages/review";
 import {
   mockStoryApi,
   storyHousehold,
@@ -14,6 +14,7 @@ import {
   storyViewerId,
   StorySurface,
 } from "./fixtures";
+import { householdGraphql } from "./household-data";
 
 const purchase = (id: string, merchant: string, totalYen: number): Purchase => ({
   id,
@@ -52,9 +53,22 @@ const purchase = (id: string, merchant: string, totalYen: number): Purchase => (
   ],
 });
 
-function ReviewStory({ empty = false }: { empty?: boolean }) {
-  const rows = [purchase("small", "駅前店", 80), purchase("large", "中央市場", 4000)];
-  const [records, setRecords] = useState<Purchase[]>(empty ? [] : rows);
+function ReviewStory({
+  empty = false,
+  initiallyDeleted = false,
+}: {
+  empty?: boolean;
+  initiallyDeleted?: boolean;
+}) {
+  const [records, setRecords] = useState<Purchase[]>(() => {
+    if (empty) return [];
+    const large = purchase("large", "中央市場", 4000);
+    if (initiallyDeleted) {
+      large.reviewStatus = "DELETED";
+      large.revision = 2;
+    }
+    return [purchase("small", "駅前店", 80), large];
+  });
   return (
     <StorySurface>
       <ReviewPage
@@ -71,22 +85,27 @@ function ReviewStory({ empty = false }: { empty?: boolean }) {
         <PurchaseReviewQueueView
           household={storyHousehold}
           purchases={records}
+          deleted={records.filter(({ reviewStatus }) => reviewStatus === "DELETED")}
           onUnsavedChanges={fn()}
           readAttachments={async () => []}
           renderEditor={(options) => (
             <EditPendingPurchaseForm {...options} household={storyHousehold} />
           )}
           review={async ({ purchaseId, decision, expectedRevision }) => {
+            const selected = records.find(({ id }) => id === purchaseId);
+            if (selected?.revision !== expectedRevision) throw new Error("取引が更新されました。");
+            const statuses = {
+              CONFIRM: "CONFIRMED",
+              REJECT: "REJECTED",
+              DELETE: "DELETED",
+              REOPEN: "PENDING",
+            } as const;
             setRecords((current) =>
-              decision === "REOPEN"
-                ? [
-                    ...current,
-                    {
-                      ...rows.find(({ id }) => id === purchaseId)!,
-                      revision: expectedRevision + 1,
-                    },
-                  ]
-                : current.filter(({ id }) => id !== purchaseId),
+              current.map((row) =>
+                row.id === purchaseId
+                  ? { ...row, revision: expectedRevision + 1, reviewStatus: statuses[decision] }
+                  : row,
+              ),
             );
           }}
           refresh={fn()}
@@ -102,9 +121,57 @@ const meta = {
   title: "画面/確認",
   component: ReviewStory,
   parameters: { layout: "fullscreen" },
-  beforeEach: () =>
-    mockStoryApi({
+  beforeEach: ({ parameters }) => {
+    let disconnected = false;
+    const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const disconnect = () => {
+      disconnected = true;
+      for (const stream of streams) {
+        stream.enqueue(
+          new TextEncoder().encode(
+            'event: next\ndata: {"errors":[{"message":"Temporary stream failure"}]}\n\n',
+          ),
+        );
+        stream.close();
+      }
+      streams.clear();
+    };
+    if (parameters.reconnect) {
+      window.addEventListener("horse:review-disconnect", disconnect);
+      window.addEventListener("horse:review-release", release);
+    }
+    const purchasesAfterResume = async (variables: Record<string, unknown>) => {
+      const query = householdGraphql.PurchasesQuery(variables);
+      if (!disconnected) return query;
+      window.dispatchEvent(new Event("horse:review-refetch"));
+      await delayed;
+      return {
+        purchases: {
+          ...query.purchases,
+          edges: query.purchases.edges.map((edge) =>
+            Object.assign(edge, { node: Object.assign(edge.node, { merchant: "復帰後の店" }) }),
+          ),
+        },
+      };
+    };
+    const restore = mockStoryApi({
+      ...(parameters.reconnect && {
+        graphqlEvents: () =>
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              streams.add(controller);
+            },
+          }),
+      }),
       graphql: {
+        ...(parameters.reconnect && {
+          PurchasesQuery: purchasesAfterResume,
+          PurchasePaginationQuery: purchasesAfterResume,
+        }),
         ReviewBatchMutation: () => ({
           confirmPurchaseBatch: {
             __typename: "BatchReviewSuccess",
@@ -119,7 +186,15 @@ const meta = {
           },
         }),
       },
-    }),
+    });
+    return () => {
+      restore();
+      window.removeEventListener("horse:review-disconnect", disconnect);
+      window.removeEventListener("horse:review-release", release);
+      for (const stream of streams) stream.close();
+      release();
+    };
+  },
 } satisfies Meta<typeof ReviewStory>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -133,3 +208,22 @@ export const Estimate: Story = {
 };
 
 export const Completed: Story = { args: { empty: true } };
+
+export const Reconnect: Story = {
+  parameters: { reconnect: true },
+  render: () => (
+    <StorySurface>
+      <ReviewPage tabs={null}>
+        <PurchaseReviewQueue
+          household={storyHousehold}
+          onUnsavedChanges={fn()}
+          readAttachments={async () => []}
+          renderEditor={() => null}
+          review={fn()}
+        />
+      </ReviewPage>
+    </StorySurface>
+  ),
+};
+
+export const WithDeleted: Story = { args: { initiallyDeleted: true } };

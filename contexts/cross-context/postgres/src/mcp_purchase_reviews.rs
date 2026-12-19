@@ -51,7 +51,8 @@ impl McpPurchaseReviewAction {
             Self::Confirm => ReviewPurchaseDecision::Confirm {
                 confirm_unknown_payment: false,
             },
-            Self::Reject | Self::Delete => ReviewPurchaseDecision::Reject,
+            Self::Reject => ReviewPurchaseDecision::Reject,
+            Self::Delete => ReviewPurchaseDecision::Delete,
         }
     }
 }

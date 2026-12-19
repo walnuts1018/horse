@@ -29,6 +29,7 @@ pub struct PostPurchaseEntryOutput {
 pub enum ReviewPurchaseDecision {
     Confirm { confirm_unknown_payment: bool },
     Reject,
+    Delete,
     Reopen,
 }
 

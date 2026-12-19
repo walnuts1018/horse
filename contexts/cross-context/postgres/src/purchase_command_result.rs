@@ -450,6 +450,7 @@ fn parse_review_status(value: &str) -> Result<ReviewStatus, PurchaseCommandResul
         "pending" => Ok(ReviewStatus::Pending),
         "confirmed" => Ok(ReviewStatus::Confirmed),
         "rejected" => Ok(ReviewStatus::Rejected),
+        "deleted" => Ok(ReviewStatus::Deleted),
         _ => Err(PurchaseCommandResultError::InvalidPurchaseStatus),
     }
 }

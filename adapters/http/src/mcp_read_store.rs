@@ -35,7 +35,7 @@ pub(super) async fn items(
                 WHERE hm.household_id = $1 AND hm.member_id = $2 AND hm.left_at IS NULL
             )
               AND strpos(lower(i.name), lower($3)) > 0
-              AND p.review_status <> 'rejected'
+              AND p.review_status NOT IN ('rejected', 'deleted')
         ), page AS (
             SELECT * FROM items
             WHERE $4 IS NULL OR (occurred_at, id) < (

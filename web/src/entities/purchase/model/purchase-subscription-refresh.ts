@@ -35,7 +35,7 @@ export function purchaseChangeAffectsMembership(
   const hasPurchaseLevelFilter =
     Boolean(filters.origin) || Boolean(filters.reviewStatus) || filters.hasEvidence !== undefined;
 
-  if (filters.hasLedgerFilter) return true;
+  if (filters.hasLedgerFilter || hasField("OTHER")) return true;
 
   switch (change.kind) {
     case "CREATED":
