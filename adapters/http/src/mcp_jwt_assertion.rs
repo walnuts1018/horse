@@ -313,26 +313,6 @@ fn decoding_key_from_jwks(jwks: &JwkSet, kid: &str) -> Result<DecodingKey, Asser
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jsonwebtoken::jwk::{CommonParameters, Jwk};
-
-    fn empty_jwks_with_kid(kid: &str) -> JwkSet {
-        JwkSet {
-            keys: vec![Jwk {
-                common: CommonParameters {
-                    key_id: Some(kid.to_owned()),
-                    ..Default::default()
-                },
-                algorithm: AlgorithmParameters::EllipticCurve(
-                    jsonwebtoken::jwk::EllipticCurveKeyParameters {
-                        key_type: jsonwebtoken::jwk::EllipticCurveKeyType::EC,
-                        curve: EllipticCurve::P256,
-                        x: String::new(),
-                        y: String::new(),
-                    },
-                ),
-            }],
-        }
-    }
 
     fn verifier(issuer: &str, audience: &str, claim: &str) -> JwtAssertionVerifier {
         JwtAssertionVerifier::new(
