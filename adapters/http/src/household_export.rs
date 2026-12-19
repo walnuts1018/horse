@@ -165,7 +165,7 @@ async fn download_snapshot(
             .read_only()
             .repeatable_read()
             .run::<_, ExportError, _>(async |conn| {
-                let role = household_postgres::household_access::active_member_role(
+                let role = household_postgres::household_access::active_member_role_in_snapshot(
                     conn,
                     household_id,
                     actor_id,
@@ -415,6 +415,14 @@ mod tests {
         let denied =
             download_snapshot(pool.clone(), first, Uuid::from_u128(0x11), Format::Json).await;
         assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+        let other_household = download_snapshot(
+            pool.clone(),
+            Uuid::from_u128(2),
+            Uuid::from_u128(0x10),
+            Format::Csv,
+        )
+        .await;
+        assert_eq!(other_household.status(), StatusCode::NOT_FOUND);
         let authorized =
             download_snapshot(pool.clone(), first, Uuid::from_u128(0x10), Format::Json).await;
         assert_eq!(authorized.status(), StatusCode::OK);
@@ -436,6 +444,26 @@ mod tests {
         let payload = String::from_utf8(json.to_vec()).unwrap();
         assert!(!payload.contains("private-oidc-id"));
         assert!(!payload.contains("other-category"));
+
+        let authorized_csv =
+            download_snapshot(pool, first, Uuid::from_u128(0x10), Format::Csv).await;
+        assert_eq!(authorized_csv.status(), StatusCode::OK);
+        assert_eq!(
+            authorized_csv.headers()[header::CONTENT_TYPE],
+            "text/csv; charset=utf-8"
+        );
+        let csv = to_bytes(authorized_csv.into_body(), 65_536).await.unwrap();
+        let mut reader = csv::Reader::from_reader(csv.as_ref());
+        let rows = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        let categories = rows
+            .iter()
+            .filter(|row| row.get(0) == Some("categories"))
+            .collect::<Vec<_>>();
+        assert_eq!(categories.len(), 1);
+        let category = categories[0];
+        assert_eq!(&category[3], "'=first-category");
+        let raw: Value = serde_json::from_str(&category[5]).unwrap();
+        assert_eq!(raw["name"], "=first-category");
         postgres.terminate().await.unwrap();
     }
 

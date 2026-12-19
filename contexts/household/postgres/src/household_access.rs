@@ -120,17 +120,41 @@ pub async fn active_member_role(
     household_id: Uuid,
     actor_id: Uuid,
 ) -> Result<Option<String>, DieselError> {
+    read_member_role(conn, household_id, actor_id, MemberRoleRead::Lock).await
+}
+
+/// 読み取り専用トランザクションでは行ロックを取得できないため、権限とデータを同じスナップショットで取得するときに使う。
+pub async fn active_member_role_in_snapshot(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    actor_id: Uuid,
+) -> Result<Option<String>, DieselError> {
+    read_member_role(conn, household_id, actor_id, MemberRoleRead::Snapshot).await
+}
+
+enum MemberRoleRead {
+    Lock,
+    Snapshot,
+}
+
+async fn read_member_role(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    actor_id: Uuid,
+    read: MemberRoleRead,
+) -> Result<Option<String>, DieselError> {
     use public::household_members::dsl as members;
 
-    members::household_members
+    let query = members::household_members
         .filter(members::household_id.eq(household_id))
         .filter(members::member_id.eq(actor_id))
         .filter(members::left_at.is_null())
-        .for_share()
-        .select(members::role)
-        .first::<String>(conn)
-        .await
-        .optional()
+        .select(members::role);
+    match read {
+        MemberRoleRead::Lock => query.for_share().first::<String>(conn).await,
+        MemberRoleRead::Snapshot => query.first::<String>(conn).await,
+    }
+    .optional()
 }
 
 pub async fn member_ids_for_household(
