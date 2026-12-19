@@ -1,78 +1,26 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM node:24.22.0-slim AS web-deps
+FROM --platform=$BUILDPLATFORM ghcr.io/pnpm/pnpm:12.11.2 AS pnpm
+
+FROM --platform=$BUILDPLATFORM node:24.24.0-trixie-slim AS web-base
+
+COPY --from=pnpm --chmod=0755 /opt/pnpm/pnpm /usr/local/bin/pnpm
 
 WORKDIR /src/web
 
-RUN corepack enable && corepack prepare pnpm@12.11.2 --activate
+FROM web-base AS web-deps
 
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+
 RUN --mount=type=cache,id=horse-pnpm,target=/pnpm/store,sharing=locked \
-    pnpm install --frozen-lockfile --store-dir=/pnpm/store
+    pnpm install --frozen-lockfile --prefer-offline --store-dir=/pnpm/store
 
-FROM --platform=$BUILDPLATFORM node:24.22.0-slim AS web-build
+FROM web-deps AS web-build
 
-WORKDIR /src/web
-
-RUN corepack enable && corepack prepare pnpm@12.11.2 --activate
-
-COPY --from=web-deps /src/web/node_modules ./node_modules
 COPY web/ ./
 COPY graphql/ /src/graphql/
+
 RUN pnpm build
-
-FROM rust:1.99.1-bookworm AS rust-chef
-
-RUN cargo install --locked --version 0.1.78 cargo-chef
-
-WORKDIR /src
-
-FROM rust-chef AS rust-planner
-
-COPY Cargo.toml Cargo.lock ./
-COPY apps/ apps/
-COPY adapters/ adapters/
-COPY contexts/ contexts/
-COPY platform/ platform/
-COPY rust-migrations/ rust-migrations/
-COPY atlas-rust.hcl ./
-
-RUN cargo chef prepare --recipe-path recipe.json
-
-FROM rust-chef AS rust-build
-
-WORKDIR /src
-
-ARG TARGETARCH
-ENV CARGO_TARGET_DIR=/target/${TARGETARCH}
-
-RUN apt-get update && apt-get install -y --no-install-recommends libpq-dev && rm -rf /var/lib/apt/lists/*
-
-COPY --from=rust-planner /src/recipe.json recipe.json
-
-RUN --mount=type=cache,id=horse-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,id=horse-cargo-git,target=/usr/local/cargo/git,sharing=locked \
-    cargo chef cook --locked --release --recipe-path recipe.json -p horse-api
-
-COPY Cargo.toml Cargo.lock ./
-COPY apps/ apps/
-COPY adapters/ adapters/
-COPY contexts/ contexts/
-COPY platform/ platform/
-COPY rust-migrations/ rust-migrations/
-COPY atlas-rust.hcl ./
-
-RUN --mount=type=cache,id=horse-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,id=horse-cargo-git,target=/usr/local/cargo/git,sharing=locked \
-    cargo build --locked --release -p horse-api \
-    && mkdir -p /out \
-    && cp "${CARGO_TARGET_DIR}/release/horse-api" /out/api
-
-FROM docker.io/arigaio/atlas:1.3.4-distroless AS atlas
-
-FROM debian:bookworm-slim AS rust-runtime-base
-
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libpq5 && rm -rf /var/lib/apt/lists/*
 
 FROM gcr.io/distroless/nodejs24-debian13:nonroot AS web-runtime
 
@@ -82,22 +30,61 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-COPY --from=web-build --chown=10001:10001 /src/web/.output/ ./.output/
+COPY --link --from=web-build --chown=65532:65532 /src/web/.output/ ./.output/
 
-USER 10001:10001
+USER 65532:65532
 
 EXPOSE 3000
 
 CMD [".output/server/index.mjs"]
 
-FROM rust-runtime-base AS rust-runtime
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-trixie AS rust-chef
+
+WORKDIR /src
+
+FROM rust-chef AS rust-planner
+
+RUN --mount=type=bind,source=Cargo.toml,target=Cargo.toml \
+    --mount=type=bind,source=Cargo.lock,target=Cargo.lock \
+    --mount=type=bind,source=apps,target=apps \
+    --mount=type=bind,source=adapters,target=adapters \
+    --mount=type=bind,source=contexts,target=contexts \
+    --mount=type=bind,source=platform,target=platform \
+    cargo chef prepare --recipe-path /tmp/recipe.json
+
+FROM rust-chef AS rust-build
+
+ARG TARGETARCH
+ENV CARGO_TARGET_DIR=/target/${TARGETARCH}
+
+COPY --from=rust-planner /tmp/recipe.json recipe.json
+
+RUN --mount=type=cache,id=horse-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=horse-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    cargo chef cook --locked --release --recipe-path recipe.json -p horse-api
+
+RUN --mount=type=bind,source=Cargo.toml,target=Cargo.toml \
+    --mount=type=bind,source=Cargo.lock,target=Cargo.lock \
+    --mount=type=bind,source=apps,target=apps \
+    --mount=type=bind,source=adapters,target=adapters \
+    --mount=type=bind,source=contexts,target=contexts \
+    --mount=type=bind,source=platform,target=platform \
+    --mount=type=cache,id=horse-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=horse-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    cargo build --locked --release -p horse-api \
+    && mkdir -p /out \
+    && cp "${CARGO_TARGET_DIR}/release/horse-api" /out/api
+
+FROM docker.io/arigaio/atlas:1.4.6-distroless AS atlas
+
+FROM gcr.io/distroless/cc-debian13:nonroot AS rust-runtime
 
 WORKDIR /app
 
-COPY --from=rust-build --chown=65532:65532 /out/api ./api
-COPY --from=atlas --chown=65532:65532 --chmod=0555 /atlas /usr/local/bin/atlas
-COPY --chown=65532:65532 atlas-rust.hcl ./atlas-rust.hcl
-COPY --chown=65532:65532 rust-migrations/ ./rust-migrations/
+COPY --link --from=rust-build --chown=65532:65532 --chmod=0555 /out/api ./api
+COPY --link --from=atlas --chown=65532:65532 --chmod=0555 /atlas /usr/local/bin/atlas
+COPY --link --chown=65532:65532 atlas-rust.hcl ./atlas-rust.hcl
+COPY --link --chown=65532:65532 rust-migrations/ ./rust-migrations/
 
 USER 65532:65532
 
