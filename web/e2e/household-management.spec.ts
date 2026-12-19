@@ -180,7 +180,8 @@ test("設定で変更した家計簿名がメニューとホームに反映さ�
   await page.goto(`/households/${id}`);
   await expect(page.getByRole("heading", { name: originalName })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "メニュー", exact: true });
-  await expect(nav.getByRole("link")).toHaveText(["ホーム", "確認", "帳簿", "精算", "分析", "設定"]);
+  const expectedLinks = ["ホーム", "確認", "帳簿", "精算", "分析", "設定"];
+  await expect(nav.getByRole("link")).toHaveText(expectedLinks);
   const homePositions = await navPositions(nav);
   await nav.getByRole("link", { name: "設定", exact: true }).click();
   const input = page.getByRole("textbox", { name: "名前", exact: true });
