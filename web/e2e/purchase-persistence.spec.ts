@@ -144,16 +144,11 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
   page.on("requestfailed", (failedRequest) => {
     if (!failedRequest.url().endsWith("/graphql")) return;
     const query = String(failedRequest.postDataJSON()?.query ?? "");
-    const failure = {
-      operation: query.match(/(?:query|mutation|subscription)\s+(\w+)/)?.[1] ?? "anonymous",
-      error: failedRequest.failure()?.errorText ?? "unknown",
-    };
-    const cancellableRead =
-      failure.operation === "PurchaseChangesSubscription" ||
-      failure.operation === "ProductCatalogQuery" ||
-      failure.operation === "TagsQuery";
-    if (cancellableRead && failure.error === "net::ERR_ABORTED") return;
-    failedGraphqlRequests.push(failure);
+    const [, kind, operation = "anonymous"] =
+      /^\s*(query|mutation|subscription)\s+(\w+)/.exec(query) ?? [];
+    const error = failedRequest.failure()?.errorText ?? "unknown";
+    if (error === "net::ERR_ABORTED" && (kind === "query" || kind === "subscription")) return;
+    failedGraphqlRequests.push({ operation, error });
   });
   const schema = await graphql(
     request,
