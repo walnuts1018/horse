@@ -1,10 +1,10 @@
 mod category_colors;
 mod household_export;
-mod merchant_aliases;
 mod mcp;
+mod merchant_aliases;
 mod purchase_correction_approvals;
-mod purchase_memo;
 mod purchase_correction_baseline;
+mod purchase_memo;
 pub use mcp::gateway::{McpGatewayConfig, router as mcp_gateway_router};
 
 use async_graphql::{Data, http::ALL_WEBSOCKET_PROTOCOLS};
