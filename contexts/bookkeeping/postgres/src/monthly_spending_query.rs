@@ -84,7 +84,10 @@ pub async fn monthly_category_spending(
         .map_err(|error| MonthlySpendingQueryError::Infrastructure(error.to_string()))?;
     require_member(&mut conn, actor_id, household_id).await?;
 
-    use public::{categories, purchase_corrections, purchase_items, purchases};
+    use public::{
+        categories, purchase_corrections, purchase_items, purchases,
+        recorded_purchase_adjustments as adjustments,
+    };
     let items = purchase_items::table
         .inner_join(purchases::table.on(purchases::id.eq(purchase_items::purchase_id)))
         .filter(purchases::household_id.eq(household_id))
@@ -116,6 +119,47 @@ pub async fn monthly_category_spending(
         .await
         .map_err(infrastructure)?;
 
+    let recorded_adjustments = adjustments::table
+        .filter(adjustments::household_id.eq(household_id))
+        .filter(adjustments::occurred_at.ge(start))
+        .filter(adjustments::occurred_at.lt(end))
+        .select((
+            adjustments::occurred_at,
+            adjustments::purchase_id,
+            adjustments::amount_delta_yen,
+        ))
+        .load::<(DateTime<Utc>, Uuid, i64)>(&mut conn)
+        .await
+        .map_err(infrastructure)?;
+    let recorded_categories = if recorded_adjustments.is_empty() {
+        BTreeMap::new()
+    } else {
+        let purchase_ids = recorded_adjustments
+            .iter()
+            .map(|(_, purchase_id, _)| *purchase_id)
+            .collect::<BTreeSet<_>>();
+        purchase_items::table
+            .filter(purchase_items::household_id.eq(household_id))
+            .filter(purchase_items::purchase_id.eq_any(purchase_ids))
+            .select((purchase_items::purchase_id, purchase_items::category_id))
+            .distinct()
+            .load::<(Uuid, Option<Uuid>)>(&mut conn)
+            .await
+            .map_err(infrastructure)?
+            .into_iter()
+            .fold(BTreeMap::new(), |mut categories, (purchase, category)| {
+                categories
+                    .entry(purchase)
+                    .and_modify(|value| {
+                        if *value != category {
+                            *value = None;
+                        }
+                    })
+                    .or_insert(category);
+                categories
+            })
+    };
+
     let corrected_item_ids = corrections
         .iter()
         .filter_map(|(_, item_id, _)| *item_id)
@@ -143,6 +187,14 @@ pub async fn monthly_category_spending(
     }
     for (occurred_at, item_id, amount) in corrections {
         let category_id = item_id.and_then(|id| corrected_categories.get(&id).copied().flatten());
+        add_amount(
+            &mut totals,
+            (period_string(occurred_at), category_id),
+            amount,
+        )?;
+    }
+    for (occurred_at, purchase_id, amount) in recorded_adjustments {
+        let category_id = recorded_categories.get(&purchase_id).copied().flatten();
         add_amount(
             &mut totals,
             (period_string(occurred_at), category_id),
@@ -194,7 +246,10 @@ pub async fn monthly_member_spending(
     require_member(&mut conn, actor_id, household_id).await?;
 
     use public::{
-        correction_member_burdens, purchase_corrections, purchase_member_burdens, purchases,
+        correction_member_burdens, purchase_corrections, purchase_item_member_allocations,
+        purchase_member_burdens, purchases,
+        recorded_purchase_adjustment_member_deltas as member_deltas,
+        recorded_purchase_adjustments as adjustments,
     };
     let burdens = purchase_member_burdens::table
         .inner_join(purchases::table.on(purchases::id.eq(purchase_member_burdens::purchase_id)))
@@ -208,6 +263,24 @@ pub async fn monthly_member_spending(
             purchases::occurred_at,
             purchase_member_burdens::member_id,
             purchase_member_burdens::amount_yen,
+        ))
+        .load::<MemberFact>(&mut conn)
+        .await
+        .map_err(infrastructure)?;
+    let recorded_burdens = purchase_item_member_allocations::table
+        .inner_join(
+            purchases::table.on(purchases::id.eq(purchase_item_member_allocations::purchase_id)),
+        )
+        .filter(purchases::household_id.eq(household_id))
+        .filter(purchases::occurred_at.ge(start))
+        .filter(purchases::occurred_at.lt(end))
+        .filter(purchases::status.eq("POSTED"))
+        .filter(purchases::review_status.eq(ReviewStatus::Confirmed.as_str()))
+        .filter(purchase_item_member_allocations::household_id.eq(household_id))
+        .select((
+            purchases::occurred_at,
+            purchase_item_member_allocations::member_id,
+            purchase_item_member_allocations::amount_yen,
         ))
         .load::<MemberFact>(&mut conn)
         .await
@@ -233,8 +306,28 @@ pub async fn monthly_member_spending(
         .await
         .map_err(infrastructure)?;
 
+    let recorded_deltas = member_deltas::table
+        .inner_join(adjustments::table.on(adjustments::id.eq(member_deltas::adjustment_id)))
+        .filter(member_deltas::household_id.eq(household_id))
+        .filter(adjustments::household_id.eq(household_id))
+        .filter(adjustments::occurred_at.ge(start))
+        .filter(adjustments::occurred_at.lt(end))
+        .select((
+            adjustments::occurred_at,
+            member_deltas::member_id,
+            member_deltas::amount_delta_yen,
+        ))
+        .load::<MemberFact>(&mut conn)
+        .await
+        .map_err(infrastructure)?;
+
     let mut totals = BTreeMap::<(String, Uuid), i64>::new();
-    for (occurred_at, member_id, amount) in burdens.into_iter().chain(correction_burdens) {
+    for (occurred_at, member_id, amount) in burdens
+        .into_iter()
+        .chain(recorded_burdens)
+        .chain(correction_burdens)
+        .chain(recorded_deltas)
+    {
         add_amount(&mut totals, (period_string(occurred_at), member_id), amount)?;
     }
     let member_ids = totals.keys().map(|(_, id)| *id).collect::<BTreeSet<_>>();

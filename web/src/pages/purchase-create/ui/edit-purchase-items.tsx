@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import type { PurchaseDraftItem } from "../../../shared/lib";
+import type { MemberAllocationPresentation } from "./purchase-recording-fields";
 
 import { EditPurchaseItemAllocations } from "../../../entities/purchase";
 import { type Household, type Purchase } from "../../../shared/api";
@@ -70,6 +71,7 @@ export function EditPurchaseItems({
   value,
   commandsRef,
   itemActions,
+  memberAllocation,
   classNames,
   onChange,
   onDirty,
@@ -83,6 +85,7 @@ export function EditPurchaseItems({
   value: PurchaseItemsValue;
   commandsRef: Ref<EditPurchaseItemsCommands>;
   itemActions: ReactNode;
+  memberAllocation?: MemberAllocationPresentation;
   classNames: {
     itemHeading?: string;
     itemTable?: string;
@@ -130,7 +133,9 @@ export function EditPurchaseItems({
           })),
     [household.defaultAllocation, household.pools],
   );
+  const usesMemberAllocation = memberAllocation !== undefined;
   useEffect(() => {
+    if (usesMemberAllocation) return;
     let active = true;
     void readPurchaseAllocationData(householdId)
       .then((data) => {
@@ -147,7 +152,7 @@ export function EditPurchaseItems({
     return () => {
       active = false;
     };
-  }, [householdId]);
+  }, [householdId, usesMemberAllocation]);
   const allocationData =
     allocationDataState?.householdId === householdId
       ? allocationDataState.data
@@ -446,7 +451,9 @@ export function EditPurchaseItems({
         amount: String(item.amountYen),
         categoryId: isEnabledCategory(item.categoryId) ? (item.categoryId ?? "") : "",
         productVariantId: item.productVariantId ?? undefined,
-        allocations: item.allocations.map(({ poolId, weight }) => ({ poolId, weight })),
+        allocations: usesMemberAllocation
+          ? []
+          : item.allocations.map(({ poolId, weight }) => ({ poolId, weight })),
         ...(item.quantityNumerator && item.quantityDenominator
           ? {
               quantity: `${item.quantityNumerator}/${item.quantityDenominator}`,
@@ -478,7 +485,15 @@ export function EditPurchaseItems({
         categoryId: mode === "append" ? current.categoryId : "",
       });
     },
-    [markDirty, isEnabledCategory, recordUndo, update, merchant, copiedPurchase],
+    [
+      markDirty,
+      isEnabledCategory,
+      recordUndo,
+      update,
+      merchant,
+      copiedPurchase,
+      usesMemberAllocation,
+    ],
   );
   const prepareForSubmit = useCallback(() => {
     const current = draftRef.current;
@@ -686,12 +701,14 @@ export function EditPurchaseItems({
               ))}
             </select>
           </label>
-          <EditPurchaseItemAllocations
-            allocations={bulkAllocation ?? []}
-            defaultAllocations={defaultAllocations}
-            pools={household.pools}
-            onChange={applyBulkAllocation}
-          />
+          {!memberAllocation && (
+            <EditPurchaseItemAllocations
+              allocations={bulkAllocation ?? []}
+              defaultAllocations={defaultAllocations}
+              pools={household.pools}
+              onChange={applyBulkAllocation}
+            />
+          )}
           <button
             className="button button-danger-outline"
             type="button"
@@ -710,6 +727,7 @@ export function EditPurchaseItems({
         copiedPrices={copiedPrices}
         household={household}
         allocationDefaultsForItem={allocationDefaultsForItem}
+        memberAllocation={memberAllocation}
         enabledCategories={enabledCategories}
         classNames={{ itemTable: classNames.itemTable, itemList: classNames.itemList }}
         selectedKeys={selectedItemKeys}

@@ -1,6 +1,7 @@
-import type { Purchase } from "../../../shared/api";
 import type { PurchaseEvidence as PurchaseEvidenceEntry } from "../api/purchase-evidence";
 
+import { householdMemberId, type Household, type Purchase } from "../../../shared/api";
+import { isRecord } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 
 // 同一の原本・品目・範囲で一意になるキーを組み立てる(添字は使わない)
@@ -15,12 +16,14 @@ const evidenceEntryKey = (entry: PurchaseEvidenceEntry) =>
 
 export function PurchaseEvidence({
   purchase,
+  members,
   evidence,
   error,
   highlightedItemId,
   onHighlightItem,
 }: {
   purchase: Purchase;
+  members: Household["members"];
   evidence: PurchaseEvidenceEntry[];
   error: string;
   highlightedItemId: string | null;
@@ -38,12 +41,30 @@ export function PurchaseEvidence({
       {error && <InlineError message={error} />}
       {evidence.map((entry) => {
         const linkedItem = purchase.items.find((item) => item.id === entry.itemId);
+        const observation = isRecord(entry.observation) ? entry.observation : {};
+        const rationale = typeof observation.rationale === "string" ? observation.rationale : null;
+        const paymentIdentifier = isRecord(observation.paymentIdentifier)
+          ? observation.paymentIdentifier
+          : null;
+        const userId = paymentIdentifier?.usedByMemberId;
+        const userName =
+          typeof userId === "string"
+            ? (members.find(({ id }) => id === householdMemberId(userId))?.displayName ??
+              "登録時のメンバー")
+            : null;
         const contentUrl = `/documents/${encodeURIComponent(entry.documentId)}/content`;
         return (
           <div className="ledger-evidence-entry" key={evidenceEntryKey(entry)}>
             <a href={contentUrl} target="_blank" rel="noreferrer">
               {entry.sourceKind} · {linkedItem?.name ?? "購入全体"}を開く
             </a>
+            {rationale && <p>{rationale}</p>}
+            {typeof paymentIdentifier?.label === "string" && (
+              <span>
+                {paymentIdentifier.label}
+                {userName && ` · 利用者 ${userName}`}
+              </span>
+            )}
             {entry.mimeType.startsWith("image/") && (
               <div className="evidence-image-stage">
                 <img src={contentUrl} alt={`${entry.sourceKind}の原本`} />

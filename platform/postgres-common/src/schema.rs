@@ -256,6 +256,16 @@ pub mod public {
     }
 
     diesel::table! {
+        household_member_allocation_defaults (household_id, effective_from, version, member_id) {
+            household_id -> Uuid,
+            effective_from -> Date,
+            version -> Int8,
+            member_id -> Uuid,
+            weight -> Int4,
+        }
+    }
+
+    diesel::table! {
         household_members (household_id, member_id) {
             household_id -> Uuid,
             member_id -> Uuid,
@@ -389,6 +399,17 @@ pub mod public {
             verifier -> Text,
             redirect_to -> Text,
             expires_at -> Timestamptz,
+        }
+    }
+
+    diesel::table! {
+        payment_identifiers (id) {
+            id -> Uuid,
+            household_id -> Uuid,
+            label -> Text,
+            kind -> Text,
+            member_id -> Nullable<Uuid>,
+            used_by_member_id -> Nullable<Uuid>,
         }
     }
 
@@ -535,6 +556,17 @@ pub mod public {
     }
 
     diesel::table! {
+        purchase_item_member_allocations (household_id, purchase_id, item_id, member_id) {
+            household_id -> Uuid,
+            purchase_id -> Uuid,
+            item_id -> Uuid,
+            member_id -> Uuid,
+            weight -> Int4,
+            amount_yen -> Int8,
+        }
+    }
+
+    diesel::table! {
         purchase_item_tags (item_id, tag_id) {
             household_id -> Uuid,
             purchase_id -> Uuid,
@@ -571,6 +603,15 @@ pub mod public {
     }
 
     diesel::table! {
+        purchase_member_allocation_weights (household_id, purchase_id, member_id) {
+            household_id -> Uuid,
+            purchase_id -> Uuid,
+            member_id -> Uuid,
+            weight -> Int4,
+        }
+    }
+
+    diesel::table! {
         purchase_member_burdens (item_id, pool_id, member_id) {
             household_id -> Uuid,
             purchase_id -> Uuid,
@@ -582,6 +623,15 @@ pub mod public {
             funding_weight -> Int8,
             settlement_policy -> Nullable<Text>,
             snapshot_source -> Text,
+        }
+    }
+
+    diesel::table! {
+        purchase_payers (purchase_id) {
+            purchase_id -> Uuid,
+            household_id -> Uuid,
+            kind -> Text,
+            member_id -> Nullable<Uuid>,
         }
     }
 
@@ -630,6 +680,30 @@ pub mod public {
             created_by_kind -> Text,
             confirmed_by_member_id -> Nullable<Uuid>,
             confirmed_at -> Nullable<Timestamptz>,
+        }
+    }
+
+    diesel::table! {
+        recorded_purchase_adjustment_member_deltas (household_id, adjustment_id, member_id) {
+            household_id -> Uuid,
+            adjustment_id -> Uuid,
+            member_id -> Uuid,
+            amount_delta_yen -> Int8,
+        }
+    }
+
+    diesel::table! {
+        recorded_purchase_adjustments (id) {
+            id -> Uuid,
+            operation_id -> Uuid,
+            household_id -> Uuid,
+            purchase_id -> Uuid,
+            occurred_at -> Timestamptz,
+            payer_kind -> Text,
+            payer_member_id -> Nullable<Uuid>,
+            amount_delta_yen -> Int8,
+            reason -> Text,
+            created_by -> Uuid,
         }
     }
 
@@ -722,6 +796,19 @@ pub mod public {
             funding_snapshot -> Jsonb,
             actor_id -> Uuid,
             created_at -> Timestamptz,
+        }
+    }
+
+    diesel::table! {
+        shared_deposits (id) {
+            id -> Uuid,
+            household_id -> Uuid,
+            member_id -> Uuid,
+            created_by_member_id -> Uuid,
+            amount_yen -> Int8,
+            occurred_at -> Timestamptz,
+            created_at -> Timestamptz,
+            idempotency_key -> Text,
         }
     }
 
@@ -862,10 +949,12 @@ pub mod public {
     diesel::joinable!(ledger_entries -> households (household_id));
     diesel::joinable!(mcp_oauth_subject_links -> members (member_id));
     diesel::joinable!(oidc_sessions -> members (member_id));
+    diesel::joinable!(payment_identifiers -> households (household_id));
     diesel::joinable!(pools -> households (household_id));
     diesel::joinable!(product_concepts -> households (household_id));
     diesel::joinable!(purchases -> households (household_id));
     diesel::joinable!(recurring_expenses -> households (household_id));
+    diesel::joinable!(shared_deposits -> households (household_id));
     diesel::joinable!(shared_purchase_drafts -> households (household_id));
     diesel::joinable!(source_documents -> households (household_id));
     diesel::joinable!(tags -> households (household_id));
@@ -889,6 +978,7 @@ pub mod public {
         household_event_stream_cursors,
         household_events,
         household_invitations,
+        household_member_allocation_defaults,
         household_members,
         households,
         idempotency_records,
@@ -901,6 +991,7 @@ pub mod public {
         members,
         oidc_sessions,
         oidc_states,
+        payment_identifiers,
         pool_funding_rules,
         pool_funding_shares,
         pools,
@@ -912,12 +1003,17 @@ pub mod public {
         purchase_correction_allocations,
         purchase_correction_payments,
         purchase_corrections,
+        purchase_item_member_allocations,
         purchase_item_tags,
         purchase_items,
+        purchase_member_allocation_weights,
         purchase_member_burdens,
+        purchase_payers,
         purchase_payment_funding_snapshots,
         purchase_payments,
         purchases,
+        recorded_purchase_adjustment_member_deltas,
+        recorded_purchase_adjustments,
         recurring_expense_matches,
         recurring_expenses,
         settlement_adjustments,
@@ -925,6 +1021,7 @@ pub mod public {
         settlement_run_lines,
         settlement_run_purchase_snapshots,
         settlement_runs,
+        shared_deposits,
         shared_purchase_drafts,
         source_confirmations,
         source_document_attachments,

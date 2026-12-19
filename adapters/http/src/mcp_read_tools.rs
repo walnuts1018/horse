@@ -233,8 +233,10 @@ const HOUSEHOLD_QUERY: &str = "query($id: ID!) {
 const PURCHASE_FIELDS: &str = "fragment McpPurchase on Purchase {
     id householdId occurredAt datePrecision merchant origin hasEvidence sourceKinds
     totalYen currency status reviewStatus
+    payer { kind memberId }
     items { id name amountYen categoryId quantity { numerator denominator unit }
-            allocations { poolId poolName weight amountYen } }
+            allocations { poolId poolName weight amountYen }
+            memberAllocations { memberId weight amountYen } }
     paymentAllocations { paymentAccountId amountYen }
 }";
 

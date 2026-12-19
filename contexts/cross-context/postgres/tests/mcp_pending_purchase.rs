@@ -4,10 +4,12 @@ use bookkeeping_domain::{
         CreatePurchaseCommand, CreatePurchaseItem, DatePrecision, PurchaseOccurredAt,
         PurchaseOrigin,
     },
+    purchase_payer::PurchasePayer,
 };
 use chrono::{TimeZone, Utc};
 use cross_context_postgres::create_purchase_workflow::{
-    McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, create_mcp_pending_purchase,
+    McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, SimplePurchaseDetails,
+    create_mcp_pending_purchase,
 };
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
@@ -46,6 +48,7 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
     let ids = |s: &str| Uuid::parse_str(&format!("00000000-0000-0000-0000-000000000{s}")).unwrap();
     let make = |document_id, fingerprint| McpPendingPurchase {
         household_id: ids("101"),
+        recording: None,
         document_id,
         source_reference: "receipt-1".into(),
         rationale: "Same shop and total".into(),
@@ -176,6 +179,57 @@ async fn pending_purchase_uses_the_same_web_member_and_commits_evidence_atomical
         .unwrap();
     assert_eq!(stored["rationale"], "Same shop and total");
     assert_eq!(stored["confidence"], "high");
+    conn.batch_execute(
+        "INSERT INTO payment_identifiers (id, household_id, label, kind, used_by_member_id) VALUES
+           ('00000000-0000-0000-0000-000000000111', '00000000-0000-0000-0000-000000000101',
+            'Family card', 'SHARED', '00000000-0000-0000-0000-000000000108');",
+    )
+    .await
+    .unwrap();
+    let mut new = make(ids("105"), 3);
+    new.idempotency_key = "mcp-new-contract".into();
+    new.source_reference = "receipt-2".into();
+    new.purchase.purchase_id = PurchaseId::new(ids("112").to_string()).unwrap();
+    new.purchase.items[0].item_id = ItemId::new(ids("113").to_string()).unwrap();
+    new.recording = Some(SimplePurchaseDetails {
+        payer: None,
+        payment_identifier: Some("family card".into()),
+        allocations: vec![(actor_id, 1)],
+        item_allocations: vec![vec![]],
+    });
+    create_mcp_pending_purchase(&pool, actor_id, "fixture-member", new)
+        .await
+        .unwrap();
+    let new = cross_context_postgres::purchase_command_result::load_purchase_command_result(
+        &pool,
+        ids("101"),
+        ids("112"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(new.payer, Some(PurchasePayer::Shared));
+    assert_eq!(new.status, "DRAFT");
+    assert_eq!(
+        new.review_status,
+        bookkeeping_domain::review::ReviewStatus::Pending
+    );
+    assert_eq!(new.items[0].member_allocations[0].amount_yen, 100);
+    conn.batch_execute("UPDATE payment_identifiers SET label='New name', used_by_member_id=NULL")
+        .await
+        .unwrap();
+    let snapshot = evidence_links::table
+        .filter(evidence_links::entity_id.eq(ids("112")))
+        .select(evidence_links::observation)
+        .first::<serde_json::Value>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(snapshot["paymentIdentifier"]["label"], "Family card");
+    assert_eq!(
+        snapshot["paymentIdentifier"]["usedByMemberId"],
+        ids("108").to_string()
+    );
+    assert_eq!(snapshot["paymentIdentifier"]["payer"]["kind"], "SHARED");
+
     conn.batch_execute(
         "UPDATE household_members SET left_at=now()
           WHERE household_id='00000000-0000-0000-0000-000000000101'

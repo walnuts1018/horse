@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::actual_settlement::ActualSettlement;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GetSettlementQuery {
     pub household_id: String,
@@ -16,6 +18,14 @@ pub struct SettlementQueryResult {
     pub lines: Vec<SettlementQueryLine>,
     pub evidence: Vec<SettlementEvidence>,
     pub pending_preview: Option<PendingSettlementQueryPreview>,
+    pub actuals: SettlementActuals,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SettlementActuals {
+    pub current: ActualSettlement,
+    pub cumulative: ActualSettlement,
+    pub member_names: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

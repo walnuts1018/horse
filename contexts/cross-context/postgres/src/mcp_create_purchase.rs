@@ -4,8 +4,12 @@ use bookkeeping_application::create_and_post_purchase::{
 use bookkeeping_application::create_purchase_workflow::{
     CreatePurchaseWorkflowCommand, CreatePurchaseWorkflowError, create_purchase,
 };
-use bookkeeping_domain::MemberId;
+use bookkeeping_application::{
+    simple_purchase::{RecordSimplePurchase, SimplePurchaseDetails, SimplePurchaseMode},
+    workflow_failure::WorkflowFailure,
+};
 use bookkeeping_domain::purchase_commands::{CreatePurchaseCommand, PurchaseOrigin};
+use bookkeeping_domain::{MemberId, purchase_payer::PurchasePayer};
 use chrono::Utc;
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
 use diesel_async::{AsyncConnection, RunQueryDsl};
@@ -16,8 +20,15 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{CreatePurchaseWorkflowAdapterError, PgCreatePurchaseOperations, PurchaseCreationMode};
-use crate::{PgPool, schema::public::source_documents};
-use bookkeeping_postgres::create_purchase::CreatePurchasePersistenceError;
+use crate::{
+    PgPool, schema::public::source_documents,
+    simple_purchase::record_simple_purchase_in_transaction,
+};
+use bookkeeping_postgres::{
+    create_purchase::CreatePurchasePersistenceError,
+    purchase_payer::{PaymentIdentifierSnapshot, find_payment_identifier_snapshot},
+};
+use horse_postgres_common::TransactionError;
 
 #[derive(Debug, Clone, Copy)]
 pub enum McpPurchaseConfidence {
@@ -39,6 +50,7 @@ impl McpPurchaseConfidence {
 pub struct McpPendingPurchase {
     pub household_id: Uuid,
     pub purchase: CreatePurchaseCommand,
+    pub recording: Option<SimplePurchaseDetails>,
     pub document_id: Uuid,
     pub source_reference: String,
     pub rationale: String,
@@ -51,6 +63,8 @@ pub struct McpPendingPurchase {
 pub enum McpPurchaseError {
     Forbidden,
     InvalidEvidence,
+    RecordingInvalid,
+    RecordingConflict,
     Database(diesel::result::Error),
     Pool,
     Workflow(CreatePurchaseWorkflowError<CreatePurchaseWorkflowAdapterError>),
@@ -117,28 +131,69 @@ pub async fn create_mcp_pending_purchase(
                 household_access::active_member_role(conn, input.household_id, actor).await?;
             authorize(role.as_deref(), Operation::FinancialData)
                 .map_err(|_| McpPurchaseError::Forbidden)?;
-            let actor_id =
-                MemberId::new(actor.to_string()).map_err(|_| McpPurchaseError::Forbidden)?;
-            let mut operations = PgCreatePurchaseOperations {
-                conn: &mut *conn,
-                mode: PurchaseCreationMode::McpPending,
-            };
-            let created = create_purchase(
-                &mut operations,
-                CreatePurchaseWorkflowCommand {
-                    household_id: input.household_id,
-                    actor_id,
-                    purchase: input.purchase,
-                    persistence: CreatePurchasePersistence {
-                        household_id: input.household_id.to_string(),
-                        actor_id: actor.to_string(),
+            let mut payment_evidence = None;
+            let created = if let Some(mut details) = input.recording {
+                if let Some(label) = details.payment_identifier.take()
+                    && details.payer.is_none()
+                {
+                    let snapshot =
+                        find_payment_identifier_snapshot(conn, input.household_id, &label).await?;
+                    if let Some(snapshot) = snapshot {
+                        details.payer = Some(snapshot.owner.payer);
+                        payment_evidence = Some(payment_evidence_value(snapshot));
+                    }
+                }
+
+                record_simple_purchase_in_transaction(
+                    conn,
+                    RecordSimplePurchase {
+                        actor_id: actor,
+                        household_id: input.household_id,
                         idempotency_key: input.idempotency_key,
                         request_fingerprint: input.request_fingerprint,
+                        purchase: input.purchase,
+                        details,
                     },
-                },
-            )
-            .await
-            .map_err(McpPurchaseError::Workflow)?;
+                    SimplePurchaseMode::AwaitingReview,
+                )
+                .await
+                .map_err(|error| match error {
+                    TransactionError::Workflow(WorkflowFailure::NotFound) => {
+                        McpPurchaseError::Forbidden
+                    }
+                    TransactionError::Workflow(WorkflowFailure::Conflict) => {
+                        McpPurchaseError::RecordingConflict
+                    }
+                    TransactionError::Workflow(WorkflowFailure::Decision(_)) => {
+                        McpPurchaseError::RecordingInvalid
+                    }
+                    TransactionError::Database(error) => McpPurchaseError::Database(error),
+                    _ => McpPurchaseError::Pool,
+                })?
+            } else {
+                let actor_id =
+                    MemberId::new(actor.to_string()).map_err(|_| McpPurchaseError::Forbidden)?;
+                let mut operations = PgCreatePurchaseOperations {
+                    conn: &mut *conn,
+                    mode: PurchaseCreationMode::McpPending,
+                };
+                create_purchase(
+                    &mut operations,
+                    CreatePurchaseWorkflowCommand {
+                        household_id: input.household_id,
+                        actor_id,
+                        purchase: input.purchase,
+                        persistence: CreatePurchasePersistence {
+                            household_id: input.household_id.to_string(),
+                            actor_id: actor.to_string(),
+                            idempotency_key: input.idempotency_key,
+                            request_fingerprint: input.request_fingerprint,
+                        },
+                    },
+                )
+                .await
+                .map_err(McpPurchaseError::Workflow)?
+            };
 
             // 冪等再送では、証憑の存否が変わっていても最初の登録結果を返す。
             if created.created {
@@ -154,6 +209,14 @@ pub async fn create_mcp_pending_purchase(
                 let purchase_id = Uuid::parse_str(&created.purchase_id)
                     .map_err(|_| McpPurchaseError::InvalidEvidence)?;
                 // 証憑への参照は確認者の判断材料であり、対応の確定を表すsource_confirmationsへは登録しない。
+                let mut observation = json!({
+                    "rationale": input.rationale,
+                    "confidence": input.confidence.as_str(),
+                    "origin": "mcp",
+                });
+                if let Some(payment_evidence) = payment_evidence {
+                    observation["paymentIdentifier"] = payment_evidence;
+                }
                 horse_postgres_common::insert_evidence_link(
                     conn,
                     EvidenceLink {
@@ -164,11 +227,7 @@ pub async fn create_mcp_pending_purchase(
                         entity_id: purchase_id,
                         item_id: None,
                         evidence_region: None,
-                        observation: json!({
-                            "rationale": input.rationale,
-                            "confidence": input.confidence.as_str(),
-                            "origin": "mcp",
-                        }),
+                        observation,
                         actor_id: actor,
                         source_reference: input.source_reference,
                         ignore_duplicate: false,
@@ -179,6 +238,19 @@ pub async fn create_mcp_pending_purchase(
             Ok(created)
         })
         .await
+}
+
+fn payment_evidence_value(snapshot: PaymentIdentifierSnapshot) -> serde_json::Value {
+    let payer = match snapshot.owner.payer {
+        PurchasePayer::Member(id) => json!({"kind": "MEMBER", "memberId": id.to_string()}),
+        PurchasePayer::Shared => json!({"kind": "SHARED"}),
+        PurchasePayer::Unknown => json!({"kind": "UNKNOWN"}),
+    };
+    json!({
+        "label": snapshot.label,
+        "usedByMemberId": snapshot.owner.used_by_member_id.map(|id| id.to_string()),
+        "payer": payer,
+    })
 }
 
 fn evidence_text(value: &str, byte_limit: usize) -> bool {

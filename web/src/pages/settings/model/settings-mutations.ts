@@ -7,7 +7,6 @@ import {
   createCategory as createCategoryMutation,
   setCategoryArchived as setCategoryArchivedMutation,
   updateCategoryName as updateCategoryNameMutation,
-  setDefaultAllocation as setDefaultAllocationMutation,
 } from "../api/category-management";
 
 export function useSettingsMutations({
@@ -24,11 +23,6 @@ export function useSettingsMutations({
   setPending: (operation: string, pending: boolean) => void;
 }) {
   const [categoryName, setCategoryName] = useState("");
-  const [shareWeights, setShareWeights] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      household.pools.map((pool) => [pool.id, String(pool.defaultShareWeight || 1)]),
-    ),
-  );
 
   const saveMutation = async (mutation: () => Promise<void>, formID: string): Promise<boolean> => {
     setPending("settings", true);
@@ -52,23 +46,6 @@ export function useSettingsMutations({
       () => createCategoryMutation({ householdId: household.id, name: categoryName.trim() }),
       "create-category",
     ).then((saved) => saved && setCategoryName(""));
-  };
-
-  const saveAllocation = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    void saveMutation(
-      () =>
-        setDefaultAllocationMutation({
-          householdId: household.id,
-          allocations: household.pools
-            .map((pool) => ({
-              poolId: pool.id,
-              weight: Math.max(0, Number(shareWeights[pool.id]) || 0),
-            }))
-            .filter((item) => item.weight > 0),
-        }),
-      "default-allocation",
-    );
   };
 
   const archiveCategory = async (categoryId: string, archived: boolean) => {
@@ -104,9 +81,6 @@ export function useSettingsMutations({
     archiveCategory,
     categoryName,
     renameCategory,
-    saveAllocation,
     setCategoryName,
-    setShareWeights,
-    shareWeights,
   };
 }

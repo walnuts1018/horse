@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a1855a86bda8e7946a29b9b56d24c367>>
+ * @generated SignedSource<<fc2b6878714cf08beb32914913f4b82a>>
  * @lightSyntaxTransform
  */
 
@@ -50,6 +50,11 @@ export type BulkUpdatePurchaseItemsMutation$data = {
         readonly numeratorYen: string;
       } | null | undefined;
       readonly id: string;
+      readonly memberAllocations: ReadonlyArray<{
+        readonly amountYen: number;
+        readonly memberId: string;
+        readonly weight: number;
+      }>;
       readonly name: string;
       readonly printedUnitPrice: {
         readonly amountYen: number;
@@ -142,7 +147,14 @@ v5 = {
   "name": "revision",
   "storageKey": null
 },
-v6 = [
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "weight",
+  "storageKey": null
+},
+v7 = [
   {
     "alias": null,
     "args": [
@@ -267,6 +279,26 @@ v6 = [
               {
                 "alias": null,
                 "args": null,
+                "concreteType": "MemberPurchaseAllocation",
+                "kind": "LinkedField",
+                "name": "memberAllocations",
+                "plural": true,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "memberId",
+                    "storageKey": null
+                  },
+                  (v6/*:: as any*/),
+                  (v3/*:: as any*/)
+                ],
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
                 "concreteType": "PurchaseItemAllocation",
                 "kind": "LinkedField",
                 "name": "allocations",
@@ -286,13 +318,7 @@ v6 = [
                     "name": "poolName",
                     "storageKey": null
                   },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "weight",
-                    "storageKey": null
-                  },
+                  (v6/*:: as any*/),
                   (v3/*:: as any*/)
                 ],
                 "storageKey": null
@@ -363,7 +389,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "BulkUpdatePurchaseItemsMutation",
-    "selections": (v6/*:: as any*/),
+    "selections": (v7/*:: as any*/),
     "type": "Mutation",
     "abstractKey": null
   },
@@ -372,15 +398,15 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "BulkUpdatePurchaseItemsMutation",
-    "selections": (v6/*:: as any*/)
+    "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "e6124bd7a7090360d2b97ad2d8eb9a14",
+    "cacheID": "3573e7e1ccc93ee00a9b462ab79a1962",
     "id": null,
     "metadata": {},
     "name": "BulkUpdatePurchaseItemsMutation",
     "operationKind": "mutation",
-    "text": "mutation BulkUpdatePurchaseItemsMutation(\n  $input: BulkUpdatePurchaseItemsInput!\n) {\n  bulkUpdatePurchaseItems(input: $input) {\n    __typename\n    ... on BulkUpdatePurchaseItemsSuccess {\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n    }\n    ... on MutationError {\n      __isMutationError: __typename\n      code\n      message\n    }\n  }\n}\n"
+    "text": "mutation BulkUpdatePurchaseItemsMutation(\n  $input: BulkUpdatePurchaseItemsInput!\n) {\n  bulkUpdatePurchaseItems(input: $input) {\n    __typename\n    ... on BulkUpdatePurchaseItemsSuccess {\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        memberAllocations {\n          memberId\n          weight\n          amountYen\n        }\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n    }\n    ... on MutationError {\n      __isMutationError: __typename\n      code\n      message\n    }\n  }\n}\n"
   }
 };
 })();

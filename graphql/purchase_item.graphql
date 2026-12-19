@@ -10,6 +10,7 @@ type PurchaseItem implements Node {
   categoryId: ID
   productVariantId: ID
   allocations: [PurchaseItemAllocation!]!
+  memberAllocations: [MemberPurchaseAllocation!]!
   tags: [Tag!]!
   revision: Int!
 }
@@ -35,4 +36,10 @@ type PrintedUnitPrice {
 type EffectiveUnitPrice {
   numeratorYen: String!
   denominatorYen: String!
+}
+
+type MemberPurchaseAllocation {
+  memberId: ID!
+  weight: Int!
+  amountYen: Long!
 }

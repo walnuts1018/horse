@@ -1,18 +1,26 @@
 use async_graphql::{
     ComplexObject, Context, Enum, ID, InputObject, Interface, Result, SimpleObject, Union,
 };
+use bookkeeping_application::simple_purchase::{
+    CorrectRecordedPurchase, EditPendingPurchase, RecordSimplePurchase, SimplePurchaseDetails,
+};
 use bookkeeping_domain::purchase_commands::{
     CategoryId, CreatePurchaseCommand, CreatePurchaseItem, CreatePurchasePayment, DatePrecision,
     Measure, PrintedUnitPrice, ProductVariantId, PurchaseAllocationWeight, PurchaseOccurredAt,
     PurchaseOrigin as WorkflowPurchaseOrigin, QuantityUnit, ReceiptCandidateId,
     RequestedPurchaseAllocation, SourceDocumentId,
 };
-use bookkeeping_domain::{AccountId, ItemId, MemberId, PoolId, PurchaseId};
+use bookkeeping_domain::{
+    AccountId, ItemId, MemberId, PoolId, PurchaseId, purchase_payer::PurchasePayer,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{DateTime, Long, MutationErrorCode, account_mutations::AccountObject};
+use crate::{
+    DateTime, Long, MutationErrorCode, account_mutations::AccountObject,
+    member_allocation::MemberAllocationInput,
+};
 
 #[derive(Clone, Debug, InputObject)]
 pub struct CreatePurchaseInput {
@@ -23,6 +31,7 @@ pub struct CreatePurchaseInput {
     pub merchant: String,
     pub origin: Option<PurchaseOrigin>,
     pub payment_allocations: Option<Vec<CreatePurchasePaymentInput>>,
+    pub recording: Option<PurchaseRecordingInput>,
     pub source_document_id: Option<String>,
     pub source_reference: Option<String>,
     pub receipt_candidate_id: Option<String>,
@@ -54,6 +63,56 @@ pub struct PurchaseItemInput {
     pub category_id: Option<ID>,
     pub product_variant_id: Option<ID>,
     pub allocations: Option<Vec<CreatePurchaseAllocationInput>>,
+    pub member_allocations: Option<Vec<MemberAllocationInput>>,
+}
+
+#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PurchasePayerKind {
+    Member,
+    Shared,
+    Unknown,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+#[graphql(name = "PurchasePayer")]
+pub struct PurchasePayerObject {
+    pub kind: PurchasePayerKind,
+    pub member_id: Option<ID>,
+}
+
+impl From<PurchasePayer> for PurchasePayerObject {
+    fn from(value: PurchasePayer) -> Self {
+        match value {
+            PurchasePayer::Member(id) => Self {
+                kind: PurchasePayerKind::Member,
+                member_id: Some(encode_node_id("Member", id)),
+            },
+            PurchasePayer::Shared => Self {
+                kind: PurchasePayerKind::Shared,
+                member_id: None,
+            },
+            PurchasePayer::Unknown => Self {
+                kind: PurchasePayerKind::Unknown,
+                member_id: None,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, InputObject, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchasePayerInput {
+    pub kind: PurchasePayerKind,
+    pub member_id: Option<ID>,
+}
+
+#[derive(Clone, Debug, InputObject, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchaseRecordingInput {
+    pub payer: Option<PurchasePayerInput>,
+    pub payment_identifier: Option<String>,
+    pub member_allocations: Option<Vec<MemberAllocationInput>>,
 }
 
 #[derive(Clone, Debug, InputObject)]
@@ -106,6 +165,8 @@ pub struct PurchaseObject {
     pub has_evidence: bool,
     pub source_kinds: Vec<SourceKind>,
     pub payment_allocations: Vec<PurchasePayment>,
+    pub payer: Option<PurchasePayerObject>,
+    pub recorded_adjustments: Vec<RecordedPurchaseAdjustment>,
     pub items: Vec<PurchaseItem>,
     pub correction_amount_yen: Long,
     pub correction_count: i32,
@@ -119,6 +180,14 @@ pub struct PurchaseObject {
     pub updated_at: DateTime,
     #[graphql(skip)]
     pub purchase_uuid: Uuid,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct RecordedPurchaseAdjustment {
+    pub id: ID,
+    pub occurred_at: DateTime,
+    pub amount_delta_yen: Long,
+    pub reason: String,
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -155,6 +224,7 @@ pub struct PurchaseItem {
     pub category_id: Option<ID>,
     pub product_variant_id: Option<ID>,
     pub allocations: Vec<PurchaseItemAllocation>,
+    pub member_allocations: Vec<MemberPurchaseAllocation>,
     pub tags: Vec<crate::catalog_mutations::Tag>,
     pub revision: i32,
 }
@@ -174,6 +244,13 @@ pub struct EffectiveUnitPrice {
     pub numerator_yen: String,
     pub denominator_yen: String,
 }
+#[derive(Clone, Debug, SimpleObject)]
+pub struct MemberPurchaseAllocation {
+    pub member_id: ID,
+    pub weight: i32,
+    pub amount_yen: Long,
+}
+
 #[derive(Clone, Debug, SimpleObject)]
 pub struct PurchaseItemAllocation {
     pub pool_id: ID,
@@ -329,6 +406,7 @@ pub struct ReviewPurchaseInput {
     decision: ReviewPurchaseDecision,
     #[graphql(default)]
     confirm_unknown_payment: bool,
+    payer: Option<PurchasePayerInput>,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -384,7 +462,11 @@ pub async fn review_purchase(
             },
             0,
         ),
-        ReviewPurchaseDecision::Reject if !input.confirm_unknown_payment => (Decision::Reject, 1),
+        ReviewPurchaseDecision::Reject
+            if !input.confirm_unknown_payment && input.payer.is_none() =>
+        {
+            (Decision::Reject, 1)
+        }
         ReviewPurchaseDecision::Reject => {
             return Ok(review_error(
                 MutationErrorCode::BadInput,
@@ -397,6 +479,18 @@ pub async fn review_purchase(
     hasher.update(purchase_id.as_bytes());
     hasher.update(input.expected_revision.to_be_bytes());
     hasher.update([decision_tag, u8::from(input.confirm_unknown_payment)]);
+    let payer = match input.payer.as_ref().map(parse_payer).transpose() {
+        Ok(payer) => payer,
+        Err(_) => {
+            return Ok(review_error(
+                MutationErrorCode::BadInput,
+                "支払元を確認してください。",
+            ));
+        }
+    };
+    if let Some(input_payer) = input.payer {
+        hasher.update(serde_json::to_vec(&input_payer).map_err(crate::internal_error)?);
+    }
     let handler = ctx.data::<std::sync::Arc<dyn PurchaseMutationHandler>>()?;
     let result = handler
         .review_purchase(ReviewPurchaseCommand {
@@ -404,6 +498,7 @@ pub async fn review_purchase(
             purchase_id,
             expected_revision: i64::from(input.expected_revision),
             decision,
+            payer,
             idempotency_key: input.idempotency_key,
             request_fingerprint: hasher.finalize().into(),
         })
@@ -476,6 +571,9 @@ pub async fn create_purchase(
         Ok(value) => value,
         Err(error) => return Ok(error.into()),
     };
+    if parsed.recording.is_some() {
+        return Ok(bad_input().into());
+    }
     let purchase_query = ctx.data::<std::sync::Arc<
         dyn bookkeeping_application::purchase_search_query::PurchaseSearchQuery,
     >>()?;
@@ -526,6 +624,200 @@ pub async fn create_purchase(
     .into())
 }
 
+#[derive(Clone, Debug, InputObject)]
+pub struct CorrectRecordedPurchaseInput {
+    household_id: ID,
+    purchase_id: ID,
+    expected_revision: i32,
+    idempotency_key: String,
+    replacement_total_yen: Long,
+    payer: Option<PurchasePayerInput>,
+    member_allocations: Option<Vec<MemberAllocationInput>>,
+    reason: String,
+}
+
+pub async fn correct_recorded_purchase(
+    ctx: &Context<'_>,
+    input: CorrectRecordedPurchaseInput,
+) -> Result<CreatePurchaseResult> {
+    use bookkeeping_application::{
+        purchase_mutations::PurchaseMutationHandler, workflow_failure::WorkflowFailure,
+    };
+    let actor = crate::actor(ctx)?;
+    let Ok(household_id) = crate::decode_household_id(&input.household_id) else {
+        return Ok(bad_input().into());
+    };
+    let purchase_id = match decode_node_id(&input.purchase_id, "Purchase") {
+        Ok(id) => id,
+        Err(error) => return Ok(error.into()),
+    };
+    let payer = match input.payer.as_ref().map(parse_payer).transpose() {
+        Ok(value) => value,
+        Err(error) => return Ok(error.into()),
+    };
+    let member_weights = match parse_member_weights(input.member_allocations.as_deref()) {
+        Ok(weights) => weights,
+        Err(error) => return Ok(error.into()),
+    };
+    let mut fingerprint = Sha256::new();
+    fingerprint.update(actor.0.as_bytes());
+    fingerprint.update(purchase_id.as_bytes());
+    fingerprint.update(input.expected_revision.to_be_bytes());
+    fingerprint.update(input.replacement_total_yen.0.to_be_bytes());
+    fingerprint.update(
+        serde_json::to_vec(&(&input.payer, &input.member_allocations, &input.reason))
+            .map_err(crate::internal_error)?,
+    );
+    let handler = ctx.data::<std::sync::Arc<dyn PurchaseMutationHandler>>()?;
+    match handler
+        .correct_recorded_purchase(CorrectRecordedPurchase {
+            actor_id: actor.0,
+            household_id,
+            purchase_id,
+            expected_revision: i64::from(input.expected_revision),
+            idempotency_key: input.idempotency_key,
+            request_fingerprint: fingerprint.finalize().into(),
+            replacement_total_yen: input.replacement_total_yen.0,
+            payer,
+            member_weights,
+            reason: input.reason,
+        })
+        .await
+    {
+        Ok(_) => {}
+        Err(WorkflowFailure::Decision(_)) => return Ok(bad_input().into()),
+        Err(WorkflowFailure::NotFound) => return Ok(not_found().into()),
+        Err(WorkflowFailure::Conflict) => return Ok(conflict().into()),
+        Err(WorkflowFailure::Infrastructure(error)) => return Err(crate::internal_error(error)),
+    }
+    let query = ctx.data::<std::sync::Arc<
+        dyn bookkeeping_application::purchase_search_query::PurchaseSearchQuery,
+    >>()?;
+    Ok(Box::new(CreatePurchaseSuccess {
+        result: purchase_result(&**query, actor.0, household_id, &purchase_id.to_string()).await?,
+    })
+    .into())
+}
+
+#[derive(Clone, Debug, InputObject)]
+pub struct EditPendingPurchaseInput {
+    household_id: ID,
+    purchase_id: ID,
+    expected_revision: i32,
+    idempotency_key: String,
+    occurred_at: DateTime,
+    date_precision: Option<PurchaseDatePrecision>,
+    merchant: String,
+    recording: PurchaseRecordingInput,
+    items: Vec<EditPendingPurchaseItemInput>,
+}
+
+#[derive(Clone, Debug, InputObject)]
+pub struct EditPendingPurchaseItemInput {
+    id: Option<ID>,
+    value: PurchaseItemInput,
+}
+
+pub async fn edit_pending_purchase(
+    ctx: &Context<'_>,
+    input: EditPendingPurchaseInput,
+) -> Result<CreatePurchaseResult> {
+    use bookkeeping_application::{
+        purchase_mutations::PurchaseMutationHandler, workflow_failure::WorkflowFailure,
+    };
+
+    let actor = crate::actor(ctx)?;
+    let purchase_id = match decode_node_id(&input.purchase_id, "Purchase") {
+        Ok(id) => id,
+        Err(error) => return Ok(error.into()),
+    };
+    let item_ids = input
+        .items
+        .iter()
+        .map(|item| {
+            item.id
+                .as_ref()
+                .map(|id| decode_node_id(id, "PurchaseItem"))
+                .transpose()
+        })
+        .collect::<std::result::Result<Vec<_>, _>>();
+    let item_ids = match item_ids {
+        Ok(ids) => ids,
+        Err(error) => return Ok(error.into()),
+    };
+    let mut parsed = match parse_create_input(
+        actor.0,
+        CreatePurchaseInput {
+            idempotency_key: input.idempotency_key,
+            household_id: input.household_id,
+            occurred_at: input.occurred_at,
+            date_precision: input.date_precision,
+            merchant: input.merchant,
+            origin: None,
+            payment_allocations: None,
+            recording: Some(input.recording),
+            source_document_id: None,
+            source_reference: None,
+            receipt_candidate_id: None,
+            manual_amount_override_reason: None,
+            items: input.items.into_iter().map(|item| item.value).collect(),
+        },
+    ) {
+        Ok(value) => value,
+        Err(error) => return Ok(error.into()),
+    };
+    let Some(details) = parsed.recording else {
+        return Ok(bad_input().into());
+    };
+    parsed.command.purchase_id =
+        PurchaseId::new(purchase_id.to_string()).expect("UUID is nonempty");
+    let mut fingerprint = Sha256::new();
+    fingerprint.update(actor.0.as_bytes());
+    fingerprint.update(purchase_id.as_bytes());
+    fingerprint.update(input.expected_revision.to_be_bytes());
+    fingerprint.update(parsed.persistence.request_fingerprint);
+    for (item, id) in parsed.command.items.iter_mut().zip(item_ids) {
+        fingerprint.update(id.unwrap_or_default().as_bytes());
+        if let Some(id) = id {
+            item.item_id = ItemId::new(id.to_string()).expect("UUID is nonempty");
+        }
+    }
+    let handler = ctx.data::<std::sync::Arc<dyn PurchaseMutationHandler>>()?;
+    let recorded = match handler
+        .edit_pending_purchase(EditPendingPurchase {
+            submitted: RecordSimplePurchase {
+                actor_id: actor.0,
+                household_id: parsed.household_id,
+                idempotency_key: parsed.persistence.idempotency_key,
+                request_fingerprint: fingerprint.finalize().into(),
+                purchase: parsed.command,
+                details,
+            },
+            expected_revision: i64::from(input.expected_revision),
+        })
+        .await
+    {
+        Ok(recorded) => recorded,
+        Err(WorkflowFailure::Decision(_)) => return Ok(bad_input().into()),
+        Err(WorkflowFailure::NotFound) => return Ok(not_found().into()),
+        Err(WorkflowFailure::Conflict) => return Ok(conflict().into()),
+        Err(WorkflowFailure::Infrastructure(error)) => return Err(crate::internal_error(error)),
+    };
+    let query = ctx.data::<std::sync::Arc<
+        dyn bookkeeping_application::purchase_search_query::PurchaseSearchQuery,
+    >>()?;
+    Ok(Box::new(CreatePurchaseSuccess {
+        result: purchase_result(
+            &**query,
+            actor.0,
+            parsed.household_id,
+            &recorded.purchase_id,
+        )
+        .await?,
+    })
+    .into())
+}
+
 pub async fn create_and_post_purchase(
     ctx: &Context<'_>,
     input: CreatePurchaseInput,
@@ -538,6 +830,49 @@ pub async fn create_and_post_purchase(
     let purchase_query = ctx.data::<std::sync::Arc<
         dyn bookkeeping_application::purchase_search_query::PurchaseSearchQuery,
     >>()?;
+    let handler =
+        ctx.data::<std::sync::Arc<
+            dyn bookkeeping_application::purchase_mutations::PurchaseMutationHandler,
+        >>()?;
+    if let Some(details) = parsed.recording {
+        let recorded = match handler
+            .record_simple_purchase(RecordSimplePurchase {
+                actor_id: actor.0,
+                household_id: parsed.household_id,
+                idempotency_key: parsed.persistence.idempotency_key,
+                request_fingerprint: parsed.persistence.request_fingerprint,
+                purchase: parsed.command,
+                details,
+            })
+            .await
+        {
+            Ok(recorded) => recorded,
+            Err(bookkeeping_application::workflow_failure::WorkflowFailure::Decision(_)) => {
+                return Ok(bad_input().into());
+            }
+            Err(bookkeeping_application::workflow_failure::WorkflowFailure::NotFound) => {
+                return Ok(not_found().into());
+            }
+            Err(bookkeeping_application::workflow_failure::WorkflowFailure::Conflict) => {
+                return Ok(conflict().into());
+            }
+            Err(bookkeeping_application::workflow_failure::WorkflowFailure::Infrastructure(
+                error,
+            )) => {
+                return Err(crate::internal_error(error));
+            }
+        };
+        return Ok(Box::new(CreateAndPostPurchaseSuccess {
+            result: purchase_result(
+                &**purchase_query,
+                actor.0,
+                parsed.household_id,
+                &recorded.purchase_id,
+            )
+            .await?,
+        })
+        .into());
+    }
     let post_fingerprint = post_fingerprint(parsed.command.purchase_id.as_str(), 1)?;
     let workflow_command =
         bookkeeping_application::create_and_post_purchase::CreateAndPostPurchaseCommand {
@@ -548,10 +883,6 @@ pub async fn create_and_post_purchase(
             post_request_fingerprint: post_fingerprint,
             purchase: parsed.command,
         };
-    let handler =
-        ctx.data::<std::sync::Arc<
-            dyn bookkeeping_application::purchase_mutations::PurchaseMutationHandler,
-        >>()?;
     let persisted = match handler.create_and_post_purchase(workflow_command).await {
         Ok(value) => value,
         Err(bookkeeping_application::workflow_failure::WorkflowFailure::Decision(_)) => {
@@ -647,6 +978,7 @@ pub async fn post_purchase(
 
 struct ParsedCreatePurchase {
     command: CreatePurchaseCommand,
+    recording: Option<SimplePurchaseDetails>,
     persistence: bookkeeping_application::create_and_post_purchase::CreatePurchasePersistence,
     household_id: Uuid,
 }
@@ -664,6 +996,8 @@ struct CanonicalCreatePurchase {
     origin: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     payment_allocations: Vec<CanonicalPayment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recording: Option<PurchaseRecordingInput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_document_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -696,6 +1030,8 @@ struct CanonicalItem {
     product_variant_id: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     allocations: Vec<CanonicalAllocation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member_allocations: Option<Vec<MemberAllocationInput>>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -827,10 +1163,38 @@ fn parse_create_input(
             })
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    let recording = input
+        .recording
+        .as_ref()
+        .map(|recording| {
+            Ok(SimplePurchaseDetails {
+                payer: recording.payer.as_ref().map(parse_payer).transpose()?,
+                payment_identifier: recording
+                    .payment_identifier
+                    .as_ref()
+                    .map(|value| value.trim().to_owned()),
+                allocations: parse_member_weights(recording.member_allocations.as_deref())?,
+                item_allocations: input
+                    .items
+                    .iter()
+                    .map(|item| parse_member_weights(item.member_allocations.as_deref()))
+                    .collect::<std::result::Result<_, _>>()?,
+            })
+        })
+        .transpose()?;
+    if recording.is_none()
+        && input
+            .items
+            .iter()
+            .any(|item| item.member_allocations.is_some())
+    {
+        return Err(bad_input());
+    }
     let canonical = canonical_input(&input);
     let fingerprint: [u8; 32] =
         Sha256::digest(serde_json::to_vec(&canonical).map_err(|_| bad_input())?).into();
     Ok(ParsedCreatePurchase {
+        recording,
         command: CreatePurchaseCommand {
             purchase_id,
             occurred_at: PurchaseOccurredAt::new(occurred_at),
@@ -895,6 +1259,7 @@ fn canonical_input(input: &CreatePurchaseInput) -> CanonicalCreatePurchase {
                 amount_yen: value.amount_yen.0,
             })
             .collect(),
+        recording: input.recording.clone(),
         source_document_id: input.source_document_id.clone(),
         source_reference: input.source_reference.clone(),
         receipt_candidate_id: input.receipt_candidate_id.clone(),
@@ -922,6 +1287,7 @@ fn canonical_input(input: &CreatePurchaseInput) -> CanonicalCreatePurchase {
                 }),
                 category_id: value.category_id.as_ref().map(|id| id.0.clone()),
                 product_variant_id: value.product_variant_id.as_ref().map(|id| id.0.clone()),
+                member_allocations: value.member_allocations.clone(),
                 allocations: value
                     .allocations
                     .as_deref()
@@ -935,6 +1301,32 @@ fn canonical_input(input: &CreatePurchaseInput) -> CanonicalCreatePurchase {
             })
             .collect(),
     }
+}
+
+fn parse_payer(
+    input: &PurchasePayerInput,
+) -> std::result::Result<PurchasePayer, PurchaseMutationUserError> {
+    match (input.kind, input.member_id.as_ref()) {
+        (PurchasePayerKind::Member, Some(member_id)) => {
+            decode_node_id(member_id, "Member").map(PurchasePayer::Member)
+        }
+        (PurchasePayerKind::Shared, None) => Ok(PurchasePayer::Shared),
+        (PurchasePayerKind::Unknown, None) => Ok(PurchasePayer::Unknown),
+        _ => Err(bad_input()),
+    }
+}
+
+fn parse_member_weights(
+    input: Option<&[MemberAllocationInput]>,
+) -> std::result::Result<Vec<(Uuid, i32)>, PurchaseMutationUserError> {
+    input
+        .unwrap_or_default()
+        .iter()
+        .map(|value| {
+            let member_id = decode_node_id(&value.member_id, "Member")?;
+            Ok((member_id, value.weight))
+        })
+        .collect()
 }
 
 fn decode_node_id(
@@ -1072,6 +1464,15 @@ impl TryFrom<bookkeeping_application::purchase_search_query::PurchaseProjection>
                         effective_unit_price(item.amount_yen, numerator, denominator)
                     });
                 Ok(PurchaseItem {
+                    member_allocations: item
+                        .member_allocations
+                        .iter()
+                        .map(|entry| MemberPurchaseAllocation {
+                            member_id: encode_node_id("Member", entry.member_id),
+                            weight: entry.weight,
+                            amount_yen: Long(entry.amount_yen),
+                        })
+                        .collect(),
                     id: encode_node_id("PurchaseItem", item.id),
                     name: item.name.clone(),
                     amount_yen: Long(item.amount_yen),
@@ -1142,6 +1543,18 @@ impl TryFrom<bookkeeping_application::purchase_search_query::PurchaseProjection>
             })
             .collect::<std::result::Result<Vec<_>, &'static str>>()?;
         Ok(Self {
+            payer: value.payer.map(Into::into),
+            recorded_adjustments: value
+                .recorded_adjustments
+                .into_iter()
+                .map(|value| RecordedPurchaseAdjustment {
+                    id: ID(value.id.to_string()),
+                    occurred_at: value.occurred_at.into(),
+                    amount_delta_yen: Long(value.amount_delta_yen),
+                    reason: value.reason,
+                })
+                .collect(),
+
             id: encode_node_id("Purchase", value.id),
             household_id: encode_node_id("Household", value.household_id),
             occurred_at: value.occurred_at.into(),
@@ -1173,6 +1586,8 @@ pub(crate) fn purchase_projection(
     value: cross_context_application::subscriptions::PurchaseSnapshot,
 ) -> std::result::Result<PurchaseObject, &'static str> {
     PurchaseObject::try_from(bookkeeping_application::purchase_search_query::PurchaseProjection {
+        payer: None,
+        recorded_adjustments: Vec::new(),
         id: value.id,
         household_id: value.household_id,
         occurred_at: value.occurred_at,
@@ -1194,6 +1609,7 @@ pub(crate) fn purchase_projection(
             .items
             .into_iter()
             .map(|item| bookkeeping_application::purchase_search_query::PurchaseItemProjection {
+                member_allocations: Vec::new(),
                 id: item.id,
                 name: item.name,
                 amount_yen: item.amount_yen,

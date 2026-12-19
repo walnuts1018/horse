@@ -2,6 +2,7 @@ import type { ReactNode, Ref } from "react";
 
 import type { Household, Purchase } from "../../../shared/api";
 import type { PurchaseItemsValue } from "../model/purchase-items";
+import type { MemberAllocationPresentation } from "./purchase-recording-fields";
 
 import { formatYen } from "../../../shared/lib";
 import { EditPurchaseItems, type EditPurchaseItemsCommands } from "./edit-purchase-items";
@@ -16,6 +17,7 @@ export function PurchaseItemsComposer({
   commandsRef,
   itemTotal,
   itemActions,
+  memberAllocation,
   classNames,
   onChange,
   onDirty,
@@ -32,6 +34,7 @@ export function PurchaseItemsComposer({
   commandsRef: Ref<EditPurchaseItemsCommands>;
   itemTotal: number;
   itemActions: ReactNode;
+  memberAllocation?: MemberAllocationPresentation;
   classNames: {
     items?: string;
     itemHeading?: string;

@@ -10,5 +10,11 @@ export const Route = createFileRoute("/households/$householdId/settlement")({
 function HouseholdSettlement() {
   const { household, reportUnsavedChanges } = useHouseholdRouteContext();
   if (!household) return null;
-  return <SettlementPage household={household} onUnsavedChanges={reportUnsavedChanges} />;
+  return (
+    <SettlementPage
+      key={household.id}
+      household={household}
+      onUnsavedChanges={reportUnsavedChanges}
+    />
+  );
 }

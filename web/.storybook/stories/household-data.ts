@@ -45,6 +45,7 @@ const purchase = (
     origin: needsReview ? "AI" : "MANUAL",
     hasEvidence: needsReview,
     sourceKinds: needsReview ? ["RECEIPT"] : [],
+    payer: null,
     paymentAllocations: [
       {
         paymentAccountId: storyCardId,
@@ -66,12 +67,14 @@ const purchase = (
         categoryId,
         productVariantId: null,
         allocations: [{ poolId: storySharedPoolId, poolName: "生活費", weight: 100, amountYen }],
+        memberAllocations: [],
         tags: [],
       },
     ],
     totalYen: amountYen,
     correctionAmountYen: 0,
     correctionCount: 0,
+    recordedAdjustments: [],
     remainingRefundableAmountYen: amountYen,
     revision: 1,
     status: "POSTED",
@@ -186,6 +189,22 @@ export const householdGraphql = {
         id: `${String(variables.householdId)}-${period}`,
         revision: 1,
         lines,
+        actuals: {
+          members: lines.map(({ memberId, memberName }, index) => ({
+            memberId,
+            memberName,
+            personalPaymentsYen: index === 0 ? 1500 : 900,
+            sharedDepositsYen: index === 0 ? 300 : 700,
+            costShareYen: index === 0 ? 1300 : 2100,
+            settledYen: 0,
+            priorNetYen: 0,
+            netYen: index === 0 ? 500 : -500,
+          })),
+          sharedDepositsYen: 1000,
+          sharedExpensesYen: 1000,
+          sharedCarryYen: 0,
+          unknownPayerYen: 0,
+        },
         ...(current
           ? {
               pendingPreview: {

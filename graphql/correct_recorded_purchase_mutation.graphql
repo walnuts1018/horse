@@ -1,0 +1,14 @@
+extend type Mutation {
+  correctRecordedPurchase(input: CorrectRecordedPurchaseInput!): CreatePurchaseResult!
+}
+
+input CorrectRecordedPurchaseInput {
+  householdId: ID! @nodeID(of: "Household")
+  purchaseId: ID! @nodeID(of: "Purchase")
+  expectedRevision: Int!
+  idempotencyKey: String!
+  replacementTotalYen: Long!
+  payer: PurchasePayerInput
+  memberAllocations: [MemberAllocationInput!]
+  reason: String!
+}

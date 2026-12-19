@@ -192,6 +192,14 @@ pub(crate) fn try_encode_str(kind: &str, raw_id: &str) -> Result<ID, ()> {
     Ok(encode_str(kind, id))
 }
 
+pub fn decode_member_id(value: &str) -> Option<Uuid> {
+    decode_uuid(value, "Member").ok()
+}
+
+pub fn decode_category_id(value: &str) -> Option<Uuid> {
+    decode_uuid(value, "Category").ok()
+}
+
 pub(crate) fn decode_uuid(value: &str, expected_kind: &str) -> Result<Uuid, ()> {
     decode_str(value, expected_kind).map_err(|_| ())
 }

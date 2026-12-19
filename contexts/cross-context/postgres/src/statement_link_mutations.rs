@@ -202,6 +202,8 @@ impl StatementLinkMutationsHandler for PostgresStatementLinkMutations {
         .await
         .map_err(|error| WorkflowFailure::Infrastructure(format!("{error:?}")))?;
         Ok(PurchaseProjection {
+            payer: result.payer,
+            recorded_adjustments: result.recorded_adjustments,
             id: result.id,
             household_id: result.household_id,
             occurred_at: result.occurred_at,
@@ -223,6 +225,7 @@ impl StatementLinkMutationsHandler for PostgresStatementLinkMutations {
                 .items
                 .into_iter()
                 .map(|item| PurchaseItemProjection {
+                    member_allocations: item.member_allocations,
                     id: item.id,
                     name: item.name,
                     amount_yen: item.amount_yen,

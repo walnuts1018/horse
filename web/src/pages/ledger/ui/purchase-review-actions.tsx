@@ -1,6 +1,6 @@
 import { useRef, useState, useTransition } from "react";
 
-import { MutationUserError, type Purchase } from "../../../shared/api";
+import { MutationUserError, type Household, type Purchase } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
 import { ConfirmDialog } from "../../../shared/ui";
 import { reviewPurchase, type ReviewPurchaseCommand } from "../api/review-purchase";
@@ -22,6 +22,7 @@ type ReviewAttempt = {
 
 export function PurchaseReviewActions({
   purchase,
+  members,
   disabled,
   onReviewed,
   onDecisionSaved,
@@ -29,6 +30,7 @@ export function PurchaseReviewActions({
   refreshing,
 }: {
   purchase: Purchase;
+  members: Household["members"];
   disabled: boolean;
   onReviewed: () => void | Promise<void>;
   onDecisionSaved: (decision: Decision) => void;
@@ -45,7 +47,19 @@ export function PurchaseReviewActions({
   const [staleRevision, setStaleRevision] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [reviewed, setReviewed] = useState<Decision | null>(null);
-  const unknownPayment = purchase.status === "DRAFT" && purchase.paymentAllocations.length === 0;
+  const payer = purchase.payer;
+  const [selectedPayer, setSelectedPayer] = useState<string | undefined>();
+  const payerValue =
+    selectedPayer ??
+    (payer?.kind === "SHARED" ? "shared" : payer?.kind === "MEMBER" ? (payer.memberId ?? "") : "");
+  const confirmPayer =
+    payerValue === "shared"
+      ? ({ kind: "SHARED" } as const)
+      : members.some(({ id }) => id === payerValue)
+        ? ({ kind: "MEMBER", memberId: payerValue } as const)
+        : undefined;
+  const unknownPayment =
+    !payer && purchase.status === "DRAFT" && purchase.paymentAllocations.length === 0;
   const stale = staleRevision === purchase.revision;
   const actionsDisabled = disabled || pending || reviewed !== null || stale;
   const reloading = refreshing || refreshTransitionPending;
@@ -96,6 +110,7 @@ export function PurchaseReviewActions({
       expectedRevision: purchase.revision,
       decision,
       confirmUnknownPayment: decision === "CONFIRM" && unknownPayment,
+      ...(decision === "CONFIRM" && payer && confirmPayer ? { payer: confirmPayer } : {}),
     } satisfies ReviewCommand;
     if (decision === "REJECT" || command.confirmUnknownPayment) {
       returnFocus.current = trigger;
@@ -123,6 +138,24 @@ export function PurchaseReviewActions({
       className="panel ledger-evidence-panel purchase-review-actions"
       aria-label="会計の確認"
     >
+      {payer && reviewed === null && (
+        <label>
+          支払元
+          <select
+            value={payerValue}
+            onChange={(event) => setSelectedPayer(event.currentTarget.value)}
+            disabled={actionsDisabled}
+          >
+            <option value="">未確認</option>
+            {members.map((member) => (
+              <option key={member.id} value={member.id}>
+                {member.displayName}
+              </option>
+            ))}
+            <option value="shared">共用</option>
+          </select>
+        </label>
+      )}
       <div className="purchase-review-buttons">
         <span aria-live="polite">
           {reviewed === "CONFIRM" ? "確認済み" : reviewed === "REJECT" ? "却下済み" : "未確認"}
@@ -130,7 +163,7 @@ export function PurchaseReviewActions({
         <button
           className="button button-primary"
           type="button"
-          disabled={actionsDisabled}
+          disabled={actionsDisabled || Boolean(payer && !confirmPayer)}
           onClick={(event) => requestDecision("CONFIRM", event.currentTarget)}
         >
           確認済みにする

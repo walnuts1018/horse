@@ -1,0 +1,67 @@
+.list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-block-end: 1px solid var(--border-subtle);
+  padding-block: 8px;
+}
+
+.record button {
+  flex: none;
+  min-block-size: 44px;
+}
+
+.summary,
+.form,
+.form label {
+  display: grid;
+  gap: 4px;
+}
+
+.summary {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.summary span {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.form {
+  gap: 12px;
+  padding-block-start: 12px;
+}
+
+.form :is(input, select) {
+  inline-size: 100%;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding-inline: 12px;
+  color: var(--ink);
+  background: var(--paper);
+  font-size: 1rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.actions button {
+  min-block-size: 44px;
+}

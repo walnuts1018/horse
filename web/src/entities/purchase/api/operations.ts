@@ -20,6 +20,16 @@ export const purchaseHistoryQuery = graphql`
           origin
           hasEvidence
           sourceKinds
+          payer {
+            kind
+            memberId
+          }
+          recordedAdjustments {
+            id
+            occurredAt
+            amountDeltaYen
+            reason
+          }
           paymentAllocations {
             paymentAccountId
             amountYen
@@ -108,6 +118,16 @@ export const purchaseListFragment = graphql`
           origin
           hasEvidence
           sourceKinds
+          payer {
+            kind
+            memberId
+          }
+          recordedAdjustments {
+            id
+            occurredAt
+            amountDeltaYen
+            reason
+          }
           paymentAllocations {
             paymentAccountId
             amountYen
@@ -378,6 +398,11 @@ export const purchaseItemFields = graphql`
     revision
     categoryId
     productVariantId
+    memberAllocations {
+      memberId
+      weight
+      amountYen
+    }
     allocations {
       poolId
       poolName

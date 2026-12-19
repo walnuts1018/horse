@@ -7,6 +7,22 @@ export const settlementQuery = graphql`
       id
       period
       revision
+      actuals {
+        members {
+          memberId
+          memberName
+          personalPaymentsYen
+          sharedDepositsYen
+          costShareYen
+          settledYen
+          priorNetYen
+          netYen
+        }
+        sharedDepositsYen
+        sharedExpensesYen
+        sharedCarryYen
+        unknownPayerYen
+      }
       lines {
         memberId
         memberName

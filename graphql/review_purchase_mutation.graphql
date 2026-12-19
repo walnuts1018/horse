@@ -8,6 +8,7 @@ input ReviewPurchaseInput {
   idempotencyKey: String!
   decision: ReviewPurchaseDecision!
   confirmUnknownPayment: Boolean! = false
+  payer: PurchasePayerInput
 }
 
 enum ReviewPurchaseDecision {

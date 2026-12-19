@@ -157,3 +157,24 @@ describe("purchase item conversion", () => {
     );
   });
 });
+
+it("sends only explicit positive member weights for a new purchase", () => {
+  const item = {
+    key: "item",
+    name: "牛乳",
+    amount: "100",
+    categoryId: "",
+    allocations: [{ poolId: "旧口座", weight: 1 }],
+  };
+  const allocations = [
+    { memberId: "member-1", weight: 0 },
+    { memberId: "member-2", weight: 3 },
+  ];
+  const converted = convertPurchaseItems([{ ...item, memberAllocations: allocations }, item], true);
+  expect(JSON.parse(JSON.stringify(converted))).toMatchObject([
+    { name: "牛乳", memberAllocations: allocations.slice(1) },
+    { name: "牛乳" },
+  ]);
+  expect(converted[0]).not.toHaveProperty("allocations");
+  expect(converted[1]?.memberAllocations).toBeUndefined();
+});

@@ -8,5 +8,10 @@ pub mod household_membership;
 pub mod household_query;
 pub mod invitation_node_query;
 pub mod mcp_grants;
+pub mod member_allocation;
+pub use member_allocation::{
+    MemberAllocationError, MemberAllocationIssue, MemberAllocationWeight,
+    PurchaseItemAllocationRequest, persist_purchase_member_allocations,
+};
 pub mod record_change;
 pub mod set_default_allocation;

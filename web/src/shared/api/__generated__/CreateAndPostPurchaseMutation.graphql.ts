@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e3a5adf2a8ba2ee4dcdff534c808fc6e>>
+ * @generated SignedSource<<1a4cb2db99aa12cdb8bdeaf3dd19093d>>
  * @lightSyntaxTransform
  */
 
@@ -11,6 +11,7 @@ import type { ConcreteRequest } from 'relay-runtime';
 export type MutationErrorCode = "BAD_INPUT" | "CONFLICT" | "NOT_FOUND" | "%future added value";
 export type PurchaseDatePrecision = "DATE_ONLY" | "DATE_TIME" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
+export type PurchasePayerKind = "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
 export type PurchaseStatus = "CLOSED" | "DRAFT" | "POSTED" | "%future added value";
 export type CreatePurchaseInput = {
   datePrecision?: PurchaseDatePrecision | null | undefined;
@@ -23,6 +24,7 @@ export type CreatePurchaseInput = {
   origin?: PurchaseOrigin | null | undefined;
   paymentAllocations?: ReadonlyArray<CreatePurchasePaymentInput> | null | undefined;
   receiptCandidateId?: string | null | undefined;
+  recording?: PurchaseRecordingInput | null | undefined;
   sourceDocumentId?: string | null | undefined;
   sourceReference?: string | null | undefined;
 };
@@ -30,10 +32,24 @@ export type CreatePurchasePaymentInput = {
   amountYen: number;
   paymentAccountId: string;
 };
+export type PurchaseRecordingInput = {
+  memberAllocations?: ReadonlyArray<MemberAllocationInput> | null | undefined;
+  payer?: PurchasePayerInput | null | undefined;
+  paymentIdentifier?: string | null | undefined;
+};
+export type PurchasePayerInput = {
+  kind: PurchasePayerKind;
+  memberId?: string | null | undefined;
+};
+export type MemberAllocationInput = {
+  memberId: string;
+  weight: number;
+};
 export type PurchaseItemInput = {
   allocations?: ReadonlyArray<CreatePurchaseAllocationInput> | null | undefined;
   amountYen: number;
   categoryId?: string | null | undefined;
+  memberAllocations?: ReadonlyArray<MemberAllocationInput> | null | undefined;
   name: string;
   printedUnitPrice?: CreatePurchasePrintedUnitPriceInput | null | undefined;
   productVariantId?: string | null | undefined;
@@ -75,6 +91,11 @@ export type CreateAndPostPurchaseMutation$data = {
           readonly numeratorYen: string;
         } | null | undefined;
         readonly id: string;
+        readonly memberAllocations: ReadonlyArray<{
+          readonly amountYen: number;
+          readonly memberId: string;
+          readonly weight: number;
+        }>;
         readonly name: string;
         readonly printedUnitPrice: {
           readonly amountYen: number;
@@ -177,7 +198,14 @@ v5 = [
     "storageKey": null
   }
 ],
-v6 = [
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "weight",
+  "storageKey": null
+},
+v7 = [
   {
     "alias": null,
     "args": [
@@ -319,6 +347,26 @@ v6 = [
                   {
                     "alias": null,
                     "args": null,
+                    "concreteType": "MemberPurchaseAllocation",
+                    "kind": "LinkedField",
+                    "name": "memberAllocations",
+                    "plural": true,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "memberId",
+                        "storageKey": null
+                      },
+                      (v6/*:: as any*/),
+                      (v4/*:: as any*/)
+                    ],
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
                     "concreteType": "PurchaseItemAllocation",
                     "kind": "LinkedField",
                     "name": "allocations",
@@ -338,13 +386,7 @@ v6 = [
                         "name": "poolName",
                         "storageKey": null
                       },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "weight",
-                        "storageKey": null
-                      },
+                      (v6/*:: as any*/),
                       (v4/*:: as any*/)
                     ],
                     "storageKey": null
@@ -418,7 +460,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "CreateAndPostPurchaseMutation",
-    "selections": (v6/*:: as any*/),
+    "selections": (v7/*:: as any*/),
     "type": "Mutation",
     "abstractKey": null
   },
@@ -427,15 +469,15 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "CreateAndPostPurchaseMutation",
-    "selections": (v6/*:: as any*/)
+    "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "9276569f25edac159400dabf6288dde8",
+    "cacheID": "7fd34924127af218998acbba0e0a6292",
     "id": null,
     "metadata": {},
     "name": "CreateAndPostPurchaseMutation",
     "operationKind": "mutation",
-    "text": "mutation CreateAndPostPurchaseMutation(\n  $input: CreatePurchaseInput!\n) {\n  createAndPostPurchase(input: $input) {\n    __typename\n    ... on CreateAndPostPurchaseSuccess {\n      result {\n        id\n        revision\n        status\n        items {\n          id\n          name\n          amountYen\n          remainingRefundableAmountYen\n          currency\n          quantity {\n            numerator\n            denominator\n            unit\n          }\n          printedUnitPrice {\n            amountYen\n            basis {\n              numerator\n              denominator\n              unit\n            }\n          }\n          effectiveUnitPrice {\n            numeratorYen\n            denominatorYen\n          }\n          revision\n          categoryId\n          productVariantId\n          allocations {\n            poolId\n            poolName\n            weight\n            amountYen\n          }\n          tags {\n            id\n            householdId\n            name\n            archived\n            revision\n          }\n        }\n      }\n    }\n    ... on CreateAndPostPurchaseUserError {\n      code\n      message\n    }\n  }\n}\n"
+    "text": "mutation CreateAndPostPurchaseMutation(\n  $input: CreatePurchaseInput!\n) {\n  createAndPostPurchase(input: $input) {\n    __typename\n    ... on CreateAndPostPurchaseSuccess {\n      result {\n        id\n        revision\n        status\n        items {\n          id\n          name\n          amountYen\n          remainingRefundableAmountYen\n          currency\n          quantity {\n            numerator\n            denominator\n            unit\n          }\n          printedUnitPrice {\n            amountYen\n            basis {\n              numerator\n              denominator\n              unit\n            }\n          }\n          effectiveUnitPrice {\n            numeratorYen\n            denominatorYen\n          }\n          revision\n          categoryId\n          productVariantId\n          memberAllocations {\n            memberId\n            weight\n            amountYen\n          }\n          allocations {\n            poolId\n            poolName\n            weight\n            amountYen\n          }\n          tags {\n            id\n            householdId\n            name\n            archived\n            revision\n          }\n        }\n      }\n    }\n    ... on CreateAndPostPurchaseUserError {\n      code\n      message\n    }\n  }\n}\n"
   }
 };
 })();

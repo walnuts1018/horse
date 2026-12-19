@@ -10,8 +10,10 @@ use bookkeeping_application::{
 };
 use bookkeeping_domain::{
     MemberId,
+    purchase_payer::PurchasePayer,
     review::{HumanReviewDecision, ReviewConfirmation, ReviewState, ReviewStatus, decide_review},
 };
+use bookkeeping_postgres::purchase_payer::{load_purchase_payer, update_purchase_payer};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, insert_into, update};
 use diesel_async::RunQueryDsl;
@@ -145,17 +147,39 @@ async fn review_in_transaction(
         return Err(TransactionError::Workflow(WorkflowFailure::Conflict));
     }
     let now = Utc::now();
+    let registered_payer = load_purchase_payer(conn, household_id, command.purchase_id).await?;
     let human_decision = match command.decision {
         ReviewPurchaseDecision::Confirm {
             confirm_unknown_payment,
         } => {
-            validate_amounts(
-                conn,
-                household_id,
-                command.purchase_id,
-                status == "DRAFT" && confirm_unknown_payment,
-            )
-            .await?;
+            if let Some(registered_payer) = registered_payer {
+                let payer = command.payer.unwrap_or(registered_payer);
+                if payer == PurchasePayer::Unknown {
+                    return Err(decision(ReviewPurchaseRejection::UnknownPayment));
+                }
+                validate_member_allocations(conn, household_id, command.purchase_id).await?;
+                if payer != registered_payer {
+                    update_purchase_payer(conn, household_id, command.purchase_id, payer)
+                        .await
+                        .map_err(|error| {
+                            if matches!(error, diesel::result::Error::NotFound) {
+                                return decision(ReviewPurchaseRejection::InvalidInput);
+                            }
+                            TransactionError::Database(error)
+                        })?;
+                }
+            } else {
+                if command.payer.is_some() {
+                    return Err(decision(ReviewPurchaseRejection::InvalidInput));
+                }
+                validate_amounts(
+                    conn,
+                    household_id,
+                    command.purchase_id,
+                    status == "DRAFT" && confirm_unknown_payment,
+                )
+                .await?;
+            }
             HumanReviewDecision::Confirm(ReviewConfirmation {
                 reviewer: MemberId::new(command.actor_id.to_string())
                     .map_err(|_| decision(ReviewPurchaseRejection::InvalidInput))?,
@@ -174,7 +198,10 @@ async fn review_in_transaction(
         }
         _ => (None, None),
     };
-    let reversed_journal_id = if outcome.status == ReviewStatus::Rejected && status == "POSTED" {
+    let reversed_journal_id = if outcome.status == ReviewStatus::Rejected
+        && status == "POSTED"
+        && registered_payer.is_none()
+    {
         Some(
             reverse_purchase_journal(
                 conn,
@@ -190,9 +217,12 @@ async fn review_in_transaction(
         None
     };
 
+    let requires_posting = registered_payer.is_some() && outcome.status == ReviewStatus::Confirmed;
+    let new_status = if requires_posting { "POSTED" } else { &status };
     update(purchases::table.find(command.purchase_id))
         .filter(purchases::household_id.eq(household_id))
         .set((
+            purchases::status.eq(new_status),
             purchases::review_status.eq(outcome.status.as_str()),
             purchases::confirmed_by_member_id.eq(confirmer),
             purchases::confirmed_at.eq(confirmed_at),
@@ -209,7 +239,7 @@ async fn review_in_transaction(
         outcome.revision,
         command.actor_id,
         now,
-        purchase_updated(["reviewStatus"]).with_payload(json!({
+        purchase_updated(["reviewStatus", "status", "payer"]).with_payload(json!({
             "before": { "reviewStatus": "pending" },
             "after": { "reviewStatus": outcome.status.as_str() },
             "reversalJournalId": reversed_journal_id.map(|id| id.to_string()),
@@ -255,6 +285,44 @@ async fn is_replay(
         return Err(TransactionError::Workflow(WorkflowFailure::Conflict));
     }
     Ok(true)
+}
+
+async fn validate_member_allocations(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    purchase_id: Uuid,
+) -> Result<(), TxError> {
+    use crate::schema::public::purchase_item_member_allocations;
+    let items = purchase_items::table
+        .filter(purchase_items::household_id.eq(household_id))
+        .filter(purchase_items::purchase_id.eq(purchase_id))
+        .select((purchase_items::id, purchase_items::amount_yen))
+        .load::<(Uuid, i64)>(conn)
+        .await?;
+    if items.is_empty() {
+        return Err(decision(ReviewPurchaseRejection::MissingItems));
+    }
+    let allocations = purchase_item_member_allocations::table
+        .filter(purchase_item_member_allocations::household_id.eq(household_id))
+        .filter(purchase_item_member_allocations::purchase_id.eq(purchase_id))
+        .select((
+            purchase_item_member_allocations::item_id,
+            purchase_item_member_allocations::amount_yen,
+        ))
+        .load::<(Uuid, i64)>(conn)
+        .await?;
+    let mut allocated = BTreeMap::<Uuid, i128>::new();
+    for (item_id, amount) in allocations {
+        *allocated.entry(item_id).or_default() += i128::from(amount);
+    }
+    if items
+        .into_iter()
+        .any(|(id, amount)| allocated.remove(&id) != Some(i128::from(amount)))
+        || !allocated.is_empty()
+    {
+        return Err(decision(ReviewPurchaseRejection::AllocationMismatch));
+    }
+    Ok(())
 }
 
 async fn validate_amounts(

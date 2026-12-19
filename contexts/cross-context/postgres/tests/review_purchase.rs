@@ -75,6 +75,7 @@ async fn rejecting_a_posted_purchase_is_tenant_scoped_atomic_and_idempotent() {
         purchase_id,
         expected_revision: 1,
         decision: ReviewPurchaseDecision::Reject,
+        payer: None,
         idempotency_key: "purchase-rejection".to_owned(),
         request_fingerprint: [1; 32],
     };

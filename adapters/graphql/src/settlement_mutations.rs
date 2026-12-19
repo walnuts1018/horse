@@ -2,8 +2,8 @@ use async_graphql::{Context, ID, InputObject, Interface, Result, SimpleObject, U
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::{
     settlement_query::{
-        GetSettlementQuery, PendingSettlementQueryPreview, SettlementEvidence as QueryEvidence,
-        SettlementQueryLine,
+        GetSettlementQuery, PendingSettlementQueryPreview, SettlementActuals as QueryActuals,
+        SettlementEvidence as QueryEvidence, SettlementQueryLine,
     },
     workflow_failure::WorkflowFailure,
 };
@@ -48,6 +48,7 @@ pub struct OpenSettlement {
     revision: i32,
     lines: Vec<SettlementLine>,
     pending_preview: PendingSettlementPreview,
+    actuals: SettlementActuals,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -70,6 +71,7 @@ pub struct ClosedSettlement {
     revision: i32,
     lines: Vec<SettlementLine>,
     created_at: DateTime,
+    actuals: SettlementActuals,
 }
 
 #[allow(clippy::duplicated_attributes)]
@@ -79,7 +81,8 @@ pub struct ClosedSettlement {
     field(name = "household_id", ty = "&ID"),
     field(name = "period", ty = "&super::policy_mutations::YearMonth"),
     field(name = "revision", ty = "&i32"),
-    field(name = "lines", ty = "&Vec<SettlementLine>")
+    field(name = "lines", ty = "&Vec<SettlementLine>"),
+    field(name = "actuals", ty = "&SettlementActuals")
 )]
 pub enum Settlement {
     OpenSettlement(OpenSettlement),
@@ -98,6 +101,27 @@ pub struct SettlementLine {
     advance_credit_yen: Long,
     amount_due_yen: Long,
     evidence: Vec<SettlementEvidence>,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct SettlementActuals {
+    members: Vec<SettlementMemberActuals>,
+    shared_deposits_yen: Long,
+    shared_expenses_yen: Long,
+    shared_carry_yen: Long,
+    unknown_payer_yen: Long,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct SettlementMemberActuals {
+    member_id: ID,
+    member_name: String,
+    personal_payments_yen: Long,
+    shared_deposits_yen: Long,
+    cost_share_yen: Long,
+    settled_yen: Long,
+    prior_net_yen: Long,
+    net_yen: Long,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -225,6 +249,49 @@ pub(crate) async fn load_settlements_for_nodes(
         .collect()
 }
 
+fn map_actuals(actuals: QueryActuals) -> Result<SettlementActuals> {
+    let current = actuals.current;
+    let cumulative = actuals.cumulative;
+    let mut members = actuals.member_names;
+    for id in cumulative.members.keys() {
+        members.entry(id.clone()).or_default();
+    }
+    Ok(SettlementActuals {
+        members: members
+            .into_iter()
+            .map(|(member_id, member_name)| {
+                let month = current.members.get(&member_id).cloned().unwrap_or_default();
+                let cumulative = cumulative
+                    .members
+                    .get(&member_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let prior_net_yen = cumulative
+                    .net_yen
+                    .checked_sub(month.net_yen)
+                    .ok_or_else(|| crate::internal_error("settlement amount out of range"))?;
+                Ok(SettlementMemberActuals {
+                    member_id: encode_uuid_node(
+                        "Member",
+                        Uuid::parse_str(&member_id).map_err(crate::internal_error)?,
+                    )?,
+                    member_name,
+                    personal_payments_yen: Long(month.personal_payments_yen),
+                    shared_deposits_yen: Long(month.shared_deposits_yen),
+                    cost_share_yen: Long(month.cost_share_yen),
+                    settled_yen: Long(month.settled_yen),
+                    prior_net_yen: Long(prior_net_yen),
+                    net_yen: Long(cumulative.net_yen),
+                })
+            })
+            .collect::<Result<_>>()?,
+        shared_deposits_yen: Long(current.shared_deposits_yen),
+        shared_expenses_yen: Long(current.shared_expenses_yen),
+        shared_carry_yen: Long(cumulative.shared_carry_yen),
+        unknown_payer_yen: Long(cumulative.unknown_payer_yen),
+    })
+}
+
 fn map_settlement_result(
     result: bookkeeping_application::settlement_query::SettlementQueryResult,
 ) -> Result<Settlement> {
@@ -233,6 +300,7 @@ fn map_settlement_result(
     let household_node_id = encode_uuid_node("Household", household_id)?;
     let settlement_id = encode_settlement_id(household_id, &period_value);
     let lines = map_settlement_lines(result.lines, &result.evidence)?;
+    let actuals = map_actuals(result.actuals)?;
     let revision = i32::try_from(result.revision).map_err(crate::internal_error)?;
     let period = super::policy_mutations::YearMonth::from_naive_date(
         chrono::NaiveDate::parse_from_str(&format!("{}-01", period_value), "%Y-%m-%d")
@@ -246,6 +314,7 @@ fn map_settlement_result(
                 period,
                 revision,
                 lines,
+                actuals,
                 pending_preview: map_pending_preview(result.pending_preview.ok_or_else(|| {
                     crate::internal_error("open settlement has no pending preview")
                 })?)?,
@@ -261,6 +330,7 @@ fn map_settlement_result(
                 period,
                 revision,
                 lines,
+                actuals,
                 created_at: datetime_from_micros(micros)?,
             }))
         }
@@ -534,6 +604,7 @@ mod tests {
             lines: vec![base_line.clone()],
             evidence: vec![confirmed_evidence.clone()],
             pending_preview: None,
+            actuals: Default::default(),
         };
         let open = map_settlement_result(SettlementQueryResult {
             pending_preview: Some(PendingSettlementQueryPreview {

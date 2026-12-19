@@ -4,7 +4,7 @@ use bookkeeping_application::workflow_failure::WorkflowFailure;
 use bookkeeping_domain::funding_record::{RecordFundingCommand, RecordFundingError};
 use bookkeeping_domain::{AccountingPeriod, YearMonth};
 use chrono::{Datelike, FixedOffset};
-use cross_context_application::funding_mutation::FundingMutationHandler;
+use cross_context_application::funding_mutation::{FundingMutationHandler, RecordSharedDeposit};
 use cross_context_application::ledger_query::FundingLedgerEntryProjection;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -40,6 +40,62 @@ pub struct RecordFundingSuccess {
 pub enum RecordFundingResult {
     Success(Box<RecordFundingSuccess>),
     UserError(RecordFundingUserError),
+}
+
+#[derive(Clone, Debug, InputObject)]
+pub struct RecordSharedDepositInput {
+    household_id: ID,
+    member_id: ID,
+    amount_yen: Long,
+    occurred_at: DateTime,
+    idempotency_key: String,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct RecordSharedDepositSuccess {
+    deposit_id: ID,
+}
+
+#[derive(Union)]
+pub enum RecordSharedDepositResult {
+    Success(RecordSharedDepositSuccess),
+    UserError(RecordFundingUserError),
+}
+
+pub(crate) async fn record_shared_deposit(
+    ctx: &Context<'_>,
+    input: RecordSharedDepositInput,
+) -> Result<RecordSharedDepositResult> {
+    let actor = crate::actor(ctx)?;
+    let parsed: std::result::Result<RecordSharedDeposit, RecordFundingUserError> = (|| {
+        Ok(RecordSharedDeposit {
+            household_id: crate::decode_household_id(&input.household_id)
+                .map_err(|_| bad_input_error())?,
+            member_id: decode_node_id(&input.member_id, "Member")?,
+            actor_id: actor.0,
+            amount_yen: input.amount_yen.0,
+            occurred_at: input
+                .occurred_at
+                .parse_utc()
+                .map_err(|_| bad_input_error())?,
+            idempotency_key: input.idempotency_key,
+        })
+    })();
+    let command = match parsed {
+        Ok(command) => command,
+        Err(error) => return Ok(error.into()),
+    };
+    let handler = ctx.data::<Arc<dyn FundingMutationHandler>>()?;
+    match handler.record_shared_deposit(command).await {
+        Ok(deposit_id) => Ok(RecordSharedDepositSuccess {
+            deposit_id: ID(deposit_id.to_string()),
+        }
+        .into()),
+        Err(WorkflowFailure::Decision(error)) => Ok(workflow_error(error).into()),
+        Err(WorkflowFailure::NotFound) => Ok(not_found_error().into()),
+        Err(WorkflowFailure::Conflict) => Ok(conflict_error().into()),
+        Err(WorkflowFailure::Infrastructure(error)) => Err(internal_error(error)),
+    }
 }
 
 #[derive(Serialize)]

@@ -3,6 +3,7 @@ export type PurchaseEvidence = {
   itemId?: string | null;
   sourceKind: string;
   mimeType: string;
+  observation?: unknown;
   region?: { page: number; top: number; left: number; bottom: number; right: number } | null;
 };
 

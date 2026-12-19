@@ -9,6 +9,7 @@ use bookkeeping_application::{
         ReviewPurchaseRejection, SharedPurchaseDraft as ApplicationSharedPurchaseDraft,
         SharedPurchaseDraftError, SharedPurchaseDraftUpdate,
     },
+    simple_purchase::{CorrectRecordedPurchase, EditPendingPurchase, RecordSimplePurchase},
     workflow_failure::{WorkflowFailure, WorkflowRejection},
 };
 
@@ -48,6 +49,33 @@ impl PurchaseMutationHandler for PostgresPurchaseMutationHandler {
         crate::purchase_create_and_post::create_and_post_purchase_workflow(&self.pool, command)
             .await
             .map_err(map_failure)
+    }
+
+    async fn record_simple_purchase(
+        &self,
+        command: RecordSimplePurchase,
+    ) -> Result<
+        bookkeeping_application::create_and_post_purchase::CreatedPurchase,
+        WorkflowFailure<WorkflowRejection, String>,
+    > {
+        crate::simple_purchase::record_simple_purchase(&self.pool, command).await
+    }
+
+    async fn correct_recorded_purchase(
+        &self,
+        command: CorrectRecordedPurchase,
+    ) -> Result<uuid::Uuid, WorkflowFailure<WorkflowRejection, String>> {
+        crate::recorded_purchase_adjustment::correct_recorded_purchase(&self.pool, command).await
+    }
+
+    async fn edit_pending_purchase(
+        &self,
+        command: EditPendingPurchase,
+    ) -> Result<
+        bookkeeping_application::create_and_post_purchase::CreatedPurchase,
+        WorkflowFailure<WorkflowRejection, String>,
+    > {
+        crate::simple_purchase::edit_pending_purchase(&self.pool, command).await
     }
 
     async fn post_purchase(

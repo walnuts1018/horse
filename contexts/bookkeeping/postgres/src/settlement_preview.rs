@@ -591,6 +591,10 @@ async fn load_purchase_expense_rows(
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::status.eq("POSTED"))
         .filter(purchases::review_status.eq_any(&review_statuses))
+        .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+            "NOT EXISTS (SELECT 1 FROM purchase_payers payer
+              WHERE payer.household_id = purchases.household_id AND payer.purchase_id = purchases.id)",
+        ))
         .filter(purchases::occurred_at.ge(from))
         .filter(purchases::occurred_at.lt(until))
         .order(purchases::id)

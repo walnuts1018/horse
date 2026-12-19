@@ -211,11 +211,16 @@ export type PurchaseItem = {
   categoryId?: string | null;
   productVariantId?: string | null;
   allocations: PurchaseItemAllocation[];
+  memberAllocations?: Array<{ memberId: string; weight: number; amountYen: number }>;
   tags: Tag[];
 };
 export type PurchaseDatePrecision = "DATE_TIME" | "DATE_ONLY";
 export type PurchaseDatePrecisionValue = PurchaseDatePrecision | "%future added value";
 export type PurchaseReviewStatus = "PENDING" | "CONFIRMED" | "REJECTED";
+export type LedgerPurchasePayer = {
+  kind: "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
+  memberId?: string | null;
+};
 export type Purchase = {
   id: string;
   householdId: string;
@@ -226,6 +231,13 @@ export type Purchase = {
   origin: "AI" | "MANUAL" | "UNKNOWN";
   hasEvidence: boolean;
   sourceKinds: string[];
+  payer?: LedgerPurchasePayer | null;
+  recordedAdjustments?: readonly {
+    id: string;
+    occurredAt: string;
+    amountDeltaYen: number;
+    reason: string;
+  }[];
   paymentAllocations: PurchasePayment[];
   correctionAmountYen: number;
   correctionCount: number;
@@ -237,6 +249,12 @@ export type Purchase = {
   status: string;
   createdAt: string;
   updatedAt: string;
+};
+export type PurchaseMemberWeight = { memberId: string; weight: number };
+export type PurchaseRecordingInput = {
+  payer?: { kind: "MEMBER"; memberId: string } | { kind: "SHARED" | "UNKNOWN"; memberId?: never };
+  paymentIdentifier?: string;
+  memberAllocations?: PurchaseMemberWeight[];
 };
 export type CreatePurchaseInput = {
   idempotencyKey: string;
@@ -250,6 +268,7 @@ export type CreatePurchaseInput = {
   receiptCandidateId?: string | null;
   manualAmountOverrideReason?: string | null;
   paymentAllocations?: PurchasePaymentInput[];
+  recording?: PurchaseRecordingInput;
   items: Array<{
     name: string;
     amountYen: number;
@@ -263,6 +282,7 @@ export type CreatePurchaseInput = {
     categoryId?: string | null;
     productVariantId?: string | null;
     allocations?: Array<{ poolId: string; weight: number }> | null;
+    memberAllocations?: PurchaseMemberWeight[];
   }>;
 };
 export type PurchasePaymentInput = { paymentAccountId: string; amountYen: number };

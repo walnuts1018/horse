@@ -56,6 +56,10 @@ export function LedgerPage({
     },
     [onUnsavedChanges],
   );
+  const reportRecordedPurchaseDirty = useCallback(
+    (dirty: boolean) => reportDirtySource("recorded-purchase", dirty),
+    [reportDirtySource],
+  );
   useEffect(() => {
     const sources = dirtySources.current;
     return () => {
@@ -369,6 +373,7 @@ export function LedgerPage({
           hasNextPage={hasNextPage}
           loadMore={() => loadMore()}
           onAdd={onAdd}
+          onUnsavedChanges={reportRecordedPurchaseDirty}
         />
       )}
     </>

@@ -1,0 +1,34 @@
+extend type Query {
+  memberAllocationDefaults(householdId: ID! @nodeID(of: "Household"), asOf: Date!): [MemberAllocationEntry!]!
+}
+
+extend type Mutation {
+  setMemberAllocationDefaults(input: SetMemberAllocationDefaultsInput!): SetMemberAllocationDefaultsResult!
+}
+
+type MemberAllocationEntry {
+  memberId: ID!
+  weight: Int!
+}
+
+input MemberAllocationInput {
+  memberId: ID! @nodeID(of: "Member")
+  weight: Int!
+}
+
+input SetMemberAllocationDefaultsInput {
+  householdId: ID! @nodeID(of: "Household")
+  effectiveFrom: Date!
+  allocations: [MemberAllocationInput!]!
+}
+
+union SetMemberAllocationDefaultsResult = SetMemberAllocationDefaultsSuccess | SetMemberAllocationDefaultsUserError
+
+type SetMemberAllocationDefaultsSuccess {
+  effectiveFrom: Date!
+}
+
+type SetMemberAllocationDefaultsUserError implements MutationError {
+  code: MutationErrorCode!
+  message: String!
+}

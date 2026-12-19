@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<28506c4d00d7a900656088e6a688fde9>>
+ * @generated SignedSource<<b8bb616cd889320ea75b2178f50ecfa6>>
  * @lightSyntaxTransform
  */
 
@@ -15,6 +15,22 @@ export type SettlementQuery$variables = {
 export type SettlementQuery$data = {
   readonly settlement: {
     readonly __typename: string;
+    readonly actuals: {
+      readonly members: ReadonlyArray<{
+        readonly costShareYen: number;
+        readonly memberId: string;
+        readonly memberName: string;
+        readonly netYen: number;
+        readonly personalPaymentsYen: number;
+        readonly priorNetYen: number;
+        readonly settledYen: number;
+        readonly sharedDepositsYen: number;
+      }>;
+      readonly sharedCarryYen: number;
+      readonly sharedDepositsYen: number;
+      readonly sharedExpensesYen: number;
+      readonly unknownPayerYen: number;
+    };
     readonly createdAt?: string;
     readonly id: string;
     readonly lines: ReadonlyArray<{
@@ -87,10 +103,17 @@ v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "sharedDepositsYen",
+  "storageKey": null
+},
+v4 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "amountDueYen",
   "storageKey": null
 },
-v4 = [
+v5 = [
   {
     "alias": null,
     "args": [
@@ -136,6 +159,88 @@ v4 = [
         "args": null,
         "kind": "ScalarField",
         "name": "revision",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "SettlementActuals",
+        "kind": "LinkedField",
+        "name": "actuals",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "SettlementMemberActuals",
+            "kind": "LinkedField",
+            "name": "members",
+            "plural": true,
+            "selections": [
+              (v1/*:: as any*/),
+              (v2/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "personalPaymentsYen",
+                "storageKey": null
+              },
+              (v3/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "costShareYen",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "settledYen",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "priorNetYen",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "netYen",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          },
+          (v3/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "sharedExpensesYen",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "sharedCarryYen",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "unknownPayerYen",
+            "storageKey": null
+          }
+        ],
         "storageKey": null
       },
       {
@@ -190,7 +295,7 @@ v4 = [
             "name": "advanceCreditYen",
             "storageKey": null
           },
-          (v3/*:: as any*/),
+          (v4/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -268,7 +373,7 @@ v4 = [
                 "selections": [
                   (v1/*:: as any*/),
                   (v2/*:: as any*/),
-                  (v3/*:: as any*/)
+                  (v4/*:: as any*/)
                 ],
                 "storageKey": null
               },
@@ -322,7 +427,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "SettlementQuery",
-    "selections": (v4/*:: as any*/),
+    "selections": (v5/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -331,19 +436,19 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "SettlementQuery",
-    "selections": (v4/*:: as any*/)
+    "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "de671a84b60fb9e68178721548df2463",
+    "cacheID": "d0b6f1353466bbd626bdf045f1370a2c",
     "id": null,
     "metadata": {},
     "name": "SettlementQuery",
     "operationKind": "query",
-    "text": "query SettlementQuery(\n  $householdId: ID!\n  $period: YearMonth!\n) {\n  settlement(householdId: $householdId, period: $period) {\n    __typename\n    id\n    period\n    revision\n    lines {\n      memberId\n      memberName\n      scheduledYen\n      paidYen\n      carryYen\n      priorBalanceYen\n      monthlyAdjustmentYen\n      advanceCreditYen\n      amountDueYen\n      evidence {\n        kind\n        label\n        amountYen\n        sourceId\n        purchaseId\n        occurredAt\n      }\n    }\n    ... on OpenSettlement {\n      pendingPreview {\n        lines {\n          memberId\n          memberName\n          amountDueYen\n        }\n        differences {\n          memberId\n          amountDueDifferenceYen\n        }\n      }\n    }\n    ... on ClosedSettlement {\n      createdAt\n    }\n  }\n}\n"
+    "text": "query SettlementQuery(\n  $householdId: ID!\n  $period: YearMonth!\n) {\n  settlement(householdId: $householdId, period: $period) {\n    __typename\n    id\n    period\n    revision\n    actuals {\n      members {\n        memberId\n        memberName\n        personalPaymentsYen\n        sharedDepositsYen\n        costShareYen\n        settledYen\n        priorNetYen\n        netYen\n      }\n      sharedDepositsYen\n      sharedExpensesYen\n      sharedCarryYen\n      unknownPayerYen\n    }\n    lines {\n      memberId\n      memberName\n      scheduledYen\n      paidYen\n      carryYen\n      priorBalanceYen\n      monthlyAdjustmentYen\n      advanceCreditYen\n      amountDueYen\n      evidence {\n        kind\n        label\n        amountYen\n        sourceId\n        purchaseId\n        occurredAt\n      }\n    }\n    ... on OpenSettlement {\n      pendingPreview {\n        lines {\n          memberId\n          memberName\n          amountDueYen\n        }\n        differences {\n          memberId\n          amountDueDifferenceYen\n        }\n      }\n    }\n    ... on ClosedSettlement {\n      createdAt\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "6137dd426e03cfefaecf959ac2f87fdc";
+(node as any).hash = "879c2b677de2a69ec8237b9b806365a2";
 
 export default node;

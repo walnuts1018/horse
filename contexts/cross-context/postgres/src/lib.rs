@@ -31,10 +31,14 @@ pub mod purchase_history;
 pub mod purchase_mutations;
 pub mod purchase_review;
 pub mod purchase_search_query;
+pub mod recorded_purchase_adjustment;
 pub mod reference_data;
 pub mod settlement_workflow;
+pub mod simple_purchase;
 pub mod statement_link_mutations;
 pub mod statement_refund_correction_query;
 pub mod subscriptions;
 pub mod unmatched_observations_query;
 pub mod unmatched_observations_query_port;
+
+mod shared_deposit;

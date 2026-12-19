@@ -1,0 +1,31 @@
+enum PaymentIdentifierPayer {
+  MEMBER
+  SHARED
+  UNKNOWN
+}
+
+type PaymentIdentifierSetting {
+  id: ID!
+  label: String!
+  payer: PaymentIdentifierPayer!
+  memberId: ID
+  usedByMemberId: ID
+}
+
+input SavePaymentIdentifierInput {
+  householdId: ID! @nodeID(of: "Household")
+  id: ID
+  label: String!
+  payer: PaymentIdentifierPayer!
+  memberId: ID @nodeID(of: "Member")
+  usedByMemberId: ID @nodeID(of: "Member")
+}
+
+extend type Query {
+  paymentIdentifiers(householdId: ID! @nodeID(of: "Household")): [PaymentIdentifierSetting!]!
+}
+
+extend type Mutation {
+  savePaymentIdentifier(input: SavePaymentIdentifierInput!): PaymentIdentifierSetting!
+  deletePaymentIdentifier(householdId: ID! @nodeID(of: "Household"), id: ID!): Boolean!
+}

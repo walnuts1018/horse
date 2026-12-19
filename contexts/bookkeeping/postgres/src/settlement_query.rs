@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bookkeeping_application::settlement_preview::PreviewAmount;
 use bookkeeping_application::settlement_query::{
-    GetSettlementQuery, PendingSettlementQueryPreview, SettlementEvidence, SettlementQueryError,
-    SettlementQueryLine, SettlementQueryResult, distinct_queries, validate_queries,
+    GetSettlementQuery, PendingSettlementQueryPreview, SettlementActuals, SettlementEvidence,
+    SettlementQueryError, SettlementQueryLine, SettlementQueryResult, distinct_queries,
+    validate_queries,
 };
 use bookkeeping_domain::review::ReviewStatus;
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
@@ -161,6 +162,34 @@ pub async fn get_many(
                 let key = (household, query.period.clone());
                 let all_evidence = evidence.remove(&key).unwrap_or_default();
                 let confirmed_evidence = evidence_for_view(&all_evidence, false);
+                let start = starts[&key];
+                let actuals = crate::actual_settlement::load_actuals(
+                    conn,
+                    household,
+                    start,
+                    next_month(start)?,
+                )
+                .await?;
+                let member_rows = policy
+                    .household_members_for_settlement(conn, household)
+                    .await?;
+                let canonical_lines = if actuals.canonical {
+                    Some(crate::actual_settlement::preview_amounts(
+                        &actuals,
+                        member_rows.clone(),
+                    )?)
+                } else {
+                    None
+                };
+                let member_names = member_rows
+                    .into_iter()
+                    .map(|(id, name, _)| (id.to_string(), name))
+                    .collect();
+                let actuals = SettlementActuals {
+                    current: actuals.current,
+                    cumulative: actuals.cumulative,
+                    member_names,
+                };
                 let result = if let Some((run_id, revision, created_at)) = closed_by_key.get(&key) {
                     SettlementQueryResult {
                         household_id: query.household_id.clone(),
@@ -171,6 +200,7 @@ pub async fn get_many(
                         lines: lines_by_run.remove(run_id).unwrap_or_default(),
                         evidence: confirmed_evidence,
                         pending_preview: None,
+                        actuals,
                     }
                 } else {
                     let preview =
@@ -190,8 +220,9 @@ pub async fn get_many(
                         status: "OPEN".into(),
                         revision: 0,
                         created_at_micros: None,
-                        lines: preview_lines(preview.confirmed),
+                        lines: preview_lines(canonical_lines.unwrap_or(preview.confirmed)),
                         evidence: confirmed_evidence,
+                        actuals,
                         pending_preview: Some(PendingSettlementQueryPreview {
                             lines: preview_lines(preview.including_pending),
                             evidence: evidence_for_view(&all_evidence, true),

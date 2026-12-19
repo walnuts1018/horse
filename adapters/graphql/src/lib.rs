@@ -20,6 +20,7 @@ pub mod household_membership;
 pub mod household_query;
 pub mod ledger_entry;
 pub mod ledger_query;
+pub mod member_allocation;
 pub mod member_pool;
 pub mod monthly_spending_query;
 pub mod node_batch_catalog_planning;
@@ -30,6 +31,7 @@ pub(crate) mod node_observation_batch;
 pub(crate) mod node_purchase_batch;
 mod node_query;
 pub mod pagination;
+mod payment_identifiers;
 pub mod policy_mutations;
 pub mod pool_mutations;
 pub mod purchase_analytics_query;
@@ -56,6 +58,7 @@ pub type Schema = GraphqlSchema<QueryRoot, MutationRoot, subscriptions::Subscrip
 pub struct Actor(pub Uuid);
 
 pub struct Ports {
+    pub payment_identifiers: std::sync::Arc<dyn bookkeeping_application::payment_identifiers::PaymentIdentifiers>,
     pub account_balances_query:
         std::sync::Arc<dyn bookkeeping_application::account_balances_query::AccountBalancesQuery>,
     pub create_account:
@@ -86,6 +89,7 @@ pub struct Ports {
     pub create_pool: std::sync::Arc<dyn policy_application::create_pool::CreatePoolHandler>,
     pub set_pool_funding_rule:
         std::sync::Arc<dyn policy_application::set_pool_funding_rule::SetPoolFundingRuleHandler>,
+    pub member_allocation_defaults: std::sync::Arc<dyn household_application::member_allocation::MemberAllocationDefaults>,
     pub set_default_allocation:
         std::sync::Arc<dyn household_application::default_allocation::DefaultAllocationHandler>,
     pub account_balance_analysis_query: std::sync::Arc<
@@ -193,6 +197,7 @@ pub fn schema(ports: Ports) -> Schema {
         .limit_depth(12)
         .limit_complexity(500)
         .limit_directives(16)
+        .data(ports.payment_identifiers)
         .data(ports.account_balances_query)
         .data(ports.create_account)
         .data(ports.set_card_last4)
@@ -206,6 +211,7 @@ pub fn schema(ports: Ports) -> Schema {
         .data(ports.purchase_correction_query)
         .data(ports.create_pool)
         .data(ports.set_pool_funding_rule)
+        .data(ports.member_allocation_defaults)
         .data(ports.set_default_allocation)
         .data(ports.account_balance_analysis_query)
         .data(ports.account_history_query)
@@ -253,6 +259,14 @@ pub struct QueryRoot;
 
 #[Object(name = "Query")]
 impl QueryRoot {
+    async fn payment_identifiers(
+        &self,
+        ctx: &Context<'_>,
+        household_id: ID,
+    ) -> Result<Vec<payment_identifiers::PaymentIdentifierSetting>> {
+        payment_identifiers::list(ctx, household_id).await
+    }
+
     async fn node(&self, ctx: &Context<'_>, id: ID) -> Result<Option<ledger_entry::Node>> {
         node_query::graphql_node(ctx, id).await
     }
@@ -520,6 +534,15 @@ impl QueryRoot {
         .await
     }
 
+    async fn member_allocation_defaults(
+        &self,
+        ctx: &Context<'_>,
+        household_id: ID,
+        as_of: policy_mutations::Date,
+    ) -> Result<Vec<member_allocation::MemberAllocationEntry>> {
+        member_allocation::effective_at(ctx, household_id, as_of).await
+    }
+
     async fn household_invitations(
         &self,
         ctx: &Context<'_>,
@@ -697,6 +720,23 @@ pub struct MutationRoot;
 
 #[Object]
 impl MutationRoot {
+    async fn save_payment_identifier(
+        &self,
+        ctx: &Context<'_>,
+        input: payment_identifiers::SavePaymentIdentifierInput,
+    ) -> Result<payment_identifiers::PaymentIdentifierSetting> {
+        payment_identifiers::save(ctx, input).await
+    }
+
+    async fn delete_payment_identifier(
+        &self,
+        ctx: &Context<'_>,
+        household_id: ID,
+        id: ID,
+    ) -> Result<bool> {
+        payment_identifiers::delete(ctx, household_id, id).await
+    }
+
     async fn create_category(
         &self,
         ctx: &Context<'_>,
@@ -743,6 +783,14 @@ impl MutationRoot {
         input: account_creation::CreateAccountInput,
     ) -> Result<account_creation::CreateAccountResult> {
         account_creation::create_account(ctx, input).await
+    }
+
+    async fn record_shared_deposit(
+        &self,
+        ctx: &Context<'_>,
+        input: funding::RecordSharedDepositInput,
+    ) -> Result<funding::RecordSharedDepositResult> {
+        funding::record_shared_deposit(ctx, input).await
     }
 
     async fn record_funding(
@@ -977,6 +1025,22 @@ impl MutationRoot {
         purchase_mutations::create_purchase(ctx, input).await
     }
 
+    async fn correct_recorded_purchase(
+        &self,
+        ctx: &Context<'_>,
+        input: purchase_mutations::CorrectRecordedPurchaseInput,
+    ) -> Result<purchase_mutations::CreatePurchaseResult> {
+        purchase_mutations::correct_recorded_purchase(ctx, input).await
+    }
+
+    async fn edit_pending_purchase(
+        &self,
+        ctx: &Context<'_>,
+        input: purchase_mutations::EditPendingPurchaseInput,
+    ) -> Result<purchase_mutations::CreatePurchaseResult> {
+        purchase_mutations::edit_pending_purchase(ctx, input).await
+    }
+
     async fn create_and_post_purchase(
         &self,
         ctx: &Context<'_>,
@@ -1047,6 +1111,14 @@ impl MutationRoot {
         input: pool_mutations::SetPoolFundingRuleInput,
     ) -> Result<pool_mutations::SetPoolFundingRuleResult> {
         pool_mutations::set_pool_funding_rule(ctx, input).await
+    }
+
+    async fn set_member_allocation_defaults(
+        &self,
+        ctx: &Context<'_>,
+        input: member_allocation::SetMemberAllocationDefaultsInput,
+    ) -> Result<member_allocation::SetMemberAllocationDefaultsResult> {
+        member_allocation::set(ctx, input).await
     }
 
     async fn set_default_allocation(
@@ -1238,6 +1310,7 @@ pub enum MutationError {
     BulkDeletePurchaseItemsUserError(purchase_edit_mutations::BulkDeletePurchaseItemsUserError),
     CreatePoolUserError(pool_mutations::CreatePoolUserError),
     SetPoolFundingRuleUserError(pool_mutations::SetPoolFundingRuleUserError),
+    SetMemberAllocationDefaultsUserError(member_allocation::SetMemberAllocationDefaultsUserError),
     SetDefaultAllocationUserError(pool_mutations::SetDefaultAllocationUserError),
     SetAllocationRuleUserError(pool_mutations::SetAllocationRuleUserError),
     SetFundingScheduleUserError(pool_mutations::SetFundingScheduleUserError),

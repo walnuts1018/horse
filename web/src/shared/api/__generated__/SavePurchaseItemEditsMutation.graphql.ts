@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<366831fbaded730bce5df1a44deaa970>>
+ * @generated SignedSource<<5fbfa4aaed9ed72265f0ebcb89445c21>>
  * @lightSyntaxTransform
  */
 
@@ -85,6 +85,11 @@ export type SavePurchaseItemEditsMutation$data = {
         readonly numeratorYen: string;
       } | null | undefined;
       readonly id: string;
+      readonly memberAllocations: ReadonlyArray<{
+        readonly amountYen: number;
+        readonly memberId: string;
+        readonly weight: number;
+      }>;
       readonly name: string;
       readonly printedUnitPrice: {
         readonly amountYen: number;
@@ -184,7 +189,14 @@ v5 = {
   "name": "revision",
   "storageKey": null
 },
-v6 = [
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "weight",
+  "storageKey": null
+},
+v7 = [
   {
     "alias": null,
     "args": [
@@ -309,6 +321,26 @@ v6 = [
               {
                 "alias": null,
                 "args": null,
+                "concreteType": "MemberPurchaseAllocation",
+                "kind": "LinkedField",
+                "name": "memberAllocations",
+                "plural": true,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "memberId",
+                    "storageKey": null
+                  },
+                  (v6/*:: as any*/),
+                  (v3/*:: as any*/)
+                ],
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
                 "concreteType": "PurchaseItemAllocation",
                 "kind": "LinkedField",
                 "name": "allocations",
@@ -328,13 +360,7 @@ v6 = [
                     "name": "poolName",
                     "storageKey": null
                   },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "weight",
-                    "storageKey": null
-                  },
+                  (v6/*:: as any*/),
                   (v3/*:: as any*/)
                 ],
                 "storageKey": null
@@ -405,7 +431,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "SavePurchaseItemEditsMutation",
-    "selections": (v6/*:: as any*/),
+    "selections": (v7/*:: as any*/),
     "type": "Mutation",
     "abstractKey": null
   },
@@ -414,15 +440,15 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "SavePurchaseItemEditsMutation",
-    "selections": (v6/*:: as any*/)
+    "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "fc3e6a64fbb3bd6b6f389fe7e3d98e87",
+    "cacheID": "698890a44f03bf0556922b35a932e250",
     "id": null,
     "metadata": {},
     "name": "SavePurchaseItemEditsMutation",
     "operationKind": "mutation",
-    "text": "mutation SavePurchaseItemEditsMutation(\n  $input: SavePurchaseItemEditsInput!\n) {\n  savePurchaseItemEdits(input: $input) {\n    __typename\n    ... on SavePurchaseItemEditsSuccess {\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n    }\n    ... on SavePurchaseItemEditsUserError {\n      code\n      message\n    }\n  }\n}\n"
+    "text": "mutation SavePurchaseItemEditsMutation(\n  $input: SavePurchaseItemEditsInput!\n) {\n  savePurchaseItemEdits(input: $input) {\n    __typename\n    ... on SavePurchaseItemEditsSuccess {\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        memberAllocations {\n          memberId\n          weight\n          amountYen\n        }\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n    }\n    ... on SavePurchaseItemEditsUserError {\n      code\n      message\n    }\n  }\n}\n"
   }
 };
 })();

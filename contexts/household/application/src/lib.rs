@@ -7,6 +7,7 @@ pub mod household_query;
 pub mod invitation;
 pub mod invitation_node_query;
 pub mod mcp_grants;
+pub mod member_allocation;
 pub mod membership;
 pub mod ports;
 pub mod record_change;

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a59b3e05633e49b8efe0a7963e12259e>>
+ * @generated SignedSource<<142764b020da2a98edda88212dc499bd>>
  * @lightSyntaxTransform
  */
 
@@ -50,6 +50,11 @@ export type PurchaseChangesSubscription$data = {
           readonly numeratorYen: string;
         } | null | undefined;
         readonly id: string;
+        readonly memberAllocations: ReadonlyArray<{
+          readonly amountYen: number;
+          readonly memberId: string;
+          readonly weight: number;
+        }>;
         readonly name: string;
         readonly printedUnitPrice: {
           readonly amountYen: number;
@@ -177,7 +182,14 @@ v8 = {
   "name": "revision",
   "storageKey": null
 },
-v9 = [
+v9 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "weight",
+  "storageKey": null
+},
+v10 = [
   {
     "alias": null,
     "args": [
@@ -410,6 +422,26 @@ v9 = [
               {
                 "alias": null,
                 "args": null,
+                "concreteType": "MemberPurchaseAllocation",
+                "kind": "LinkedField",
+                "name": "memberAllocations",
+                "plural": true,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "memberId",
+                    "storageKey": null
+                  },
+                  (v9/*:: as any*/),
+                  (v4/*:: as any*/)
+                ],
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
                 "concreteType": "PurchaseItemAllocation",
                 "kind": "LinkedField",
                 "name": "allocations",
@@ -429,13 +461,7 @@ v9 = [
                     "name": "poolName",
                     "storageKey": null
                   },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "weight",
-                    "storageKey": null
-                  },
+                  (v9/*:: as any*/),
                   (v4/*:: as any*/)
                 ],
                 "storageKey": null
@@ -532,7 +558,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "PurchaseChangesSubscription",
-    "selections": (v9/*:: as any*/),
+    "selections": (v10/*:: as any*/),
     "type": "Subscription",
     "abstractKey": null
   },
@@ -544,15 +570,15 @@ return {
     ],
     "kind": "Operation",
     "name": "PurchaseChangesSubscription",
-    "selections": (v9/*:: as any*/)
+    "selections": (v10/*:: as any*/)
   },
   "params": {
-    "cacheID": "3a8026be7cda959568b4941c14dc6bcf",
+    "cacheID": "f3424223f64e97682c7ceb2c9108d663",
     "id": null,
     "metadata": {},
     "name": "PurchaseChangesSubscription",
     "operationKind": "subscription",
-    "text": "subscription PurchaseChangesSubscription(\n  $householdId: ID!\n  $after: String\n) {\n  purchaseChanges(householdId: $householdId, after: $after) {\n    cursor\n    entityId\n    entityKind\n    kind\n    changedFields\n    purchase {\n      id\n      householdId\n      occurredAt\n      datePrecision\n      merchant\n      origin\n      hasEvidence\n      sourceKinds\n      paymentAllocations {\n        paymentAccountId\n        amountYen\n        account {\n          id\n          name\n        }\n      }\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n      totalYen\n      correctionAmountYen\n      correctionCount\n      remainingRefundableAmountYen\n      revision\n      status\n      reviewStatus\n      createdAt\n      updatedAt\n    }\n  }\n}\n"
+    "text": "subscription PurchaseChangesSubscription(\n  $householdId: ID!\n  $after: String\n) {\n  purchaseChanges(householdId: $householdId, after: $after) {\n    cursor\n    entityId\n    entityKind\n    kind\n    changedFields\n    purchase {\n      id\n      householdId\n      occurredAt\n      datePrecision\n      merchant\n      origin\n      hasEvidence\n      sourceKinds\n      paymentAllocations {\n        paymentAccountId\n        amountYen\n        account {\n          id\n          name\n        }\n      }\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        memberAllocations {\n          memberId\n          weight\n          amountYen\n        }\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n      totalYen\n      correctionAmountYen\n      correctionCount\n      remainingRefundableAmountYen\n      revision\n      status\n      reviewStatus\n      createdAt\n      updatedAt\n    }\n  }\n}\n"
   }
 };
 })();

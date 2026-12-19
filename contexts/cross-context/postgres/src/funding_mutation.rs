@@ -3,7 +3,9 @@ use bookkeeping_application::{
     funding_record::RecordFundingWorkflowCommand, workflow_failure::WorkflowFailure,
 };
 use bookkeeping_domain::funding_record::RecordFundingError;
-use cross_context_application::funding_mutation::{FundingMutationHandler, FundingMutationResult};
+use cross_context_application::funding_mutation::{
+    FundingMutationHandler, FundingMutationResult, RecordSharedDeposit,
+};
 use cross_context_application::ledger_query::{
     FundingLedgerEntryProjection, FundingMemberProjection, FundingPoolProjection,
     FundingPoolShareProjection,
@@ -23,6 +25,13 @@ impl PostgresFundingMutationHandler {
 
 #[async_trait]
 impl FundingMutationHandler for PostgresFundingMutationHandler {
+    async fn record_shared_deposit(
+        &self,
+        command: RecordSharedDeposit,
+    ) -> Result<Uuid, WorkflowFailure<RecordFundingError, String>> {
+        crate::shared_deposit::record(&self.pool, command).await
+    }
+
     async fn record_funding(
         &self,
         command: RecordFundingWorkflowCommand,

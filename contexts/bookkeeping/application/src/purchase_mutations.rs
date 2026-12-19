@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use bookkeeping_domain::review::ReviewStatus;
+use bookkeeping_domain::{purchase_payer::PurchasePayer, review::ReviewStatus};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -9,6 +9,7 @@ use crate::{
     },
     create_purchase_workflow::CreatePurchaseWorkflowCommand,
     post_purchase_entry::{PostPurchaseEntryCommand, PostPurchaseEntryResult},
+    simple_purchase::{CorrectRecordedPurchase, EditPendingPurchase, RecordSimplePurchase},
     workflow_failure::{WorkflowFailure, WorkflowRejection},
 };
 
@@ -36,6 +37,7 @@ pub struct ReviewPurchaseCommand {
     pub purchase_id: Uuid,
     pub expected_revision: i64,
     pub decision: ReviewPurchaseDecision,
+    pub payer: Option<PurchasePayer>,
     pub idempotency_key: String,
     pub request_fingerprint: [u8; 32],
 }
@@ -107,6 +109,21 @@ pub trait PurchaseMutationHandler: Send + Sync {
         &self,
         command: CreateAndPostPurchaseCommand,
     ) -> Result<CreateAndPostPurchaseResult, WorkflowFailure<WorkflowRejection, String>>;
+
+    async fn record_simple_purchase(
+        &self,
+        command: RecordSimplePurchase,
+    ) -> Result<CreatedPurchase, WorkflowFailure<WorkflowRejection, String>>;
+
+    async fn correct_recorded_purchase(
+        &self,
+        command: CorrectRecordedPurchase,
+    ) -> Result<Uuid, WorkflowFailure<WorkflowRejection, String>>;
+
+    async fn edit_pending_purchase(
+        &self,
+        command: EditPendingPurchase,
+    ) -> Result<CreatedPurchase, WorkflowFailure<WorkflowRejection, String>>;
 
     async fn post_purchase(
         &self,

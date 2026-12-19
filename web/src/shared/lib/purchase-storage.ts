@@ -1,7 +1,7 @@
 import { openDB, unwrap, type IDBPDatabase, type IDBPTransaction } from "idb";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import type { CreatePurchaseInput } from "../api";
+import type { CreatePurchaseInput, PurchaseMemberWeight, PurchaseRecordingInput } from "../api";
 
 import { errorMessage } from "./errors";
 import { isRecord } from "./guard";
@@ -15,12 +15,14 @@ export type PurchaseDraftItem = {
   categoryId: string;
   productVariantId?: string;
   allocations: Array<{ poolId: string; weight: number }>;
+  memberAllocations?: PurchaseMemberWeight[];
 };
 
 export type PurchaseDraft = {
   merchant: string;
   occurredAt: string;
   paymentAccountId?: string;
+  recording?: PurchaseRecordingInput;
   paymentAllocations?: Array<{ paymentAccountId: string; amountYen: string }>;
   paymentAutoTotal?: boolean;
   paymentAmountManuallyEdited?: boolean;
@@ -200,6 +202,7 @@ function migrateOutbox(value: unknown, key: IDBValidKey): Record<string, unknown
 function normalizePurchaseInput(input: CreatePurchaseInput): CreatePurchaseInput {
   const legacy = input as CreatePurchaseInput & { paymentAccountId?: string | null };
   const { paymentAccountId, ...canonical } = legacy;
+  if (canonical.recording) return { ...canonical, origin: input.origin ?? "MANUAL" };
   return {
     ...canonical,
     origin: input.origin ?? "MANUAL",

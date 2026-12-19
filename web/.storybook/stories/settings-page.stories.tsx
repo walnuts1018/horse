@@ -27,6 +27,29 @@ const connection = <T extends { id: string }>(...nodes: T[]) => ({
 });
 
 const graphQL = {
+  MemberAllocationDefaultsQuery: () => ({
+    memberAllocationDefaults: storyHousehold.members.map((member, index) => ({
+      memberId: member.id,
+      weight: index + 2,
+    })),
+  }),
+  SetMemberAllocationDefaultsMutation: ({ input }: Record<string, unknown>) => ({
+    setMemberAllocationDefaults: {
+      __typename: "SetMemberAllocationDefaultsSuccess",
+      effectiveFrom: (input as { effectiveFrom: string }).effectiveFrom,
+    },
+  }),
+  PaymentIdentifiersQuery: () => ({
+    paymentIdentifiers: [
+      {
+        id: "settings-story-payment-label",
+        label: "VISA •1234",
+        payer: "SHARED",
+        memberId: null,
+        usedByMemberId: storyViewerId,
+      },
+    ],
+  }),
   AccountBalancesQuery: () => ({
     accountBalances: storyHousehold.accounts.map((account, index) => ({
       accountId: account.id,

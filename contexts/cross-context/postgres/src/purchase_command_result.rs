@@ -1,4 +1,8 @@
-use bookkeeping_domain::review::ReviewStatus;
+use bookkeeping_application::purchase_search_query::{
+    MemberAllocationProjection, RecordedAdjustmentProjection,
+};
+use bookkeeping_domain::{purchase_payer::PurchasePayer, review::ReviewStatus};
+use bookkeeping_postgres::purchase_payer::{load_purchase_payer, load_purchase_payers};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl,
@@ -30,6 +34,8 @@ pub struct PurchaseCommandResult {
     pub remaining_refundable_amount_yen: i64,
     pub items: Vec<PurchaseItemCommandResult>,
     pub payments: Vec<PurchasePaymentCommandResult>,
+    pub payer: Option<PurchasePayer>,
+    pub recorded_adjustments: Vec<RecordedAdjustmentProjection>,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +64,7 @@ pub struct PurchaseItemCommandResult {
     pub printed_unit_price_quantity_denominator: Option<i64>,
     pub printed_unit_price_unit: Option<String>,
     pub allocations: Vec<PurchaseItemAllocationCommandResult>,
+    pub member_allocations: Vec<MemberAllocationProjection>,
     pub tags: Vec<(Uuid, String, bool, i64)>,
     pub remaining_refundable_amount_yen: i64,
 }
@@ -280,6 +287,8 @@ pub async fn load_purchase_command_result(
                 .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;
         }
     }
+    let mut member_allocations =
+        load_member_allocations(&mut conn, &[household_id], &[purchase_id]).await?;
     let mut item_results = Vec::with_capacity(item_rows.len());
     let mut total_yen = 0_i64;
     for row in item_rows {
@@ -309,6 +318,7 @@ pub async fn load_purchase_command_result(
             printed_unit_price_quantity_denominator: row.11,
             printed_unit_price_unit: row.12,
             allocations: allocations_by_item.remove(&row.0).unwrap_or_default(),
+            member_allocations: member_allocations.remove(&row.0).unwrap_or_default(),
             tags: tags_by_item.remove(&row.0).unwrap_or_default(),
             remaining_refundable_amount_yen,
         });
@@ -403,7 +413,15 @@ pub async fn load_purchase_command_result(
         .checked_add(correction_amount_yen)
         .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;
 
+    let payer = load_purchase_payer(&mut conn, household_id, purchase_id).await?;
+    let recorded_adjustments =
+        load_recorded_adjustments(&mut conn, &[household_id], &[purchase_id])
+            .await?
+            .remove(&purchase_id)
+            .unwrap_or_default();
     Ok(PurchaseCommandResult {
+        payer,
+        recorded_adjustments,
         id: purchase_id,
         household_id,
         occurred_at: base.0,
@@ -821,6 +839,7 @@ pub(crate) async fn load_purchase_command_results_on(
                 .push(source_kind);
         }
     }
+    let mut member_allocations = load_member_allocations(conn, household_ids, purchase_ids).await?;
     let mut items_by_purchase = std::collections::HashMap::new();
     for row in item_rows {
         let item_correction_total = item_correction_totals
@@ -849,11 +868,14 @@ pub(crate) async fn load_purchase_command_results_on(
                 printed_unit_price_quantity_denominator: row.13,
                 printed_unit_price_unit: row.14,
                 allocations: allocations_by_item.remove(&row.0).unwrap_or_default(),
+                member_allocations: member_allocations.remove(&row.0).unwrap_or_default(),
                 tags: tags_by_item.remove(&row.0).unwrap_or_default(),
                 remaining_refundable_amount_yen,
             });
     }
     let mut results = Vec::with_capacity(bases.len());
+    let mut payers = load_purchase_payers(conn, household_ids, purchase_ids).await?;
+    let mut adjustments = load_recorded_adjustments(conn, household_ids, purchase_ids).await?;
     for base in bases {
         let period_start = accounting_period_start(base.2)?;
         let status = match base.6.as_str() {
@@ -893,6 +915,8 @@ pub(crate) async fn load_purchase_command_results_on(
         source_kinds.sort();
         source_kinds.dedup();
         results.push(PurchaseCommandResult {
+            payer: payers.remove(&base.0),
+            recorded_adjustments: adjustments.remove(&base.0).unwrap_or_default(),
             id: base.0,
             household_id: base.1,
             occurred_at: base.2,
@@ -917,6 +941,75 @@ pub(crate) async fn load_purchase_command_results_on(
         });
     }
     Ok(results)
+}
+
+async fn load_recorded_adjustments(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_ids: &[Uuid],
+    purchase_ids: &[Uuid],
+) -> Result<
+    std::collections::HashMap<Uuid, Vec<RecordedAdjustmentProjection>>,
+    PurchaseCommandResultError,
+> {
+    use public::recorded_purchase_adjustments::dsl as a;
+    let rows = a::recorded_purchase_adjustments
+        .filter(a::household_id.eq_any(household_ids))
+        .filter(a::purchase_id.eq_any(purchase_ids))
+        .order((a::purchase_id, a::occurred_at, a::operation_id))
+        .select((
+            a::purchase_id,
+            a::operation_id,
+            a::occurred_at,
+            a::reason,
+            a::amount_delta_yen,
+        ))
+        .load::<(Uuid, Uuid, DateTime<Utc>, String, i64)>(conn)
+        .await?;
+    let mut result = std::collections::HashMap::<Uuid, Vec<RecordedAdjustmentProjection>>::new();
+    for (purchase, id, occurred_at, reason, amount_delta_yen) in rows {
+        let entries = result.entry(purchase).or_default();
+        if let Some(last) = entries.last_mut().filter(|entry| entry.id == id) {
+            last.amount_delta_yen = last
+                .amount_delta_yen
+                .checked_add(amount_delta_yen)
+                .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;
+        } else {
+            entries.push(RecordedAdjustmentProjection {
+                id,
+                occurred_at,
+                reason,
+                amount_delta_yen,
+            });
+        }
+    }
+    Ok(result)
+}
+
+async fn load_member_allocations(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_ids: &[Uuid],
+    purchase_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, Vec<MemberAllocationProjection>>, DieselError> {
+    use public::purchase_item_member_allocations::dsl as a;
+    let rows = a::purchase_item_member_allocations
+        .filter(a::household_id.eq_any(household_ids))
+        .filter(a::purchase_id.eq_any(purchase_ids))
+        .order((a::item_id, a::member_id))
+        .select((a::item_id, a::member_id, a::weight, a::amount_yen))
+        .load::<(Uuid, Uuid, i32, i64)>(conn)
+        .await?;
+    let mut by_item = std::collections::HashMap::<_, Vec<_>>::new();
+    for (id, member_id, weight, amount_yen) in rows {
+        by_item
+            .entry(id)
+            .or_default()
+            .push(MemberAllocationProjection {
+                member_id,
+                weight,
+                amount_yen,
+            });
+    }
+    Ok(by_item)
 }
 
 pub async fn load_purchase_household_id(

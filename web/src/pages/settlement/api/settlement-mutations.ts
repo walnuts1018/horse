@@ -1,62 +1,20 @@
-import type { GraphQLTaggedNode, MutationParameters } from "relay-runtime";
-
-import { commitMutation, graphql } from "react-relay";
+import { graphql } from "react-relay";
 
 import {
-  getRelayEnvironment,
+  assertGraphQLMutationSuccess,
+  commitGraphQLMutation,
+  commitGraphQLMutationResult,
   type SettlementClosePeriodMutation,
   type SettlementRecordFundingMutation,
   type SettlementRecordRepaymentMutation,
+  type SettlementRecordSharedDepositMutation,
   type SettlementRecordTransferMutation,
 } from "../../../shared/api";
 
-type MutationResult = {
-  __typename: string;
-  message?: string | null;
-  result?: unknown;
-};
-
-function commitSettlementMutation<TOperation extends MutationParameters>(
-  mutation: GraphQLTaggedNode,
-  variables: TOperation["variables"],
-  readResult: (response: TOperation["response"]) => MutationResult,
-  successType: string,
-  failureMessage: string,
-): Promise<void> {
-  return new Promise((resolve, reject) =>
-    commitMutation<TOperation>(getRelayEnvironment(), {
-      mutation,
-      variables,
-      onCompleted: (response, errors) => {
-        if (errors?.length) {
-          reject(new Error(errors[0]?.message ?? "GraphQLエラーが発生しました"));
-          return;
-        }
-        const result = readResult(response);
-        switch (result.__typename) {
-          case successType:
-            if (result.result == null) {
-              reject(new Error(failureMessage));
-              return;
-            }
-            resolve();
-            return;
-          case "MutationError":
-            reject(new Error(result.message ?? failureMessage));
-            return;
-          default:
-            reject(new Error(`未対応の精算結果です: ${result.__typename}`));
-        }
-      },
-      onError: reject,
-    }),
-  );
-}
-
-export function recordSettlementFunding(
+export async function recordSettlementFunding(
   input: SettlementRecordFundingMutation["variables"]["input"],
 ): Promise<void> {
-  return commitSettlementMutation<SettlementRecordFundingMutation>(
+  await commitGraphQLMutationResult<SettlementRecordFundingMutation, unknown>(
     recordSettlementFundingMutation,
     { input },
     (response) => response.recordFunding,
@@ -65,10 +23,41 @@ export function recordSettlementFunding(
   );
 }
 
-export function closeSettlementPeriod(
+export async function recordSharedDeposit(
+  input: SettlementRecordSharedDepositMutation["variables"]["input"],
+): Promise<void> {
+  await commitGraphQLMutation<SettlementRecordSharedDepositMutation, void>(
+    recordSharedDepositMutation,
+    { input },
+    (response) => {
+      assertGraphQLMutationSuccess(
+        response.recordSharedDeposit,
+        "RecordSharedDepositSuccess",
+        "入金を記録できませんでした",
+      );
+    },
+  );
+}
+
+const recordSharedDepositMutation = graphql`
+  mutation SettlementRecordSharedDepositMutation($input: RecordSharedDepositInput!) {
+    recordSharedDeposit(input: $input) {
+      __typename
+      ... on RecordSharedDepositSuccess {
+        depositId
+      }
+      ... on RecordFundingUserError {
+        code
+        message
+      }
+    }
+  }
+`;
+
+export async function closeSettlementPeriod(
   input: SettlementClosePeriodMutation["variables"]["input"],
 ): Promise<void> {
-  return commitSettlementMutation<SettlementClosePeriodMutation>(
+  await commitGraphQLMutationResult<SettlementClosePeriodMutation, unknown>(
     closeSettlementPeriodMutation,
     { input },
     (response) => response.closePeriod,
@@ -77,10 +66,10 @@ export function closeSettlementPeriod(
   );
 }
 
-export function recordSettlementTransfer(
+export async function recordSettlementTransfer(
   input: SettlementRecordTransferMutation["variables"]["input"],
 ): Promise<void> {
-  return commitSettlementMutation<SettlementRecordTransferMutation>(
+  await commitGraphQLMutationResult<SettlementRecordTransferMutation, unknown>(
     recordSettlementTransferMutation,
     { input },
     (response) => response.recordTransfer,
@@ -89,10 +78,10 @@ export function recordSettlementTransfer(
   );
 }
 
-export function recordSettlementRepayment(
+export async function recordSettlementRepayment(
   input: SettlementRecordRepaymentMutation["variables"]["input"],
 ): Promise<void> {
-  return commitSettlementMutation<SettlementRecordRepaymentMutation>(
+  await commitGraphQLMutationResult<SettlementRecordRepaymentMutation, unknown>(
     recordSettlementRepaymentMutation,
     { input },
     (response) => response.recordRepayment,

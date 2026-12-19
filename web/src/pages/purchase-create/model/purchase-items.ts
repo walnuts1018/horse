@@ -2,6 +2,7 @@ import type { CreatePurchaseInput } from "../../../shared/api";
 import type { PurchaseDraft, PurchaseDraftItem } from "../../../shared/lib";
 
 import { parseQuantity } from "../../../shared/lib";
+import { positiveMemberWeights } from "./purchase-recording";
 
 export type PurchaseItemsValue = {
   itemName: string;
@@ -63,16 +64,23 @@ export function restorePurchaseItemsValue(
   };
 }
 
-export function convertPurchaseItems(items: PurchaseDraftItem[]): CreatePurchaseInput["items"] {
+export function convertPurchaseItems(
+  items: PurchaseDraftItem[],
+  useMemberAllocations = false,
+): CreatePurchaseInput["items"] {
   return items.map((item) => {
     const quantity = parseQuantity(item.quantity ?? "", item.quantityUnit ?? "");
     return {
       name: item.name,
       amountYen: Number(item.amount),
       categoryId: item.categoryId || null,
-      allocations: item.allocations.length
-        ? item.allocations.filter((allocation) => allocation.weight > 0)
-        : null,
+      ...(useMemberAllocations
+        ? { memberAllocations: positiveMemberWeights(item.memberAllocations) }
+        : {
+            allocations: item.allocations.length
+              ? item.allocations.filter((allocation) => allocation.weight > 0)
+              : null,
+          }),
       productVariantId: item.productVariantId || null,
       ...(quantity
         ? {

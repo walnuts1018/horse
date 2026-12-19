@@ -45,6 +45,9 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     }
     let graphql_schema = schema(
         horse_graphql_api::Ports {
+            payment_identifiers: Arc::new(
+                bookkeeping_postgres::payment_identifiers::PostgresPaymentIdentifiers::new(pool.clone()),
+            ),
             account_history_query: Arc::new(
                 bookkeeping_postgres::account_history_query::PostgresAccountHistoryQuery::new(
                     pool.clone(),
@@ -120,6 +123,9 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 policy_postgres::set_pool_funding_rule::PostgresSetPoolFundingRuleHandler::new(
                     pool.clone(),
                 ),
+            ),
+            member_allocation_defaults: Arc::new(
+                household_postgres::member_allocation::PostgresMemberAllocationDefaults::new(pool.clone()),
             ),
             set_default_allocation: Arc::new(
                 household_postgres::set_default_allocation::PostgresDefaultAllocationHandler::new(

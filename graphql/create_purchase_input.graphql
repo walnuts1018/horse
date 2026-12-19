@@ -6,6 +6,7 @@ input CreatePurchaseInput {
   merchant: String!
   origin: PurchaseOrigin
   paymentAllocations: [CreatePurchasePaymentInput!]
+  recording: PurchaseRecordingInput
   sourceDocumentId: ID
   sourceReference: String
   receiptCandidateId: String
@@ -21,6 +22,7 @@ input PurchaseItemInput {
   categoryId: ID @nodeID(of: "Category")
   productVariantId: ID @nodeID(of: "ProductVariant")
   allocations: [CreatePurchaseAllocationInput!]
+  memberAllocations: [MemberAllocationInput!]
 }
 
 input CreatePurchasePaymentInput {
@@ -42,4 +44,22 @@ input CreatePurchasePrintedUnitPriceInput {
 input CreatePurchaseAllocationInput {
   poolId: ID! @nodeID(of: "Pool")
   weight: Long!
+}
+
+
+enum PurchasePayerKind {
+  MEMBER
+  SHARED
+  UNKNOWN
+}
+
+input PurchasePayerInput {
+  kind: PurchasePayerKind!
+  memberId: ID @nodeID(of: "Member")
+}
+
+input PurchaseRecordingInput {
+  payer: PurchasePayerInput
+  paymentIdentifier: String
+  memberAllocations: [MemberAllocationInput!]
 }

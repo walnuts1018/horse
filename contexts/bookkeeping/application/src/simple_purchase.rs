@@ -1,0 +1,42 @@
+use bookkeeping_domain::{purchase_commands::CreatePurchaseCommand, purchase_payer::PurchasePayer};
+use uuid::Uuid;
+
+pub struct SimplePurchaseDetails {
+    pub payer: Option<PurchasePayer>,
+    pub payment_identifier: Option<String>,
+    pub allocations: Vec<(Uuid, i32)>,
+    pub item_allocations: Vec<Vec<(Uuid, i32)>>,
+}
+
+pub struct RecordSimplePurchase {
+    pub actor_id: Uuid,
+    pub household_id: Uuid,
+    pub idempotency_key: String,
+    pub request_fingerprint: [u8; 32],
+    pub purchase: CreatePurchaseCommand,
+    pub details: SimplePurchaseDetails,
+}
+
+#[derive(Clone, Copy)]
+pub enum SimplePurchaseMode {
+    ConfirmedByUser,
+    AwaitingReview,
+}
+
+pub struct EditPendingPurchase {
+    pub submitted: RecordSimplePurchase,
+    pub expected_revision: i64,
+}
+
+pub struct CorrectRecordedPurchase {
+    pub actor_id: Uuid,
+    pub household_id: Uuid,
+    pub purchase_id: Uuid,
+    pub expected_revision: i64,
+    pub idempotency_key: String,
+    pub request_fingerprint: [u8; 32],
+    pub replacement_total_yen: i64,
+    pub payer: Option<PurchasePayer>,
+    pub member_weights: Vec<(Uuid, i32)>,
+    pub reason: String,
+}

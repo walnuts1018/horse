@@ -1,0 +1,385 @@
+use std::collections::BTreeMap;
+
+use bookkeeping_application::{
+    simple_purchase::CorrectRecordedPurchase,
+    ui_changes::purchase_updated,
+    workflow_failure::{WorkflowFailure, WorkflowRejection},
+};
+use bookkeeping_domain::{
+    AllocationShares, AllocationWeight, MAX_YEN, Yen, allocate, purchase_payer::PurchasePayer,
+};
+use bookkeeping_postgres::{period_lock::is_period_frozen, purchase_payer::load_purchase_payer};
+use chrono::{DateTime, Datelike, FixedOffset, Utc};
+use diesel::{ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl, insert_into, update};
+use diesel_async::RunQueryDsl;
+use horse_authorization::{Operation, authorize};
+use horse_postgres_common::{
+    AsyncPgConnection, PgPool, TransactionError, insert_ui_change, with_transaction,
+};
+use uuid::Uuid;
+
+use crate::schema::public::{
+    idempotency_records as idem, purchase_item_member_allocations as shares,
+    purchase_member_allocation_weights as default_weights, purchases,
+    recorded_purchase_adjustment_member_deltas as member_deltas,
+    recorded_purchase_adjustments as adjustments,
+};
+
+type TxError = TransactionError<WorkflowFailure<WorkflowRejection, String>>;
+type MoneyByMember = BTreeMap<Uuid, i64>;
+type MoneyByPayer = BTreeMap<Option<Uuid>, i64>;
+
+pub async fn correct_recorded_purchase(
+    pool: &PgPool,
+    command: CorrectRecordedPurchase,
+) -> Result<Uuid, WorkflowFailure<WorkflowRejection, String>> {
+    with_transaction(pool, move |conn| Box::pin(correct(conn, command)))
+        .await
+        .map_err(|error| match error {
+            TransactionError::Workflow(error) => error,
+            TransactionError::Database(error) => WorkflowFailure::Infrastructure(error.to_string()),
+            TransactionError::Pool(error) => WorkflowFailure::Infrastructure(error.to_string()),
+        })
+}
+
+async fn correct(
+    conn: &mut AsyncPgConnection,
+    input: CorrectRecordedPurchase,
+) -> Result<Uuid, TxError> {
+    const OPERATION: &str = "correct_recorded_purchase";
+    let household = input.household_id;
+    let purchase = input.purchase_id;
+    let actor = input.actor_id;
+    let reason = input.reason.trim();
+    if input.expected_revision < 1
+        || !(0..=MAX_YEN).contains(&input.replacement_total_yen)
+        || !(1..=500).contains(&reason.chars().count())
+        || !(1..=200).contains(&input.idempotency_key.len())
+        || input.idempotency_key.trim() != input.idempotency_key
+        || input.idempotency_key.chars().any(char::is_control)
+    {
+        return Err(invalid());
+    }
+    if !household_postgres::household_access::lock_household_for_share(conn, household).await? {
+        return Err(not_found());
+    }
+    let role =
+        household_postgres::household_access::active_member_role(conn, household, actor).await?;
+    authorize(role.as_deref(), Operation::FinancialData).map_err(|_| not_found())?;
+
+    let operation_id = Uuid::now_v7();
+    let purchase_record = purchases::table
+        .find(purchase)
+        .filter(purchases::household_id.eq(household))
+        .for_update()
+        .select((
+            purchases::revision,
+            purchases::status,
+            purchases::review_status,
+            purchases::occurred_at,
+        ))
+        .first::<(i64, String, String, DateTime<Utc>)>(conn)
+        .await
+        .optional()?
+        .ok_or_else(not_found)?;
+    let initial_payer = load_purchase_payer(conn, household, purchase)
+        .await?
+        .ok_or_else(not_found)?;
+    let inserted = insert_into(idem::table)
+        .values((
+            idem::household_id.eq(household),
+            idem::operation.eq(OPERATION),
+            idem::key.eq(&input.idempotency_key),
+            idem::request_fingerprint.eq(input.request_fingerprint.as_slice()),
+            idem::resource_kind.eq("recorded_purchase_adjustment"),
+            idem::resource_id.eq(operation_id),
+        ))
+        .on_conflict_do_nothing()
+        .execute(conn)
+        .await?;
+    if inserted == 0 {
+        let (fingerprint, prior_operation) = idem::table
+            .find((household, OPERATION, &input.idempotency_key))
+            .select((idem::request_fingerprint, idem::resource_id))
+            .first::<(Vec<u8>, Uuid)>(conn)
+            .await?;
+        if fingerprint.as_slice() != input.request_fingerprint {
+            return Err(conflict());
+        }
+        return Ok(prior_operation);
+    }
+
+    let now = Utc::now();
+    let period = now
+        .with_timezone(&FixedOffset::east_opt(9 * 3600).expect("valid Tokyo offset"))
+        .date_naive()
+        .with_day(1)
+        .ok_or_else(invalid)?;
+    if purchase_record.0 != input.expected_revision
+        || purchase_record.1 != "POSTED"
+        || purchase_record.2 != "confirmed"
+        || purchase_record.3 > now
+        || is_period_frozen(conn, household, period).await?
+    {
+        return Err(conflict());
+    }
+
+    let (current_payer, current_members, current_total) =
+        effective_balances(conn, household, purchase, initial_payer).await?;
+    let selected_payer = input.payer.unwrap_or(current_payer);
+    let selected_account = payer_key(selected_payer)?;
+    if let Some(PurchasePayer::Member(member_id)) = input.payer
+        && household_postgres::household_access::active_member_role(conn, household, member_id)
+            .await?
+            .is_none()
+    {
+        return Err(invalid());
+    }
+    let corrected_members = replacement_shares(conn, &input, &current_members).await?;
+    if current_total == input.replacement_total_yen
+        && (current_total == 0
+            || current_payer == selected_payer && current_members == corrected_members)
+    {
+        return Err(invalid());
+    }
+    let adjustment = AdjustmentContext {
+        household,
+        purchase,
+        actor,
+        operation_id,
+        occurred_at: now,
+        reason,
+    };
+    if current_total > 0 {
+        add_delta(
+            conn,
+            &adjustment,
+            payer_key(current_payer)?,
+            -current_total,
+            current_members
+                .into_iter()
+                .map(|(member, amount)| (member, -amount)),
+        )
+        .await?;
+    }
+    if input.replacement_total_yen > 0 {
+        add_delta(
+            conn,
+            &adjustment,
+            selected_account,
+            input.replacement_total_yen,
+            corrected_members,
+        )
+        .await?;
+    }
+
+    let revision = purchase_record.0.checked_add(1).ok_or_else(invalid)?;
+    update(purchases::table.find(purchase))
+        .set((
+            purchases::updated_at.eq(now),
+            purchases::revision.eq(revision),
+        ))
+        .execute(conn)
+        .await?;
+    insert_ui_change(
+        conn,
+        household,
+        purchase,
+        revision,
+        actor,
+        now,
+        purchase_updated(["corrections"]),
+    )
+    .await?;
+    Ok(operation_id)
+}
+
+async fn effective_balances(
+    conn: &mut AsyncPgConnection,
+    household: Uuid,
+    purchase: Uuid,
+    initial_payer: PurchasePayer,
+) -> Result<(PurchasePayer, MoneyByMember, i64), TxError> {
+    let initial_members = shares::table
+        .filter(shares::household_id.eq(household))
+        .filter(shares::purchase_id.eq(purchase))
+        .select((shares::member_id, shares::amount_yen))
+        .load::<(Uuid, i64)>(conn)
+        .await?;
+    let original_total = initial_members
+        .iter()
+        .map(|(_, amount)| *amount)
+        .sum::<i64>();
+    let delta_members = member_deltas::table
+        .inner_join(adjustments::table.on(adjustments::id.eq(member_deltas::adjustment_id)))
+        .filter(member_deltas::household_id.eq(household))
+        .filter(adjustments::purchase_id.eq(purchase))
+        .select((member_deltas::member_id, member_deltas::amount_delta_yen))
+        .load::<(Uuid, i64)>(conn)
+        .await?;
+    let mut members = MoneyByMember::new();
+    for (member, amount) in initial_members.into_iter().chain(delta_members) {
+        add_amount(&mut members, member, amount)?;
+    }
+
+    let rows = adjustments::table
+        .filter(adjustments::household_id.eq(household))
+        .filter(adjustments::purchase_id.eq(purchase))
+        .select((adjustments::payer_member_id, adjustments::amount_delta_yen))
+        .load::<(Option<Uuid>, i64)>(conn)
+        .await?;
+    let mut payers = MoneyByPayer::from([(payer_key(initial_payer)?, original_total)]);
+    for (member, amount) in rows {
+        add_amount(&mut payers, member, amount)?;
+    }
+    members.retain(|_, amount| *amount != 0);
+    payers.retain(|_, amount| *amount != 0);
+    let total = members.values().try_fold(0_i64, |total, amount| {
+        if *amount < 0 {
+            return Err(conflict());
+        }
+        total.checked_add(*amount).ok_or_else(conflict)
+    })?;
+    let payer = match payers.into_iter().collect::<Vec<_>>().as_slice() {
+        [] if total == 0 => initial_payer,
+        [(Some(id), amount)] if *amount == total && total > 0 => PurchasePayer::Member(*id),
+        [(None, amount)] if *amount == total && total > 0 => PurchasePayer::Shared,
+        _ => return Err(conflict()),
+    };
+    Ok((payer, members, total))
+}
+
+async fn replacement_shares(
+    conn: &mut AsyncPgConnection,
+    input: &CorrectRecordedPurchase,
+    current: &MoneyByMember,
+) -> Result<MoneyByMember, TxError> {
+    if input.replacement_total_yen == 0 {
+        return Ok(MoneyByMember::new());
+    }
+    let weights = if !input.member_weights.is_empty() {
+        let mut weights = Vec::with_capacity(input.member_weights.len());
+        for (id, weight) in &input.member_weights {
+            if household_postgres::household_access::active_member_role(
+                conn,
+                input.household_id,
+                *id,
+            )
+            .await?
+            .is_none()
+            {
+                return Err(invalid());
+            }
+            weights.push((*id, i64::from(*weight)));
+        }
+        weights
+    } else if !current.is_empty() {
+        current
+            .iter()
+            .map(|(&member, &amount)| (member, amount))
+            .collect()
+    } else {
+        default_weights::table
+            .filter(default_weights::household_id.eq(input.household_id))
+            .filter(default_weights::purchase_id.eq(input.purchase_id))
+            .select((default_weights::member_id, default_weights::weight))
+            .load::<(Uuid, i32)>(conn)
+            .await?
+            .into_iter()
+            .map(|(member, weight)| (member, i64::from(weight)))
+            .collect()
+    };
+    let weights = weights
+        .into_iter()
+        .map(|(id, weight)| {
+            AllocationWeight::new(id, u64::try_from(weight).map_err(|_| invalid())?)
+                .map_err(|_| invalid())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let shares = AllocationShares::new(weights).map_err(|_| invalid())?;
+    Ok(allocate(
+        Yen::new(input.replacement_total_yen).map_err(|_| invalid())?,
+        &shares,
+    )
+    .into_iter()
+    .filter_map(|share| {
+        let amount = share.amount().value();
+        (amount > 0).then(|| (*share.id(), amount))
+    })
+    .collect())
+}
+
+struct AdjustmentContext<'a> {
+    household: Uuid,
+    purchase: Uuid,
+    actor: Uuid,
+    operation_id: Uuid,
+    occurred_at: DateTime<Utc>,
+    reason: &'a str,
+}
+
+async fn add_delta(
+    conn: &mut AsyncPgConnection,
+    context: &AdjustmentContext<'_>,
+    payer: Option<Uuid>,
+    amount: i64,
+    members: impl IntoIterator<Item = (Uuid, i64)>,
+) -> Result<(), TxError> {
+    let id = Uuid::now_v7();
+    insert_into(adjustments::table)
+        .values((
+            adjustments::id.eq(id),
+            adjustments::operation_id.eq(context.operation_id),
+            adjustments::household_id.eq(context.household),
+            adjustments::purchase_id.eq(context.purchase),
+            adjustments::occurred_at.eq(context.occurred_at),
+            adjustments::payer_kind.eq(if payer.is_some() { "MEMBER" } else { "SHARED" }),
+            adjustments::payer_member_id.eq(payer),
+            adjustments::amount_delta_yen.eq(amount),
+            adjustments::reason.eq(context.reason),
+            adjustments::created_by.eq(context.actor),
+        ))
+        .execute(conn)
+        .await?;
+
+    let rows: Vec<_> = members
+        .into_iter()
+        .filter(|(_, amount)| *amount != 0)
+        .map(|(member, amount)| {
+            (
+                member_deltas::household_id.eq(context.household),
+                member_deltas::adjustment_id.eq(id),
+                member_deltas::member_id.eq(member),
+                member_deltas::amount_delta_yen.eq(amount),
+            )
+        })
+        .collect();
+    insert_into(member_deltas::table)
+        .values(rows)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+fn payer_key(payer: PurchasePayer) -> Result<Option<Uuid>, TxError> {
+    match payer {
+        PurchasePayer::Member(member) => Ok(Some(member)),
+        PurchasePayer::Shared => Ok(None),
+        PurchasePayer::Unknown => Err(invalid()),
+    }
+}
+
+fn add_amount<K: Ord>(totals: &mut BTreeMap<K, i64>, id: K, amount: i64) -> Result<(), TxError> {
+    let value = totals.entry(id).or_default();
+    *value = value.checked_add(amount).ok_or_else(conflict)?;
+    Ok(())
+}
+fn invalid() -> TxError {
+    TransactionError::Workflow(WorkflowFailure::Decision(WorkflowRejection::InvalidInput))
+}
+fn conflict() -> TxError {
+    TransactionError::Workflow(WorkflowFailure::Conflict)
+}
+fn not_found() -> TxError {
+    TransactionError::Workflow(WorkflowFailure::NotFound)
+}

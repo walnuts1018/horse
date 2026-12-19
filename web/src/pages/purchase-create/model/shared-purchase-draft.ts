@@ -1,4 +1,36 @@
 import { isRecord, type PurchaseDraft, type PurchaseDraftItem } from "../../../shared/lib";
+import { maxMemberWeight } from "./purchase-recording";
+
+function isMemberAllocations(value: unknown) {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.every(
+        (entry) =>
+          isRecord(entry) &&
+          typeof entry.memberId === "string" &&
+          typeof entry.weight === "number" &&
+          Number.isInteger(entry.weight) &&
+          entry.weight >= 0 &&
+          entry.weight <= maxMemberWeight,
+      ))
+  );
+}
+
+function isRecording(value: unknown) {
+  if (value === undefined) return true;
+  if (!isRecord(value) || !isMemberAllocations(value.memberAllocations)) return false;
+  if (value.paymentIdentifier !== undefined && typeof value.paymentIdentifier !== "string")
+    return false;
+  const payer = value.payer;
+  return (
+    payer === undefined ||
+    (isRecord(payer) &&
+      (payer.kind === "MEMBER"
+        ? typeof payer.memberId === "string" && payer.memberId.length > 0
+        : (payer.kind === "SHARED" || payer.kind === "UNKNOWN") && payer.memberId === undefined))
+  );
+}
 
 function isDraftItem(value: unknown): value is PurchaseDraftItem {
   return (
@@ -10,6 +42,7 @@ function isDraftItem(value: unknown): value is PurchaseDraftItem {
     (value.quantityUnit === undefined || typeof value.quantityUnit === "string") &&
     typeof value.categoryId === "string" &&
     (value.productVariantId === undefined || typeof value.productVariantId === "string") &&
+    isMemberAllocations(value.memberAllocations) &&
     Array.isArray(value.allocations) &&
     value.allocations.every(
       (allocation) =>
@@ -43,6 +76,7 @@ function isSharedPurchaseDraft(value: unknown): value is PurchaseDraft {
     typeof value.categoryId === "string" &&
     Array.isArray(value.items) &&
     value.items.every(isDraftItem) &&
+    isRecording(value.recording) &&
     (value.paymentAccountId === undefined || typeof value.paymentAccountId === "string") &&
     (value.selectedProductVariantId === undefined ||
       typeof value.selectedProductVariantId === "string") &&

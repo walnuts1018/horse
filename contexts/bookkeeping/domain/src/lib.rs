@@ -12,6 +12,7 @@ mod money;
 mod period;
 mod purchase;
 pub mod purchase_commands;
+pub mod purchase_payer;
 pub mod record_transfer;
 pub mod review;
 mod settlement;

@@ -264,14 +264,31 @@ impl<P: super::settlement_preview::PolicySettlementData> ClosePeriodOperations
                 })
             })
             .collect::<Result<Vec<_>, ClosePeriodPersistenceError>>()?;
-        let previews = super::settlement_preview::calculate_preview_with_connection(
-            &mut *self.conn,
-            &self.household_id.to_string(),
-            &self.period,
-            self.policy,
+        let actuals = crate::actual_settlement::load_actuals(
+            self.conn,
+            self.household_id,
+            self.period_start,
+            self.period_end,
         )
         .await
         .map_err(|_| ClosePeriodPersistenceError::SettlementPreview)?;
+        let previews = if actuals.canonical {
+            let members = self
+                .policy
+                .household_members_for_settlement(self.conn, self.household_id)
+                .await?;
+            crate::actual_settlement::preview_amounts(&actuals, members)
+                .map_err(|_| ClosePeriodPersistenceError::SettlementPreview)?
+        } else {
+            super::settlement_preview::calculate_preview_with_connection(
+                &mut *self.conn,
+                &self.household_id.to_string(),
+                &self.period,
+                self.policy,
+            )
+            .await
+            .map_err(|_| ClosePeriodPersistenceError::SettlementPreview)?
+        };
         let settlements = previews
             .into_iter()
             .map(|line| {

@@ -1,0 +1,178 @@
+import { Dialog } from "@base-ui/react/dialog";
+import { Plus, X } from "lucide-react";
+import { useRef } from "react";
+
+import type { Household } from "../../../shared/api";
+import type { SettlementWithEvidence } from "../api/read-settlement";
+import type { useSettlementFunding } from "../model/settlement-funding";
+
+import { japanMonth } from "../../../shared/lib";
+import { InlineError } from "../../../shared/ui";
+import {
+  formatSettlementYen,
+  normalizeSettlementYen,
+  parseSettlementYen,
+  settlementPeriodLabel,
+} from "../model/settlement-view";
+
+export function SettlementDeposits({
+  household,
+  funding,
+  pending,
+  settlement,
+}: {
+  household: Household;
+  funding: ReturnType<typeof useSettlementFunding>;
+  pending: boolean;
+  settlement: Pick<SettlementWithEvidence, "actuals" | "period"> | null;
+}) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const retries = household.members.flatMap((member) => {
+    const intent = funding.pendingFunding[member.id];
+    return intent ? [{ member, intent }] : [];
+  });
+  const canStart = funding.isOpen && household.members.length > 0;
+  const actuals = settlement?.actuals.members ?? [];
+  const allMembersHaveRetries = retries.length >= household.members.length;
+  if (!canStart && !retries.length && !funding.entryOpen && !actuals.length) return null;
+
+  return (
+    <section className="panel settlement-deposits" aria-labelledby="settlement-deposits">
+      <div className="settlement-deposits-heading">
+        <h2 id="settlement-deposits">共用への入金</h2>
+        <Dialog.Root
+          open={funding.entryOpen}
+          onOpenChange={(open) => {
+            if (!pending) funding.setEntryOpen(open);
+          }}
+        >
+          {canStart && (
+            <Dialog.Trigger
+              className="button button-primary"
+              type="button"
+              disabled={pending || allMembersHaveRetries}
+            >
+              <Plus size={16} aria-hidden="true" />
+              入金を記録
+            </Dialog.Trigger>
+          )}
+          <Dialog.Portal>
+            <Dialog.Backdrop className="dialog-backdrop" />
+            <Dialog.Popup className="dialog-popup settlement-deposit-dialog" initialFocus={title}>
+              <div className="dialog-header">
+                <Dialog.Title ref={title} tabIndex={-1}>
+                  共用への入金
+                </Dialog.Title>
+                <Dialog.Close
+                  className="icon-button"
+                  render={<button type="button" aria-label="閉じる" disabled={pending} />}
+                >
+                  <X size={18} aria-hidden="true" />
+                </Dialog.Close>
+              </div>
+              <form
+                className="dialog-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!pending && funding.canSubmit) void funding.record();
+                }}
+              >
+                <label className="settlement-account-select">
+                  <span>入金した人</span>
+                  <select
+                    value={funding.memberId}
+                    disabled={pending}
+                    required
+                    onChange={(event) =>
+                      funding.patchDraft({ memberId: event.currentTarget.value })
+                    }
+                  >
+                    <option value="" disabled>
+                      選択してください
+                    </option>
+                    {household.members.map(({ id, displayName }) => (
+                      <option key={id} value={id} disabled={Boolean(funding.pendingFunding[id])}>
+                        {displayName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="settlement-account-select">
+                  <span>入金日</span>
+                  <input
+                    type="date"
+                    required
+                    min={`${settlement?.period ?? japanMonth(new Date())}-01`}
+                    max={funding.maxDate}
+                    value={funding.date}
+                    disabled={pending}
+                    onChange={(event) => funding.patchDraft({ date: event.currentTarget.value })}
+                  />
+                </label>
+                <label className="settlement-account-select">
+                  <span>入金額</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    value={funding.amount}
+                    aria-invalid={
+                      funding.amount !== "" && parseSettlementYen(funding.amount) === null
+                    }
+                    disabled={pending}
+                    onChange={(event) =>
+                      funding.patchDraft({
+                        amount: normalizeSettlementYen(event.currentTarget.value),
+                      })
+                    }
+                  />
+                </label>
+                {funding.entryError && <InlineError message={funding.entryError} />}
+                <div className="settlement-deposit-submit">
+                  <button
+                    className="button button-primary"
+                    type="submit"
+                    disabled={pending || !funding.canSubmit}
+                  >
+                    {pending ? "記録中…" : "入金を記録"}
+                  </button>
+                </div>
+              </form>
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      </div>
+      {actuals.length > 0 && (
+        <dl className="settlement-deposit-actuals" aria-label="メンバー別の入金実績">
+          {actuals.map(({ memberId, memberName, sharedDepositsYen }) => (
+            <div key={memberId}>
+              <dt>{memberName}</dt>
+              <dd className="settlement-number">{formatSettlementYen(sharedDepositsYen)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {retries.length > 0 && (
+        <ul className="settlement-retries" aria-label="未送信の入金">
+          {retries.map(({ member, intent }) => (
+            <li key={member.id}>
+              <div>
+                <b>{member.displayName}</b>
+                <span>{settlementPeriodLabel(japanMonth(new Date(intent.input.occurredAt)))}</span>
+              </div>
+              <b className="settlement-number">{formatSettlementYen(intent.input.amountYen)}</b>
+              <button
+                className="button button-soft"
+                type="button"
+                disabled={pending}
+                onClick={() => void funding.retry(member.id)}
+              >
+                入金を再試行
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

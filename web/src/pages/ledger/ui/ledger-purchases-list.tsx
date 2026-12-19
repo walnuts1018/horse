@@ -4,13 +4,15 @@ import type { Household, Purchase } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
 
 import { useHouseholdPurchases } from "../../../entities/purchase";
-import { formatYen } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
+import { formatTokyoDateTimeLocal, formatYen } from "../../../shared/lib";
+import { InlineError, useConfirm } from "../../../shared/ui";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
 import { getRemainingRefundAmount } from "../model/purchase-correction";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
 import { usePurchaseEvidence } from "../model/use-purchase-evidence";
+import { CorrectRecordedPurchaseForm } from "./correct-recorded-purchase-form";
+import { EditPendingPurchaseForm } from "./edit-pending-purchase-form";
 import { PurchaseCorrection } from "./purchase-correction";
 import { PurchaseEditForm } from "./purchase-edit-form";
 import { PurchaseEvidence } from "./purchase-evidence";
@@ -62,6 +64,7 @@ export function LedgerPurchasesList({
   hasNextPage,
   loadMore,
   onAdd,
+  onUnsavedChanges,
 }: {
   household: Household;
   purchases: Purchase[];
@@ -83,8 +86,32 @@ export function LedgerPurchasesList({
   hasNextPage: boolean;
   loadMore: () => void;
   onAdd?: () => void;
+  onUnsavedChanges?: (dirty: boolean) => void;
 }) {
   const expandedToggle = useRef<HTMLButtonElement>(null);
+  const [editingPending, setEditingPending] = useState<string | null>(null);
+  const [adjusting, setAdjusting] = useState<string | null>(null);
+  const [editingRecordedDirty, setEditingRecordedDirty] = useState(false);
+  const confirm = useConfirm();
+  useEffect(() => {
+    onUnsavedChanges?.(editingRecordedDirty);
+    return () => onUnsavedChanges?.(false);
+  }, [editingRecordedDirty, onUnsavedChanges]);
+  const discardRecordedEdit = async () => {
+    if (
+      editingRecordedDirty &&
+      !(await confirm({
+        title: "未保存の変更を破棄しますか？",
+        confirmLabel: "破棄する",
+        tone: "danger",
+      }))
+    )
+      return false;
+    setEditingRecordedDirty(false);
+    setEditingPending(null);
+    setAdjusting(null);
+    return true;
+  };
   const expanded = filters.purchaseId || null;
   const { evidence: purchaseEvidence, error: evidenceError } = usePurchaseEvidence(expanded);
   const visibleExpanded = purchases.some(({ id }) => id === expanded) ? expanded : null;
@@ -142,6 +169,7 @@ export function LedgerPurchasesList({
     cancelEditing,
   } = purchaseEditor;
   const openPurchase = async (purchaseId: string) => {
+    if ((editingPending || adjusting) && !(await discardRecordedEdit())) return;
     if (editing !== null && editing !== purchaseId && !(await cancelEditing())) return;
     setHighlightedEvidenceItem(null);
     onFiltersChange({ purchaseId });
@@ -243,6 +271,7 @@ export function LedgerPurchasesList({
                 selected={purchaseBulkEdit.selectedPurchases.has(purchase.id)}
                 selectionDisabled={
                   purchaseBulkEdit.pending ||
+                  Boolean(purchase.payer) ||
                   purchase.status === "CLOSED" ||
                   purchase.reviewStatus === "REJECTED"
                 }
@@ -259,15 +288,22 @@ export function LedgerPurchasesList({
                 <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>
                   <dl className="purchase-detail-facts">
                     <div>
-                      <dt>支払い</dt>
+                      <dt>支払元</dt>
                       <dd>
-                        {purchase.paymentAllocations.length === 0
-                          ? "未設定"
-                          : summarizePayments(purchase, household.accounts).map((payment) => (
-                              <span key={payment.id}>
-                                {payment.name} {formatYen(payment.amount)}
-                              </span>
-                            ))}
+                        {purchase.payer
+                          ? purchase.payer.kind === "SHARED"
+                            ? "共用"
+                            : purchase.payer.kind === "MEMBER"
+                              ? (household.members.find(({ id }) => id === purchase.payer?.memberId)
+                                  ?.displayName ?? "メンバー")
+                              : "未確認"
+                          : purchase.paymentAllocations.length === 0
+                            ? "未設定"
+                            : summarizePayments(purchase, household.accounts).map((payment) => (
+                                <span key={payment.id}>
+                                  {payment.name} {formatYen(payment.amount)}
+                                </span>
+                              ))}
                       </dd>
                     </div>
                     <div>
@@ -284,8 +320,10 @@ export function LedgerPurchasesList({
                   {purchase.reviewStatus === "PENDING" && purchase.status !== "CLOSED" && (
                     <PurchaseReviewActions
                       purchase={purchase}
+                      members={household.members}
                       disabled={
                         editing === purchase.id ||
+                        editingPending === purchase.id ||
                         postingPurchase === purchase.id ||
                         purchaseBulkEdit.pending ||
                         bulkPending
@@ -323,11 +361,42 @@ export function LedgerPurchasesList({
                     )}
                   <PurchaseEvidence
                     purchase={purchase}
+                    members={household.members}
                     evidence={purchaseEvidence}
                     error={evidenceError}
                     highlightedItemId={highlightedEvidenceItem}
                     onHighlightItem={setHighlightedEvidenceItem}
                   />
+                  {purchase.payer &&
+                    purchase.status === "DRAFT" &&
+                    purchase.reviewStatus === "PENDING" &&
+                    (editingPending === purchase.id ? (
+                      <EditPendingPurchaseForm
+                        key={purchase.id}
+                        household={household}
+                        purchase={purchase}
+                        linkedItems={
+                          new Set(
+                            purchaseEvidence.flatMap(({ itemId }) => (itemId ? [itemId] : [])),
+                          )
+                        }
+                        onDirty={() => setEditingRecordedDirty(true)}
+                        onCancel={() => void discardRecordedEdit()}
+                        onSaved={async () => {
+                          setEditingRecordedDirty(false);
+                          setEditingPending(null);
+                          await refresh();
+                        }}
+                      />
+                    ) : (
+                      <button
+                        className="text-button"
+                        type="button"
+                        onClick={() => setEditingPending(purchase.id)}
+                      >
+                        買い物を編集
+                      </button>
+                    ))}
                   {editing === purchase.id && purchaseDraft ? (
                     <PurchaseEditForm
                       purchase={purchase}
@@ -356,7 +425,7 @@ export function LedgerPurchasesList({
                         ))}
                       </div>
                     </PurchaseEditForm>
-                  ) : purchase.reviewStatus !== "REJECTED" ? (
+                  ) : !purchase.payer && purchase.reviewStatus !== "REJECTED" ? (
                     <button
                       className="text-button"
                       type="button"
@@ -365,6 +434,39 @@ export function LedgerPurchasesList({
                       買い物を編集
                     </button>
                   ) : null}
+                  {purchase.payer &&
+                    purchase.reviewStatus === "CONFIRMED" &&
+                    (adjusting === purchase.id ? (
+                      <CorrectRecordedPurchaseForm
+                        key={purchase.id}
+                        household={household}
+                        purchase={purchase}
+                        onDirty={() => setEditingRecordedDirty(true)}
+                        onCancel={() => void discardRecordedEdit()}
+                        onSaved={async () => {
+                          setEditingRecordedDirty(false);
+                          setAdjusting(null);
+                          await refresh();
+                        }}
+                      />
+                    ) : (
+                      <button
+                        className="text-button"
+                        type="button"
+                        onClick={() => setAdjusting(purchase.id)}
+                      >
+                        会計を訂正
+                      </button>
+                    ))}
+                  {(purchase.recordedAdjustments ?? []).map((adjustment) => (
+                    <div className="purchase-correction-entry" key={adjustment.id}>
+                      <span>{adjustment.reason}</span>
+                      <b>{formatYen(adjustment.amountDeltaYen)}</b>
+                      <time dateTime={adjustment.occurredAt}>
+                        {formatTokyoDateTimeLocal(adjustment.occurredAt).slice(0, 10)}
+                      </time>
+                    </div>
+                  ))}
                   {(purchase.corrections ?? []).map((correction) => (
                     <div className="purchase-correction-entry" key={correction.id}>
                       <span>
@@ -440,6 +542,7 @@ export function LedgerPurchasesList({
                           disabled={
                             editing === purchase.id ||
                             bulkPending ||
+                            Boolean(purchase.payer) ||
                             purchase.status === "CLOSED" ||
                             purchase.reviewStatus === "REJECTED"
                           }
@@ -451,11 +554,22 @@ export function LedgerPurchasesList({
                         </span>
                         <b>{formatYen(item.amountYen)}</b>
                         <span>
-                          {item.allocations.length === 1 && item.allocations[0]
-                            ? item.allocations[0].poolName
-                            : item.allocations
-                                .map((allocation) => `${allocation.poolName} ${allocation.weight}`)
-                                .join(" / ")}
+                          {purchase.payer
+                            ? item.memberAllocations
+                                ?.map(({ memberId, amountYen }) => {
+                                  const name =
+                                    household.members.find(({ id }) => id === memberId)
+                                      ?.displayName ?? "メンバー";
+                                  return `${name} ${formatYen(amountYen)}`;
+                                })
+                                .join(" / ")
+                            : item.allocations.length === 1 && item.allocations[0]
+                              ? item.allocations[0].poolName
+                              : item.allocations
+                                  .map(
+                                    (allocation) => `${allocation.poolName} ${allocation.weight}`,
+                                  )
+                                  .join(" / ")}
                         </span>
                         {item.tags.length > 0 && (
                           <span className="item-tag-list">
@@ -464,7 +578,8 @@ export function LedgerPurchasesList({
                             ))}
                           </span>
                         )}
-                        {purchase.reviewStatus !== "REJECTED" &&
+                        {!purchase.payer &&
+                          purchase.reviewStatus !== "REJECTED" &&
                           (correctionTarget?.purchaseId === purchase.id &&
                           correctionTarget.itemId === item.id ? (
                             <PurchaseCorrection

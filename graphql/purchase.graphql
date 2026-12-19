@@ -20,6 +20,8 @@ type Purchase implements Node {
   origin: PurchaseOrigin!
   hasEvidence: Boolean!
   sourceKinds: [SourceKind!]!
+  payer: PurchasePayer
+  recordedAdjustments: [RecordedPurchaseAdjustment!]!
   paymentAllocations: [PurchasePayment!]!
   items: [PurchaseItem!]!
   correctionAmountYen: Long!
@@ -92,4 +94,17 @@ extend type Query {
     first: Int
     last: Int
   ): PurchaseConnection!
+}
+
+
+type PurchasePayer {
+  kind: PurchasePayerKind!
+  memberId: ID
+}
+
+type RecordedPurchaseAdjustment {
+  id: ID!
+  occurredAt: DateTime!
+  amountDeltaYen: Long!
+  reason: String!
 }

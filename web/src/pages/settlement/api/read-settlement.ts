@@ -32,12 +32,13 @@ type PendingSettlementPreview = {
   differences: { memberId: string; amountDueDifferenceYen: number }[];
 };
 
-export type SettlementWithEvidence =
+export type SettlementWithEvidence = { actuals: SettlementRecord["actuals"] } & (
   | (Omit<OpenSettlement, "lines"> & {
       lines: SettlementLineWithEvidence[];
       pendingPreview: PendingSettlementPreview;
     })
-  | (Omit<ClosedSettlement, "lines"> & { lines: SettlementLineWithEvidence[] });
+  | (Omit<ClosedSettlement, "lines"> & { lines: SettlementLineWithEvidence[] })
+);
 
 export type LoanBalancePage = {
   loans: LoanBalance[];
@@ -82,6 +83,7 @@ function mapSettlement(record: SettlementRecord): SettlementWithEvidence {
     id: record.id,
     period: record.period,
     revision: record.revision,
+    actuals: record.actuals,
     lines: record.lines.map((line) => ({
       memberId: line.memberId,
       memberName: line.memberName,

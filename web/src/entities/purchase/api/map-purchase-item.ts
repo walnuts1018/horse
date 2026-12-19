@@ -21,6 +21,7 @@ export function mapPurchaseItem(item: PurchaseListItem): PurchaseItem {
     effectiveUnitPriceDenominator: item.effectiveUnitPrice?.denominatorYen ?? null,
     categoryId: item.categoryId,
     productVariantId: item.productVariantId,
+    memberAllocations: (item.memberAllocations ?? []).map((allocation) => ({ ...allocation })),
     allocations: item.allocations.map((allocation) => ({
       amountYen: allocation.amountYen,
       poolId: allocation.poolId,

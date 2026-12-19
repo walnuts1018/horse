@@ -158,8 +158,11 @@ export function usePurchaseItemRows({
       const currentItem = draft.items.find((item) => item.key === key);
       if (!currentItem) return;
       const allocationChanged =
-        patch.allocations !== undefined &&
-        JSON.stringify(patch.allocations) !== JSON.stringify(currentItem.allocations);
+        (patch.allocations !== undefined &&
+          JSON.stringify(patch.allocations) !== JSON.stringify(currentItem.allocations)) ||
+        (Object.hasOwn(patch, "memberAllocations") &&
+          JSON.stringify(patch.memberAllocations) !==
+            JSON.stringify(currentItem.memberAllocations));
       const categoryChanged =
         patch.categoryId !== undefined && patch.categoryId !== currentItem.categoryId;
       if (allocationChanged) recordAllocationUndo(key, { items: draft.items });

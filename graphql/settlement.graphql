@@ -4,6 +4,7 @@ interface Settlement implements Node {
   period: YearMonth!
   revision: Int!
   lines: [SettlementLine!]!
+  actuals: SettlementActuals!
 }
 
 type OpenSettlement implements Node & Settlement {
@@ -12,6 +13,7 @@ type OpenSettlement implements Node & Settlement {
   period: YearMonth!
   revision: Int!
   lines: [SettlementLine!]!
+  actuals: SettlementActuals!
   pendingPreview: PendingSettlementPreview!
 }
 
@@ -31,7 +33,27 @@ type ClosedSettlement implements Node & Settlement {
   period: YearMonth!
   revision: Int!
   lines: [SettlementLine!]!
+  actuals: SettlementActuals!
   createdAt: DateTime!
+}
+
+type SettlementActuals {
+  members: [SettlementMemberActuals!]!
+  sharedDepositsYen: Long!
+  sharedExpensesYen: Long!
+  sharedCarryYen: Long!
+  unknownPayerYen: Long!
+}
+
+type SettlementMemberActuals {
+  memberId: ID!
+  memberName: String!
+  personalPaymentsYen: Long!
+  sharedDepositsYen: Long!
+  costShareYen: Long!
+  settledYen: Long!
+  priorNetYen: Long!
+  netYen: Long!
 }
 
 type SettlementLine {

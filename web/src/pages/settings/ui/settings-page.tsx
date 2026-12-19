@@ -20,6 +20,7 @@ import { ManageCategoriesSection } from "./manage-categories-section";
 import { ManageDefaultAllocationSection } from "./manage-default-allocation-section";
 import { ManageFundingSchedules } from "./manage-funding-schedules";
 import { ManageHouseholdInvitations } from "./manage-household-invitations";
+import { ManagePaymentIdentifiers } from "./manage-payment-identifiers";
 import { ManageRecurringExpenses } from "./manage-recurring-expenses";
 import { ManageTags } from "./manage-tags";
 import { SettingsMembersSection } from "./settings-members-section";
@@ -107,6 +108,15 @@ export function SettingsPage({
       </div>
       <SettingsTabs activeTab={activeTab} />
       <Tabs.Panel value="accounts" keepMounted className={styles.settingsLayout}>
+        {isOwner && (
+          <ManagePaymentIdentifiers
+            key={household.id}
+            household={household}
+            hidden={activeTab !== "accounts"}
+            onFormClean={changes.markFormClean}
+            onPendingChange={(pending) => changes.setPending("payment-identifiers", pending)}
+          />
+        )}
         <ManageAccountSettings
           household={household}
           balances={balances.balances}
@@ -134,14 +144,13 @@ export function SettingsPage({
       </Tabs.Panel>
       <Tabs.Panel value="allocation" keepMounted className={styles.settingsLayout}>
         <ManageDefaultAllocationSection
-          pools={household.pools}
-          shareWeights={mutations.shareWeights}
-          disabled={isPending("settings")}
-          hidden={activeTab !== "allocation"}
-          onShareWeightChange={(poolId, weight) =>
-            mutations.setShareWeights((current) => ({ ...current, [poolId]: weight }))
-          }
-          onSave={mutations.saveAllocation}
+          key={household.id}
+          household={household}
+          enabled={activeTab === "allocation"}
+          isOwner={isOwner}
+          onNotice={onNotice}
+          onFormClean={changes.markFormClean}
+          onPendingChange={(pending) => changes.setPending("default-allocation", pending)}
         />
         <ManageAllocationRules household={household} model={allocationCatalog} />
       </Tabs.Panel>

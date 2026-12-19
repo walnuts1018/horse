@@ -21,6 +21,23 @@ const {
 
 const databaseName = "horse-browser-data";
 
+it("keeps member-based offline purchases separate from legacy account allocations", async () => {
+  const memberId = "member-recording";
+  const householdId = "household-recording";
+  const input = {
+    idempotencyKey: "recording-offline",
+    householdId,
+    occurredAt: "2026-12-18T10:00:00Z",
+    merchant: "買い物",
+    recording: { payer: { kind: "SHARED" as const } },
+    items: [{ name: "牛乳", amountYen: 150, memberAllocations: [{ memberId, weight: 1 }] }],
+  };
+  await enqueuePurchase(input, memberId);
+  const stored = await listPurchaseOutbox(memberId, householdId);
+  expect(stored.map((entry) => entry.input)).toEqual([{ ...input, origin: "MANUAL" }]);
+  expect(stored[0]?.input).not.toHaveProperty("paymentAllocations");
+});
+
 function purchaseDraft(merchant: string) {
   return {
     merchant,

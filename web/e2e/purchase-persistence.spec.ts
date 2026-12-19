@@ -26,11 +26,7 @@ async function graphql<T>(
   return dataSchema.parse(payload.data);
 }
 
-test("台帳から複数品目の買い物を保存し、再読み込み後も表示する", async ({
-  page,
-  request,
-  baseURL,
-}) => {
+test("旧形式の買い物を帳簿で編集し、再読み込み後も表示する", async ({ page, request, baseURL }) => {
   const pageErrors: Error[] = [];
   const failedGraphqlRequests: Array<{ operation: string; error: string }> = [];
   page.on("pageerror", (error) => pageErrors.push(error));
@@ -252,95 +248,58 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
     }),
   );
   expect(configuredDefaults.household.defaultAllocation).toEqual([{ poolId, weight: 1 }]);
-  const purchaseSubscription = page.waitForRequest(
-    (candidate) =>
-      candidate.url().endsWith("/graphql") &&
-      String(candidate.postDataJSON()?.query ?? "").includes(
-        "subscription PurchaseChangesSubscription",
-      ),
+  const { createAccount } = await graphql(
+    request,
+    `
+      mutation ($input: CreateAccountInput!) {
+        createAccount(input: $input) {
+          ... on CreateAccountSuccess {
+            result {
+              id
+            }
+          }
+        }
+      }
+    `,
+    z.object({ createAccount: z.object({ result: z.object({ id: z.string() }) }) }),
+    { input: { householdId, poolId, name: "E2E銀行", kind: "BANK" } },
   );
-  await page.goto(`/households/${householdId}/ledger`);
-  await expect(page.getByRole("heading", { name: "帳簿" })).toBeVisible();
-  await purchaseSubscription;
-  const headerAdd = page.getByRole("button", { name: "買い物を追加" }).first();
-  if (await headerAdd.isVisible()) {
-    await headerAdd.click();
-  } else {
-    await page
-      .getByRole("navigation", { name: "モバイルメニュー" })
-      .getByRole("link", { name: "追加", exact: true })
-      .click();
-  }
-  await expect(page.getByRole("heading", { name: "買い物を追加" })).toBeVisible();
-  await page.getByRole("combobox", { name: "店名" }).fill("E2Eスーパー");
-  await page.getByLabel("品名", { exact: true }).first().fill("りんご");
-  await page.getByLabel("金額", { exact: true }).first().fill("198");
-  await page.getByRole("button", { name: "品目を追加" }).click();
-  await page.getByLabel("品名", { exact: true }).first().fill("牛乳");
-  await page.getByLabel("金額", { exact: true }).first().fill("238");
-  await expect(page.getByRole("button", { name: "記録する" })).toHaveCount(0);
-  await page.getByRole("button", { name: "支払い方法を登録" }).click();
-  const payment = page.getByRole("region", { name: "支払い方法" });
-  await payment.getByLabel("名前").fill("E2E銀行");
-  await payment.getByLabel("種類").selectOption("BANK");
-  await payment.getByRole("button", { name: "登録", exact: true }).click();
-  await expect(payment.getByText("E2E銀行")).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "店名" })).toHaveValue("E2Eスーパー");
-  await expect(page.getByLabel("品名", { exact: true }).first()).toHaveValue("牛乳");
-  await expect(page.getByLabel("金額", { exact: true }).first()).toHaveValue("238");
-  await page.getByRole("button", { name: "品目を追加" }).click();
-  await expect(page.getByRole("heading", { name: /品目\s*2/ })).toBeVisible();
-  const saveButton = page.getByRole("button", { name: "記録する" });
-  await expect(saveButton).toBeEnabled();
-  const editedAmount = page.locator('[data-grid-row="0"][data-grid-column="amount"]');
-  await editedAmount.fill("");
-  await saveButton.click();
-  await expect(editedAmount).toBeFocused();
-  await expect(editedAmount).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByText("送信待ちに保存しました")).toHaveCount(0);
-  await editedAmount.fill("198");
-  await expect(editedAmount).toHaveAttribute("aria-invalid", "false");
-  const responsePromise = page.waitForResponse(
-    (response) => {
-      const graphqlRequest = response.request();
-      return (
-        response.url().endsWith("/graphql") &&
-        String(graphqlRequest.postDataJSON()?.query ?? "").includes(
-          "mutation CreateAndPostPurchaseMutation",
-        )
-      );
+  const { createAndPostPurchase } = await graphql(
+    request,
+    `
+      mutation ($input: CreatePurchaseInput!) {
+        createAndPostPurchase(input: $input) {
+          __typename
+          ... on CreateAndPostPurchaseSuccess {
+            result {
+              status
+            }
+          }
+        }
+      }
+    `,
+    z.object({
+      createAndPostPurchase: z.object({
+        __typename: z.literal("CreateAndPostPurchaseSuccess"),
+        result: z.object({ status: z.literal("POSTED") }),
+      }),
+    }),
+    {
+      input: {
+        householdId,
+        idempotencyKey: crypto.randomUUID(),
+        occurredAt: new Date().toISOString(),
+        merchant: "E2Eスーパー",
+        paymentAllocations: [{ paymentAccountId: createAccount.result.id, amountYen: 436 }],
+        items: [
+          { name: "りんご", amountYen: 198 },
+          { name: "牛乳", amountYen: 238 },
+        ],
+      },
     },
-    { timeout: 10_000 },
   );
-  await saveButton.click();
-  await expect(page.getByText("送信待ちに保存しました")).toBeVisible();
-  const response = await responsePromise;
-  expect(response.ok()).toBeTruthy();
-  const result = z
-    .object({
-      data: z
-        .object({
-          createAndPostPurchase: z
-            .object({
-              __typename: z.string(),
-              code: z.string().optional(),
-              message: z.string().optional(),
-              result: z
-                .object({ status: z.string(), items: z.array(z.object({ name: z.string() })) })
-                .optional(),
-            })
-            .optional(),
-        })
-        .optional(),
-      errors: z.array(z.object({ message: z.string() })).optional(),
-    })
-    .parse(await response.json());
-  expect(result.errors).toBeUndefined();
-  expect(result.data?.createAndPostPurchase?.__typename).toBe("CreateAndPostPurchaseSuccess");
-  expect(result.data?.createAndPostPurchase?.result?.items.map((item) => item.name)).toEqual([
-    "りんご",
-    "牛乳",
-  ]);
+  expect(createAndPostPurchase.result.status).toBe("POSTED");
+  await page.goto(`/households/${householdId}/ledger`);
   await expect(page.getByRole("heading", { name: "帳簿" })).toBeVisible();
   await page.reload();
   await expect(page.getByText("E2Eスーパー").first()).toBeVisible();
@@ -478,7 +437,7 @@ test("台帳から複数品目の買い物を保存し、再読み込み後も�
   expect(failedGraphqlRequests).toEqual([]);
 });
 
-test("新しい家計簿のホームから買い物と初めての支払い方法を記録する", async ({
+test("支払い方法がない新しい家計簿で、共用口座払いの買い物を記録する", async ({
   page,
   request,
   baseURL,
@@ -525,11 +484,9 @@ test("新しい家計簿のホームから買い物と初めての支払い方�
   await page.getByRole("combobox", { name: "店名" }).fill("パン屋");
   await page.getByLabel("品名", { exact: true }).fill("食パン");
   await page.getByLabel("金額", { exact: true }).fill("230");
-  await page.getByRole("button", { name: "支払い方法を登録" }).click();
-  const payment = page.getByRole("region", { name: "支払い方法" });
-  await payment.getByLabel("名前").fill("財布");
-  await payment.getByRole("button", { name: "登録", exact: true }).click();
-  await expect(payment.getByText("財布")).toBeVisible();
+  const payer = page.getByLabel("支払い元", { exact: true });
+  await expect(payer).toHaveValue("UNKNOWN");
+  await payer.selectOption("SHARED");
   await expect(page.getByLabel("品名", { exact: true })).toHaveValue("食パン");
   await expect(page.getByLabel("金額", { exact: true })).toHaveValue("230");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -543,7 +500,12 @@ test("新しい家計簿のホームから買い物と初めての支払い方�
       ),
   );
   await page.getByRole("button", { name: "記録する" }).click();
-  const result = await (await sent).json();
+  const response = await sent;
+  const input = response.request().postDataJSON().variables.input;
+  expect(input.recording).toEqual({ payer: { kind: "SHARED" } });
+  expect(input).not.toHaveProperty("paymentAllocations");
+  expect(input.items[0]).not.toHaveProperty("allocations");
+  const result = await response.json();
   expect(result.errors).toBeUndefined();
   expect(result.data.createAndPostPurchase.__typename).toBe("CreateAndPostPurchaseSuccess");
   await expect(page.getByText("パン屋").first()).toBeVisible();

@@ -12,7 +12,9 @@ import { useSettlementPeriod } from "../model/settlement-period";
 import { useSettlementPeriodClose } from "../model/settlement-period-close";
 import { useSettlementTransfer } from "../model/settlement-transfer";
 import { parseSettlementYen, settlementTotalDue } from "../model/settlement-view";
+import { SettlementActuals } from "./settlement-actuals";
 import { SettlementCloseConfirmation } from "./settlement-close-confirmation";
+import { SettlementDeposits } from "./settlement-deposits";
 import { SettlementFeedback } from "./settlement-feedback";
 import { SettlementLedger } from "./settlement-ledger";
 import { SettlementLoans } from "./settlement-loans";
@@ -92,6 +94,8 @@ export function SettlementPage({
           onChange={(nextPeriod) => {
             setPeriod(nextPeriod);
             periodClose.setConfirmationOpen(false);
+            funding.setEntryOpen(false);
+            funding.patchDraft({ date: null });
           }}
         />
       </div>
@@ -101,27 +105,18 @@ export function SettlementPage({
         loadError={loadError}
         onRetryLoad={() => void load()}
       />
-      <SettlementPreview
+      <SettlementActuals settlement={settlement} householdId={household.id} />
+      {settlement?.__typename === "ClosedSettlement" && (
+        <details className="panel settlement-reference">
+          <summary className="settlement-disclosure-row">確定時の明細</summary>
+          <SettlementPreview household={household} settlement={settlement} totalDue={totalDue} />
+        </details>
+      )}
+      <SettlementDeposits
         household={household}
-        settlement={settlement}
-        isCurrentOpen={funding.isCurrentOpen}
-        totalDue={totalDue}
+        funding={funding}
         pending={pending}
-        pendingFunding={funding.pendingFunding}
-        fundingSourceAccounts={funding.fundingSourceAccounts}
-        fundingAmounts={funding.fundingAmounts}
-        fundingDestinationAccountId={funding.fundingDestinationAccountId}
-        savedFundingSourceAccounts={funding.savedFundingSourceAccounts}
-        savedFundingDestinationAccountId={funding.savedFundingDestinationAccountId}
-        onFundingSourceChange={(memberId, accountId) =>
-          funding.setFundingSourceAccounts((current) => ({ ...current, [memberId]: accountId }))
-        }
-        onFundingAmountChange={(memberId, amount) =>
-          funding.setFundingAmounts((current) => ({ ...current, [memberId]: amount }))
-        }
-        onFundingDestinationChange={funding.setFundingDestinationAccountId}
-        onRecordFunding={(memberId) => void funding.record(memberId)}
-        onRestoreFunding={funding.restore}
+        settlement={settlement}
       />
       <div className="settlement-panel">
         <div className="settlement-actions">

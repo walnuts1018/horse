@@ -1,10 +1,16 @@
+import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 
 import type { EditPurchaseItemsCommands } from "./edit-purchase-items";
 
 import { readHouseholdPurchases } from "../../../entities/purchase";
-import { type Household, type Purchase } from "../../../shared/api";
+import {
+  readMemberAllocationDefaults,
+  type Household,
+  type Purchase,
+  type PurchaseRecordingInput,
+} from "../../../shared/api";
 import {
   errorMessage,
   formatTokyoDateTimeLocal,
@@ -21,11 +27,13 @@ import {
   type PurchaseItemsValue,
 } from "../model/purchase-items";
 import { resolveInitialPaymentAccountId, usePurchasePayments } from "../model/purchase-payments";
+import { restorePurchaseRecording } from "../model/purchase-recording";
 import { usePurchaseDraft } from "../model/use-purchase-draft";
 import { usePurchaseSubmission } from "../model/use-purchase-submission";
 import { EditPurchaseDetails, EditPurchaseMerchant } from "./edit-purchase-details";
 import { EditPurchasePayments } from "./edit-purchase-payments";
 import { PurchaseItemsComposer } from "./purchase-items-composer";
+import { PurchaseRecordingFields } from "./purchase-recording-fields";
 
 import "./purchase-create-page.css";
 import styles from "./purchase-create-page.module.css";
@@ -108,6 +116,11 @@ function PurchaseCreatePageContent({
   }, [createdPayment, householdFromServer]);
   const accountIds = household.accounts.map((account) => account.id);
   const [merchant, setMerchant] = useState("");
+  const [recording, setRecording] = useState<PurchaseRecordingInput | undefined>({});
+  const updateRecording = (patch: Partial<PurchaseRecordingInput>) => {
+    markUnsaved();
+    setRecording((current) => ({ ...current, ...patch }));
+  };
   const [occurredAt, setOccurredAt] = useState(localDateTime);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [itemsValue, setItemsValue] = useState<PurchaseItemsValue>(emptyPurchaseItemsValue);
@@ -191,22 +204,31 @@ function PurchaseCreatePageContent({
   };
   const resetPayments = payments.reset;
   const { rows: paymentRows, autoTotal: paymentAutoTotal } = payments;
+  const occurredAtIso = parseTokyoDateTimeLocal(occurredAt);
+  const allocationDate = occurredAtIso ? occurredAt.slice(0, 10) : "";
   const draft = useMemo(
     () => ({
       merchant,
       occurredAt,
-      paymentAllocations: paymentRows.map((payment) => ({
-        paymentAccountId: payment.paymentAccountId,
-        amountYen:
-          paymentAutoTotal && paymentRows.length === 1 ? String(itemTotal) : payment.amountYen,
-      })),
-      paymentAutoTotal,
-      paymentAmountManuallyEdited: payments.manualAmountEdited,
+      ...(recording
+        ? { recording }
+        : {
+            paymentAllocations: paymentRows.map((payment) => ({
+              paymentAccountId: payment.paymentAccountId,
+              amountYen:
+                paymentAutoTotal && paymentRows.length === 1
+                  ? String(itemTotal)
+                  : payment.amountYen,
+            })),
+            paymentAutoTotal,
+            paymentAmountManuallyEdited: payments.manualAmountEdited,
+          }),
       ...itemsValue,
     }),
     [
       merchant,
       occurredAt,
+      recording,
       paymentRows,
       paymentAutoTotal,
       payments.manualAmountEdited,
@@ -221,6 +243,7 @@ function PurchaseCreatePageContent({
     restore: (loaded) => {
       setMerchant(loaded.merchant);
       setOccurredAt(loaded.occurredAt || localDateTime());
+      setRecording(restorePurchaseRecording(loaded));
       if (loaded.paymentAllocations?.length) {
         payments.setRows(
           loaded.paymentAllocations.map((payment) => ({
@@ -272,6 +295,12 @@ function PurchaseCreatePageContent({
     activeRecoveryId,
     restoreRecovery,
   } = draftPersistence;
+  const memberDefaults = useQuery({
+    queryKey: ["member-allocation-defaults", memberId, household.id, allocationDate],
+    queryFn: () => readMemberAllocationDefaults(household.id, allocationDate),
+    enabled: Boolean(storageReady && recording && allocationDate),
+    retry: false,
+  }).data;
   useEffect(() => {
     if (storageReady) onDraftChange?.(draft);
   }, [draft, onDraftChange, storageReady]);
@@ -309,6 +338,7 @@ function PurchaseCreatePageContent({
     merchant,
     occurredAt,
     items,
+    recording,
     paymentRows,
     paymentAutoTotal,
     paymentAmount,
@@ -322,6 +352,7 @@ function PurchaseCreatePageContent({
       setMerchant("");
       setOccurredAt(localDateTime());
       resetPayments();
+      setRecording({});
       setItemsValue(emptyPurchaseItemsValue());
       itemsCommands.current?.reset();
     },
@@ -349,8 +380,6 @@ function PurchaseCreatePageContent({
       setSharing(false);
     }
   };
-  // occurredAtはAsia/Tokyoの壁時計なので、ブラウザのタイムゾーンで解釈すると表示がずれる。
-  const occurredAtIso = parseTokyoDateTimeLocal(occurredAt);
   const purchaseDate = occurredAtIso ? new Date(occurredAtIso) : null;
   const dateSummary = purchaseDate
     ? purchaseDate.toLocaleString("ja-JP", {
@@ -368,11 +397,15 @@ function PurchaseCreatePageContent({
       submissionQueued ||
       !outbox.ready ||
       outbox.storageError ||
-      !household.accounts.length
+      (!recording && !household.accounts.length)
     )
       return;
     const submittedItems = itemsCommands.current?.prepareForSubmit();
     if (!submittedItems) return;
+    if (recording) {
+      void submit(event, { items: submittedItems });
+      return;
+    }
     const submittedItemTotal = sum(submittedItems.map((item) => Number(item.amount) || 0));
     const submittedPaymentAmount = (payment: (typeof paymentRows)[number]) =>
       paymentAutoTotal && paymentRows.at(-1)?.key === payment.key
@@ -400,7 +433,11 @@ function PurchaseCreatePageContent({
     itemName.trim() ||
     itemAmount ||
     items.length ||
-    paymentRows.some((payment) => payment.paymentAccountId || payment.amountYen.trim()),
+    (recording
+      ? recording.payer ||
+        recording.paymentIdentifier?.trim() ||
+        recording.memberAllocations?.length
+      : paymentRows.some((payment) => payment.paymentAccountId || payment.amountYen.trim())),
   );
   const copyPurchaseItems = (purchase: Purchase, mode: "replace" | "append") => {
     itemsCommands.current?.copy(purchase, mode);
@@ -493,6 +530,16 @@ function PurchaseCreatePageContent({
         value={itemsValue}
         commandsRef={itemsCommands}
         itemTotal={itemTotal}
+        memberAllocation={
+          recording
+            ? {
+                defaults: recording.memberAllocations?.length
+                  ? recording.memberAllocations
+                  : memberDefaults,
+                defaultLabel: recording.memberAllocations?.length ? "会計の比率" : "既定",
+              }
+            : undefined
+        }
         itemActions={
           <>
             {historyAvailability.undo && (
@@ -543,49 +590,58 @@ function PurchaseCreatePageContent({
         }}
         details={
           <div className={styles.paymentAndDetails}>
-            <EditPurchasePayments
-              household={household}
-              memberId={memberId}
-              history={recentPurchases}
-              rows={paymentRows}
-              fieldError={fieldError?.field === "occurredAt" ? null : fieldError}
-              autoTotal={paymentAutoTotal}
-              itemTotal={itemTotal}
-              difference={paymentDifference}
-              onSetAutoTotal={(enabled, amount) => {
-                markUnsaved();
-                const lastPaymentKey = paymentRows.at(-1)?.key;
-                if (lastPaymentKey) clearFieldError("paymentAmount", lastPaymentKey);
-                payments.setAutoTotal(enabled, amount);
-              }}
-              onAdd={payments.add}
-              onPatch={(key, patch) => {
-                if (patch.paymentAccountId !== undefined) clearFieldError("paymentAccount", key);
-                if (patch.amountYen !== undefined) clearFieldError("paymentAmount", key);
-                payments.patch(key, patch);
-              }}
-              onRemove={(key) => {
-                clearFieldError("paymentAccount", key);
-                clearFieldError("paymentAmount", key);
-                payments.remove(key);
-              }}
-              onAccountCreated={(account, pool) => {
-                setCreatedPayment({ account, pool });
-                setMessage("");
-                markUnsaved();
-                payments.setRows([
-                  { key: crypto.randomUUID(), paymentAccountId: account.id, amountYen: "" },
-                ]);
-                payments.setAutoTotal(true);
-                payments.setManualAmountEdited(false);
-                void onAccountCreated?.(household.id).catch(() => {});
-                requestAnimationFrame(() => {
-                  composerRef.current
-                    ?.querySelector<HTMLElement>('button[type="submit"]:not(:disabled)')
-                    ?.focus({ preventScroll: true });
-                });
-              }}
-            />
+            {recording ? (
+              <PurchaseRecordingFields
+                members={household.members}
+                recording={recording}
+                defaults={memberDefaults}
+                onChange={updateRecording}
+              />
+            ) : (
+              <EditPurchasePayments
+                household={household}
+                memberId={memberId}
+                history={recentPurchases}
+                rows={paymentRows}
+                fieldError={fieldError?.field === "occurredAt" ? null : fieldError}
+                autoTotal={paymentAutoTotal}
+                itemTotal={itemTotal}
+                difference={paymentDifference}
+                onSetAutoTotal={(enabled, amount) => {
+                  markUnsaved();
+                  const lastPaymentKey = paymentRows.at(-1)?.key;
+                  if (lastPaymentKey) clearFieldError("paymentAmount", lastPaymentKey);
+                  payments.setAutoTotal(enabled, amount);
+                }}
+                onAdd={payments.add}
+                onPatch={(key, patch) => {
+                  if (patch.paymentAccountId !== undefined) clearFieldError("paymentAccount", key);
+                  if (patch.amountYen !== undefined) clearFieldError("paymentAmount", key);
+                  payments.patch(key, patch);
+                }}
+                onRemove={(key) => {
+                  clearFieldError("paymentAccount", key);
+                  clearFieldError("paymentAmount", key);
+                  payments.remove(key);
+                }}
+                onAccountCreated={(account, pool) => {
+                  setCreatedPayment({ account, pool });
+                  setMessage("");
+                  markUnsaved();
+                  payments.setRows([
+                    { key: crypto.randomUUID(), paymentAccountId: account.id, amountYen: "" },
+                  ]);
+                  payments.setAutoTotal(true);
+                  payments.setManualAmountEdited(false);
+                  void onAccountCreated?.(household.id).catch(() => {});
+                  requestAnimationFrame(() => {
+                    composerRef.current
+                      ?.querySelector<HTMLElement>('button[type="submit"]:not(:disabled)')
+                      ?.focus({ preventScroll: true });
+                  });
+                }}
+              />
+            )}
             <EditPurchaseDetails
               occurredAt={occurredAt}
               recentPurchases={recentPurchases}
@@ -621,7 +677,7 @@ function PurchaseCreatePageContent({
             {message}
           </p>
         )}
-        {household.accounts.length > 0 && (
+        {(recording || household.accounts.length > 0) && (
           <button
             type="submit"
             className="button button-primary"

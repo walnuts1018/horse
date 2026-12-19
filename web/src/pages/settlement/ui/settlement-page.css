@@ -150,14 +150,6 @@ details[open] > .settlement-disclosure-row > svg {
   text-underline-offset: 0.2em;
 }
 
-.settlement-funding-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-  align-items: end;
-  gap: 0.75rem;
-  margin-block-end: 1rem;
-}
-
 .settlement-account-select {
   display: grid;
   gap: 0.375rem;
@@ -166,31 +158,63 @@ details[open] > .settlement-disclosure-row > svg {
   font-size: 0.875rem;
 }
 
-.settlement-destination {
-  margin-block-end: 0.625rem;
+.settlement-deposits {
+  margin-block-start: 1rem;
+  padding: clamp(0.875rem, 4vw, 1.5rem);
 }
 
-.settlement-destination-control,
-.settlement-destination-note {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+.settlement-deposits-heading {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  column-gap: 0.625rem;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
 
-.settlement-destination-note {
-  min-height: 44px;
+.settlement-deposits-heading h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.settlement-deposits-heading button,
+.settlement-deposit-submit button {
+  min-block-size: 44px;
+}
+
+.settlement-deposit-empty {
+  margin-block: 0.5rem 0;
   color: var(--muted);
   font-size: 0.875rem;
 }
 
-.settlement-destination-note > b {
-  color: var(--ink);
+.settlement-deposit-actuals {
+  margin: 0.625rem 0 0;
+}
+
+.settlement-deposit-actuals > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding-block: 0.5rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.settlement-deposit-actuals dt {
   overflow-wrap: anywhere;
 }
 
-.settlement-statement .settlement-review-link.text-button,
-.settlement-statement .settlement-destination > .text-button {
+.settlement-deposit-actuals dd {
+  flex: none;
+  margin: 0;
+  font-weight: 600;
+}
+
+.settlement-deposits .settlement-retries {
+  margin-block-start: 0.625rem;
+}
+
+.settlement-statement .settlement-review-link.text-button {
   display: inline-flex;
   min-height: 44px;
   align-items: center;
@@ -219,16 +243,15 @@ details[open] > .settlement-disclosure-row > svg {
   border-color: var(--danger, var(--danger));
 }
 
-.settlement-funding-actions {
+.settlement-deposit-submit {
   display: flex;
-  grid-column: 1 / -1;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.375rem;
+  justify-content: end;
 }
 
-.settlement-funding-actions .button {
-  min-block-size: 44px;
+@media (width <= 480px) {
+  .settlement-deposit-submit button {
+    inline-size: 100%;
+  }
 }
 
 .settlement-panel > .settlement-actions {

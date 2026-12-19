@@ -3,15 +3,17 @@ use std::sync::Arc;
 use bookkeeping_domain::{
     ItemId, PurchaseId, Yen,
     purchase_commands::{
-        CreatePurchaseCommand, CreatePurchaseItem, DatePrecision, PurchaseOccurredAt,
+        CategoryId, CreatePurchaseCommand, CreatePurchaseItem, DatePrecision, PurchaseOccurredAt,
         PurchaseOrigin,
     },
+    purchase_payer::PurchasePayer,
 };
 use chrono::{FixedOffset, NaiveDate, TimeZone, Utc};
 use cross_context_postgres::create_purchase_workflow::{
     McpPendingPurchase, McpPurchaseConfidence, McpPurchaseError, McpPurchaseRequestError,
-    create_mcp_pending_purchase,
+    SimplePurchaseDetails, create_mcp_pending_purchase,
 };
+use horse_graphql_api::node_id::{decode_category_id, decode_member_id};
 use horse_postgres_common::PgPool;
 use rmcp::{
     ErrorData,
@@ -33,6 +35,8 @@ struct PendingInput {
     occurred_on: String,
     merchant: String,
     items: Vec<PendingItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recording: Option<Recording>,
     document_id: Uuid,
     source_reference: String,
     rationale: String,
@@ -45,6 +49,34 @@ struct PendingInput {
 struct PendingItem {
     name: String,
     amount_yen: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    member_allocations: Vec<MemberWeight>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ExplicitPayer {
+    Member { member_id: String },
+    Shared,
+    Unknown,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct MemberWeight {
+    member_id: String,
+    weight: i32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Recording {
+    payer: Option<ExplicitPayer>,
+    payment_identifier: Option<String>,
+    #[serde(default)]
+    member_allocations: Vec<MemberWeight>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -56,6 +88,17 @@ enum Confidence {
 }
 
 pub(super) fn tool() -> Tool {
+    let allocations_schema = json!({
+        "type": "array", "maxItems": 100,
+        "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["member_id", "weight"],
+            "properties": {
+                "member_id": {"type": "string", "description": "Member ID as returned by get_household_context."},
+                "weight": {"type": "integer", "minimum": 1, "maximum": 2147483647}
+            }
+        }
+    });
     let schema = json!({
         "type": "object",
         "additionalProperties": false,
@@ -64,7 +107,23 @@ pub(super) fn tool() -> Tool {
         "properties": {
             "household_id": {"type": "string", "format": "uuid"},
             "occurred_on": {"type": "string", "format": "date"},
-            "merchant": {"type": "string", "minLength": 1},
+            "merchant": {"type": "string", "maxLength": 240},
+            "recording": {
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                    "payer": {
+                        "oneOf": [
+                            {"type": "object", "additionalProperties": false, "required": ["kind", "member_id"],
+                             "properties": {"kind": {"const": "member"}, "member_id": {"type": "string", "description": "Member ID as returned by get_household_context."}}},
+                            {"type": "object", "additionalProperties": false, "required": ["kind"],
+                             "properties": {"kind": {"enum": ["shared", "unknown"]}}}
+                        ]
+                    },
+                    "payment_identifier": {"type": "string", "maxLength": 120,
+                        "description": "Optional saved label used only when no payer was provided. No match means unknown."},
+                    "member_allocations": allocations_schema
+                }
+            },
             "items": {
                 "type": "array", "minItems": 1, "maxItems": 100,
                 "items": {
@@ -72,7 +131,9 @@ pub(super) fn tool() -> Tool {
                     "required": ["name", "amount_yen"],
                     "properties": {
                         "name": {"type": "string", "minLength": 1},
-                        "amount_yen": {"type": "integer"}
+                        "amount_yen": {"type": "integer", "minimum": 0},
+                        "category_id": {"type": "string", "description": "Category ID as returned by get_household_context."},
+                        "member_allocations": allocations_schema
                     }
                 }
             },
@@ -120,6 +181,11 @@ pub(super) async fn execute(
                 "A document in this household and a source reference and rationale are required.",
                 None,
             ),
+            McpPurchaseError::RecordingInvalid => bad_input(),
+            McpPurchaseError::RecordingConflict => ErrorData::invalid_params(
+                "This accounting period is closed, or the idempotency key was used for different arguments.",
+                None,
+            ),
             error @ McpPurchaseError::Workflow(_) => workflow_error(&error),
             McpPurchaseError::Pool | McpPurchaseError::Database(_) => {
                 ErrorData::internal_error("Purchase draft could not be saved.", None)
@@ -162,6 +228,37 @@ fn command(
         serde_json::to_vec(&(&caller.0, actor_id, &input)).map_err(|_| bad_input())?,
     )
     .into();
+    if input.recording.is_none()
+        && input
+            .items
+            .iter()
+            .any(|item| !item.member_allocations.is_empty())
+    {
+        return Err(bad_input());
+    }
+    let recording = input
+        .recording
+        .map(|recording| {
+            let payer = match recording.payer {
+                Some(ExplicitPayer::Member { member_id }) => Some(PurchasePayer::Member(
+                    member_uuid(&member_id).ok_or_else(bad_input)?,
+                )),
+                Some(ExplicitPayer::Shared) => Some(PurchasePayer::Shared),
+                Some(ExplicitPayer::Unknown) => Some(PurchasePayer::Unknown),
+                None => None,
+            };
+            Ok(SimplePurchaseDetails {
+                payer,
+                payment_identifier: recording.payment_identifier,
+                allocations: member_weights(&recording.member_allocations)?,
+                item_allocations: input
+                    .items
+                    .iter()
+                    .map(|item| member_weights(&item.member_allocations))
+                    .collect::<Result<_, ErrorData>>()?,
+            })
+        })
+        .transpose()?;
     let items = input
         .items
         .into_iter()
@@ -170,7 +267,16 @@ fn command(
                 item_id: ItemId::new(Uuid::now_v7().to_string()).map_err(|_| bad_input())?,
                 name: item.name,
                 amount_yen: Yen::new(item.amount_yen).map_err(|_| bad_input())?,
-                category_id: None,
+                category_id: item
+                    .category_id
+                    .as_deref()
+                    .map(|value| {
+                        decode_category_id(value)
+                            .or_else(|| Uuid::parse_str(value).ok())
+                            .map(CategoryId::new)
+                            .ok_or_else(bad_input)
+                    })
+                    .transpose()?,
                 product_variant_id: None,
                 quantity: None,
                 printed_unit_price: None,
@@ -180,6 +286,7 @@ fn command(
         .collect::<Result<_, ErrorData>>()?;
     Ok(McpPendingPurchase {
         household_id: input.household_id,
+        recording,
         document_id: input.document_id,
         source_reference: input.source_reference,
         rationale: input.rationale,
@@ -204,6 +311,19 @@ fn command(
             payments: Vec::new(),
         },
     })
+}
+
+fn member_uuid(value: &str) -> Option<Uuid> {
+    decode_member_id(value).or_else(|| Uuid::parse_str(value).ok())
+}
+
+fn member_weights(rows: &[MemberWeight]) -> Result<Vec<(Uuid, i32)>, ErrorData> {
+    rows.iter()
+        .map(|row| {
+            let member = member_uuid(&row.member_id).ok_or_else(bad_input)?;
+            Ok((member, row.weight))
+        })
+        .collect()
 }
 
 fn workflow_error(error: &McpPurchaseError) -> ErrorData {

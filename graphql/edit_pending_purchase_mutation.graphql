@@ -1,0 +1,20 @@
+extend type Mutation {
+  editPendingPurchase(input: EditPendingPurchaseInput!): CreatePurchaseResult!
+}
+
+input EditPendingPurchaseInput {
+  householdId: ID! @nodeID(of: "Household")
+  purchaseId: ID! @nodeID(of: "Purchase")
+  expectedRevision: Int!
+  idempotencyKey: String!
+  occurredAt: DateTime!
+  datePrecision: PurchaseDatePrecision
+  merchant: String!
+  recording: PurchaseRecordingInput!
+  items: [EditPendingPurchaseItemInput!]!
+}
+
+input EditPendingPurchaseItemInput {
+  id: ID @nodeID(of: "PurchaseItem")
+  value: PurchaseItemInput!
+}

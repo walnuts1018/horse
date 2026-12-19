@@ -6,10 +6,9 @@ import { PurchaseCreatePage } from "../../src/pages/purchase-create";
 import { japanMonth, savePurchaseDraft } from "../../src/shared/lib";
 import {
   mockStoryApi,
-  storyCardId,
   storyFoodCategoryId,
   storyHousehold,
-  storySharedPoolId,
+  storyOtherMemberId,
   storyViewerId,
   StorySurface,
 } from "./fixtures";
@@ -33,7 +32,18 @@ const meta = {
       </StorySurface>
     ),
   ],
-  beforeEach: () => mockStoryApi({ graphql: householdGraphql }),
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        MemberAllocationDefaultsQuery: () => ({
+          memberAllocationDefaults: [
+            { memberId: storyViewerId, weight: 2 },
+            { memberId: storyOtherMemberId, weight: 3 },
+          ],
+        }),
+      },
+    }),
 } satisfies Meta<typeof PurchaseCreatePage>;
 
 export default meta;
@@ -50,7 +60,7 @@ export const Filled: Story = {
     await savePurchaseDraft(storyViewerId, filledHousehold.id, {
       merchant: "駅前スーパー",
       occurredAt: `${japanMonth(new Date())}-06T17:00`,
-      paymentAccountId: storyCardId,
+      recording: { payer: { kind: "SHARED" } },
       itemName: "",
       itemAmount: "",
       categoryId: storyFoodCategoryId,
@@ -60,14 +70,15 @@ export const Filled: Story = {
           name: "牛乳",
           amount: "228",
           categoryId: storyFoodCategoryId,
-          allocations: [{ poolId: storySharedPoolId, weight: 100 }],
+          allocations: [],
         },
         {
           key: "story-item-bread",
           name: "食パン",
           amount: "198",
           categoryId: storyFoodCategoryId,
-          allocations: [{ poolId: storySharedPoolId, weight: 100 }],
+          allocations: [],
+          memberAllocations: [{ memberId: storyViewerId, weight: 1 }],
         },
       ],
     });

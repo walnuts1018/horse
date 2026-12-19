@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { expect, fn, userEvent } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 
 import { SettlementPage } from "../../src/pages/settlement";
-import { mockStoryApi, storyHousehold, StorySurface } from "./fixtures";
+import { mockStoryApi, storyHousehold, storyViewerId, StorySurface } from "./fixtures";
 import { householdGraphql } from "./household-data";
 
 const meta = {
@@ -18,12 +18,25 @@ const meta = {
       </StorySurface>
     ),
   ],
-  beforeEach: ({ parameters }) =>
-    mockStoryApi({
-      graphql: Array.isArray(parameters.settlementBalances)
-        ? withBalances(parameters.settlementBalances)
-        : householdGraphql,
-    }),
+  beforeEach: ({ parameters }) => {
+    const graphql = Array.isArray(parameters.settlementBalances)
+      ? withBalances(parameters.settlementBalances)
+      : householdGraphql;
+    if (parameters.legacyFunding) {
+      localStorage.setItem(legacyFundingKey, JSON.stringify(legacyFundingIntent));
+    }
+    const restore = mockStoryApi({
+      graphql: {
+        ...graphql,
+        ...(parameters.recordDeposit && { SettlementRecordSharedDepositMutation: recordDeposit }),
+        ...(parameters.legacyFunding && { SettlementRecordFundingMutation: recordLegacyFunding }),
+      },
+    });
+    return () => {
+      restore();
+      if (parameters.legacyFunding) localStorage.removeItem(legacyFundingKey);
+    };
+  },
 } satisfies Meta<typeof SettlementPage>;
 
 export default meta;
@@ -31,12 +44,73 @@ type Story = StoryObj<typeof meta>;
 
 export const Balances: Story = {};
 
+const recordDeposit = fn((_variables: Record<string, unknown>) => ({
+  recordSharedDeposit: { __typename: "RecordSharedDepositSuccess", depositId: "story-funding" },
+}));
+
 export const Deposit: Story = {
   globals: { viewport: { value: "mobile", isRotated: false } },
+  args: { household: { ...storyHousehold, id: "story-settlement-deposit", pools: [] } },
+  parameters: { settlementBalances: [0, 0], recordDeposit: true },
+  play: async ({ canvas, canvasElement }) => {
+    recordDeposit.mockClear();
+    await userEvent.click(await canvas.findByRole("button", { name: "入金を記録" }));
+    const dialog = await within(canvasElement.ownerDocument.body).findByRole("dialog", {
+      name: "共用への入金",
+    });
+    const form = within(dialog);
+    const amount = form.getByRole("textbox", { name: "入金額" });
+    await expect(amount).toHaveValue("");
+    await expect(form.queryByLabelText("入金先")).not.toBeInTheDocument();
+    await userEvent.selectOptions(form.getByLabelText("入金した人"), storyViewerId);
+    await userEvent.type(amount, "2500");
+    await userEvent.click(form.getByRole("button", { name: "入金を記録" }));
+    await expect(await canvas.findByText("入金を記録しました")).toBeVisible();
+    await expect(recordDeposit).toHaveBeenCalledTimes(1);
+    await expect(recordDeposit.mock.calls[0]?.[0].input).toEqual({
+      householdId: "story-settlement-deposit",
+      memberId: storyViewerId,
+      amountYen: 2500,
+      occurredAt: expect.any(String),
+      idempotencyKey: expect.any(String),
+    });
+  },
+};
+
+const legacyHousehold = { ...storyHousehold, id: "story-settlement-legacy" };
+const legacyFundingKey = `horse:settlement:funding:${legacyHousehold.id}:${encodeURIComponent(storyViewerId)}`;
+const legacyFundingIntent = {
+  idempotencyKey: "story-legacy-in-flight",
+  input: {
+    householdId: legacyHousehold.id,
+    memberId: storyViewerId,
+    poolId: "story-legacy-pool",
+    amountYen: 2500,
+    occurredAt: "2026-12-19T00:00:00Z",
+    idempotencyKey: "story-legacy-in-flight",
+  },
+};
+const recordLegacyFunding = fn((_variables: Record<string, unknown>) => ({
+  recordFunding: {
+    __typename: "RecordFundingSuccess",
+    result: { __typename: "FundingLedgerEntry", id: "story-old-funding" },
+  },
+}));
+
+export const LegacyPendingDeposit: Story = {
+  args: { household: legacyHousehold },
+  parameters: { legacyFunding: true, recordDeposit: true, settlementBalances: [0, 0] },
   play: async ({ canvas }) => {
-    await userEvent.click(await canvas.findByText("花子", { selector: "summary > b" }));
-    const amount = await canvas.findByRole("textbox", { name: "入金額" });
-    await expect(amount).toHaveValue("28000");
+    recordDeposit.mockClear();
+    recordLegacyFunding.mockClear();
+    await userEvent.click(await canvas.findByRole("button", { name: "入金を再試行" }));
+    await expect(await canvas.findByText("入金を記録しました")).toBeVisible();
+    await expect(recordLegacyFunding).toHaveBeenCalledTimes(1);
+    await expect(recordLegacyFunding).toHaveBeenCalledWith({
+      input: legacyFundingIntent.input,
+    });
+    await expect(recordDeposit).not.toHaveBeenCalled();
+    await expect(localStorage.getItem(legacyFundingKey)).toBeNull();
   },
 };
 
@@ -44,7 +118,7 @@ export const ClosedMonth: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },
   play: async ({ canvas }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "前の月" }));
-    await expect(await canvas.findByText("締め済み")).toBeVisible();
+    await expect(await canvas.findByText("締め済み", { exact: true })).toBeVisible();
   },
 };
 
@@ -86,7 +160,7 @@ export const Mixed: Story = {
   args: { household: { ...storyHousehold, id: "story-settlement-mixed" } },
   parameters: { settlementBalances: [2750, -4200] },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByText("繰越", { exact: true })).toBeVisible();
+    await expect(await canvas.findByText("共用の繰越", { exact: true })).toBeVisible();
     await expect(canvas.queryByText("未確認を含む")).not.toBeInTheDocument();
   },
 };
@@ -95,8 +169,7 @@ export const PendingPurchases: Story = {
   name: "未確認の差額",
   globals: { viewport: { value: "mobile", isRotated: false } },
   play: async ({ canvas }) => {
-    await userEvent.click(await canvas.findByText("未確認を含む"));
-    const link = await canvas.findByRole("link", { name: "未確認の取引" });
+    const link = await canvas.findByRole("link", { name: "確認待ちの購入" });
     await expect(link).toHaveAttribute(
       "href",
       expect.stringContaining("reviewStatusFilter=PENDING"),

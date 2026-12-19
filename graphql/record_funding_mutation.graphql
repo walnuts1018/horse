@@ -1,4 +1,5 @@
 extend type Mutation {
+  recordSharedDeposit(input: RecordSharedDepositInput!): RecordSharedDepositResult!
   recordFunding(input: RecordFundingInput!): RecordFundingResult!
 }
 
@@ -22,4 +23,19 @@ input RecordFundingInput {
 type RecordFundingUserError implements MutationError {
   code: MutationErrorCode!
   message: String!
+}
+
+
+input RecordSharedDepositInput {
+  householdId: ID! @nodeID(of: "Household")
+  memberId: ID! @nodeID(of: "Member")
+  amountYen: Long!
+  occurredAt: DateTime!
+  idempotencyKey: String!
+}
+
+union RecordSharedDepositResult = RecordSharedDepositSuccess | RecordFundingUserError
+
+type RecordSharedDepositSuccess {
+  depositId: ID!
 }

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5a7ef724015d3070ed3ae1fda5240576>>
+ * @generated SignedSource<<527391083793b202642c746925e47658>>
  * @lightSyntaxTransform
  */
 
@@ -24,6 +24,11 @@ export type PurchaseItemFields$data = {
     readonly numeratorYen: string;
   } | null | undefined;
   readonly id: string;
+  readonly memberAllocations: ReadonlyArray<{
+    readonly amountYen: number;
+    readonly memberId: string;
+    readonly weight: number;
+  }>;
   readonly name: string;
   readonly printedUnitPrice: {
     readonly amountYen: number;
@@ -105,6 +110,13 @@ v4 = {
   "args": null,
   "kind": "ScalarField",
   "name": "revision",
+  "storageKey": null
+},
+v5 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "weight",
   "storageKey": null
 };
 return {
@@ -205,6 +217,26 @@ return {
     {
       "alias": null,
       "args": null,
+      "concreteType": "MemberPurchaseAllocation",
+      "kind": "LinkedField",
+      "name": "memberAllocations",
+      "plural": true,
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "memberId",
+          "storageKey": null
+        },
+        (v5/*:: as any*/),
+        (v2/*:: as any*/)
+      ],
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
       "concreteType": "PurchaseItemAllocation",
       "kind": "LinkedField",
       "name": "allocations",
@@ -224,13 +256,7 @@ return {
           "name": "poolName",
           "storageKey": null
         },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "weight",
-          "storageKey": null
-        },
+        (v5/*:: as any*/),
         (v2/*:: as any*/)
       ],
       "storageKey": null
@@ -269,6 +295,6 @@ return {
 };
 })();
 
-(node as any).hash = "56b6b9771e29c0c8b816c94b64d6362e";
+(node as any).hash = "18a4d62abd6cb4d6be578e5e571c5050";
 
 export default node;

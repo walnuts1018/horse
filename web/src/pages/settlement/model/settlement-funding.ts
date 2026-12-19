@@ -1,23 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
-  isSharedPool,
   makeIdempotencyKey,
   MutationUserError,
   type Household,
   type Settlement,
 } from "../../../shared/api";
-import { errorMessage, japanMonth } from "../../../shared/lib";
-import { recordSettlementFunding } from "../api/settlement-mutations";
+import { errorMessage, formatTokyoDate, parseTokyoDateTimeLocal } from "../../../shared/lib";
+import { recordSettlementFunding, recordSharedDeposit } from "../api/settlement-mutations";
 import {
   clearFundingIntent,
-  getFundingAccountDefaults,
   getFundingIntent,
-  saveFundingAccountDefaults,
   saveFundingIntent,
   type FundingIntent,
 } from "./pending-ledger-mutations";
 import { parseSettlementYen } from "./settlement-view";
+
+type FundingDraft = {
+  memberId: string;
+  amount: string;
+  date: string | null;
+};
+
+const emptyDraft: FundingDraft = { memberId: "", amount: "", date: null };
 
 export function useSettlementFunding({
   household,
@@ -36,24 +41,30 @@ export function useSettlementFunding({
   setSuccess: (success: string) => void;
   onRecorded: () => Promise<void>;
 }) {
-  const [initialAccountDefaults] = useState(() => getValidFundingAccountDefaults(household));
-  const [currentMonth, setCurrentMonth] = useState(() => japanMonth(new Date()));
+  const [today, setToday] = useState(() => formatTokyoDate(new Date().toISOString()));
   const [pendingFunding, setPendingFunding] = useState<Record<string, FundingIntent>>({});
-  const [fundingAmounts, setFundingAmounts] = useState<Partial<Record<string, string>>>({});
-  const [fundingSourceAccounts, setFundingSourceAccounts] = useState<Record<string, string>>(
-    initialAccountDefaults.sourceAccountIdsByMember,
-  );
-  const [fundingDestinationAccountId, setFundingDestinationAccountId] = useState(
-    initialAccountDefaults.destinationAccountId,
-  );
-  const [savedFundingSourceAccounts, setSavedFundingSourceAccounts] = useState<
-    Record<string, string>
-  >(initialAccountDefaults.sourceAccountIdsByMember);
-  const [savedFundingDestinationAccountId, setSavedFundingDestinationAccountId] = useState(
-    initialAccountDefaults.destinationAccountId,
-  );
+  const [draft, setDraft] = useState<FundingDraft>(emptyDraft);
+  const [entryOpen, setEntryOpen] = useState(false);
+  const [entryError, setEntryError] = useState("");
+  const inFlight = useRef(false);
+  const memberId =
+    draft.memberId || (household.members.length === 1 ? (household.members[0]?.id ?? "") : "");
+  const amountYen = parseSettlementYen(draft.amount);
+  const isOpen = settlement?.__typename === "OpenSettlement" && period <= today.slice(0, 7);
+  const date = draft.date ?? (today.startsWith(period + "-") ? today : "");
+  const occurredAt = parseTokyoDateTimeLocal(`${date}T12:00`);
+  const canSubmit =
+    isOpen &&
+    occurredAt !== null &&
+    date.startsWith(period + "-") &&
+    date <= today &&
+    formatTokyoDate(occurredAt) === date &&
+    household.members.some(({ id }) => id === memberId) &&
+    amountYen !== null &&
+    !pendingFunding[memberId];
+
   useEffect(() => {
-    const updateMonth = () => setCurrentMonth(japanMonth(new Date()));
+    const updateMonth = () => setToday(formatTokyoDate(new Date().toISOString()));
     const timer = window.setInterval(updateMonth, 60_000);
     document.addEventListener("visibilitychange", updateMonth);
     return () => {
@@ -61,22 +72,11 @@ export function useSettlementFunding({
       document.removeEventListener("visibilitychange", updateMonth);
     };
   }, []);
-  const hasUnsavedFunding =
-    household.members.some(
-      (member) =>
-        (fundingSourceAccounts[member.id] ?? "") !== (savedFundingSourceAccounts[member.id] ?? ""),
-    ) ||
-    fundingDestinationAccountId !== savedFundingDestinationAccountId ||
-    (settlement?.lines.some(
-      (line) =>
-        fundingAmounts[line.memberId] != null &&
-        fundingAmounts[line.memberId] !== String(line.amountDueYen),
-    ) ??
-      false);
 
   useEffect(() => {
-    //保存済み入金意図の復元と同期setStateはeffect直後ではなくマイクロタスクで走らせる
+    let active = true;
     queueMicrotask(() => {
+      if (!active) return;
       try {
         const funding: Record<string, FundingIntent> = {};
         for (const member of household.members) {
@@ -88,185 +88,117 @@ export function useSettlementFunding({
         setError(errorMessage(reason));
       }
     });
+    return () => {
+      active = false;
+    };
   }, [household.id, household.members, setError]);
 
-  useEffect(() => {
-    const defaults = getValidFundingAccountDefaults(household);
-    setFundingSourceAccounts(defaults.sourceAccountIdsByMember);
-    setSavedFundingSourceAccounts(defaults.sourceAccountIdsByMember);
-    setFundingDestinationAccountId(defaults.destinationAccountId);
-    setSavedFundingDestinationAccountId(defaults.destinationAccountId);
-    setFundingAmounts({});
-  }, [household]);
+  const patchDraft = (patch: Partial<FundingDraft>) => {
+    setEntryError("");
+    setDraft((current) => ({ ...current, ...patch }));
+  };
 
-  const record = async (memberId: string) => {
-    const line = settlement?.lines.find((row) => row.memberId === memberId);
-    let existingIntent: FundingIntent | null;
-    try {
-      existingIntent = getFundingIntent(household.id, memberId);
-    } catch (reason) {
-      setError(errorMessage(reason));
-      return;
-    }
-    const occurredAt = new Date();
-    if (
-      !existingIntent &&
-      (settlement?.__typename !== "OpenSettlement" ||
-        japanMonth(occurredAt) !== period ||
-        !line ||
-        line.amountDueYen <= 0)
-    ) {
-      return;
-    }
-    const amountText = fundingAmounts[memberId] ?? String(line?.amountDueYen ?? 0);
-    const amountYen = existingIntent?.input.amountYen ?? parseSettlementYen(amountText);
-    const sourceAccountId = fundingSourceAccounts[memberId] ?? "";
-    const destinationAccountId = fundingDestinationAccountId;
-    if (amountYen === null) {
-      setError("入金額を確認してください");
-      return;
-    }
+  const send = async (intent: FundingIntent, fromDraft: boolean) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     setError("");
+    setEntryError("");
     setSuccess("");
-    try {
-      const idempotencyKey = makeIdempotencyKey();
-      let intent = existingIntent;
-      if (!intent) {
-        const fundingTarget = resolveFundingTarget(household, destinationAccountId);
-        intent = {
-          idempotencyKey,
-          input: {
-            householdId: household.id,
-            memberId,
-            idempotencyKey,
-            poolId: fundingTarget.poolId,
-            amountYen,
-            occurredAt: occurredAt.toISOString(),
-            ...(sourceAccountId ? { sourceAccountId } : {}),
-            ...(fundingTarget.destinationAccountId
-              ? { destinationAccountId: fundingTarget.destinationAccountId }
-              : {}),
-          },
-        };
-      }
-      if (!intent.input.poolId) throw new Error("入金先のプールがありません");
-      saveFundingIntent(household.id, memberId, intent);
-      setPendingFunding((current) => ({ ...current, [memberId]: intent }));
-      await recordSettlementFunding(intent.input);
-      clearFundingIntent(household.id, memberId);
+    const id = intent.input.memberId;
+    let intentSaved = !fromDraft;
+    const clear = () => {
+      clearFundingIntent(household.id, id);
       setPendingFunding((current) => {
         const next = { ...current };
-        delete next[memberId];
+        delete next[id];
         return next;
       });
-      setFundingAmounts((current) => {
-        const next = { ...current };
-        delete next[memberId];
-        return next;
-      });
-      setSavedFundingSourceAccounts((current) => ({
-        ...current,
-        [memberId]: intent.input.sourceAccountId ?? "",
-      }));
-      setSavedFundingDestinationAccountId(intent.input.destinationAccountId ?? "");
-      saveFundingAccountDefaults(household.id, {
-        sourceAccountIdsByMember: {
-          ...savedFundingSourceAccounts,
-          [memberId]: intent.input.sourceAccountId ?? "",
-        },
-        destinationAccountId: intent.input.destinationAccountId ?? "",
-      });
+    };
+    try {
+      saveFundingIntent(household.id, id, intent);
+      intentSaved = true;
+      setPendingFunding((current) => ({ ...current, [id]: intent }));
+      if ("poolId" in intent.input) {
+        await recordSettlementFunding(intent.input);
+      } else {
+        await recordSharedDeposit(intent.input);
+      }
+      clear();
+      if (fromDraft) {
+        setDraft(emptyDraft);
+        setEntryOpen(false);
+      }
       setSuccess("入金を記録しました");
       await onRecorded();
     } catch (reason) {
-      // 業務エラーで失敗した intent を残すと、入力を直しても同じ失敗が再送され続けるため破棄する。
-      if (reason instanceof MutationUserError) {
-        clearFundingIntent(household.id, memberId);
-        setPendingFunding((current) => {
-          const next = { ...current };
-          delete next[memberId];
-          return next;
-        });
+      const rejected = reason instanceof MutationUserError;
+      if (rejected && intentSaved) clear();
+      if (!fromDraft) {
+        setError(errorMessage(reason));
+      } else if (rejected || !intentSaved) {
+        setEntryError(errorMessage(reason));
+      } else {
+        setDraft(emptyDraft);
+        setEntryOpen(false);
+        setError(errorMessage(reason));
       }
-      setError(errorMessage(reason));
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   };
 
-  const restore = (memberId: string) => {
-    setFundingAmounts((current) => {
-      const next = { ...current };
-      delete next[memberId];
-      return next;
-    });
-    setFundingSourceAccounts((current) => ({
-      ...current,
-      [memberId]: savedFundingSourceAccounts[memberId] ?? "",
-    }));
-    setFundingDestinationAccountId(savedFundingDestinationAccountId);
-  };
-
-  return {
-    isCurrentOpen: settlement?.__typename === "OpenSettlement" && currentMonth === period,
-    fundingDestinationAccountId,
-    fundingAmounts,
-    fundingSourceAccounts,
-    hasUnsavedFunding,
-    pendingFunding,
-    record,
-    restore,
-    savedFundingDestinationAccountId,
-    savedFundingSourceAccounts,
-    setFundingDestinationAccountId,
-    setFundingAmounts,
-    setFundingSourceAccounts,
-  };
-}
-
-export function fundingDestinations(household: Pick<Household, "pools" | "accounts">) {
-  const sharedPools = household.pools.filter(isSharedPool);
-  const sharedPoolIds = new Set(sharedPools.map(({ id }) => id));
-  return {
-    defaultPool: sharedPools.length === 1 ? sharedPools[0] : null,
-    accounts: household.accounts.filter(
-      (account): account is typeof account & { poolId: string } =>
-        account.kind !== "CARD" && account.poolId != null && sharedPoolIds.has(account.poolId),
-    ),
-  };
-}
-
-export function resolveFundingTarget(
-  household: Pick<Household, "pools" | "accounts">,
-  destinationAccountId: string,
-) {
-  const { defaultPool, accounts } = fundingDestinations(household);
-  if (destinationAccountId) {
-    const account = accounts.find(({ id }) => id === destinationAccountId);
-    if (!account) throw new Error("入金先を選び直してください");
-    return { poolId: account.poolId, destinationAccountId: account.id };
-  }
-  if (!defaultPool) throw new Error("入金先を選んでください");
-  return { poolId: defaultPool.id, destinationAccountId: undefined };
-}
-
-function getValidFundingAccountDefaults(household: Household) {
-  const stored = getFundingAccountDefaults(household.id);
-  const { accounts: destinationAccounts } = fundingDestinations(household);
-  const sourceAccountIdsByMember: Record<string, string> = {};
-  for (const member of household.members) {
-    const accountId = stored?.sourceAccountIdsByMember[member.id];
-    if (!accountId) continue;
-    const account = household.accounts.find((candidate) => candidate.id === accountId);
-    const pool = household.pools.find((candidate) => candidate.id === account?.poolId);
-    if (pool?.__typename === "PersonalPool" && pool.ownerMemberId === member.id) {
-      sourceAccountIdsByMember[member.id] = accountId;
+  const record = async () => {
+    if (!canSubmit || date > formatTokyoDate(new Date().toISOString())) return;
+    try {
+      if (getFundingIntent(household.id, memberId)) {
+        setEntryError("先にこのメンバーの未送信の入金を再試行してください");
+        return;
+      }
+    } catch (reason) {
+      setEntryError(errorMessage(reason));
+      return;
     }
-  }
-  const destination = destinationAccounts.find(({ id }) => id === stored?.destinationAccountId);
+    const idempotencyKey = makeIdempotencyKey();
+    await send(
+      {
+        idempotencyKey,
+        input: {
+          householdId: household.id,
+          memberId,
+          amountYen,
+          occurredAt,
+          idempotencyKey,
+        },
+      },
+      true,
+    );
+  };
+
+  const retry = async (id: string) => {
+    try {
+      const intent = getFundingIntent(household.id, id);
+      if (intent) await send(intent, false);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+  };
+
   return {
-    sourceAccountIdsByMember,
-    destinationAccountId: destination?.id ?? "",
+    isOpen,
+    date,
+    maxDate: today,
+    memberId,
+    amount: draft.amount,
+    entryOpen,
+    entryError,
+    canSubmit,
+    hasUnsavedFunding: Boolean(draft.amount || draft.memberId || draft.date),
+    pendingFunding,
+    patchDraft,
+    record,
+    retry,
+    setEntryOpen,
   };
 }

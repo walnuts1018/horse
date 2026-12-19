@@ -1,6 +1,6 @@
 use std::{future::Future, pin::Pin};
 
-use bookkeeping_domain::review::ReviewStatus;
+use bookkeeping_domain::{purchase_payer::PurchasePayer, review::ReviewStatus};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -64,6 +64,8 @@ pub struct PurchaseProjection {
     pub remaining_refundable_amount_yen: i64,
     pub items: Vec<PurchaseItemProjection>,
     pub payments: Vec<PurchasePaymentProjection>,
+    pub payer: Option<PurchasePayer>,
+    pub recorded_adjustments: Vec<RecordedAdjustmentProjection>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -82,8 +84,16 @@ pub struct PurchaseItemProjection {
     pub printed_unit_price_quantity_denominator: Option<i64>,
     pub printed_unit_price_unit: Option<String>,
     pub allocations: Vec<PurchaseItemAllocationProjection>,
+    pub member_allocations: Vec<MemberAllocationProjection>,
     pub tags: Vec<(Uuid, String, bool, i64)>,
     pub remaining_refundable_amount_yen: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberAllocationProjection {
+    pub member_id: Uuid,
+    pub weight: i32,
+    pub amount_yen: i64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -161,4 +171,12 @@ pub trait PurchaseSearchQuery: Send + Sync {
                 + 'a,
         >,
     >;
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordedAdjustmentProjection {
+    pub id: Uuid,
+    pub occurred_at: DateTime<Utc>,
+    pub reason: String,
+    pub amount_delta_yen: i64,
 }

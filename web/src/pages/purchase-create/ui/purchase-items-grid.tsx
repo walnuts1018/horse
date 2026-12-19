@@ -6,6 +6,10 @@ import type { PurchaseDraftItem } from "../../../shared/lib";
 
 import { invalidPurchaseItemField, normalizeYenDigits } from "../model/purchase-item-input";
 import { EditPurchaseItemAllocations } from "./edit-purchase-item-allocations";
+import {
+  MemberAllocationEditor,
+  type MemberAllocationPresentation,
+} from "./purchase-recording-fields";
 
 import styles from "./edit-purchase-items.module.css";
 
@@ -15,6 +19,7 @@ export function PurchaseItemsGrid({
   copiedPrices,
   household,
   allocationDefaultsForItem,
+  memberAllocation,
   enabledCategories,
   classNames,
   selectedKeys,
@@ -33,6 +38,7 @@ export function PurchaseItemsGrid({
     allocations: PurchaseDraftItem["allocations"];
     label: string;
   };
+  memberAllocation?: MemberAllocationPresentation;
   enabledCategories: Household["categories"];
   classNames: { itemTable?: string; itemList?: string };
   selectedKeys: ReadonlySet<string>;
@@ -136,14 +142,24 @@ export function PurchaseItemsGrid({
                     </option>
                   ))}
                 </select>
-                <EditPurchaseItemAllocations
-                  allocations={item.allocations}
-                  defaultAllocations={allocationDefaults.allocations}
-                  defaultLabel={allocationDefaults.label}
-                  pools={household.pools}
-                  amount={item.amount}
-                  onChange={(allocations) => onPatch(item.key, { allocations })}
-                />
+                {memberAllocation ? (
+                  <MemberAllocationEditor
+                    title={`${item.name || "品目"}の負担割合`}
+                    members={household.members}
+                    allocations={item.memberAllocations}
+                    {...memberAllocation}
+                    onChange={(memberAllocations) => onPatch(item.key, { memberAllocations })}
+                  />
+                ) : (
+                  <EditPurchaseItemAllocations
+                    allocations={item.allocations}
+                    defaultAllocations={allocationDefaults.allocations}
+                    defaultLabel={allocationDefaults.label}
+                    pools={household.pools}
+                    amount={item.amount}
+                    onChange={(allocations) => onPatch(item.key, { allocations })}
+                  />
+                )}
                 <button
                   type="button"
                   className="row-remove"
