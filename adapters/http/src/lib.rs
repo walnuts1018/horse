@@ -83,6 +83,12 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
                 .layer(axum::extract::DefaultBodyLimit::max(42 << 20)),
         )
         .route(
+            "/documents/inline",
+            post(mcp::observation_tools::register_inline_evidence)
+                .layer(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
             mcp::receipt_upload::PATH,
             axum::routing::put(mcp::receipt_upload::upload),
         )

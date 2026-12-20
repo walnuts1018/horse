@@ -32,7 +32,7 @@ mod jwt_assertion;
 #[path = "mcp_management_tools.rs"]
 mod management_tools;
 #[path = "mcp_observation_tools.rs"]
-mod observation_tools;
+pub(crate) mod observation_tools;
 #[path = "mcp_pending_purchase_tool.rs"]
 mod pending_purchase_tool;
 #[path = "mcp_pending_review_reads.rs"]

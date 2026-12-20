@@ -109,6 +109,27 @@ async fn exercise(pool: &PgPool) {
     .await
     .unwrap();
     let document = &file["document_id"];
+    let web_input = || {
+        serde_json::from_value(json!({
+            "householdId": horse_graphql_api::node_id::encode(
+                horse_graphql_api::node_id::NodeKind::Household,
+                household,
+            ).as_str(),
+            "sourceKind": "card",
+            "evidence": {"kind": "text", "text": "カード明細の抜粋\nMarket 500円"},
+        }))
+        .unwrap()
+    };
+    let web = register_inline(pool, member, &actor.0, web_input()).await;
+    assert_eq!(web.status(), StatusCode::OK);
+    let web_payload = axum::body::to_bytes(web.into_body(), 1024).await.unwrap();
+    let web: Value = serde_json::from_slice(&web_payload).unwrap();
+    assert_eq!(&web["id"], document);
+    assert_eq!(web["duplicate"], true);
+
+    let denied = register_inline(pool, outsider, "observations-outsider", web_input()).await;
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+
     let rows = json!({
         "household_id": household,
         "document_id": document,

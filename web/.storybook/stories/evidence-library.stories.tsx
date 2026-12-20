@@ -6,6 +6,7 @@ import { expect, userEvent, within } from "storybook/test";
 import type { DocumentFilters } from "../../src/pages/imports/model/documents";
 
 import { EvidenceLibrary } from "../../src/pages/imports/ui/evidence-library";
+import { isRecord } from "../../src/shared/lib/guard";
 import { mockStoryApi, storyHousehold, StorySurface } from "./fixtures";
 
 const baseDocument = {
@@ -38,18 +39,47 @@ const documents = [
 ];
 
 function setupEvidence(state: "populated" | "empty" | "failure") {
+  let registered = false;
+  const inlineNote = {
+    ...baseDocument,
+    id: "story-evidence-note",
+    name: "配送先のメモ",
+    mimeType: "text/plain",
+    sourceKind: "order",
+  };
   return mockStoryApi({
     http: (request) => {
       const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/documents")) return undefined;
+      if (pathname === "/documents/inline" && request.method === "POST") {
+        return request.json().then((payload: unknown) => {
+          if (
+            !isRecord(payload) ||
+            payload.householdId !== storyHousehold.id ||
+            payload.sourceKind !== "order" ||
+            payload.title !== inlineNote.name ||
+            !isRecord(payload.evidence) ||
+            payload.evidence.kind !== "external_reference" ||
+            payload.evidence.source !== "購入履歴" ||
+            payload.evidence.reference !== "注文123"
+          ) {
+            return Response.json({}, { status: 400 });
+          }
+          registered = true;
+          return Response.json({ id: inlineNote.id, duplicate: false });
+        });
+      }
       if (request.method !== "GET") return Response.json({}, { status: 405 });
+      if (registered && pathname === `/documents/${inlineNote.id}/content`) {
+        return new Response("購入履歴\n注文123", { headers: { "Content-Type": "text/plain" } });
+      }
       if (pathname === "/documents") {
         if (state === "failure") return Response.json({}, { status: 503 });
         return Response.json({
           documents:
-            state === "empty"
+            state === "empty" && !registered
               ? []
-              : documents.filter((document) => {
+              : (registered ? [inlineNote, ...documents] : documents).filter((document) => {
                   const store = searchParams.get("store");
                   const sourceKind = searchParams.get("sourceKind");
                   const confirmed = searchParams.get("confirmed");
@@ -67,7 +97,9 @@ function setupEvidence(state: "populated" | "empty" | "failure") {
                 }),
         });
       }
-      const document = documents.find(({ id }) => pathname === `/documents/${id}`);
+      const document = (registered ? [inlineNote, ...documents] : documents).find(
+        ({ id }) => pathname === `/documents/${id}`,
+      );
       if (document) return Response.json(document);
       return Response.json({}, { status: 404 });
     },
@@ -115,7 +147,7 @@ export const Preview: Story = {
     await expect(
       await canvas.findByRole("heading", { name: "青果店のレシート.pdf" }),
     ).toBeVisible();
-    await expect(canvas.getByRole("link", { name: "原本を保存" })).toHaveAttribute(
+    await expect(canvas.getByRole("link", { name: "ダウンロード" })).toHaveAttribute(
       "href",
       "/documents/story-evidence-receipt/content",
     );
@@ -128,4 +160,24 @@ export const Empty: Story = {
 export const Failure: Story = {
   name: "一覧の取得エラー",
   beforeEach: () => setupEvidence("failure"),
+};
+
+export const RegisterExternalReference: Story = {
+  name: "外部参照の登録",
+  globals: { viewport: { value: "mobile", isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "メモ・リンクを追加" }));
+    const dialog = within(await page.findByRole("dialog", { name: "メモ・リンクを追加" }));
+    await userEvent.selectOptions(dialog.getByLabelText("形式"), "external_reference");
+    await userEvent.selectOptions(dialog.getByLabelText("種別"), "order");
+    await userEvent.type(dialog.getByLabelText("タイトル(任意)"), "配送先のメモ");
+    await userEvent.type(dialog.getByLabelText("参照元"), "購入履歴");
+    await userEvent.type(dialog.getByLabelText("参照番号・識別子"), "注文123");
+    await userEvent.click(dialog.getByRole("button", { name: "登録する" }));
+    const detail = within(canvas.getByRole("region", { name: "添付の詳細" }));
+    await expect(await detail.findByRole("heading", { name: "配送先のメモ" })).toBeVisible();
+    await expect(await detail.findByText("購入履歴 注文123")).toBeVisible();
+  },
 };

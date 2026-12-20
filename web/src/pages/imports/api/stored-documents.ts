@@ -88,16 +88,60 @@ export async function uploadStoredDocument(householdId: string, file: File, sour
   body.set("householdId", householdId);
   body.set("sourceKind", sourceKind);
   const response = await fetch("/documents", { body, method: "POST", credentials: "include" });
-  if (!response.ok) throw new Error(`証憑を登録できませんでした (${response.status})`);
-  const payload: unknown = await response.json();
+  if (!response.ok) throw new Error(`添付を登録できませんでした (${response.status})`);
+  return storedDocumentResult(await response.json());
+}
+
+export type InlineEvidence =
+  | { kind: "text" | "personal_statement"; text: string }
+  | { kind: "url"; url: string }
+  | { kind: "external_reference"; source: string; reference: string };
+
+export async function registerInlineDocument(
+  householdId: string,
+  sourceKind: string,
+  title: string,
+  evidence: InlineEvidence,
+) {
+  const response = await fetch("/documents/inline", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      householdId,
+      ...(sourceKind && { sourceKind }),
+      ...(title && { title }),
+      evidence,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(
+      response.status === 400 || response.status === 422
+        ? "入力内容を確認してください"
+        : `添付を登録できませんでした (${response.status})`,
+    );
+  }
+  return storedDocumentResult(await response.json());
+}
+
+function storedDocumentResult(payload: unknown) {
   const result = isRecord(payload) ? payload : undefined;
   if (typeof result?.id !== "string" || !result.id) {
-    throw new Error("登録された証憑のIDを取得できませんでした");
+    throw new Error("登録された添付を開けませんでした");
   }
   return { id: result.id, duplicate: result.duplicate === true };
 }
 
 export const storedDocumentContentUrl = (id: string) =>
   `/documents/${encodeURIComponent(id)}/content`;
+
+export async function readInlineDocument(id: string, signal: AbortSignal) {
+  const response = await fetch(storedDocumentContentUrl(id), {
+    credentials: "include",
+    signal,
+  });
+  if (!response.ok) throw new Error("添付の内容を読み込めませんでした");
+  return response.text();
+}
 
 export { deleteDocument as deleteStoredDocument };

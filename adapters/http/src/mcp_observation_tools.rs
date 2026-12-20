@@ -1,5 +1,11 @@
 use std::{collections::HashSet, sync::Arc};
 
+use axum::{
+    Json,
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use chrono::{DateTime, NaiveDate, Utc};
 use evidence_postgres::observation_ingestion::{
     self as storage, Action, Error, ExternalObservation, ObservationBatch, ObservationChange,
@@ -16,6 +22,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{HouseholdContext, VerifiedMcpActor};
+use crate::{ApiState, SessionPrincipal, parse_household_id, with_no_store};
 
 #[derive(Clone, Copy)]
 enum Operation {
@@ -319,6 +326,62 @@ impl EvidenceArgs {
                 "agentName": self.agent_name,
             }),
         })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct InlineEvidenceRequest {
+    household_id: String,
+    source_kind: Option<SourceKind>,
+    title: Option<String>,
+    evidence: EvidenceInput,
+}
+
+pub(crate) async fn register_inline_evidence(
+    State(state): State<ApiState>,
+    SessionPrincipal(actor): SessionPrincipal,
+    Json(input): Json<InlineEvidenceRequest>,
+) -> Response {
+    with_no_store(register_inline(&state.pool, actor.member_id, &actor.subject, input).await)
+}
+
+async fn register_inline(
+    pool: &PgPool,
+    member_id: Uuid,
+    subject: &str,
+    input: InlineEvidenceRequest,
+) -> Response {
+    let Ok(household_id) = parse_household_id(Some(&input.household_id)) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if matches!(input.evidence, EvidenceInput::File { .. }) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Ok(evidence) = (EvidenceArgs {
+        household_id,
+        source_kind: input.source_kind,
+        title: input.title,
+        agent_name: None,
+        evidence: input.evidence,
+    })
+    .storage(member_id)
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let actor = Principal {
+        household_id,
+        member_id,
+        subject,
+    };
+    match storage::register_evidence(pool, actor, evidence).await {
+        Ok((stored, created)) => Json(json!({
+            "id": stored.document_id,
+            "duplicate": !created,
+        }))
+        .into_response(),
+        Err(Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 

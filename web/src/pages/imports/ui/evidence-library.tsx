@@ -6,6 +6,7 @@ import { errorMessage } from "../../../shared/lib/errors";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
   deleteStoredDocument,
+  readInlineDocument,
   readStoredDocument,
   readStoredDocuments,
   storedDocumentContentUrl,
@@ -18,6 +19,7 @@ import {
   sourceKindLabel,
   type DocumentFilters,
 } from "../model/documents";
+import { InlineEvidenceForm } from "./inline-evidence-form";
 
 import "./evidence-library.css";
 
@@ -171,6 +173,17 @@ export function EvidenceLibrary({
               <ChevronDown size={16} aria-hidden="true" />
             </span>
           </label>
+          <InlineEvidenceForm
+            householdId={householdId}
+            initialSourceKind={sourceKind}
+            disabled={pending}
+            onRegistered={async ({ id, duplicate }) => {
+              setError("");
+              setSelectedId(id);
+              setNotice(duplicate ? "登録済みの添付を開きました" : "添付を登録しました");
+              await client.invalidateQueries({ queryKey: listKey });
+            }}
+          />
           <button
             className="button button-soft"
             type="button"
@@ -418,6 +431,7 @@ export function EvidenceLibrary({
                   </button>
                 </p>
               ))}
+              {active.mimeType === "text/plain" && <InlineEvidenceContent documentId={active.id} />}
               {active.mimeType === "application/pdf" && (
                 <p>
                   <a href={storedDocumentContentUrl(active.id)} target="_blank" rel="noreferrer">
@@ -438,7 +452,7 @@ export function EvidenceLibrary({
           if (!open) setConfirmDeleteId(null);
         }}
         title="添付を削除しますか？"
-        description="ファイルを削除します。この操作は取り消せません。"
+        description="この操作は取り消せません。"
         confirmLabel="削除する"
         tone="danger"
         confirmDisabled={pending}
@@ -449,4 +463,25 @@ export function EvidenceLibrary({
       />
     </section>
   );
+}
+
+function InlineEvidenceContent({ documentId }: { documentId: string }) {
+  const content = useQuery({
+    queryKey: ["stored-document-inline-content", documentId],
+    queryFn: ({ signal }) => readInlineDocument(documentId, signal),
+    gcTime: 0,
+    retry: false,
+  });
+  if (content.isPending) return <output>添付の内容を読み込み中…</output>;
+  if (content.isError) {
+    return (
+      <>
+        <InlineError message={errorMessage(content.error)} />
+        <button className="text-button" type="button" onClick={() => void content.refetch()}>
+          再試行
+        </button>
+      </>
+    );
+  }
+  return <p className="evidence-inline-text">{content.data}</p>;
 }
