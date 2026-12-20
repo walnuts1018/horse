@@ -421,6 +421,105 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     let error: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(error["code"], "correction_conflict");
 
+    let (normal_revision, previous_merchant) = purchases::table
+        .find(normal)
+        .select((purchases::revision, purchases::merchant))
+        .first::<(i64, String)>(&mut *conn)
+        .await
+        .unwrap();
+    let normal_item = Uuid::from_u128(0x14);
+    let bulk = |id, revision| {
+        serde_json::from_value(json!({
+            "householdId": encode(NodeKind::Household, household_id).as_str(),
+            "idempotencyKey": Uuid::from_u128(id),
+            "reason": "Check both receipts",
+            "corrections": [
+                {
+                    "purchaseId": normal_id.as_str(),
+                    "expectedRevision": normal_revision,
+                    "patch": {"merchant": "Updated shop", "items": [{
+                        "id": encode(NodeKind::PurchaseItem, normal_item).as_str(),
+                        "name": "Updated item"
+                    }]}
+                },
+                {
+                    "purchaseId": adjusted_id.as_str(),
+                    "expectedRevision": revision,
+                    "patch": {"occurredAt": "2026-01-10T06:32:19Z"}
+                }
+            ]
+        }))
+        .unwrap()
+    };
+    let proposal_count = || async {
+        let mut conn = pool.get().await.unwrap();
+        sql_query("SELECT count(*) AS count FROM mcp_purchase_correction_proposals")
+            .get_result::<Count>(&mut *conn)
+            .await
+            .unwrap()
+            .count
+    };
+    let prior_count = proposal_count().await;
+    let stale_batch = crate::purchase_correction_baseline::bulk_web(
+        &pool,
+        member_id,
+        bulk(0x81, corrected.revision),
+    )
+    .await;
+    assert_eq!(stale_batch.status(), StatusCode::CONFLICT);
+    assert_eq!(proposal_count().await, prior_count);
+    let prepared = crate::purchase_correction_baseline::bulk_web(
+        &pool,
+        member_id,
+        bulk(0x82, updated.revision),
+    )
+    .await;
+    assert_eq!(prepared.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(prepared.into_body(), 8192)
+        .await
+        .unwrap();
+    let prepared: Value = serde_json::from_slice(&body).unwrap();
+    let ids = [
+        &prepared["proposals"][0]["proposal_id"],
+        &prepared["proposals"][1]["proposal_id"],
+    ];
+    let merchant = purchases::table
+        .find(normal)
+        .select(purchases::merchant)
+        .first::<String>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(merchant, previous_merchant);
+    let mut approval = json!({"household_id": household_id, "proposal_ids": ids});
+    let preview = invoke("preview_purchase_correction_proposals", approval.clone()).await;
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(preview["settlement_before"], preview["settlement_after"]);
+    approval["preview_id"] = preview["preview_id"].clone();
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", approval).await,
+        preview
+    );
+    assert_eq!(
+        purchases::table
+            .find(normal)
+            .select(purchases::merchant)
+            .first::<String>(&mut *conn)
+            .await
+            .unwrap(),
+        "Updated shop"
+    );
+    assert_eq!(
+        purchase_items::table
+            .filter(purchase_items::id.eq(normal_item))
+            .select(purchase_items::name)
+            .first::<String>(&mut *conn)
+            .await
+            .unwrap(),
+        "Updated item"
+    );
+    let final_baseline = baseline().await;
+    assert_eq!(final_baseline.member_amounts, updated.member_amounts);
+
     sql_query(
         "INSERT INTO accounting_periods (household_id, period_start, status, closed_by, closed_at)
          VALUES ($1, '2026-01-01', 'CLOSED', $2, NOW())
@@ -445,10 +544,16 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
             .count
     };
     let proposed_before = proposal_count(&mut conn).await;
+    let frozen_time = purchases::table
+        .find(adjusted_purchase)
+        .select(purchases::occurred_at)
+        .first::<chrono::DateTime<chrono::Utc>>(&mut *conn)
+        .await
+        .unwrap();
     let closed = web_times(
         &pool,
         actor,
-        request(0x74, updated.revision, "2026-01-10T06:32:19Z"),
+        request(0x74, final_baseline.revision, "2026-01-10T07:32:19Z"),
     )
     .await;
     assert_eq!(closed.status(), StatusCode::CONFLICT);
@@ -461,8 +566,8 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     let closed_mcp = send(&json!({
         "household_id":household_id,"idempotency_key":"closed-time-only",
         "corrections":[{
-            "purchase_id":adjusted_purchase,"expected_revision":updated.revision,
-            "time_only":true,"occurred_at":"2026-01-10T06:32:19Z","reason":"Check receipt"
+            "purchase_id":adjusted_purchase,"expected_revision":final_baseline.revision,
+            "time_only":true,"occurred_at":"2026-01-10T07:32:19Z","reason":"Check receipt"
         }]
     }))
     .await
@@ -479,7 +584,7 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
             .first::<(i64, chrono::DateTime<chrono::Utc>)>(&mut *conn)
             .await
             .unwrap(),
-        (updated.revision, corrected_time)
+        (final_baseline.revision, frozen_time)
     );
     assert_eq!(
         live_outstanding(&mut conn, household_id, as_of)

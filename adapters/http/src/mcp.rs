@@ -38,6 +38,8 @@ mod file_credentials;
 pub(crate) mod gateway;
 #[path = "mcp_household_creation.rs"]
 mod household_creation;
+#[path = "mcp_household_invitations.rs"]
+mod household_invitations;
 #[path = "mcp_jwt_assertion.rs"]
 mod jwt_assertion;
 #[path = "mcp_management_tools.rs"]
@@ -151,6 +153,20 @@ impl ServerHandler for Horse {
             )
             .await?
             .into());
+        }
+        if let Some(tool) = household_invitations::InvitationTool::ALL
+            .into_iter()
+            .find(|tool| tool.name() == request.name)
+        {
+            return Ok(tool
+                .execute(
+                    &self.schema,
+                    &self.public_origin,
+                    &households.0,
+                    request.arguments,
+                )
+                .await?
+                .into());
         }
         if request.name == crate::purchase_memo::MCP_UPDATE {
             return Ok(crate::purchase_memo::mcp_update(
@@ -393,6 +409,11 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .map(mcp_tool)
         .chain(pending_purchase_tool::tools())
         .chain(std::iter::once(household_creation::tool()))
+        .chain(
+            household_invitations::InvitationTool::ALL
+                .into_iter()
+                .map(household_invitations::InvitationTool::tool),
+        )
         .chain(evidence_memos::tools())
         .chain(document_deletions::tools())
         .chain(

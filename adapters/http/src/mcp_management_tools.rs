@@ -407,7 +407,7 @@ fn checked_text(input: &str, max: usize) -> Result<&str, ErrorData> {
     Ok(text)
 }
 
-fn find_household(
+pub(super) fn find_household(
     households: &[HouseholdContext],
     id: Uuid,
 ) -> Result<&HouseholdContext, ErrorData> {
@@ -417,7 +417,7 @@ fn find_household(
         .ok_or_else(|| invalid("Household not available. Call get_household_context first."))
 }
 
-fn checked_id(input: &str, kind: NodeKind) -> Result<Uuid, ErrorData> {
+pub(super) fn checked_id(input: &str, kind: NodeKind) -> Result<Uuid, ErrorData> {
     if input.len() > 100 {
         return Err(invalid("Use an identifier from get_household_context."));
     }
@@ -454,7 +454,7 @@ fn mutation_failure() -> ErrorData {
     )
 }
 
-async fn run_graphql(
+pub(super) async fn run_graphql(
     schema: &Schema,
     household: &HouseholdContext,
     document: &'static str,
@@ -482,7 +482,7 @@ async fn run_graphql(
         .ok_or_else(mutation_failure)
 }
 
-fn union_result(result: Value) -> Result<Value, ErrorData> {
+pub(super) fn union_result(result: Value) -> Result<Value, ErrorData> {
     match result["__typename"].as_str() {
         Some(kind) if kind.ends_with("Success") => Ok(result),
         _ => {

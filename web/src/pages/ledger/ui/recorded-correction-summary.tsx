@@ -22,20 +22,18 @@ function Difference({ label, from, to }: { label: string; from: string; to: stri
   );
 }
 
-export function RecordedCorrectionSummary({
+export function RecordedCorrectionDetails({
   baseline,
   payer,
   patch,
-  preview,
-  reason,
+  change,
   categories,
   memberName,
 }: {
   baseline: EditableCorrectionBaseline;
   payer: RecordedPayer;
   patch: CorrectionDetailPatch;
-  preview: CorrectionPreview;
-  reason: string;
+  change?: CorrectionPreview["changes"][number];
   categories: Household["categories"];
   memberName: (id: string) => string;
 }) {
@@ -55,23 +53,6 @@ export function RecordedCorrectionSummary({
       : value.kind === "SHARED"
         ? "共用"
         : "未確認";
-  const settledBefore = new Map(preview.settlement_before.map((row) => [row.member_id, row]));
-  const settledAfter = new Map(preview.settlement_after.map((row) => [row.member_id, row]));
-  const changedSettlements = [
-    ...new Set([...settledBefore.keys(), ...settledAfter.keys()]),
-  ].flatMap((id) => {
-    const before = settledBefore.get(id);
-    const after = settledAfter.get(id);
-    if (
-      (before?.amount_yen ?? 0) === (after?.amount_yen ?? 0) &&
-      (before?.burden_yen ?? 0) === (after?.burden_yen ?? 0)
-    )
-      return [];
-    return [{ id, before, after }];
-  });
-  const beforeShared = preview.shared_before_yen ?? 0;
-  const afterShared = preview.shared_after_yen ?? 0;
-  const change = preview.changes[0];
   return (
     <div className={styles.itemSection}>
       <dl className={styles.summary}>
@@ -151,47 +132,95 @@ export function RecordedCorrectionSummary({
           </section>
         );
       })}
-      <section className={styles.itemSection} aria-label="精算への影響">
-        <h3>精算への影響</h3>
-        {changedSettlements.length || beforeShared !== afterShared ? (
-          <dl className={styles.summary}>
-            {changedSettlements.flatMap(({ id, before, after }) => {
-              const label = after?.display_name ?? before?.display_name ?? "メンバー";
-              return [
-                ...(before?.amount_yen !== after?.amount_yen
-                  ? [
-                      <Difference
-                        key={id + "-net"}
-                        label={label + "の差引"}
-                        from={formatYen(before?.amount_yen ?? 0)}
-                        to={formatYen(after?.amount_yen ?? 0)}
-                      />,
-                    ]
-                  : []),
-                ...(before?.burden_yen !== after?.burden_yen
-                  ? [
-                      <Difference
-                        key={id + "-burden"}
-                        label={label + "の負担額"}
-                        from={formatYen(before?.burden_yen ?? 0)}
-                        to={formatYen(after?.burden_yen ?? 0)}
-                      />,
-                    ]
-                  : []),
-              ];
-            })}
-            {beforeShared !== afterShared && (
-              <Difference
-                label="共用の差引"
-                from={formatYen(beforeShared)}
-                to={formatYen(afterShared)}
-              />
-            )}
-          </dl>
-        ) : (
-          <span>精算額に変更はありません。</span>
-        )}
-      </section>
+    </div>
+  );
+}
+
+export function RecordedSettlementImpact({ preview }: { preview: CorrectionPreview }) {
+  const settledBefore = new Map(preview.settlement_before.map((row) => [row.member_id, row]));
+  const settledAfter = new Map(preview.settlement_after.map((row) => [row.member_id, row]));
+  const changedSettlements = [
+    ...new Set([...settledBefore.keys(), ...settledAfter.keys()]),
+  ].flatMap((id) => {
+    const before = settledBefore.get(id);
+    const after = settledAfter.get(id);
+    if (
+      (before?.amount_yen ?? 0) === (after?.amount_yen ?? 0) &&
+      (before?.burden_yen ?? 0) === (after?.burden_yen ?? 0)
+    )
+      return [];
+    return [{ id, before, after }];
+  });
+  const beforeShared = preview.shared_before_yen ?? 0;
+  const afterShared = preview.shared_after_yen ?? 0;
+  return (
+    <section className={styles.itemSection} aria-label="精算への影響">
+      <h3>精算への影響</h3>
+      {changedSettlements.length || beforeShared !== afterShared ? (
+        <dl className={styles.summary}>
+          {changedSettlements.flatMap(({ id, before, after }) => {
+            const label = after?.display_name ?? before?.display_name ?? "メンバー";
+            return [
+              ...(before?.amount_yen !== after?.amount_yen
+                ? [
+                    <Difference
+                      key={id + "-net"}
+                      label={label + "の差引"}
+                      from={formatYen(before?.amount_yen ?? 0)}
+                      to={formatYen(after?.amount_yen ?? 0)}
+                    />,
+                  ]
+                : []),
+              ...(before?.burden_yen !== after?.burden_yen
+                ? [
+                    <Difference
+                      key={id + "-burden"}
+                      label={label + "の負担額"}
+                      from={formatYen(before?.burden_yen ?? 0)}
+                      to={formatYen(after?.burden_yen ?? 0)}
+                    />,
+                  ]
+                : []),
+            ];
+          })}
+          {beforeShared !== afterShared && (
+            <Difference
+              label="共用の差引"
+              from={formatYen(beforeShared)}
+              to={formatYen(afterShared)}
+            />
+          )}
+        </dl>
+      ) : (
+        <span>精算額に変更はありません。</span>
+      )}
+    </section>
+  );
+}
+
+export function RecordedCorrectionSummary({
+  baseline,
+  payer,
+  patch,
+  preview,
+  reason,
+  categories,
+  memberName,
+}: Parameters<typeof RecordedCorrectionDetails>[0] & {
+  preview: CorrectionPreview;
+  reason: string;
+}) {
+  return (
+    <div className={styles.itemSection}>
+      <RecordedCorrectionDetails
+        baseline={baseline}
+        payer={payer}
+        patch={patch}
+        change={preview.changes[0]}
+        categories={categories}
+        memberName={memberName}
+      />
+      <RecordedSettlementImpact preview={preview} />
       <dl className={styles.summary}>
         <div>
           <dt>訂正理由</dt>

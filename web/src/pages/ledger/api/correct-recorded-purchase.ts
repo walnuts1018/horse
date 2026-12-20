@@ -129,3 +129,40 @@ export async function createCorrectionDraft(
   if (!response.ok) throw new Error("訂正内容を確認できませんでした。");
   return z.object({ proposalId: z.string() }).parse(await response.json());
 }
+
+const draftBatch = z.object({
+  proposals: z.array(z.object({ purchase_id: z.string(), proposal_id: z.string() })),
+});
+const draftBatchError = z.object({
+  error: z.string(),
+  correctionIndex: z.number().int().nullable(),
+});
+
+export type DraftFieldCorrection = {
+  purchaseId: string;
+  expectedRevision: number;
+  patch: CorrectionDetailPatch;
+};
+
+export async function createCorrectionBatchDraft(input: {
+  householdId: string;
+  reason: string;
+  idempotencyKey: string;
+  corrections: DraftFieldCorrection[];
+}) {
+  const response = await fetch("/purchases/correction-proposals/draft-fields", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (response.status === 413)
+    throw new Error("訂正内容のデータ量が多すぎます。会計を分けてください。");
+  if (!response.ok) {
+    const failure = draftBatchError.safeParse(payload).data;
+    if (failure) return { kind: "error" as const, ...failure };
+    throw new Error("訂正内容を確認できませんでした。");
+  }
+  return { kind: "prepared" as const, proposals: draftBatch.parse(payload).proposals };
+}

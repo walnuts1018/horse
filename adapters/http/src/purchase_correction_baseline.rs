@@ -7,15 +7,19 @@ use axum::{
 use bookkeeping_application::workflow_failure::WorkflowFailure;
 use bookkeeping_domain::purchase_payer::PurchasePayer;
 use cross_context_postgres::{
-    mcp_purchase_correction_proposals::{self, CorrectionProposalError, CorrectionProposalInput},
+    mcp_purchase_correction_proposals::{
+        self, BatchProposal, BatchProposalError, CorrectionProposalError, CorrectionProposalInput,
+        MAX_BATCH_PROPOSALS, ProposalActor,
+    },
     recorded_purchase_adjustment::read_recorded_purchase_baseline,
     selective_purchase_correction::{self as selective, CorrectionPatch},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{ApiState, SessionPrincipal, decode_relay_uuid, encode_relay_uuid};
+use crate::{ApiState, SessionPrincipal, decode_relay_uuid, encode_relay_uuid, with_no_store};
 
 pub(super) async fn read(
     State(state): State<ApiState>,
@@ -102,23 +106,19 @@ pub(super) async fn draft(
     let Some(purchase_id) = decode_relay_uuid(&id, "Purchase") else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let reason = draft.reason.trim();
+    let Some(reason) = valid_reason(&draft.reason) else {
+        return draft_error(selective::Error::Invalid);
+    };
     if draft.expected_revision < 1
-        || !(1..=500).contains(&reason.chars().count())
-        || reason.chars().any(char::is_control)
         || !(1..=200).contains(&draft.idempotency_key.len())
         || draft.idempotency_key.trim() != draft.idempotency_key
         || draft.idempotency_key.chars().any(char::is_control)
     {
         return draft_error(selective::Error::Invalid);
     }
-    let mut raw = draft.patch;
-    if translate_ids(&mut raw).is_err() {
-        return draft_error(selective::Error::Invalid);
-    }
-    let patch: CorrectionPatch = match serde_json::from_value(raw) {
+    let patch = match parse_patch(draft.patch) {
         Ok(patch) => patch,
-        Err(_) => return draft_error(selective::Error::Invalid),
+        Err(error) => return draft_error(error),
     };
     let (household_id, mut proposed) = match selective::inspect(
         &state.pool,
@@ -155,13 +155,126 @@ pub(super) async fn draft(
             Json(json!({"proposalId":proposal_id})),
         )
             .into_response(),
-        Err(error) => draft_error(match error {
-            CorrectionProposalError::NotFound => selective::Error::NotFound,
-            CorrectionProposalError::Conflict => selective::Error::Conflict,
-            CorrectionProposalError::InvalidReference => selective::Error::Invalid,
-            CorrectionProposalError::Blocked(reason) => selective::Error::Blocked(reason),
-            CorrectionProposalError::Persistence => selective::Error::Persistence,
-        }),
+        Err(error) => draft_error(proposal_error(error)),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct CorrectionBatchDraft {
+    household_id: String,
+    idempotency_key: Uuid,
+    reason: String,
+    corrections: Vec<CorrectionBatchRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CorrectionBatchRow {
+    purchase_id: String,
+    expected_revision: i64,
+    patch: Value,
+}
+
+pub(super) async fn bulk_draft(
+    State(state): State<ApiState>,
+    SessionPrincipal(principal): SessionPrincipal,
+    Json(request): Json<CorrectionBatchDraft>,
+) -> Response {
+    with_no_store(bulk_web(&state.pool, principal.member_id, request).await)
+}
+
+pub(super) async fn bulk_web(
+    pool: &horse_postgres_common::PgPool,
+    member_id: Uuid,
+    request: CorrectionBatchDraft,
+) -> Response {
+    let Some(household_id) = decode_relay_uuid(&request.household_id, "Household") else {
+        return draft_error(selective::Error::NotFound);
+    };
+    let Some(reason) = valid_reason(&request.reason) else {
+        return draft_error(selective::Error::Invalid);
+    };
+    if request.idempotency_key.is_nil()
+        || !(2..=MAX_BATCH_PROPOSALS).contains(&request.corrections.len())
+    {
+        return draft_error(selective::Error::Invalid);
+    }
+    let mut edits = Vec::with_capacity(request.corrections.len());
+    for (index, row) in request.corrections.into_iter().enumerate() {
+        let Some(purchase_id) = decode_relay_uuid(&row.purchase_id, "Purchase") else {
+            return draft_failure(selective::Error::NotFound, Some(index));
+        };
+        if row.expected_revision < 1 || row.patch.get("cancel").is_some() {
+            return draft_failure(selective::Error::Invalid, Some(index));
+        }
+        let patch = match parse_patch(row.patch) {
+            Ok(patch) => patch,
+            Err(error) => return draft_failure(error, Some(index)),
+        };
+        edits.push((purchase_id, row.expected_revision, patch));
+    }
+    let Ok(fingerprint_data) = serde_json::to_vec(&("web-field-corrections", reason, &edits))
+    else {
+        return draft_error(selective::Error::Persistence);
+    };
+    let fingerprint = Sha256::digest(fingerprint_data).into();
+    let actor = ProposalActor {
+        household_id,
+        member_id,
+    };
+    let key = format!("web-field/{}", request.idempotency_key);
+    let proposals = edits
+        .into_iter()
+        .map(
+            |(purchase_id, expected_revision, patch)| CorrectionProposalInput {
+                household_id,
+                actor_id: member_id,
+                purchase_id,
+                expected_revision,
+                idempotency_key: key.clone(),
+                reason: reason.to_owned(),
+                proposed: json!({"webPatch": &patch, "webFieldBatch": true}),
+                member_ids: patch.member_ids(),
+                category_ids: patch.category_ids(),
+                item_ids: patch.item_ids(),
+            },
+        )
+        .collect();
+    match mcp_purchase_correction_proposals::record_batch(
+        pool, actor, key, fingerprint, proposals,
+    )
+    .await
+    {
+        Ok(proposals) => Json(json!({
+            "proposals": proposals.into_iter().map(|BatchProposal { purchase_id, proposal_id }| json!({
+                "purchase_id": encode_relay_uuid("Purchase", purchase_id),
+                "proposal_id": proposal_id,
+            })).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(BatchProposalError { index, error }) => draft_failure(proposal_error(error), index),
+    }
+}
+
+fn valid_reason(input: &str) -> Option<&str> {
+    let reason = input.trim();
+    ((1..=500).contains(&reason.chars().count()) && !reason.chars().any(char::is_control))
+        .then_some(reason)
+}
+
+fn parse_patch(mut raw: Value) -> Result<CorrectionPatch, selective::Error> {
+    translate_ids(&mut raw).map_err(|_| selective::Error::Invalid)?;
+    serde_json::from_value(raw).map_err(|_| selective::Error::Invalid)
+}
+
+fn proposal_error(error: CorrectionProposalError) -> selective::Error {
+    match error {
+        CorrectionProposalError::NotFound => selective::Error::NotFound,
+        CorrectionProposalError::Conflict => selective::Error::Conflict,
+        CorrectionProposalError::InvalidReference => selective::Error::Invalid,
+        CorrectionProposalError::Blocked(reason) => selective::Error::Blocked(reason),
+        CorrectionProposalError::Persistence => selective::Error::Persistence,
     }
 }
 
@@ -211,6 +324,10 @@ fn translate_ids(input: &mut Value) -> Result<(), ()> {
 }
 
 fn draft_error(error: selective::Error) -> Response {
+    draft_failure(error, None)
+}
+
+fn draft_failure(error: selective::Error, index: Option<usize>) -> Response {
     let (status, message) = match error {
         selective::Error::NotFound => (StatusCode::NOT_FOUND, "会計が見つかりません。"),
         selective::Error::Conflict => (
@@ -234,7 +351,7 @@ fn draft_error(error: selective::Error) -> Response {
     (
         status,
         [(header::CACHE_CONTROL, "private, no-store")],
-        Json(json!({"error":message})),
+        Json(json!({"error": message, "correctionIndex": index})),
     )
         .into_response()
 }

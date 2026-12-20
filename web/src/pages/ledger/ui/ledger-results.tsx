@@ -24,6 +24,7 @@ import { LedgerItemsList } from "./ledger-items-list";
 import { LedgerPurchasesList } from "./ledger-purchases-list";
 import { ObservationLedger } from "./observation-ledger";
 import { PurchaseBulkActions } from "./purchase-bulk-actions";
+import { PurchaseBulkCorrectionsAction } from "./purchase-bulk-corrections-action";
 import { PurchaseBulkTimeAction } from "./purchase-bulk-time-action";
 import { PurchaseMergeAction } from "./purchase-merge-action";
 
@@ -263,6 +264,12 @@ function LedgerPurchaseResults({
                   onApplied={(count) =>
                     finishRecordedAction(`${count}件の会計の時刻を訂正しました。`)
                   }
+                />
+                <PurchaseBulkCorrectionsAction
+                  key={`fields:${selectionKey}`}
+                  household={household}
+                  selected={selectedPurchases}
+                  onApplied={(count) => finishRecordedAction(`${count}件の会計を訂正しました。`)}
                 />
               </>
             ) : null
