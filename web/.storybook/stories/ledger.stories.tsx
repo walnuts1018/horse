@@ -48,48 +48,51 @@ export const NarrowFilters: Story = {
   },
 };
 
+function recordedPurchases(variables: Parameters<typeof householdGraphql.PurchasesQuery>[0]) {
+  const result = householdGraphql.PurchasesQuery(variables);
+  const [first, last] = result.purchases.edges;
+  if (!first || !last) return result;
+  const middle = {
+    ...first,
+    cursor: "recorded-middle",
+    node: { ...first.node, id: "recorded-middle", merchant: "八百屋" },
+  };
+  return {
+    purchases: {
+      ...result.purchases,
+      totalCount: 3,
+      edges: [first, middle, last].map((edge) => ({
+        ...edge,
+        node: {
+          ...edge.node,
+          paymentAllocations: [],
+          reviewStatus: "CONFIRMED",
+          payer: { kind: "SHARED", memberId: null },
+          items: edge.node.items.map((item) => ({
+            ...item,
+            id: edge.node.id + "-item",
+            memberAllocations: [
+              {
+                memberId: storyHousehold.members[0]?.id,
+                weight: 1,
+                amountYen: item.amountYen,
+              },
+            ],
+          })),
+        },
+      })),
+    },
+  };
+}
+
 export const RecordedPurchasesInitial: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },
   beforeEach: () =>
     mockStoryApi({
       graphql: {
         ...householdGraphql,
-        PurchasesQuery: (variables) => {
-          const result = householdGraphql.PurchasesQuery(variables);
-          const [first, last] = result.purchases.edges;
-          if (!first || !last) return result;
-          const middle = {
-            ...first,
-            cursor: "recorded-middle",
-            node: { ...first.node, id: "recorded-middle", merchant: "八百屋" },
-          };
-          return {
-            purchases: {
-              ...result.purchases,
-              totalCount: 3,
-              edges: [first, middle, last].map((edge) => ({
-                ...edge,
-                node: {
-                  ...edge.node,
-                  paymentAllocations: [],
-                  reviewStatus: "CONFIRMED",
-                  payer: { kind: "SHARED", memberId: null },
-                  items: edge.node.items.map((item) => ({
-                    ...item,
-                    id: edge.node.id + "-item",
-                    memberAllocations: [
-                      {
-                        memberId: storyHousehold.members[0]?.id,
-                        weight: 1,
-                        amountYen: item.amountYen,
-                      },
-                    ],
-                  })),
-                },
-              })),
-            },
-          };
-        },
+        PurchasesQuery: recordedPurchases,
+        PurchasePaginationQuery: recordedPurchases,
       },
     }),
 };

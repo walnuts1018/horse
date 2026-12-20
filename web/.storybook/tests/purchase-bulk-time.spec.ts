@@ -75,7 +75,17 @@ test("複数の確定済み会計は新しい時刻を比較してから一括�
   await expect(dialog.getByText(/→ 10:20:00/)).toBeVisible();
   await expect(dialog.getByText(/→ 10:21:00/)).toBeVisible();
   expect(applied).toBe(false);
-  await dialog.getByRole("button", { name: "訂正する" }).click();
+  const [accepted] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/purchases/correction-proposals/apply") &&
+        response.request().method() === "POST",
+    ),
+    dialog.getByRole("button", { name: "訂正する" }).click(),
+  ]);
+  expect(accepted.ok()).toBe(true);
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByText("2件の会計の時刻を訂正しました。")).toBeVisible();
+  await expect(selection).toBeVisible();
   expect(applied).toBe(true);
 });
