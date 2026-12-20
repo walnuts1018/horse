@@ -313,7 +313,9 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     )
     .await
     .unwrap();
-    let purchase = listed.first().unwrap();
+    let [purchase] = listed.as_slice() else {
+        panic!("expected one adjusted purchase in the read projection");
+    };
     assert_eq!(purchase.total_yen, 900);
     assert_eq!(purchase.items[0].member_allocations[0].member_id, member_id);
     assert_eq!(purchase.items[0].member_allocations[0].amount_yen, 900);
