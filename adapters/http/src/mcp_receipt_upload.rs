@@ -4,7 +4,7 @@ use axum::{
     Json,
     body::{Bytes, to_bytes},
     extract::{Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use evidence_postgres::receipt_uploads::{self, Error, ReceiptSpecification};
@@ -15,12 +15,11 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 use url::Url;
 use uuid::Uuid;
 
-use super::{HouseholdContext, VerifiedMcpActor};
+use super::{HouseholdContext, VerifiedMcpActor, file_credentials};
 use crate::{ApiState, DOCUMENT_SOURCE_KINDS, delete_unreferenced_object, document_mime};
 
 pub(super) const NAME: &str = "prepare_receipt_upload";
@@ -108,13 +107,13 @@ pub(super) async fn prepare(
         .find(|entry| entry.household_id == input.household_id)
         .map(|entry| entry.actor_id)
         .ok_or_else(|| mcp_error(Error::Denied))?;
-    let token = Uuid::new_v4().simple().to_string();
+    let token = file_credentials::issue();
     let expires_at = receipt_uploads::issue(
         pool,
         input.household_id,
         member_id,
         &actor.0,
-        &token_digest(&token),
+        &file_credentials::digest(&token),
         ReceiptSpecification {
             file_name: name,
             media_type: &input.content_type,
@@ -156,23 +155,6 @@ fn mcp_error(error: Error) -> ErrorData {
     }
 }
 
-fn token_digest(token: &str) -> String {
-    hex::encode(Sha256::digest(token.as_bytes()))
-}
-
-fn credential(headers: &HeaderMap) -> Option<String> {
-    let mut values = headers.get_all(header::AUTHORIZATION).iter();
-    let (scheme, token) = values.next()?.to_str().ok()?.split_once(' ')?;
-    if values.next().is_some()
-        || !scheme.eq_ignore_ascii_case(SCHEME)
-        || token.len() != 32
-        || !token.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return None;
-    }
-    Some(token_digest(token))
-}
-
 pub(crate) async fn upload(State(state): State<ApiState>, request: Request) -> Response {
     let mut response = receive(&state, request).await;
     response
@@ -182,7 +164,7 @@ pub(crate) async fn upload(State(state): State<ApiState>, request: Request) -> R
 }
 
 async fn receive(state: &ApiState, request: Request) -> Response {
-    let Some(digest) = credential(request.headers()) else {
+    let Some(digest) = file_credentials::credential(request.headers(), SCHEME) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let spec = match receipt_uploads::lookup(&state.pool, &digest).await {

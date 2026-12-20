@@ -18,6 +18,7 @@ csv = "1.4"
 diesel = { workspace = true, features = ["32-column-tables"] }
 diesel-async = { workspace = true }
 horse-auth = { path = "../identity" }
+household-application = { path = "../../contexts/household/application" }
 household-postgres = { path = "../../contexts/household/postgres" }
 evidence-application = { path = "../../contexts/evidence/application" }
 evidence-postgres = { path = "../../contexts/evidence/postgres" }
@@ -40,6 +41,5 @@ uuid = { workspace = true, features = ["serde"] }
 url = "2"
 
 [dev-dependencies]
-household-application = { path = "../../contexts/household/application" }
 horse-test-infra = { path = "../../platform/test-infra" }
 tower = { version = "0.5", features = ["util"] }

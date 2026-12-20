@@ -7,6 +7,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use horse_object_storage::ObjectStore;
 use horse_postgres_common::PgPool;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -23,10 +24,16 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
+#[path = "mcp_document_deletions.rs"]
+mod document_deletions;
+#[path = "mcp_document_download.rs"]
+pub(crate) mod document_download;
 #[path = "mcp_document_tools.rs"]
 mod document_tools;
 #[path = "mcp_evidence_memos.rs"]
 mod evidence_memos;
+#[path = "mcp_file_credentials.rs"]
+mod file_credentials;
 #[path = "mcp_gateway.rs"]
 pub(crate) mod gateway;
 #[path = "mcp_jwt_assertion.rs"]
@@ -62,6 +69,7 @@ struct Horse {
     schema: horse_graphql_api::Schema,
     pool: PgPool,
     public_origin: url::Url,
+    object_store: Option<Arc<ObjectStore>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -166,6 +174,55 @@ impl ServerHandler for Horse {
                 .call(&self.pool, &households.0, request.arguments)
                 .await?
                 .into());
+        }
+        if matches!(
+            request.name.as_ref(),
+            document_deletions::PREVIEW | document_deletions::DELETE
+        ) {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(document_deletions::execute(
+                &self.pool,
+                self.object_store.as_deref(),
+                actor,
+                &households.0,
+                &request.name,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+        if request.name == document_download::NAME {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(document_download::prepare(
+                &self.pool,
+                &self.public_origin,
+                actor,
+                &households.0,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+        if request.name == document_download::EXPORT_NAME {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(document_download::prepare_export(
+                &self.pool,
+                &self.public_origin,
+                actor,
+                &households.0,
+                request.arguments,
+            )
+            .await?
+            .into());
         }
         if request.name == receipt_upload::NAME {
             let actor = parts
@@ -320,6 +377,7 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .map(mcp_tool)
         .chain(pending_purchase_tool::tools())
         .chain(evidence_memos::tools())
+        .chain(document_deletions::tools())
         .chain(
             document_tools::DocumentTool::ALL
                 .into_iter()
@@ -327,6 +385,8 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         )
         .chain(std::iter::once(crate::purchase_memo::mcp_tool()))
         .chain(std::iter::once(receipt_upload::tool()))
+        .chain(std::iter::once(document_download::tool()))
+        .chain(std::iter::once(document_download::export_tool()))
         .chain(review_tools::tools())
         .chain(purchase_merge_tools::tools())
         .chain(crate::purchase_correction_approvals::tools())
@@ -365,6 +425,7 @@ fn tool_service_router(
     schema: horse_graphql_api::Schema,
     hosts: [&str; 2],
     public_origin: url::Url,
+    object_store: Option<Arc<ObjectStore>>,
 ) -> Router {
     let allowed_hosts = hosts.map(|host| host.trim_start_matches('[').trim_end_matches(']'));
     let config = StreamableHttpServerConfig::default()
@@ -379,6 +440,7 @@ fn tool_service_router(
                 schema: schema.clone(),
                 pool: pool.clone(),
                 public_origin: public_origin.clone(),
+                object_store: object_store.clone(),
             })
         },
         Arc::new(NeverSessionManager::default()),

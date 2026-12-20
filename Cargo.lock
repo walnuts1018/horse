@@ -1321,6 +1321,7 @@ dependencies = [
  "diesel",
  "diesel-async",
  "evidence-application",
+ "evidence-postgres",
  "hex",
  "horse-authorization",
  "horse-household-change",

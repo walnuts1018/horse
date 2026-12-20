@@ -34,6 +34,7 @@ pub struct ObservationProjection {
     pub order_id: String,
     pub transaction_id: String,
     pub confirmed_purchase_id: Option<Uuid>,
+    pub ignored: bool,
 }
 
 #[derive(Clone, Debug)]

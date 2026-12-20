@@ -57,6 +57,7 @@ async fn rename_keeps_the_household_and_only_changes_its_name_for_the_owner() {
         actor_id: actor_id.to_string(),
         household_id: id.to_string(),
         name: name.to_owned(),
+        expected_revision: None,
     };
     assert!(
         store
@@ -81,10 +82,24 @@ async fn rename_keeps_the_household_and_only_changes_its_name_for_the_owner() {
         .unwrap();
     assert_eq!(renamed.household_id, id.to_string());
     assert_eq!(renamed.name, "旅行と出張");
-    store
-        .rename_household(request(owner, "旅行と出張"))
+    assert_eq!(renamed.revision, original.1 + 1);
+    assert!(matches!(
+        store
+            .rename_household(RenameHouseholdCommand {
+                expected_revision: Some(original.1),
+                ..request(owner, "古い変更")
+            })
+            .await,
+        Err(MembershipHandlerError::Conflict)
+    ));
+    let no_change = store
+        .rename_household(RenameHouseholdCommand {
+            expected_revision: Some(renamed.revision),
+            ..request(owner, "旅行と出張")
+        })
         .await
         .unwrap();
+    assert_eq!(no_change.revision, renamed.revision);
     assert_eq!(
         query().first::<(String, i64)>(&mut conn).await.unwrap(),
         ("旅行と出張".into(), original.1 + 1)

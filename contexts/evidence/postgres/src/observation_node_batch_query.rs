@@ -46,6 +46,7 @@ type ObservationRow = (
     Option<i64>,
     String,
     String,
+    bool,
 );
 
 async fn query(
@@ -85,6 +86,7 @@ async fn query(
             observations::amount_yen,
             observations::external_order_id,
             observations::external_transaction_id,
+            crate::observation_ingestion::observation_is_ignored(),
         ))
         .load::<ObservationRow>(&mut conn)
         .await
@@ -183,6 +185,7 @@ async fn query(
                 amount_yen,
                 external_order_id,
                 external_transaction_id,
+                ignored,
             ) = row;
             let confirmation = confirmation_by_key.get(&key);
             let confirmed_purchase_id = confirmation.and_then(
@@ -216,6 +219,7 @@ async fn query(
                 external_transaction_id,
                 confirmed_purchase_id,
                 invalid_confirmed_correction,
+                ignored,
             }
         })
         .collect::<Vec<_>>())

@@ -73,7 +73,11 @@ export function ObservationLedger({
                 <div className="purchase-meta">
                   <b>{formatYen(observation.amountYen)}</b>
                   <span>
-                    {observation.__typename === "ConfirmedObservation" ? "照合済み" : "未照合"}
+                    {observation.__typename === "ConfirmedObservation"
+                      ? "照合済み"
+                      : observation.ignored
+                        ? "除外済み"
+                        : "未照合"}
                   </span>
                   {observation.__typename === "ConfirmedObservation" && (
                     <small>
@@ -89,7 +93,7 @@ export function ObservationLedger({
                 >
                   ファイルを開く
                 </a>
-                {observation.__typename === "UnmatchedObservation" && (
+                {observation.__typename === "UnmatchedObservation" && !observation.ignored && (
                   <div className="observation-row-actions">
                     <ObservationLinker
                       household={household}

@@ -95,6 +95,10 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             mcp::receipt_upload::PATH,
             axum::routing::put(mcp::receipt_upload::upload),
         )
+        .route(
+            mcp::document_download::PATH,
+            get(mcp::document_download::download),
+        )
         .route("/documents/{id}/content", get(document_content))
         .route(
             "/documents/{id}/memo",
@@ -188,6 +192,10 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/exports/households/{household}",
             get(household_export::download),
+        )
+        .route(
+            mcp::document_download::EXPORT_PATH,
+            get(mcp::document_download::download_export),
         )
         .route(
             "/purchases/{id}/correction-baseline",
@@ -823,130 +831,50 @@ async fn delete_document(
     Path(raw_id): Path<String>,
     SessionPrincipal(principal): SessionPrincipal,
 ) -> Response {
+    use evidence_postgres::document_deletions::{self, Actor, Error};
+
     let Some(store) = &state.config.object_store else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let Ok(document_id) = uuid::Uuid::parse_str(&raw_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    use horse_postgres_common::schema::public::{
-        evidence_links, household_members, source_confirmations, source_document_attachments,
-        source_documents,
+    let actor = Actor {
+        member_id: principal.member_id,
+        subject: &principal.subject,
     };
-    let mut pooled = match state.pool.get().await {
-        Ok(pooled) => pooled,
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    };
-    let pending = (*pooled)
-        .transaction::<(String, Option<String>), diesel::result::Error, _>(async |conn| {
-            let document = source_documents::table
-                .filter(source_documents::id.eq(document_id))
-                // 所属を確認する前に他世帯の行をロックしないよう、取得条件自体にメンバーシップを含める。
-                .filter(diesel::dsl::exists(
-                    household_members::table
-                        .filter(household_members::household_id.eq(source_documents::household_id))
-                        .filter(household_members::member_id.eq(principal.member_id))
-                        .filter(household_members::left_at.is_null()),
-                ))
-                .for_update()
-                .select((
-                    source_documents::household_id,
-                    source_documents::object_key,
-                    source_documents::analysis_object_key,
-                    source_documents::metadata,
-                ))
-                .first::<(uuid::Uuid, String, Option<String>, Value)>(conn)
-                .await?;
-            let household_id = document.0;
-            let has_evidence = diesel::select(diesel::dsl::exists(
-                evidence_links::table
-                    .filter(evidence_links::household_id.eq(household_id))
-                    .filter(evidence_links::source_document_id.eq(document_id)),
-            ))
-            .get_result::<bool>(conn)
-            .await?;
-            let has_confirmation = diesel::select(diesel::dsl::exists(
-                source_confirmations::table
-                    .filter(source_confirmations::household_id.eq(household_id))
-                    .filter(source_confirmations::source_document_id.eq(document_id)),
-            ))
-            .get_result::<bool>(conn)
-            .await?;
-            let has_attachments = diesel::select(diesel::dsl::exists(
-                source_document_attachments::table.filter(
-                    source_document_attachments::parent_document_id
-                        .eq(document_id)
-                        .or(source_document_attachments::child_document_id.eq(document_id)),
-                ),
-            ))
-            .get_result::<bool>(conn)
-            .await?;
-            if has_evidence || has_confirmation || has_attachments {
-                return Err(diesel::result::Error::RollbackTransaction);
-            }
-            let deleted = diesel::delete(
-                source_documents::table.filter(source_documents::id.eq(document_id)),
-            )
-            .execute(conn)
-            .await?;
-            if deleted != 1 {
-                return Err(diesel::result::Error::NotFound);
-            }
-            Ok((document.1, document.2))
-        })
-        .await;
-    let (object_key, analysis_key) = match pending {
-        Ok(keys) => keys,
-        Err(diesel::result::Error::NotFound) => return StatusCode::NOT_FOUND.into_response(),
-        Err(diesel::result::Error::RollbackTransaction) => {
-            return (StatusCode::CONFLICT, "document cannot be deleted").into_response();
+    match document_deletions::delete_web(&state.pool, actor, document_id).await {
+        Ok(deleted) => {
+            delete_document_objects(&state.pool, store, deleted).await;
+            StatusCode::NO_CONTENT.into_response()
         }
+        Err(Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(Error::Blocked(_)) => {
+            (StatusCode::CONFLICT, "document cannot be deleted").into_response()
+        }
+        Err(Error::Unavailable) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         Err(error) => {
-            tracing::error!(error = ?error, "Document deletion failed");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-    drop(pooled);
-    let mut keys = vec![object_key];
-    if let Some(key) = analysis_key
-        && !keys.contains(&key)
-    {
-        keys.push(key);
-    }
-    for key in keys.iter().filter(|key| {
-        !key.starts_with(evidence_postgres::observation_ingestion::INLINE_OBJECT_PREFIX)
-    }) {
-        let mut connection = match state.pool.get().await {
-            Ok(connection) => connection,
-            Err(error) => {
-                tracing::warn!(error = ?error, key, "Document object reference check skipped after DB delete");
-                continue;
-            }
-        };
-        let referenced = source_documents::table
-            .filter(
-                source_documents::object_key
-                    .eq(key)
-                    .or(source_documents::analysis_object_key.eq(Some(key.as_str()))),
-            )
-            .select(source_documents::id)
-            .first::<uuid::Uuid>(&mut *connection)
-            .await
-            .optional();
-        drop(connection);
-        match referenced {
-            Ok(Some(_)) => continue,
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(error = ?error, key, "Document object reference lookup failed after DB delete");
-                continue;
-            }
-        }
-        if let Err(error) = store.delete(key).await {
-            tracing::warn!(error = ?error, key, "Document object deletion failed after DB delete");
+            tracing::error!(?error, "Document deletion failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
-    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn delete_document_objects(
+    pool: &PgPool,
+    store: &ObjectStore,
+    deleted: evidence_postgres::document_deletions::Deleted,
+) {
+    let evidence_postgres::document_deletions::Deleted {
+        object_key,
+        analysis_object_key,
+    } = deleted;
+    let analysis_object_key = analysis_object_key.filter(|key| key != &object_key);
+    for key in std::iter::once(object_key).chain(analysis_object_key) {
+        if !key.starts_with(evidence_postgres::observation_ingestion::INLINE_OBJECT_PREFIX) {
+            delete_unreferenced_object(pool, store, &key).await;
+        }
+    }
 }
 
 fn decode_household_id(value: &str) -> Option<uuid::Uuid> {
@@ -1033,6 +961,15 @@ async fn document_content(
         }
     };
     drop(pooled);
+    serve_document_content(&state, &object_key, &mime_type, &metadata).await
+}
+
+async fn serve_document_content(
+    state: &ApiState,
+    object_key: &str,
+    mime_type: &str,
+    metadata: &Value,
+) -> Response {
     if object_key.starts_with(evidence_postgres::observation_ingestion::INLINE_OBJECT_PREFIX) {
         return match metadata.get("inlineText").and_then(Value::as_str) {
             Some(text) => build_document_content_response(text.as_bytes().to_vec(), "text/plain"),
@@ -1042,7 +979,7 @@ async fn document_content(
     let Some(store) = &state.config.object_store else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    match store.get(&object_key, &mime_type).await {
+    match store.get(object_key, mime_type).await {
         Ok(document) => build_document_content_response(document.data, &document.mime_type),
         Err(error) => {
             tracing::error!(error = ?error, "Document content storage read failed");

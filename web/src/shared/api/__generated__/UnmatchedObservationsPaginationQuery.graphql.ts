@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<417ee5a79855927094bae4b48dbc46cf>>
+ * @generated SignedSource<<12755d78fbb55f8a1bd791daa9b032bf>>
  * @lightSyntaxTransform
  */
 
@@ -234,6 +234,20 @@ return {
                       {
                         "alias": null,
                         "args": null,
+                        "kind": "ScalarField",
+                        "name": "ignored",
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "UnmatchedObservation",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
                         "concreteType": "Purchase",
                         "kind": "LinkedField",
                         "name": "purchase",
@@ -309,16 +323,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "97296ca7e1dee113b9a5db96e71ee383",
+    "cacheID": "259cf370c94718a3bcb7e3c4c75de411",
     "id": null,
     "metadata": {},
     "name": "UnmatchedObservationsPaginationQuery",
     "operationKind": "query",
-    "text": "query UnmatchedObservationsPaginationQuery(\n  $after: String\n  $first: Int = 50\n  $from: YearMonth\n  $householdId: ID!\n  $sourceKind: SourceKind\n  $state: UnmatchedObservationState\n  $to: YearMonth\n) {\n  ...UnmatchedObservationsFragment_2SLxW\n}\n\nfragment UnmatchedObservationsFragment_2SLxW on Query {\n  unmatchedObservations(householdId: $householdId, from: $from, to: $to, sourceKind: $sourceKind, state: $state, after: $after, first: $first) {\n    edges {\n      cursor\n      node {\n        __typename\n        documentId\n        sourceReference\n        sourceKind\n        merchant\n        occurredAt\n        amountYen\n        orderId\n        transactionId\n        ... on ConfirmedObservation {\n          purchase {\n            id\n            merchant\n            occurredAt\n          }\n        }\n        id\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
+    "text": "query UnmatchedObservationsPaginationQuery(\n  $after: String\n  $first: Int = 50\n  $from: YearMonth\n  $householdId: ID!\n  $sourceKind: SourceKind\n  $state: UnmatchedObservationState\n  $to: YearMonth\n) {\n  ...UnmatchedObservationsFragment_2SLxW\n}\n\nfragment UnmatchedObservationsFragment_2SLxW on Query {\n  unmatchedObservations(householdId: $householdId, from: $from, to: $to, sourceKind: $sourceKind, state: $state, after: $after, first: $first) {\n    edges {\n      cursor\n      node {\n        __typename\n        documentId\n        sourceReference\n        sourceKind\n        merchant\n        occurredAt\n        amountYen\n        orderId\n        transactionId\n        ... on UnmatchedObservation {\n          ignored\n        }\n        ... on ConfirmedObservation {\n          purchase {\n            id\n            merchant\n            occurredAt\n          }\n        }\n        id\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "d73baa0994d486a7a2aceeba30ff9cb1";
+(node as any).hash = "336a610abcb4d05b21f35296d8ae776e";
 
 export default node;

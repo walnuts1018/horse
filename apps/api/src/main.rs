@@ -294,8 +294,13 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], mcp_port))).await?;
         Some((
             listener,
-            mcp_gateway_router(pool.clone(), gateway_config, graphql_schema.clone())
-                .route_layer(middleware::from_fn(telemetry::trace_request)),
+            mcp_gateway_router(
+                pool.clone(),
+                gateway_config,
+                graphql_schema.clone(),
+                object_store.clone(),
+            )
+            .route_layer(middleware::from_fn(telemetry::trace_request)),
         ))
     } else {
         None

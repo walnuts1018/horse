@@ -5,6 +5,7 @@ use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, QueryDsl, result::Error as DieselError,
 };
 use diesel_async::RunQueryDsl;
+use evidence_postgres::observation_ingestion::observation_is_ignored;
 use uuid::Uuid;
 
 use crate::{PgPool, schema::public};
@@ -21,6 +22,7 @@ pub struct ObservationRow {
     pub transaction_id: String,
     pub document_created_at: DateTime<Utc>,
     pub confirmed_purchase_id: Option<Uuid>,
+    pub ignored: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -79,6 +81,7 @@ type ObservationDatabaseRow = (
     String,
     String,
     DateTime<Utc>,
+    bool,
 );
 
 pub async fn unmatched_observations(
@@ -159,16 +162,9 @@ pub async fn unmatched_observations(
             ))
         }
         Some("UNMATCHED") => {
-            // 取消済みの対応付けは未対応に戻るが、理由を残して無視した行は確認一覧から除外する。
-            let not_ignored = diesel::dsl::sql::<diesel::sql_types::Bool>(
-                "(SELECT action FROM source_observation_actions
-                  WHERE household_id = source_observations.household_id
-                    AND observation_id = source_observations.id
-                  ORDER BY created_at DESC, id DESC LIMIT 1) IS DISTINCT FROM 'ignore'",
-            );
             query = query
                 .filter(diesel::dsl::not(diesel::dsl::exists(active_confirmations)))
-                .filter(not_ignored);
+                .filter(diesel::dsl::not(observation_is_ignored()));
         }
         Some(_) => return Err(UnmatchedObservationsError::InvalidRange),
         None => (),
@@ -184,6 +180,7 @@ pub async fn unmatched_observations(
             observations::external_order_id,
             observations::external_transaction_id,
             documents::created_at,
+            observation_is_ignored(),
         ))
         .load::<ObservationDatabaseRow>(&mut *conn)
         .await?;
@@ -289,6 +286,7 @@ pub async fn unmatched_observations(
             transaction_id: item.7.clone(),
             document_created_at: item.8,
             confirmed_purchase_id: purchase_id,
+            ignored: item.9,
         });
     }
     Ok(ObservationPage {

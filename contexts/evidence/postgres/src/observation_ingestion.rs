@@ -14,6 +14,15 @@ use evidence_application::RegisterDocumentCommand;
 
 pub const INLINE_OBJECT_PREFIX: &str = "inline:";
 
+pub fn observation_is_ignored() -> diesel::expression::SqlLiteral<diesel::sql_types::Bool> {
+    diesel::dsl::sql(
+        "(SELECT action FROM source_observation_actions
+          WHERE household_id = source_observations.household_id
+            AND observation_id = source_observations.id
+          ORDER BY created_at DESC, id DESC LIMIT 1) IS NOT DISTINCT FROM 'ignore'",
+    )
+}
+
 pub struct Principal<'a> {
     pub household_id: Uuid,
     pub member_id: Uuid,

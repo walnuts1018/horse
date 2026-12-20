@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<1b3b593206d1a1363df0745d7db1f370>>
+ * @generated SignedSource<<3aecfa33e16328abed049abd5b414ea6>>
  * @lightSyntaxTransform
  */
 
@@ -18,6 +18,7 @@ export type UnmatchedObservationsFragment$data = {
         readonly __typename: string;
         readonly amountYen: number;
         readonly documentId: string;
+        readonly ignored?: boolean;
         readonly merchant: string;
         readonly occurredAt: string | null | undefined;
         readonly orderId: string;
@@ -241,6 +242,20 @@ return {
                     {
                       "alias": null,
                       "args": null,
+                      "kind": "ScalarField",
+                      "name": "ignored",
+                      "storageKey": null
+                    }
+                  ],
+                  "type": "UnmatchedObservation",
+                  "abstractKey": null
+                },
+                {
+                  "kind": "InlineFragment",
+                  "selections": [
+                    {
+                      "alias": null,
+                      "args": null,
                       "concreteType": "Purchase",
                       "kind": "LinkedField",
                       "name": "purchase",
@@ -309,6 +324,6 @@ return {
 };
 })();
 
-(node as any).hash = "d73baa0994d486a7a2aceeba30ff9cb1";
+(node as any).hash = "336a610abcb4d05b21f35296d8ae776e";
 
 export default node;

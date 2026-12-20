@@ -599,6 +599,17 @@ async fn rename_household_inner(
                 &command.name,
                 actor_role.as_deref(),
             )?;
+            let current_revision = households::table
+                .find(household_uuid)
+                .select(households::revision)
+                .first::<i64>(conn)
+                .await?;
+            if command
+                .expected_revision
+                .is_some_and(|revision| revision != current_revision)
+            {
+                return Err(HouseholdMembershipError::Conflict);
+            }
             let changed = diesel::update(
                 households::table
                     .filter(households::id.eq(household_uuid))
@@ -607,7 +618,7 @@ async fn rename_household_inner(
             .set(households::name.eq(decision.name.as_str()))
             .execute(&mut *conn)
             .await?;
-            if changed != 0 {
+            let revision = if changed != 0 {
                 record_change(
                     conn,
                     household_uuid,
@@ -615,11 +626,14 @@ async fn rename_household_inner(
                     actor_uuid,
                     household_application::ui_changes::household_renamed(),
                 )
-                .await?;
-            }
+                .await?
+            } else {
+                current_revision
+            };
             Ok(RenamedHousehold {
                 household_id: household_uuid.to_string(),
                 name: decision.name.as_str().to_owned(),
+                revision,
             })
         })
         .await
@@ -743,7 +757,7 @@ async fn record_change(
     entity_id: Uuid,
     actor_id: Uuid,
     change: UiChangeDescriptor,
-) -> Result<(), HouseholdMembershipError> {
+) -> Result<i64, HouseholdMembershipError> {
     use public::households;
     let revision = diesel::update(households::table.filter(households::id.eq(household_id)))
         .set((
@@ -763,7 +777,7 @@ async fn record_change(
         change,
     )
     .await?;
-    Ok(())
+    Ok(revision)
 }
 
 fn map_workflow_error(error: MembershipError) -> HouseholdMembershipError {

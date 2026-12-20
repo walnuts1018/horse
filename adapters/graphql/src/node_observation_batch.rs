@@ -114,6 +114,7 @@ pub(crate) async fn load(
             }))
         } else {
             Observation::UnmatchedObservation(Box::new(UnmatchedObservation {
+                ignored: row.ignored,
                 id,
                 document_id: document_id_value,
                 source_reference,

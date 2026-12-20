@@ -31,6 +31,7 @@ pub struct UnmatchedObservation {
     pub(crate) amount_yen: Long,
     pub(crate) order_id: String,
     pub(crate) transaction_id: String,
+    pub(crate) ignored: bool,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -266,6 +267,7 @@ fn observation_from_projection(
     } else {
         Ok(Observation::UnmatchedObservation(Box::new(
             UnmatchedObservation {
+                ignored: row.ignored,
                 id,
                 document_id: ID(row.document_id.to_string()),
                 source_reference: row.source_reference,

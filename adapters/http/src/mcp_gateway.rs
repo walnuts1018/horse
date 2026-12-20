@@ -1,4 +1,7 @@
-use std::io::{Error, ErrorKind};
+use std::{
+    io::{Error, ErrorKind},
+    sync::Arc,
+};
 
 use axum::{
     Router,
@@ -7,6 +10,7 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
+use horse_object_storage::ObjectStore;
 use horse_postgres_common::PgPool;
 use household_postgres::household_query::list_households_for_oidc_subject;
 use url::{Host, Url};
@@ -75,13 +79,19 @@ struct GatewayState {
     assertion: JwtAssertionVerifier,
 }
 
-pub fn router(pool: PgPool, config: McpGatewayConfig, schema: horse_graphql_api::Schema) -> Router {
+pub fn router(
+    pool: PgPool,
+    config: McpGatewayConfig,
+    schema: horse_graphql_api::Schema,
+    object_store: Option<Arc<ObjectStore>>,
+) -> Router {
     let host = config.origin.host_str().expect("HTTPS URL has a host");
     let service = super::tool_service_router(
         pool.clone(),
         schema,
         [host, &config.backend_host],
         config.origin.clone(),
+        object_store,
     );
     service.route_layer(middleware::from_fn_with_state(
         GatewayState {
@@ -212,6 +222,7 @@ mod tests {
             schema,
             ["horse.example", "horse.internal"],
             Url::parse("https://horse.example").unwrap(),
+            None,
         )
         .route_layer(middleware::from_fn(move |request, next| {
             let pool = pool.clone();
@@ -355,6 +366,7 @@ mod tests {
             schema,
             ["horse.example", "horse.internal"],
             Url::parse("https://horse.example").unwrap(),
+            None,
         );
         let call = async |subject: &'static str, name: &str, arguments: Value| {
             let pool = pool.clone();

@@ -1,12 +1,17 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { useState } from "react";
-import { fn } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 
 import type { Purchase } from "../../src/shared/api";
 
-import { EditPendingPurchaseForm, readPurchaseEvidence } from "../../src/pages/ledger";
+import {
+  EditPendingPurchaseForm,
+  ObservationReviewQueue,
+  readPurchaseEvidence,
+} from "../../src/pages/ledger";
 import { PurchaseReviewQueue, PurchaseReviewQueueView, ReviewPage } from "../../src/pages/review";
+import { isRecord } from "../../src/shared/lib/guard";
 import { SwipeTabPanel } from "../../src/shared/ui/swipe-tab-panel";
 import {
   mockStoryApi,
@@ -305,3 +310,125 @@ export const Swipeable: Story = {
 };
 
 export const FirstPageOnly: Story = { args: { firstPageOnly: true } };
+
+export const ExcludeStatementLine: Story = {
+  name: "未照合の明細を除外",
+  globals: { viewport: { value: "mobile", isRotated: false } },
+  render: () => (
+    <StorySurface>
+      <ReviewPage
+        tabs={
+          <a href="#matches" aria-current="page">
+            一致候補
+          </a>
+        }
+      >
+        <ObservationReviewQueue household={storyHousehold} onUnsavedChanges={fn()} />
+      </ReviewPage>
+    </StorySurface>
+  ),
+  beforeEach: () => {
+    let ignored = false;
+    const documentId = "00000000-0000-0000-0000-000000000081";
+    const id = "00000000-0000-0000-0000-000000000082";
+    const version = `${documentId}:${id}`;
+    const merchant = "駅前書店";
+    const occurredAt = "2026-12-12T05:00:00Z";
+    const observation = () => ({
+      unmatchedObservations: {
+        totalCount: ignored ? 0 : 1,
+        pageInfo: { endCursor: ignored ? null : "observation-cursor", hasNextPage: false },
+        edges: ignored
+          ? []
+          : [
+              {
+                cursor: "observation-cursor",
+                node: {
+                  __typename: "UnmatchedObservation",
+                  id,
+                  documentId,
+                  sourceReference: "line-1",
+                  sourceKind: "CARD",
+                  merchant,
+                  occurredAt,
+                  amountYen: 980,
+                  orderId: "",
+                  transactionId: "",
+                  ignored: false,
+                },
+              },
+            ],
+      },
+    });
+    const stored = {
+      observation_id: id,
+      version,
+      merchant,
+      occurred_at: occurredAt,
+      occurred_on: null,
+      amount_yen: 980,
+    };
+    const endpoint = `/purchases/observation-review/${storyHousehold.id}`;
+    return mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        UnmatchedObservationsQuery: observation,
+        UnmatchedObservationsPaginationQuery: observation,
+      },
+      http: async (request) => {
+        const { pathname, searchParams } = new URL(request.url);
+        if (pathname === endpoint && searchParams.get("state") === "ignored") {
+          return Response.json({
+            observations: ignored
+              ? [
+                  {
+                    ...stored,
+                    linked_entity_id: null,
+                    linked_entity_kind: null,
+                    linked_purchase_merchant: null,
+                    ignore_reason: "購入対象外",
+                  },
+                ]
+              : [],
+            next_cursor: null,
+          });
+        }
+        if (pathname !== endpoint + "/ignore" || request.method !== "POST") return undefined;
+        const input: unknown = await request.json();
+        if (!isRecord(input) || ignored) return new Response(null, { status: 409 });
+        if (
+          input.action === "preview" &&
+          input.document_id === documentId &&
+          input.source_reference === "line-1"
+        ) {
+          return Response.json(stored);
+        }
+        if (
+          input.action === "apply" &&
+          input.observation_id === id &&
+          input.expected_version === version &&
+          input.reason === "購入対象外"
+        ) {
+          ignored = true;
+          return Response.json(stored);
+        }
+        return new Response(null, { status: 400 });
+      },
+    });
+  },
+  play: async ({ canvas, canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const exclude = { name: "「駅前書店」の明細を照合から除外" };
+    await userEvent.click(await canvas.findByRole("button", exclude));
+    const dialog = within(await page.findByRole("dialog", { name: "照合から除外" }));
+    await expect(await dialog.findByText("駅前書店")).toBeVisible();
+    await userEvent.type(dialog.getByLabelText("除外の理由"), "購入対象外");
+    await userEvent.click(dialog.getByRole("button", { name: "除外する" }));
+    await expect(await canvas.findByText("一致候補がありません")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "除外済み" }));
+    await expect(await canvas.findByText("駅前書店")).toBeVisible();
+    await expect(canvas.getByText("購入対象外")).toBeVisible();
+    await expect(canvas.queryByRole("button", exclude)).not.toBeInTheDocument();
+    await expect(canvas.queryByRole("button", { name: "照合・紐付け" })).not.toBeInTheDocument();
+  },
+};

@@ -347,6 +347,30 @@ async fn exercise(pool: &PgPool) {
         ignored_rows["observations"][0]["ignore_reason"],
         "購入対象外"
     );
+    let records = cross_context_postgres::unmatched_observations_query::unmatched_observations(
+        pool,
+        cross_context_postgres::unmatched_observations_query::UnmatchedObservationsQuery {
+            actor_id: member,
+            household_id: household,
+            from: None,
+            to: None,
+            source_kind: None,
+            state: None,
+            undated_only: false,
+            after: None,
+            before: None,
+            first: Some(25),
+            last: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(records.rows.len(), 1);
+    assert_eq!(
+        records.rows[0].source_reference,
+        row["source_reference"].as_str().unwrap()
+    );
+    assert!(records.rows[0].ignored);
     let remaining = storage::list_by_state(
         pool,
         principal(),

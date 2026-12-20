@@ -46,6 +46,7 @@ pub struct RenameHouseholdCommand {
     pub actor_id: String,
     pub household_id: String,
     pub name: String,
+    pub expected_revision: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +59,7 @@ pub struct DeleteHouseholdCommand {
 pub struct RenamedHousehold {
     pub household_id: String,
     pub name: String,
+    pub revision: i64,
 }
 
 #[derive(Debug)]

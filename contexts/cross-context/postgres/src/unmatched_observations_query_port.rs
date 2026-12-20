@@ -65,6 +65,7 @@ impl UnmatchedObservationsQuery for PostgresUnmatchedObservationsQuery {
                     order_id: row.order_id,
                     transaction_id: row.transaction_id,
                     confirmed_purchase_id: row.confirmed_purchase_id,
+                    ignored: row.ignored,
                 })
                 .collect(),
             total_count: result.total_count,
@@ -131,6 +132,7 @@ impl UnmatchedObservationsQuery for PostgresUnmatchedObservationsQuery {
             order_id: row.order_id,
             transaction_id: row.transaction_id,
             confirmed_purchase_id: row.confirmed_purchase_id,
+            ignored: row.ignored,
         }))
     }
 }

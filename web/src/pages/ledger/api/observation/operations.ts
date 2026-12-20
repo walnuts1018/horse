@@ -58,6 +58,9 @@ export const unmatchedObservationsFragment = graphql`
           amountYen
           orderId
           transactionId
+          ... on UnmatchedObservation {
+            ignored
+          }
           ... on ConfirmedObservation {
             purchase {
               id

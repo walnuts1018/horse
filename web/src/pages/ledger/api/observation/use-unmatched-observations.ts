@@ -105,7 +105,7 @@ function mapObservation(record: ObservationRecord): UnmatchedObservation | null 
   };
   switch (record.__typename) {
     case "UnmatchedObservation":
-      return { __typename: record.__typename, ...fields };
+      return { __typename: record.__typename, ...fields, ignored: record.ignored === true };
     case "ConfirmedObservation":
       if (!record.purchase) return null;
       return {

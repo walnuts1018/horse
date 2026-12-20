@@ -26,6 +26,7 @@ pub struct ObservationNodeProjection {
     pub external_transaction_id: String,
     pub confirmed_purchase_id: Option<Uuid>,
     pub invalid_confirmed_correction: bool,
+    pub ignored: bool,
 }
 
 impl ObservationNodeProjection {

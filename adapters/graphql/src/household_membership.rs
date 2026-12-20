@@ -356,6 +356,7 @@ pub async fn rename_household(
             actor_id: actor.0.to_string(),
             household_id: household_id.to_string(),
             name: input.name,
+            expected_revision: None,
         })
         .await
     {

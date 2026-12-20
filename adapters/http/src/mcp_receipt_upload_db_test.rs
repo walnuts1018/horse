@@ -1,14 +1,16 @@
 use axum::{body::Body, http::Request as HttpRequest};
 use diesel::{
     QueryableByName, sql_query,
-    sql_types::{Jsonb, Uuid as SqlUuid},
+    sql_types::{Jsonb, Text, Uuid as SqlUuid},
 };
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_graphql_api::{MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
 use tower::ServiceExt;
 
 use super::*;
-use crate::mcp::{document_tools::DocumentTool, observation_tools, pending_purchase_tool};
+use crate::mcp::{
+    document_download, document_tools::DocumentTool, observation_tools, pending_purchase_tool,
+};
 
 #[tokio::test]
 async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
@@ -87,7 +89,7 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
         .unwrap()
         .strip_prefix("HorseUpload ")
         .unwrap();
-    let digest = token_digest(secret);
+    let digest = file_credentials::digest(secret);
     let schema = async_graphql::Schema::build(QueryRoot, MutationRoot, SubscriptionRoot).finish();
     let router = crate::router(pool.clone(), crate::Config::default(), schema);
     let untrusted = HttpRequest::put(PATH)
@@ -106,7 +108,7 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
         .body(Body::empty())
         .unwrap();
     assert_eq!(
-        router.oneshot(wrong_type).await.unwrap().status(),
+        router.clone().oneshot(wrong_type).await.unwrap().status(),
         StatusCode::UNSUPPORTED_MEDIA_TYPE
     );
     let (first, second) = tokio::join!(
@@ -316,7 +318,7 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
         .unwrap()
         .structured_content
         .unwrap();
-        let digest = token_digest(
+        let digest = file_credentials::digest(
             prepared["headers"]["Authorization"]
                 .as_str()
                 .unwrap()
@@ -413,6 +415,194 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
             .is_err()
     );
 
+    let inline_id = Uuid::from_u128(0x40);
+    {
+        let mut conn = pool.get().await.unwrap();
+        let inline_prefix = evidence_postgres::observation_ingestion::INLINE_OBJECT_PREFIX;
+        sql_query(
+            "INSERT INTO source_documents
+                (id, household_id, sha256, object_key, mime_type, source_kind, original_filename,
+                 created_by, metadata)
+             VALUES ($1, $2, repeat('c', 64), $3, 'text/plain', 'receipt', 'note.txt', $4, $5)",
+        )
+        .bind::<SqlUuid, _>(inline_id)
+        .bind::<SqlUuid, _>(household_id)
+        .bind::<Text, _>(format!("{inline_prefix}{inline_id}"))
+        .bind::<SqlUuid, _>(member_id)
+        .bind::<Jsonb, _>(json!({"inlineText": "Receipt note"}))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    }
+    let prepare_download = async |scope| {
+        document_download::prepare(
+            &pool,
+            &origin,
+            &actor,
+            &both,
+            json!({"household_id": scope, "document_id": inline_id})
+                .as_object()
+                .cloned(),
+        )
+        .await
+        .map(|result| result.structured_content.unwrap())
+    };
+    assert!(prepare_download(Uuid::from_u128(2)).await.is_err());
+    let download = prepare_download(household_id).await.unwrap();
+    let auth = download["headers"]["Authorization"].as_str().unwrap();
+    assert_eq!(
+        download["download_url"],
+        "https://horse.example/documents/mcp-download"
+    );
+    let download_request = |method, credential: &str| {
+        HttpRequest::builder()
+            .method(method)
+            .uri(document_download::PATH)
+            .header(header::AUTHORIZATION, credential)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let head = router
+        .clone()
+        .oneshot(download_request(axum::http::Method::HEAD, auth))
+        .await
+        .unwrap();
+    assert_eq!(head.status(), StatusCode::METHOD_NOT_ALLOWED);
+    let get = |credential| download_request(axum::http::Method::GET, credential);
+    let (first, second) = tokio::join!(
+        router.clone().oneshot(get(auth)),
+        router.clone().oneshot(get(auth)),
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+    let downloaded = match (first.status(), second.status()) {
+        (StatusCode::OK, StatusCode::UNAUTHORIZED) => first,
+        (StatusCode::UNAUTHORIZED, StatusCode::OK) => second,
+        _ => panic!("a document download credential must be single-use"),
+    };
+    assert_eq!(
+        downloaded.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert_eq!(
+        to_bytes(downloaded.into_body(), 1024)
+            .await
+            .unwrap()
+            .as_ref(),
+        b"Receipt note"
+    );
+    let regular_id = Uuid::from_u128(0x41);
+    {
+        let mut conn = pool.get().await.unwrap();
+        sql_query(
+            "INSERT INTO members (id, oidc_subject, display_name) VALUES ($1, 'regular', 'Reader')",
+        )
+        .bind::<SqlUuid, _>(regular_id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        sql_query(
+            "INSERT INTO household_members (household_id, member_id, role) VALUES ($1, $2, 'MEMBER')",
+        )
+        .bind::<SqlUuid, _>(household_id)
+        .bind::<SqlUuid, _>(regular_id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    }
+    let regular_memberships = [HouseholdContext {
+        household_id,
+        actor_id: regular_id,
+        name: "Test".into(),
+    }];
+    let export_args = json!({"household_id": household_id, "format": "json"});
+    assert!(
+        document_download::prepare_export(
+            &pool,
+            &origin,
+            &VerifiedMcpActor("regular".into()),
+            &regular_memberships,
+            export_args.as_object().cloned(),
+        )
+        .await
+        .is_err()
+    );
+    let export = document_download::prepare_export(
+        &pool,
+        &origin,
+        &actor,
+        &both,
+        export_args.as_object().cloned(),
+    )
+    .await
+    .unwrap()
+    .structured_content
+    .unwrap();
+    assert_eq!(
+        export["download_url"],
+        "https://horse.example/exports/mcp-download"
+    );
+    let export_auth = export["headers"]["Authorization"].as_str().unwrap();
+    let wrong_endpoint = router.clone().oneshot(get(export_auth)).await.unwrap();
+    assert_eq!(wrong_endpoint.status(), StatusCode::UNAUTHORIZED);
+    let export_request = || {
+        HttpRequest::get(document_download::EXPORT_PATH)
+            .header(header::AUTHORIZATION, export_auth)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let exported = router.clone().oneshot(export_request()).await.unwrap();
+    assert_eq!(exported.status(), StatusCode::OK);
+    assert_eq!(exported.headers()[header::CONTENT_TYPE], "application/json");
+    let content = to_bytes(exported.into_body(), 65_536).await.unwrap();
+    let exported: Value = serde_json::from_slice(&content).unwrap();
+    assert_eq!(
+        exported["datasets"]["households"][0]["id"],
+        json!(household_id)
+    );
+    let replay = router.clone().oneshot(export_request()).await.unwrap();
+    assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+    let before_role_change = document_download::prepare_export(
+        &pool,
+        &origin,
+        &actor,
+        &both,
+        json!({"household_id": household_id, "format": "csv"})
+            .as_object()
+            .cloned(),
+    )
+    .await
+    .unwrap()
+    .structured_content
+    .unwrap();
+    {
+        let mut conn = pool.get().await.unwrap();
+        conn.batch_execute(
+            "UPDATE household_members SET role = CASE
+                WHEN member_id = '00000000-0000-0000-0000-000000000010' THEN 'MEMBER'
+                ELSE 'OWNER'
+             END
+             WHERE household_id = '00000000-0000-0000-0000-000000000001'
+               AND member_id IN ('00000000-0000-0000-0000-000000000010',
+                                 '00000000-0000-0000-0000-000000000041');",
+        )
+        .await
+        .unwrap();
+    }
+    let downgraded = HttpRequest::get(document_download::EXPORT_PATH)
+        .header(
+            header::AUTHORIZATION,
+            before_role_change["headers"]["Authorization"]
+                .as_str()
+                .unwrap(),
+        )
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(downgraded).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let before_revocation = prepare_download(household_id).await.unwrap();
+
     let expired = "11".repeat(32);
     let ready = "22".repeat(32);
     for digest in [&expired, &ready] {
@@ -455,5 +645,23 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
         receipt_uploads::register(&pool, received, "test/denied.png".into(), "cd".repeat(32)).await,
         Err(Error::Denied)
     ));
+    assert!(
+        document_download::prepare_export(
+            &pool,
+            &origin,
+            &actor,
+            &both,
+            json!({"household_id": household_id, "format": "csv"})
+                .as_object()
+                .cloned(),
+        )
+        .await
+        .is_err()
+    );
+    let revoked_header = before_revocation["headers"]["Authorization"]
+        .as_str()
+        .unwrap();
+    let revoked = router.oneshot(get(revoked_header)).await.unwrap();
+    assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
     postgres.terminate().await.unwrap();
 }

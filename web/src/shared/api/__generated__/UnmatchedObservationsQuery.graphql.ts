@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6fbd8e6c10370372f20daf7944a3955f>>
+ * @generated SignedSource<<9e55377dffe485df17263a1c7d772245>>
  * @lightSyntaxTransform
  */
 
@@ -235,6 +235,20 @@ return {
                       {
                         "alias": null,
                         "args": null,
+                        "kind": "ScalarField",
+                        "name": "ignored",
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "UnmatchedObservation",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
                         "concreteType": "Purchase",
                         "kind": "LinkedField",
                         "name": "purchase",
@@ -310,12 +324,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "bdea0b93d183b1c0b8201c8903f84949",
+    "cacheID": "47f62c3b5d13ae2b18f1a086952d0613",
     "id": null,
     "metadata": {},
     "name": "UnmatchedObservationsQuery",
     "operationKind": "query",
-    "text": "query UnmatchedObservationsQuery(\n  $householdId: ID!\n  $from: YearMonth\n  $to: YearMonth\n  $sourceKind: SourceKind\n  $state: UnmatchedObservationState\n  $first: Int = 50\n) {\n  ...UnmatchedObservationsFragment_4Eka4U\n}\n\nfragment UnmatchedObservationsFragment_4Eka4U on Query {\n  unmatchedObservations(householdId: $householdId, from: $from, to: $to, sourceKind: $sourceKind, state: $state, first: $first) {\n    edges {\n      cursor\n      node {\n        __typename\n        documentId\n        sourceReference\n        sourceKind\n        merchant\n        occurredAt\n        amountYen\n        orderId\n        transactionId\n        ... on ConfirmedObservation {\n          purchase {\n            id\n            merchant\n            occurredAt\n          }\n        }\n        id\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
+    "text": "query UnmatchedObservationsQuery(\n  $householdId: ID!\n  $from: YearMonth\n  $to: YearMonth\n  $sourceKind: SourceKind\n  $state: UnmatchedObservationState\n  $first: Int = 50\n) {\n  ...UnmatchedObservationsFragment_4Eka4U\n}\n\nfragment UnmatchedObservationsFragment_4Eka4U on Query {\n  unmatchedObservations(householdId: $householdId, from: $from, to: $to, sourceKind: $sourceKind, state: $state, first: $first) {\n    edges {\n      cursor\n      node {\n        __typename\n        documentId\n        sourceReference\n        sourceKind\n        merchant\n        occurredAt\n        amountYen\n        orderId\n        transactionId\n        ... on UnmatchedObservation {\n          ignored\n        }\n        ... on ConfirmedObservation {\n          purchase {\n            id\n            merchant\n            occurredAt\n          }\n        }\n        id\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
   }
 };
 })();

@@ -1,4 +1,4 @@
-use std::{borrow::Cow, io::Error};
+use std::{borrow::Cow, io::Error, sync::Arc};
 
 use axum::{
     body::{Body, Bytes},
@@ -14,7 +14,7 @@ use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use futures_util::{StreamExt, stream};
 use serde::Deserialize;
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, SemaphorePermit, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::{ApiState, SessionPrincipal, with_no_store};
@@ -32,6 +32,13 @@ pub(crate) struct ExportQuery {
 }
 
 type Output = mpsc::Sender<Result<Bytes, Error>>;
+
+static EXPORT_SLOTS: Semaphore = Semaphore::const_new(4);
+pub(crate) type ExportSlot = SemaphorePermit<'static>;
+
+pub(crate) fn reserve_slot() -> Option<ExportSlot> {
+    EXPORT_SLOTS.try_acquire().ok()
+}
 
 #[derive(QueryableByName)]
 struct Record {
@@ -211,9 +218,26 @@ async fn download_snapshot(
     actor_id: Uuid,
     format: Format,
 ) -> Response {
+    let Some(slot) = reserve_slot() else {
+        return with_no_store(StatusCode::TOO_MANY_REQUESTS.into_response());
+    };
+    download_snapshot_with_slot(pool, household_id, actor_id, format, slot).await
+}
+
+pub(crate) async fn download_snapshot_with_slot(
+    pool: horse_postgres_common::PgPool,
+    household_id: Uuid,
+    actor_id: Uuid,
+    format: Format,
+    slot: ExportSlot,
+) -> Response {
     let (writer, reader) = mpsc::channel::<Result<Bytes, Error>>(16);
     let (ready, authorized) = oneshot::channel();
+    // 接続が切断されても、DBトランザクションが終了するまでは次の書き出し枠を空けない。
+    let stream_slot = Arc::new(slot);
+    let producer_slot = Arc::clone(&stream_slot);
     tokio::spawn(async move {
+        let _slot = producer_slot;
         let mut conn = match pool.get().await {
             Ok(conn) => conn,
             Err(error) => {
@@ -267,9 +291,12 @@ async fn download_snapshot(
         ),
         Format::Json => ("application/json", "attachment; filename=\"horse.json\""),
     };
-    let body = Body::from_stream(stream::unfold(reader, |mut receiver| async {
-        receiver.recv().await.map(|chunk| (chunk, receiver))
-    }));
+    let body = Body::from_stream(stream::unfold(
+        (reader, stream_slot),
+        |(mut receiver, slot)| async {
+            receiver.recv().await.map(|chunk| (chunk, (receiver, slot)))
+        },
+    ));
     let mut response = with_no_store(body.into_response());
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -496,8 +523,32 @@ mod tests {
         )
         .await;
         assert_eq!(other_household.status(), StatusCode::NOT_FOUND);
-        let authorized =
-            download_snapshot(pool.clone(), first, Uuid::from_u128(0x10), Format::Json).await;
+        static TEST_SLOTS: Semaphore = Semaphore::const_new(1);
+        let receive_slot = || async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), TEST_SLOTS.acquire())
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let disconnected = download_snapshot_with_slot(
+            pool.clone(),
+            first,
+            Uuid::from_u128(0x10),
+            Format::Json,
+            receive_slot().await,
+        )
+        .await;
+        assert_eq!(disconnected.status(), StatusCode::OK);
+        assert!(TEST_SLOTS.try_acquire().is_err());
+        drop(disconnected);
+        let authorized = download_snapshot_with_slot(
+            pool.clone(),
+            first,
+            Uuid::from_u128(0x10),
+            Format::Json,
+            receive_slot().await,
+        )
+        .await;
         assert_eq!(authorized.status(), StatusCode::OK);
         assert_eq!(
             authorized.headers()[header::CACHE_CONTROL],
@@ -534,8 +585,14 @@ mod tests {
         assert!(!payload.contains("private-oidc-id"));
         assert!(!payload.contains("other-category"));
 
-        let authorized_csv =
-            download_snapshot(pool, first, Uuid::from_u128(0x10), Format::Csv).await;
+        let authorized_csv = download_snapshot_with_slot(
+            pool,
+            first,
+            Uuid::from_u128(0x10),
+            Format::Csv,
+            receive_slot().await,
+        )
+        .await;
         assert_eq!(authorized_csv.status(), StatusCode::OK);
         assert_eq!(
             authorized_csv.headers()[header::CONTENT_TYPE],

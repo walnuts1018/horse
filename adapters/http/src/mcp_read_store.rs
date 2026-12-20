@@ -314,8 +314,9 @@ pub(super) async fn context_settings(
     let mut result = sql_query(
         r"
         WITH allowed AS (
-            SELECT role FROM household_members
-            WHERE household_id = $1 AND member_id = $2 AND left_at IS NULL
+            SELECT hm.role, h.name, h.revision::text AS revision
+            FROM household_members hm JOIN households h ON h.id = hm.household_id
+            WHERE hm.household_id = $1 AND hm.member_id = $2 AND hm.left_at IS NULL
         ), histories AS (
             SELECT effective_from, version, retired,
                    jsonb_agg(jsonb_build_object('member_id', member_id, 'weight', weight)
@@ -326,6 +327,8 @@ pub(super) async fn context_settings(
         )
         SELECT jsonb_build_object(
             'viewer_role', (SELECT role FROM allowed),
+            'household_name', (SELECT name FROM allowed),
+            'household_revision', (SELECT revision FROM allowed),
             'burden_defaults', jsonb_build_object(
                 'effective', (SELECT to_jsonb(h) - 'retired' FROM histories h
                     WHERE NOT h.retired AND h.effective_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tokyo')::date

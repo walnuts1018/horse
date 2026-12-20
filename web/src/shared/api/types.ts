@@ -256,7 +256,7 @@ type ObservationFields = {
   transactionId: string;
 };
 export type UnmatchedObservation =
-  | (ObservationFields & { __typename: "UnmatchedObservation" })
+  | (ObservationFields & { __typename: "UnmatchedObservation"; ignored: boolean })
   | (ObservationFields & {
       __typename: "ConfirmedObservation";
       purchase: Pick<Purchase, "id" | "merchant" | "occurredAt">;

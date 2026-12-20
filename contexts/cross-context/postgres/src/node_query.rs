@@ -692,6 +692,7 @@ pub async fn load_observation_node(
         order_id,
         transaction_id,
         document_created_at,
+        ignored,
     )) = public::source_observations::table
         .inner_join(
             public::source_documents::table.on(public::source_documents::id
@@ -712,6 +713,7 @@ pub async fn load_observation_node(
             public::source_observations::external_order_id,
             public::source_observations::external_transaction_id,
             public::source_documents::created_at,
+            evidence_postgres::observation_ingestion::observation_is_ignored(),
         ))
         .first::<(
             String,
@@ -721,6 +723,7 @@ pub async fn load_observation_node(
             String,
             String,
             chrono::DateTime<chrono::Utc>,
+            bool,
         )>(&mut *conn)
         .await
         .optional()?
@@ -731,6 +734,7 @@ pub async fn load_observation_node(
         .filter(public::source_confirmations::household_id.eq(household_id))
         .filter(public::source_confirmations::source_document_id.eq(document_id))
         .filter(public::source_confirmations::source_reference.eq(source_reference))
+        .filter(public::source_confirmations::status.eq("confirmed"))
         .select((
             public::source_confirmations::purchase_id,
             public::source_confirmations::correction_id,
@@ -760,6 +764,7 @@ pub async fn load_observation_node(
         transaction_id,
         document_created_at,
         confirmed_purchase_id,
+        ignored,
     }))
 }
 
