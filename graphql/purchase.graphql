@@ -54,6 +54,7 @@ enum PurchaseOrigin {
 enum PurchaseAmountTarget {
   PURCHASE
   ITEM
+  EFFECTIVE_PURCHASE
 }
 
 enum PurchasePendingReason {

@@ -6,6 +6,7 @@ import {
   getLedgerMonthPresetRange,
   parseLedgerSearch,
   serializeLedgerSearch,
+  toPurchaseAmountVariables,
 } from "./ledger-search";
 
 const arbitraryUnknown = fc.oneof(
@@ -66,6 +67,7 @@ const arbitrarySearch = fc.record({
   ),
   minimumAmount: arbitraryAmount,
   maximumAmount: arbitraryAmount,
+  amountBasis: fc.oneof(fc.constant("effective"), arbitraryUnknown),
 });
 
 describe("ledger search", () => {
@@ -137,4 +139,20 @@ it("店舗未入力を、店舗条件なしと区別してURLに残す", () => {
     merchantFilter: "スーパー北口",
   });
   expect(serializeLedgerSearch(parseLedgerSearch({}))).toEqual({});
+});
+
+it("既存URLの金額条件を変えず、明示したときだけ調整後の会計額を検索する", () => {
+  const oldUrl = { minimumAmount: "500", maximumAmount: "750" };
+  const parsed = parseLedgerSearch(oldUrl);
+  expect(serializeLedgerSearch(parsed)).toEqual(oldUrl);
+  expect(toPurchaseAmountVariables(parsed, "purchases")).toEqual({
+    minimumAmount: 500,
+    maximumAmount: 750,
+    amountTarget: "PURCHASE",
+  });
+  const adjustedUrl = { ...oldUrl, amountBasis: "effective" };
+  const adjusted = parseLedgerSearch(adjustedUrl);
+  expect(serializeLedgerSearch(adjusted)).toEqual(adjustedUrl);
+  expect(toPurchaseAmountVariables(adjusted, "purchases").amountTarget).toBe("EFFECTIVE_PURCHASE");
+  expect(toPurchaseAmountVariables(adjusted, "items").amountTarget).toBe("ITEM");
 });

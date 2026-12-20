@@ -15,16 +15,27 @@ use uuid::Uuid;
 use crate::{PgPool, schema::public};
 
 use bookkeeping_application::purchase_search_query::{
-    PurchaseAmountTarget as ApplicationAmountTarget, PurchaseItemAllocationProjection,
-    PurchaseItemProjection, PurchasePaymentProjection, PurchasePendingReason, PurchaseProjection,
-    PurchaseSearchCursor as ApplicationCursor, PurchaseSearchFilter as ApplicationFilter,
-    PurchaseSearchPage as ApplicationPage, PurchaseSearchQuery as ApplicationQuery,
-    PurchaseSearchQueryError as ApplicationError, PurchaseSearchRow as ApplicationRow,
-    PurchaseSourceKind, PurchaseSpendingScope,
+    PurchaseItemAllocationProjection, PurchaseItemProjection, PurchasePaymentProjection,
+    PurchasePendingReason, PurchaseProjection, PurchaseSearchCursor as ApplicationCursor,
+    PurchaseSearchFilter as ApplicationFilter, PurchaseSearchPage as ApplicationPage,
+    PurchaseSearchQuery as ApplicationQuery, PurchaseSearchQueryError as ApplicationError,
+    PurchaseSearchRow as ApplicationRow, PurchaseSourceKind, PurchaseSpendingScope,
 };
 
 use crate::purchase_command_result::{PurchaseCommandResult, PurchaseCommandResultError};
 
+// 品目取消の差額も調整履歴に保存されるため、実効額は取消前の品目と調整差額を一度ずつ合算する。
+const EFFECTIVE_PURCHASE_AMOUNT_YEN: &str = r"(SELECT COALESCE(sum(amount_yen), 0)
+    FROM (
+        SELECT i.amount_yen
+        FROM purchase_items i
+        WHERE i.household_id = purchases.household_id AND i.purchase_id = purchases.id
+        UNION ALL
+        SELECT a.amount_delta_yen
+        FROM recorded_purchase_adjustments a
+        WHERE a.household_id = purchases.household_id AND a.purchase_id = purchases.id
+          AND purchases.review_status = 'confirmed'
+    ) recorded_amounts)";
 #[derive(Clone, Debug)]
 pub struct PurchaseSearchFilter {
     pub household_id: Uuid,
@@ -53,11 +64,7 @@ pub struct PurchaseSearchFilter {
     pub highest_amount_first: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PurchaseAmountTarget {
-    Purchase,
-    Item,
-}
+pub use bookkeeping_application::purchase_search_query::PurchaseAmountTarget;
 
 #[derive(Clone, Debug)]
 pub struct PurchaseSearchCursor {
@@ -142,10 +149,7 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
                 minimum_amount: filter.minimum_amount,
                 maximum_amount: filter.maximum_amount,
                 highest_amount_first: filter.highest_amount_first,
-                amount_target: match filter.amount_target {
-                    ApplicationAmountTarget::Purchase => PurchaseAmountTarget::Purchase,
-                    ApplicationAmountTarget::Item => PurchaseAmountTarget::Item,
-                },
+                amount_target: filter.amount_target,
             };
             let cursor = |cursor: ApplicationCursor| PurchaseSearchCursor {
                 id: cursor.id,
@@ -680,14 +684,18 @@ async fn purchases(
                 )),
         );
     }
-    if !item_target && (filter.minimum_amount.is_some() || filter.maximum_amount.is_some()) {
-        let total = "(SELECT sum(i.amount_yen) FROM active_purchase_items i WHERE i.purchase_id = purchases.id)";
-        if let Some(minimum) = filter.minimum_amount {
-            query = query.filter(sql::<Nullable<BigInt>>(total).ge(minimum));
-        }
-        if let Some(maximum) = filter.maximum_amount {
-            query = query.filter(sql::<Nullable<BigInt>>(total).le(maximum));
-        }
+    if let Some(total) = match filter.amount_target {
+        PurchaseAmountTarget::Purchase => Some(
+            "(SELECT sum(i.amount_yen) FROM active_purchase_items i WHERE i.purchase_id = purchases.id)",
+        ),
+        PurchaseAmountTarget::Item => None,
+        PurchaseAmountTarget::EffectivePurchase => Some(EFFECTIVE_PURCHASE_AMOUNT_YEN),
+    } && (filter.minimum_amount.is_some() || filter.maximum_amount.is_some())
+    {
+        query = query.filter(sql::<Nullable<BigInt>>(total).between(
+            filter.minimum_amount.unwrap_or(i64::MIN),
+            filter.maximum_amount.unwrap_or(i64::MAX),
+        ));
     }
 
     let matching_purchase_ids = query.select(purchases::id).load::<Uuid>(conn).await?;

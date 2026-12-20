@@ -40,6 +40,31 @@ VALUES
     ('00000000-0000-0000-0000-000000000042', '00000000-0000-0000-0000-000000000001',
     '00000000-0000-0000-0000-000000000040', 'purchase', '00000000-0000-0000-0000-000000000016',
     '00000000-0000-0000-0000-000000000003');
+INSERT INTO categories (id, household_id, name)
+SELECT '00000000-0000-0000-0000-000000000008', id, 'Discounts'
+FROM households WHERE id = '00000000-0000-0000-0000-000000000001';
+INSERT INTO purchase_items (id, household_id, purchase_id, name, category_id, amount_yen)
+SELECT '00000000-0000-0000-0000-000000000027', household_id, id, 'Cancelled discount',
+    '00000000-0000-0000-0000-000000000008', -100
+FROM purchases WHERE id = '00000000-0000-0000-0000-000000000016';
+INSERT INTO purchase_item_member_allocations
+    (household_id, purchase_id, item_id, member_id, weight, amount_yen)
+SELECT household_id, purchase_id, id, '00000000-0000-0000-0000-000000000005', 1, amount_yen
+FROM purchase_items WHERE id = '00000000-0000-0000-0000-000000000027';
+INSERT INTO recorded_purchase_adjustments (id, operation_id, household_id, purchase_id, occurred_at,
+    payer_kind, payer_member_id, amount_delta_yen, reason, created_by, cancelled_item_id)
+SELECT fix.id::uuid, fix.id::uuid, p.household_id, p.id, '2026-02-01 00:00Z',
+       'MEMBER', p.created_by, fix.yen, fix.reason, p.created_by, fix.item_id::uuid
+FROM purchases p CROSS JOIN (VALUES
+    ('00000000-0000-0000-0000-000000000033', 100, 'Cancel discount',
+        '00000000-0000-0000-0000-000000000027'),
+    ('00000000-0000-0000-0000-000000000034', 250, 'Correct total', NULL)
+) fix(id, yen, reason, item_id)
+WHERE p.id = '00000000-0000-0000-0000-000000000016';
+INSERT INTO recorded_purchase_adjustment_member_deltas
+    (household_id, adjustment_id, member_id, amount_delta_yen)
+SELECT household_id, id, '00000000-0000-0000-0000-000000000005', amount_delta_yen
+FROM recorded_purchase_adjustments WHERE purchase_id = '00000000-0000-0000-0000-000000000016';
 ";
 
 #[tokio::test]
@@ -160,6 +185,72 @@ async fn purchase_filters_match_web_and_preserve_cursor_and_empty_results() {
     assert_eq!(
         uncategorized["purchases"][0]["id"],
         encode(NodeKind::Purchase, Uuid::from_u128(0x11)).as_str(),
+    );
+
+    let amount_filter = |minimum, maximum| {
+        json!({
+            "household_id": household_id,
+            "category_id": category.as_str(),
+            "minimum_amount_yen": minimum,
+            "maximum_amount_yen": maximum,
+            "response_format": "snake_case",
+        })
+    };
+    let mut effective_filter = amount_filter(750, 750);
+    effective_filter["amount_target"] = json!("EFFECTIVE_PURCHASE");
+    let effective = unpack(read(effective_filter.clone()).await.unwrap());
+    let adjusted_node = encode(NodeKind::Purchase, Uuid::from_u128(0x16));
+    assert_eq!(effective["total_count"], 1);
+    assert_eq!(effective["purchases"][0]["id"], adjusted_node.as_str());
+    assert_eq!(
+        effective["purchases"][0]["effective_settlement"]["total_yen"],
+        750
+    );
+
+    let web = schema
+        .execute(
+            Request::new(
+                "query($filter: PurchaseFilter!) {
+                    purchases(filter: $filter, first: 10) {
+                        edges { node { id effectiveSettlement { totalYen } } }
+                        totalCount
+                    }
+                }",
+            )
+            .variables(Variables::from_json(json!({"filter":{
+                "householdId": encode_household_id(household_id).as_str(),
+                "categoryId": category.as_str(),
+                "minimumAmount": 750,
+                "maximumAmount": 750,
+                "amountTarget": "EFFECTIVE_PURCHASE",
+            }})))
+            .data(Actor(payer_id)),
+        )
+        .await;
+    assert!(web.errors.is_empty(), "{:?}", web.errors);
+    let node = web.data.into_json().unwrap();
+    assert_eq!(node["purchases"]["totalCount"], 1);
+    assert_eq!(
+        node["purchases"]["edges"][0]["node"]["id"],
+        adjusted_node.as_str()
+    );
+    assert_eq!(
+        node["purchases"]["edges"][0]["node"]["effectiveSettlement"]["totalYen"],
+        750
+    );
+
+    let recorded = unpack(read(amount_filter(500, 500)).await.unwrap());
+    assert_eq!(recorded["total_count"], 1);
+    assert_eq!(recorded["purchases"][0]["id"], adjusted_node.as_str());
+    assert_eq!(
+        unpack(read(amount_filter(750, 750)).await.unwrap())["total_count"],
+        0
+    );
+    effective_filter["category_id"] =
+        json!(encode(NodeKind::Category, Uuid::from_u128(8)).as_str());
+    assert_eq!(
+        unpack(read(effective_filter).await.unwrap())["total_count"],
+        0
     );
 
     let mut conflicting = args;

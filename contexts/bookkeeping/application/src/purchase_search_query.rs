@@ -70,6 +70,7 @@ impl PurchaseSourceKind {
 pub enum PurchaseAmountTarget {
     Purchase,
     Item,
+    EffectivePurchase,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

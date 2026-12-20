@@ -11,6 +11,7 @@ use horse_graphql_api::{
     node_id::{NodeKind, decode, encode},
     policy_mutations::YearMonth,
     purchase_mutations::{PurchasePayerKind, SourceKind},
+    purchases_query::PurchaseAmountTarget,
 };
 use horse_postgres_common::PgPool;
 use rmcp::{ErrorData, model::CallToolResult};
@@ -125,6 +126,7 @@ impl ReadParameters {
                     "to": { "type": "string", "format": "date-time" },
                     "minimum_amount_yen": { "type": "integer", "minimum": 0 },
                     "maximum_amount_yen": { "type": "integer", "minimum": 0 },
+                    "amount_target": { "type": "string", "enum": ["PURCHASE", "EFFECTIVE_PURCHASE"], "default": "PURCHASE", "description": "Basis for minimum_amount_yen and maximum_amount_yen. PURCHASE sums active items without whole-purchase adjustments; EFFECTIVE_PURCHASE uses the adjusted purchase amount shown in the Web ledger." },
                     "review_status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "REJECTED"] },
                     "spending_scope": { "type": "string", "enum": ["CONFIRMED", "INCLUDING_PENDING"], "description": "Match Web spending eligibility. For a merchant breakdown, use CONFIRMED unless include_pending was true." },
                     "category_id": {"type":"string","maxLength":100,"description":"A category ID from get_household_context. Do not set uncategorized to true with this field."},
@@ -339,6 +341,7 @@ struct SearchArguments {
     to: Option<chrono::DateTime<chrono::Utc>>,
     minimum_amount_yen: Option<i64>,
     maximum_amount_yen: Option<i64>,
+    amount_target: Option<String>,
     review_status: Option<ReviewStatus>,
     spending_scope: Option<SpendingScope>,
     category_id: Option<String>,
@@ -426,6 +429,25 @@ impl SearchArguments {
                     })
             })
             .transpose()?;
+        let amount_target = self
+            .amount_target
+            .as_deref()
+            .map(|value| {
+                PurchaseAmountTarget::parse(Some(async_graphql::Value::String(
+                    value.to_ascii_uppercase(),
+                )))
+                .ok()
+                .filter(|target| *target != PurchaseAmountTarget::Item)
+                .map(|target| target.to_value())
+                .ok_or_else(|| {
+                    input_error(
+                        "amount_target",
+                        "invalid_type_or_format",
+                        "Use PURCHASE or EFFECTIVE_PURCHASE.",
+                    )
+                })
+            })
+            .transpose()?;
         Ok(json!({
             "householdId": encode_household_id(self.household_id).as_str(),
             "search": self.query,
@@ -434,6 +456,7 @@ impl SearchArguments {
             "to": self.to.map(|date| date.to_rfc3339()),
             "minimumAmount": self.minimum_amount_yen,
             "maximumAmount": self.maximum_amount_yen,
+            "amountTarget": amount_target,
             "reviewStatus": self.review_status,
             "spendingScope": self.spending_scope,
             "categoryId": category_id,

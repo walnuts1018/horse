@@ -204,6 +204,10 @@ div.filterDialog {
   border: 0;
 }
 
+.amountBasis {
+  grid-column: 1 / -1;
+}
+
 .filterActions {
   display: flex;
   flex: none;

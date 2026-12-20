@@ -11,6 +11,7 @@ use crate::{Long, pagination::PageInfo, purchase_mutations};
 pub enum PurchaseAmountTarget {
     Purchase,
     Item,
+    EffectivePurchase,
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -143,12 +144,9 @@ pub async fn graphql_purchases(
         .amount_target
         .unwrap_or(PurchaseAmountTarget::Purchase)
     {
-        PurchaseAmountTarget::Purchase => {
-            bookkeeping_application::purchase_search_query::PurchaseAmountTarget::Purchase
-        }
-        PurchaseAmountTarget::Item => {
-            bookkeeping_application::purchase_search_query::PurchaseAmountTarget::Item
-        }
+        PurchaseAmountTarget::Purchase => search::PurchaseAmountTarget::Purchase,
+        PurchaseAmountTarget::Item => search::PurchaseAmountTarget::Item,
+        PurchaseAmountTarget::EffectivePurchase => search::PurchaseAmountTarget::EffectivePurchase,
     };
     let after_cursor = after
         .as_deref()

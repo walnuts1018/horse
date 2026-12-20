@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7622466824de3f517827d6a151d23851>>
+ * @generated SignedSource<<6f1fe7f43e2ddf16d9f8e6f2e0b41c1d>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,7 @@
 
 import type { ConcreteRequest } from 'relay-runtime';
 import type { FragmentRefs } from "relay-runtime";
-export type PurchaseAmountTarget = "ITEM" | "PURCHASE" | "%future added value";
+export type PurchaseAmountTarget = "EFFECTIVE_PURCHASE" | "ITEM" | "PURCHASE" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
 export type PurchasePayerKind = "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
 export type PurchasePendingReason = "MISSING_ALLOCATION" | "NEEDS_REVIEW" | "UNKNOWN_PAYER" | "%future added value";

@@ -66,6 +66,7 @@ export function LedgerFilters({
     observationStateFilter,
     minimumAmount,
     maximumAmount,
+    amountBasis,
   } = filters;
 
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -173,11 +174,13 @@ export function LedgerFilters({
         evidenceFilter: "",
       });
     }
+    const adjustedAmount =
+      viewMode === "purchases" && amountBasis === "effective" ? "調整後の" : "";
     if (minimumAmount) {
-      addActiveFilter(`最低額: ${minimumAmount}円`, { minimumAmount: "" });
+      addActiveFilter(`${adjustedAmount}最低額: ${minimumAmount}円`, { minimumAmount: "" });
     }
     if (maximumAmount) {
-      addActiveFilter(`最高額: ${maximumAmount}円`, { maximumAmount: "" });
+      addActiveFilter(`${adjustedAmount}最高額: ${maximumAmount}円`, { maximumAmount: "" });
     }
   } else {
     if (observationStateFilter !== "UNMATCHED") {
@@ -498,7 +501,26 @@ export function LedgerFilters({
                             </select>
                           </label>
                           <fieldset className={styles.amountRange}>
-                            <legend>{viewMode === "items" ? "品目額" : "購入額"}</legend>
+                            <legend>{viewMode === "items" ? "品目額" : "会計額"}</legend>
+                            {viewMode === "purchases" && (
+                              <label className={`${styles.field} ${styles.amountBasis}`}>
+                                <span>基準</span>
+                                <select
+                                  value={draft.amountBasis ?? ""}
+                                  onChange={(event) =>
+                                    stageFilters({
+                                      amountBasis:
+                                        event.currentTarget.value === "effective"
+                                          ? "effective"
+                                          : undefined,
+                                    })
+                                  }
+                                >
+                                  <option value="">品目の合計</option>
+                                  <option value="effective">調整後の会計額</option>
+                                </select>
+                              </label>
+                            )}
                             <label className={styles.field}>
                               <span>下限</span>
                               <input
@@ -641,6 +663,7 @@ export function LedgerFilters({
                 evidenceFilter: "",
                 minimumAmount: "",
                 maximumAmount: "",
+                amountBasis: undefined,
                 observationSourceFilter: "",
                 observationStateFilter: "UNMATCHED",
               });

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e7c399b1cf0957ba2a7b7ce698a00994>>
+ * @generated SignedSource<<df8aad22da8a45500d876e77e455b6bf>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import type { ConcreteRequest } from 'relay-runtime';
-export type PurchaseAmountTarget = "ITEM" | "PURCHASE" | "%future added value";
+export type PurchaseAmountTarget = "EFFECTIVE_PURCHASE" | "ITEM" | "PURCHASE" | "%future added value";
 export type PurchaseOrigin = "AI" | "MANUAL" | "UNKNOWN" | "%future added value";
 export type PurchasePayerKind = "MEMBER" | "SHARED" | "UNKNOWN" | "%future added value";
 export type PurchasePendingReason = "MISSING_ALLOCATION" | "NEEDS_REVIEW" | "UNKNOWN_PAYER" | "%future added value";

@@ -46,6 +46,7 @@ export type LedgerSearch = {
   observationStateFilter: UnmatchedObservationState | "";
   minimumAmount: string;
   maximumAmount: string;
+  amountBasis?: "effective";
 };
 
 export type LedgerMonthPreset = "thisMonth" | "lastMonth" | "lastThreeMonths";
@@ -104,13 +105,19 @@ export const defaultLedgerSearch: LedgerSearch = {
 };
 
 export function toPurchaseAmountVariables(
-  filters: Pick<LedgerSearch, "minimumAmount" | "maximumAmount">,
+  filters: Pick<LedgerSearch, "minimumAmount" | "maximumAmount" | "amountBasis">,
   viewMode: LedgerSearch["viewMode"],
 ): Pick<PurchasesQuery["variables"]["filter"], "minimumAmount" | "maximumAmount" | "amountTarget"> {
+  const amountTarget: PurchaseAmountTarget =
+    viewMode === "items"
+      ? "ITEM"
+      : filters.amountBasis === "effective"
+        ? "EFFECTIVE_PURCHASE"
+        : "PURCHASE";
   return {
     minimumAmount: filters.minimumAmount ? Number(filters.minimumAmount) : undefined,
     maximumAmount: filters.maximumAmount ? Number(filters.maximumAmount) : undefined,
-    amountTarget: (viewMode === "items" ? "ITEM" : "PURCHASE") satisfies PurchaseAmountTarget,
+    amountTarget,
   };
 }
 
@@ -198,6 +205,7 @@ export function parseLedgerSearch(search: Record<string, unknown>): LedgerSearch
           : "UNMATCHED",
     minimumAmount,
     maximumAmount,
+    ...(search.amountBasis === "effective" ? { amountBasis: "effective" } : {}),
   };
 }
 
@@ -240,6 +248,7 @@ export function serializeLedgerSearch(filters: LedgerSearch): Omit<
     result.minimumAmount = filters.minimumAmount;
   if (filters.maximumAmount !== defaultLedgerSearch.maximumAmount)
     result.maximumAmount = filters.maximumAmount;
+  if (filters.amountBasis === "effective") result.amountBasis = filters.amountBasis;
   if (filters.observationStateFilter !== defaultLedgerSearch.observationStateFilter)
     result.observationStateFilter = filters.observationStateFilter || "ALL";
   return result;

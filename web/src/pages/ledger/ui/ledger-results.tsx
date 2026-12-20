@@ -163,7 +163,7 @@ function LedgerPurchaseResults({
     tagId: tagFilter || undefined,
     paymentAccountId: accountFilter || undefined,
     poolId: poolFilter || undefined,
-    ...toPurchaseAmountVariables({ minimumAmount, maximumAmount }, viewMode),
+    ...toPurchaseAmountVariables(filters, viewMode),
   });
   const selectionKey = JSON.stringify(serializeLedgerSearch({ ...filters, purchaseId: "" }));
   const [selectionSession, setSelectionSession] = useState<{
