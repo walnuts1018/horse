@@ -1,3 +1,4 @@
+// horse-offline-generation: v9
 const scopeStorageKey = "horse:offline-draft-scope:v1";
 const databaseName = "horse-browser-data";
 const databaseVersion = 4;

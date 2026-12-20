@@ -41,9 +41,9 @@ it("does not overwrite another tab's edited, cleared or missing draft", () => {
   expect(compare(original, undefined, "key")).toBe(false);
 });
 
-it.each([true, false])(
-  "only activates after caching the entire offline shell (cache succeeds: %s)",
-  async (success) => {
+it.each(["current", "unavailable", "old HTML", "old script"])(
+  "only activates after caching a current offline shell (%s)",
+  async (scenario) => {
     const handlers: Record<string, (event: unknown) => void> = {};
     const origin = "https://horse.sample.walnuts.dev";
     let completeCache!: () => void;
@@ -52,14 +52,30 @@ it.each([true, false])(
       completeCache = resolve;
       failCache = reject;
     });
-    const addAll = vi.fn((_requests: Request[]) => cached);
+    let startCache!: () => void;
+    const started = new Promise<void>((resolve) => (startCache = resolve));
+    const addAll = vi.fn((_requests: Request[]) => {
+      startCache();
+      return cached;
+    });
+    const match = (url: string) => {
+      if (url === "/offline.html") {
+        return new Response(
+          scenario === "old HTML" ? "<!doctype html><html></html>" : asset("offline.html"),
+        );
+      }
+      if (url === "/offline-shell.js") {
+        return new Response(scenario === "old script" ? "void 0;" : asset("offline-shell.js"));
+      }
+      return undefined;
+    };
     const skipWaiting = vi.fn();
     runInNewContext(asset("service-worker.js"), {
       URL,
       Request,
       Response,
       fetch: vi.fn(),
-      caches: { open: vi.fn().mockResolvedValue({ addAll }) },
+      caches: { open: vi.fn().mockResolvedValue({ addAll, match }) },
       self: {
         location: { origin },
         skipWaiting,
@@ -70,7 +86,7 @@ it.each([true, false])(
     });
     let waited: Promise<unknown> | undefined;
     handlers.install?.({ waitUntil: (promise: Promise<unknown>) => (waited = promise) });
-    await Promise.resolve();
+    await started;
     expect(
       addAll.mock.calls[0]?.[0].map(({ url, cache }) => [new URL(url).pathname, cache]),
     ).toEqual([
@@ -79,13 +95,18 @@ it.each([true, false])(
       ["/icons/horse-192.png", "reload"],
     ]);
     expect(skipWaiting).not.toHaveBeenCalled();
-    if (success) {
-      completeCache();
+    if (scenario === "unavailable") {
+      failCache(new Error("assets unavailable"));
+      await expect(waited).rejects.toThrow("assets unavailable");
+      expect(skipWaiting).not.toHaveBeenCalled();
+      return;
+    }
+    completeCache();
+    if (scenario === "current") {
       await waited;
       expect(skipWaiting).toHaveBeenCalledOnce();
     } else {
-      failCache(new Error("assets unavailable"));
-      await expect(waited).rejects.toThrow("assets unavailable");
+      await expect(waited).rejects.toThrow("Offline shell generation mismatch");
       expect(skipWaiting).not.toHaveBeenCalled();
     }
   },
