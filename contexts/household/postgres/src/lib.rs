@@ -8,6 +8,7 @@ pub mod household_membership;
 pub mod household_query;
 pub mod invitation_node_query;
 pub mod mcp_grants;
+pub mod mcp_membership_changes;
 pub mod member_allocation;
 pub use member_allocation::{
     MemberAllocationError, MemberAllocationIssue, MemberAllocationWeight,

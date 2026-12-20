@@ -1,9 +1,20 @@
-use diesel_async::SimpleAsyncConnection;
+use diesel::{
+    QueryableByName, sql_query,
+    sql_types::{Text, Uuid as SqlUuid},
+};
+use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_graphql_api::{MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
 use household_application::invitation::HouseholdInvitationHandler;
 use household_postgres::household_invitation::PostgresHouseholdInvitationHandler;
 
+use super::super::{VerifiedMcpActor, household_join::JoinTool};
 use super::*;
+
+#[derive(QueryableByName)]
+struct Membership {
+    #[diesel(sql_type = Text)]
+    role: String,
+}
 
 #[tokio::test]
 async fn invitation_tools_preserve_owner_household_and_link_lifetime_contract() {
@@ -20,7 +31,8 @@ async fn invitation_tools_preserve_owner_household_and_link_lifetime_contract() 
                ('00000000-0000-0000-0000-000000000002', 'Other');
              INSERT INTO members (id, oidc_subject, display_name) VALUES
                ('00000000-0000-0000-0000-000000000011', 'owner', 'Owner'),
-               ('00000000-0000-0000-0000-000000000012', 'member', 'Member');
+               ('00000000-0000-0000-0000-000000000012', 'member', 'Member'),
+               ('00000000-0000-0000-0000-000000000013', 'invitee', 'Invitee');
              INSERT INTO household_members (household_id, member_id, role) VALUES
                ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000011', 'OWNER'),
                ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000011', 'OWNER'),
@@ -126,5 +138,114 @@ async fn invitation_tools_preserve_owner_household_and_link_lifetime_contract() 
         still_pending["expires_at"],
         new_link["invitation"]["expires_at"]
     );
+    let join = async |tool: JoinTool, args: Value| {
+        tool.execute(
+            &pool,
+            &origin,
+            &VerifiedMcpActor("invitee".into()),
+            args.as_object().cloned(),
+        )
+        .await
+        .map(|result| result.structured_content.unwrap())
+    };
+    assert!(
+        join(
+            JoinTool::Preview,
+            json!({"invitation_url": first_link["invitation_url"]}),
+        )
+        .await
+        .is_err()
+    );
+    let link = new_link["invitation_url"].as_str().unwrap();
+    let preview = join(JoinTool::Preview, json!({"invitation_url": link}))
+        .await
+        .unwrap();
+    assert_eq!(preview["household_name"], "First");
+    assert_eq!(preview["already_member"], false);
+    assert!(preview.get("invitation_url").is_none());
+    assert!(
+        join(
+            JoinTool::Preview,
+            json!({"invitation_url": link.replace("horse.example", "outside.example")}),
+        )
+        .await
+        .is_err()
+    );
+    let accept_args =
+        |id, name| json!({"invitation_url": link, "household_id": id, "household_name": name});
+    assert!(
+        join(JoinTool::Accept, accept_args(other, "Other"))
+            .await
+            .is_err()
+    );
+    let mut conn = pool.get().await.unwrap();
+    sql_query("UPDATE households SET name = 'Renamed First' WHERE id = $1")
+        .bind::<SqlUuid, _>(first)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let changed = join(JoinTool::Accept, accept_args(first, "First"))
+        .await
+        .unwrap_err();
+    assert_eq!(changed.data.unwrap()["code"], "INVITATION_CHANGED");
+    let refreshed = join(JoinTool::Preview, json!({"invitation_url": link}))
+        .await
+        .unwrap();
+    assert_eq!(refreshed["household_name"], "Renamed First");
+    let (one, two) = tokio::join!(
+        join(JoinTool::Accept, accept_args(first, "Renamed First")),
+        join(JoinTool::Accept, accept_args(first, "Renamed First")),
+    );
+    assert_ne!(one.is_ok(), two.is_ok());
+    let result = one.or(two).unwrap();
+    assert_eq!(result["household_id"], json!(first));
+    assert_eq!(result["joined"], true);
+    let membership = sql_query(
+        "SELECT role FROM household_members WHERE household_id = $1
+         AND member_id = '00000000-0000-0000-0000-000000000013' AND left_at IS NULL",
+    )
+    .bind::<SqlUuid, _>(first)
+    .get_result::<Membership>(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(membership.role, "MEMBER");
+    assert!(
+        join(JoinTool::Preview, json!({"invitation_url": link}))
+            .await
+            .is_err()
+    );
+
+    let expiring = run(owner, InvitationTool::Create, create(1)).await.unwrap();
+    let raw_id = expiring["invitation"]["invitation_id"].as_str().unwrap();
+    let invite_id = checked_id(raw_id, NodeKind::HouseholdInvitation).unwrap();
+    sql_query(
+        "UPDATE household_invitations SET expires_at = clock_timestamp() - INTERVAL '1 second',
+             created_at = clock_timestamp() - INTERVAL '1 day' WHERE id = $1",
+    )
+    .bind::<SqlUuid, _>(invite_id)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    assert!(
+        join(
+            JoinTool::Preview,
+            json!({"invitation_url": expiring["invitation_url"]}),
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        join(
+            JoinTool::Accept,
+            json!({
+                "invitation_url": expiring["invitation_url"],
+                "household_id": first,
+                "household_name": "Renamed First",
+            }),
+        )
+        .await
+        .is_err()
+    );
+    drop(conn);
     postgres.terminate().await.unwrap();
 }

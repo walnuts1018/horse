@@ -109,6 +109,7 @@ export const Recorded: Story = {
 
 export const Detailed: Story = {
   beforeEach: () => {
+    let itemsReplaced = false;
     const preview = {
       preview_id: "fixture-preview",
       expires_at: "2099-01-01T00:00:00Z",
@@ -148,7 +149,11 @@ export const Detailed: Story = {
               occurredAt: purchase.occurredAt,
               datePrecision: "DATE_ONLY",
               items: [
-                { ...purchase.items[0], categoryId: null },
+                {
+                  ...purchase.items[0],
+                  categoryId: null,
+                  quantity: { numerator: 1, denominator: 1, unit: "個" },
+                },
                 {
                   id: "other-item",
                   name: "別の品目",
@@ -162,6 +167,41 @@ export const Detailed: Story = {
         }
         if (path.endsWith("/correction-draft")) {
           return request.json().then((body: unknown) => {
+            if (
+              typeof body === "object" &&
+              body !== null &&
+              "itemReplacement" in body &&
+              JSON.stringify(body.itemReplacement) ===
+                JSON.stringify({
+                  payer: { kind: "member", member_id: storyViewerId },
+                  items: [
+                    {
+                      item_id: "example-item",
+                      name: "合成品目",
+                      category_id: null,
+                      amount_yen: 100,
+                      quantity: { numerator: 2, denominator: 1, unit: "個" },
+                      member_allocations: [{ member_id: storyViewerId, weight: 100 }],
+                    },
+                    {
+                      item_id: "other-item",
+                      name: "別の品目",
+                      category_id: null,
+                      amount_yen: 90,
+                      member_allocations: [{ member_id: storyOtherMemberId, weight: 1 }],
+                    },
+                    {
+                      name: "追加した品目",
+                      category_id: null,
+                      amount_yen: 30,
+                      member_allocations: [],
+                    },
+                  ],
+                })
+            ) {
+              itemsReplaced = true;
+              return Response.json({ proposalId: "fixture-proposal" });
+            }
             const patch =
               typeof body === "object" && body !== null && "patch" in body ? body.patch : undefined;
             if (
@@ -177,7 +217,14 @@ export const Detailed: Story = {
           path.endsWith("/correction-proposals/preview") ||
           path.endsWith("/correction-proposals/apply")
         ) {
-          return Response.json(preview);
+          return Response.json(
+            itemsReplaced
+              ? {
+                  ...preview,
+                  changes: preview.changes.map((change) => ({ ...change, after_yen: 220 })),
+                }
+              : preview,
+          );
         }
         return undefined;
       },

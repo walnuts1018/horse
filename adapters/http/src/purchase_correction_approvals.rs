@@ -70,6 +70,7 @@ fn replacement(
     mut proposed: Value,
 ) -> Option<EditPendingPurchase> {
     let proposed = proposed.as_object_mut()?;
+    proposed.remove("webPatch");
     proposed.insert(
         "householdId".into(),
         json!(encode_household_id(actor.household_id).as_str()),

@@ -409,6 +409,7 @@ export function CorrectRecordedPurchaseForm({
                 </label>
               ) : (
                 <RecordedCorrectionFields
+                  allowItemReplacement
                   baseline={detailBaseline}
                   payer={baseline.payer}
                   household={household}

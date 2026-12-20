@@ -1,7 +1,9 @@
 use chrono::{DateTime, Utc};
 use diesel::{
-    BoolExpressionMethods, ExpressionMethods, OptionalExtension, QueryDsl, dsl::now,
+    BoolExpressionMethods, ExpressionMethods, OptionalExtension, QueryDsl,
+    dsl::{now, sql},
     result::Error as DieselError,
+    sql_types::Timestamptz,
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use horse_household_change::UiChangeDescriptor;
@@ -83,15 +85,10 @@ impl HouseholdInvitationHandler for PostgresHouseholdInvitationHandler {
                 .map_err(|_| {
                     InvitationHandlerError::Decision(InvitationError::InvalidIdentifier)
                 })?;
-            accept_invitation_by_token_workflow(
-                &self.pool,
-                member_id,
-                request.token_hash,
-                request.now,
-            )
-            .await
-            .map(|household_id| household_id.value().to_string())
-            .map_err(to_invitation_handler_error)
+            accept_invitation_by_token_workflow(&self.pool, member_id, request.token_hash)
+                .await
+                .map(|household_id| household_id.value().to_string())
+                .map_err(to_invitation_handler_error)
         })
     }
 
@@ -512,25 +509,36 @@ pub async fn accept_invitation_by_token(
     token_hash: [u8; 32],
     now_value: DateTime<Utc>,
 ) -> Result<HouseholdId, HouseholdInvitationError> {
-    accept_invitation_by_token_inner(pool, member_id, token_hash, now_value).await
+    accept_invitation_by_token_inner(
+        pool,
+        member_id,
+        token_hash,
+        AcceptanceClock::Fixed(now_value),
+    )
+    .await
 }
 
 pub async fn accept_invitation_by_token_workflow(
     pool: &PgPool,
     member_id: MemberId,
     token_hash: [u8; 32],
-    now_value: DateTime<Utc>,
 ) -> Result<HouseholdId, WorkflowFailure<InvitationError, HouseholdInvitationError>> {
-    accept_invitation_by_token_inner(pool, member_id, token_hash, now_value)
+    accept_invitation_by_token_inner(pool, member_id, token_hash, AcceptanceClock::Database)
         .await
         .map_err(map_invitation_workflow_failure)
+}
+
+#[derive(Clone, Copy)]
+enum AcceptanceClock {
+    Database,
+    Fixed(DateTime<Utc>),
 }
 
 async fn accept_invitation_by_token_inner(
     pool: &PgPool,
     member_id: MemberId,
     token_hash: [u8; 32],
-    now_value: DateTime<Utc>,
+    clock: AcceptanceClock,
 ) -> Result<HouseholdId, HouseholdInvitationError> {
     let mut pooled = pool
         .get()
@@ -538,21 +546,129 @@ async fn accept_invitation_by_token_inner(
         .map_err(|error| HouseholdInvitationError::Pool(error.to_string()))?;
     (*pooled)
         .transaction::<HouseholdId, HouseholdInvitationError, _>(async |conn| {
-            let mut operations = PostgresAcceptInvitationOperations { conn, token_hash };
+            let mut operations = PostgresAcceptInvitationOperations {
+                conn,
+                token_hash,
+                expected_name: None,
+                clock,
+            };
             household_application::invitation::accept_invitation_by_token(
                 &mut operations,
                 member_id,
                 None,
-                now_value,
             )
             .await
         })
         .await
 }
 
+#[derive(Debug)]
+pub enum McpInvitationError {
+    LoginRequired,
+    Invitation(HouseholdInvitationError),
+}
+
+impl From<DieselError> for McpInvitationError {
+    fn from(error: DieselError) -> Self {
+        Self::Invitation(error.into())
+    }
+}
+
+impl From<HouseholdInvitationError> for McpInvitationError {
+    fn from(error: HouseholdInvitationError) -> Self {
+        Self::Invitation(error)
+    }
+}
+
+#[derive(diesel::QueryableByName)]
+pub struct McpInvitationPreview {
+    #[diesel(sql_type = diesel::sql_types::Uuid)]
+    pub household_id: Uuid,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub household_name: String,
+    #[diesel(sql_type = diesel::sql_types::Timestamptz)]
+    pub expires_at: DateTime<Utc>,
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    pub already_member: bool,
+}
+
+pub async fn preview_mcp_invitation(
+    pool: &PgPool,
+    oidc_subject: &str,
+    token_hash: [u8; 32],
+) -> Result<McpInvitationPreview, McpInvitationError> {
+    use diesel::sql_types::{Binary, Uuid as SqlUuid};
+
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| HouseholdInvitationError::Pool(error.to_string()))?;
+    let member = crate::household_access::member_id_for_oidc_subject(&mut conn, oidc_subject)
+        .await?
+        .filter(|_| !oidc_subject.starts_with("invite:"))
+        .ok_or(McpInvitationError::LoginRequired)?;
+    diesel::sql_query(
+        "SELECT h.id AS household_id, h.name AS household_name, i.expires_at,
+                EXISTS (SELECT 1 FROM household_members hm
+                        WHERE hm.household_id = h.id AND hm.member_id = $2
+                          AND hm.left_at IS NULL) AS already_member
+         FROM household_invitations i JOIN households h ON h.id = i.household_id
+         WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL
+           AND i.expires_at > clock_timestamp()",
+    )
+    .bind::<Binary, _>(&token_hash[..])
+    .bind::<SqlUuid, _>(member)
+    .get_result::<McpInvitationPreview>(&mut *conn)
+    .await
+    .optional()?
+    .ok_or_else(|| HouseholdInvitationError::InvitationNotFound.into())
+}
+
+pub async fn accept_mcp_invitation(
+    pool: &PgPool,
+    oidc_subject: &str,
+    token_hash: [u8; 32],
+    expected_household_id: Uuid,
+    expected_household_name: &str,
+) -> Result<Uuid, McpInvitationError> {
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| HouseholdInvitationError::Pool(error.to_string()))?;
+    conn.transaction::<_, McpInvitationError, _>(async |conn| {
+        use public::members;
+
+        let member = members::table
+            .filter(members::oidc_subject.eq(oidc_subject))
+            .select(members::id)
+            .for_share()
+            .first::<Uuid>(conn)
+            .await
+            .optional()?
+            .filter(|_| !oidc_subject.starts_with("invite:"))
+            .ok_or(McpInvitationError::LoginRequired)?;
+        let mut operations = PostgresAcceptInvitationOperations {
+            conn,
+            token_hash,
+            expected_name: Some(expected_household_name),
+            clock: AcceptanceClock::Database,
+        };
+        let household_id = household_application::invitation::accept_invitation_by_token(
+            &mut operations,
+            MemberId::from(member),
+            Some(HouseholdId::from(expected_household_id)),
+        )
+        .await?;
+        Ok(household_id.value())
+    })
+    .await
+}
+
 struct PostgresAcceptInvitationOperations<'a> {
     conn: &'a mut crate::AsyncPgConnection,
     token_hash: [u8; 32],
+    expected_name: Option<&'a str>,
+    clock: AcceptanceClock,
 }
 
 impl AcceptInvitationOperations for PostgresAcceptInvitationOperations<'_> {
@@ -604,14 +720,20 @@ impl AcceptInvitationOperations for PostgresAcceptInvitationOperations<'_> {
     async fn lock_household(&mut self, household_id: &HouseholdId) -> Result<(), Self::Error> {
         use public::households;
         let household_id = household_id.value();
-        households::table
+        let name = households::table
             .filter(households::id.eq(household_id))
             .for_update()
-            .select(households::id)
-            .first::<Uuid>(&mut *self.conn)
+            .select(households::name)
+            .first::<String>(&mut *self.conn)
             .await
             .optional()?
             .ok_or(HouseholdInvitationError::HouseholdNotFound)?;
+        if self
+            .expected_name
+            .is_some_and(|expected| expected != name.as_str())
+        {
+            return Err(HouseholdInvitationError::Conflict);
+        }
         Ok(())
     }
 
@@ -635,6 +757,17 @@ impl AcceptInvitationOperations for PostgresAcceptInvitationOperations<'_> {
             exists: left_at.is_some(),
             active: left_at == Some(None),
         })
+    }
+
+    async fn acceptance_time(&mut self) -> Result<DateTime<Utc>, Self::Error> {
+        match self.clock {
+            // 招待のロック待ちでも期限が進むため、トランザクション開始時刻ではなく判定直前のDB時刻を使う。
+            AcceptanceClock::Database => diesel::select(sql::<Timestamptz>("clock_timestamp()"))
+                .get_result::<DateTime<Utc>>(&mut *self.conn)
+                .await
+                .map_err(Into::into),
+            AcceptanceClock::Fixed(accepted_at) => Ok(accepted_at),
+        }
     }
 
     async fn persist(

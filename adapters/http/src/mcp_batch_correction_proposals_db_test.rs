@@ -520,6 +520,179 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     let final_baseline = baseline().await;
     assert_eq!(final_baseline.member_amounts, updated.member_amounts);
 
+    use horse_postgres_common::schema::public::purchase_item_member_allocations as allocations;
+    let old_amount = purchase_items::table
+        .find(normal_item)
+        .select(purchase_items::amount_yen)
+        .first::<i64>(&mut *conn)
+        .await
+        .unwrap();
+    diesel::insert_into(allocations::table)
+        .values((
+            allocations::household_id.eq(household_id),
+            allocations::purchase_id.eq(normal),
+            allocations::item_id.eq(normal_item),
+            allocations::member_id.eq(member_id),
+            allocations::weight.eq(1),
+            allocations::amount_yen.eq(old_amount),
+        ))
+        .on_conflict_do_nothing()
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let item_before = load_purchase_command_result(&pool, household_id, normal)
+        .await
+        .unwrap();
+    assert_eq!(item_before.items.len(), 1);
+    let existing = &item_before.items[0];
+    let original_total = item_before.total_yen;
+    let existing_weights = existing
+        .member_allocations
+        .iter()
+        .map(|share| {
+            json!({
+                "member_id":share.member_id, "weight":share.weight
+            })
+        })
+        .collect::<Vec<_>>();
+    let draft = serde_json::from_value(json!({
+        "payer":{"kind":"shared"},
+        "items":[
+            {"item_id":existing.id,"name":existing.name,"amount_yen":existing.amount_yen,
+             "quantity":{"numerator":2,"denominator":1,"unit":"個"},
+             "printed_unit_price":{"amount_yen":380,"basis":{"numerator":1,"denominator":1,"unit":"個"}},
+             "member_allocations":existing_weights},
+            {"name":"Added receipt item","amount_yen":50,
+             "member_allocations":[{"member_id":member_id,"weight":1}]}
+        ]
+    })).unwrap();
+    let draft = prepare_web_item_replacement(
+        &pool,
+        draft,
+        &item_before,
+        member_id,
+        "Missing receipt item".into(),
+        "web-item-fixture".into(),
+    )
+    .await
+    .unwrap();
+    let proposal_id = record(&pool, draft).await.unwrap();
+    let visible = invoke(
+        "list_purchase_correction_proposals",
+        json!({"household_id":household_id}),
+    )
+    .await;
+    assert!(
+        !visible["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == json!(proposal_id))
+    );
+    let mut approval = json!({"household_id":household_id,"proposal_ids":[proposal_id]});
+    let preview = invoke("preview_purchase_correction_proposals", approval.clone()).await;
+    assert_eq!(preview["changes"][0]["before_yen"], original_total);
+    assert_eq!(preview["changes"][0]["after_yen"], original_total + 50);
+    let staged = load_purchase_command_result(&pool, household_id, normal)
+        .await
+        .unwrap();
+    assert_eq!(staged.revision, item_before.revision);
+    assert_eq!(staged.items.len(), 1);
+    approval["preview_id"] = preview["preview_id"].clone();
+    invoke("apply_purchase_correction_proposals", approval).await;
+    let saved = load_purchase_command_result(&pool, household_id, normal)
+        .await
+        .unwrap();
+    assert_eq!(saved.total_yen, original_total + 50);
+    assert_eq!(saved.items.len(), 2);
+    let saved_existing = saved
+        .items
+        .iter()
+        .find(|item| item.id == existing.id)
+        .unwrap();
+    assert_eq!(saved_existing.quantity_numerator, Some(2));
+    assert_eq!(saved_existing.printed_unit_price_yen, Some(380));
+    assert_eq!(saved_existing.amount_yen, existing.amount_yen);
+    assert_eq!(
+        saved_existing.member_allocations,
+        existing.member_allocations
+    );
+
+    let date_revision = purchases::table
+        .find(normal)
+        .select(purchases::revision)
+        .first::<i64>(&mut *conn)
+        .await
+        .unwrap();
+    let date_correction = |key, revision, day| {
+        json!({
+            "household_id":household_id,
+            "idempotency_key":key,
+            "corrections":[{
+                "purchase_id":normal,
+                "expected_revision":revision,
+                "time_only":true,
+                "occurred_on":day,
+                "reason":"Receipt date",
+            }],
+        })
+    };
+    let future = send(&date_correction("date-future", date_revision, "2099-01-01"))
+        .await
+        .unwrap_err();
+    assert_eq!(future.data.unwrap()["code"], "future_time");
+    let web_future_day = serde_json::from_value(json!({
+        "householdId": encode(NodeKind::Household, household_id).as_str(),
+        "idempotencyKey": Uuid::from_u128(0x85),
+        "reason": "Correct time",
+        "corrections": [{
+            "purchaseId": normal_id.as_str(),
+            "expectedRevision": date_revision,
+            "occurredAt": "2026-02-03T02:00:00Z",
+        }]
+    }))
+    .unwrap();
+    let web_wrong_day = web_times(&pool, actor, web_future_day).await;
+    assert_eq!(web_wrong_day.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(web_wrong_day.into_body(), 4096)
+        .await
+        .unwrap();
+    let error: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(error["code"], "replacement_date");
+    let date = send(&date_correction("date-moved", date_revision, "2026-02-03"))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let mut approval = json!({
+        "household_id":household_id,
+        "proposal_ids":[date["proposals"][0]["proposal_id"]],
+    });
+    let preview = invoke("preview_purchase_correction_proposals", approval.clone()).await;
+    assert!(preview["preview_id"].is_string(), "{preview}");
+    assert_eq!(
+        preview["changes"][0]["after_occurred_at"],
+        "2026-02-02T15:00:00Z"
+    );
+    assert_eq!(
+        preview["changes"][0]["before_yen"],
+        preview["changes"][0]["after_yen"]
+    );
+    assert_eq!(preview["settlement_before"], preview["settlement_after"]);
+    approval["preview_id"] = preview["preview_id"].clone();
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", approval).await,
+        preview
+    );
+    let (date, precision) = purchases::table
+        .find(normal)
+        .select((purchases::occurred_at, purchases::date_precision))
+        .first::<(chrono::DateTime<chrono::Utc>, String)>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(date.to_rfc3339(), "2026-02-02T15:00:00+00:00");
+    assert_eq!(precision, "DATE_ONLY");
+
     sql_query(
         "INSERT INTO accounting_periods (household_id, period_start, status, closed_by, closed_at)
          VALUES ($1, '2026-01-01', 'CLOSED', $2, NOW())
@@ -563,6 +736,14 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     let error: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(error["code"], "closed_period");
     assert_eq!(error["correctionIndex"], 0);
+    let frozen_destination = send(&date_correction(
+        "closed-destination",
+        date_revision + 1,
+        "2026-01-20",
+    ))
+    .await
+    .unwrap_err();
+    assert_eq!(frozen_destination.data.unwrap()["code"], "closed_period");
     let closed_mcp = send(&json!({
         "household_id":household_id,"idempotency_key":"closed-time-only",
         "corrections":[{

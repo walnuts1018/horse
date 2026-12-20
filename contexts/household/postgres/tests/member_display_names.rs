@@ -3,11 +3,13 @@ use diesel_async::RunQueryDsl;
 use horse_postgres_common::schema::public::{household_members, households, members};
 use horse_test_infra::{TestPostgres, apply_migrations};
 use household_application::membership::{
-    HouseholdMembershipHandler, LeaveHouseholdCommand, RenameHouseholdMemberCommand,
-    TransferOwnerCommand,
+    HouseholdMembershipHandler, LeaveHouseholdCommand, MembershipError, MembershipHandlerError,
+    MembershipOperation, RenameHouseholdMemberCommand, TransferOwnerCommand,
 };
 use household_postgres::{
-    create_household::load_household, household_membership::PostgresHouseholdMembership,
+    create_household::load_household,
+    household_membership::PostgresHouseholdMembership,
+    mcp_membership_changes::{self, Approval, Error, Preview, Request},
 };
 use uuid::Uuid;
 
@@ -72,6 +74,7 @@ async fn labels_are_household_local_and_unlinked_members_cannot_receive_ownershi
         household_id: first.to_string(),
         member_id: target.to_string(),
         display_name: " 家計簿の表示名 ".into(),
+        expected_revision: None,
     };
     assert!(store.rename_member(rename(outside, member)).await.is_err());
     assert!(store.rename_member(rename(member, owner)).await.is_err());
@@ -84,7 +87,25 @@ async fn labels_are_household_local_and_unlinked_members_cannot_receive_ownershi
             .display_name,
         "家計簿の表示名"
     );
-    assert!(store.rename_member(rename(owner, unlinked)).await.is_ok());
+    let renamed = store.rename_member(rename(owner, unlinked)).await.unwrap();
+    let unchanged = store
+        .rename_member(RenameHouseholdMemberCommand {
+            expected_revision: Some(renamed.revision),
+            ..rename(owner, unlinked)
+        })
+        .await
+        .unwrap();
+    assert_eq!(renamed.revision, unchanged.revision);
+    assert!(matches!(
+        store
+            .rename_member(RenameHouseholdMemberCommand {
+                display_name: "古い版の更新".into(),
+                expected_revision: Some(renamed.revision - 1),
+                ..rename(owner, unlinked)
+            })
+            .await,
+        Err(MembershipHandlerError::Conflict)
+    ));
     let first_members = load_household(&pool, owner, first).await.unwrap().members;
     assert!(
         first_members
@@ -130,4 +151,141 @@ async fn labels_are_household_local_and_unlinked_members_cannot_receive_ownershi
             .await
             .is_err()
     );
+
+    let transfer = || Request {
+        household_id: first,
+        actor_id: owner,
+        actor_subject: "owner",
+        operation: MembershipOperation::TransferOwner,
+        target: Some(member),
+    };
+    assert!(matches!(
+        mcp_membership_changes::preview(
+            &pool,
+            Request {
+                target: Some(unlinked),
+                ..transfer()
+            },
+            &"a1".repeat(32),
+        )
+        .await,
+        Err(Error::TargetNotLinked)
+    ));
+    assert!(matches!(
+        mcp_membership_changes::preview(
+            &pool,
+            Request {
+                actor_id: member,
+                actor_subject: "member",
+                target: Some(owner),
+                ..transfer()
+            },
+            &"a1".repeat(32),
+        )
+        .await,
+        Err(Error::Workflow(MembershipError::Forbidden))
+    ));
+    let digest = "ab".repeat(32);
+    let old = mcp_membership_changes::preview(&pool, transfer(), &digest)
+        .await
+        .unwrap();
+    store
+        .rename_member(RenameHouseholdMemberCommand {
+            display_name: "新しい表示名".into(),
+            ..rename(owner, member)
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        mcp_membership_changes::apply(&pool, transfer(), approval(&old, &digest)).await,
+        Err(Error::StalePreview)
+    ));
+
+    let digest = "cd".repeat(32);
+    let fresh = mcp_membership_changes::preview(&pool, transfer(), &digest)
+        .await
+        .unwrap();
+    assert_eq!(fresh.display_name, "新しい表示名");
+    assert!(matches!(
+        mcp_membership_changes::apply(
+            &pool,
+            Request {
+                household_id: second,
+                ..transfer()
+            },
+            approval(&fresh, &digest),
+        )
+        .await,
+        Err(Error::StalePreview)
+    ));
+    mcp_membership_changes::apply(&pool, transfer(), approval(&fresh, &digest))
+        .await
+        .unwrap();
+    assert!(matches!(
+        mcp_membership_changes::apply(&pool, transfer(), approval(&fresh, &digest)).await,
+        Err(Error::Workflow(MembershipError::Forbidden))
+    ));
+
+    let remove = || Request {
+        household_id: first,
+        actor_id: member,
+        actor_subject: "member",
+        operation: MembershipOperation::Remove,
+        target: Some(unlinked),
+    };
+    let digest = "ef".repeat(32);
+    let removal = mcp_membership_changes::preview(&pool, remove(), &digest)
+        .await
+        .unwrap();
+    mcp_membership_changes::apply(&pool, remove(), approval(&removal, &digest))
+        .await
+        .unwrap();
+
+    let leave = || Request {
+        household_id: first,
+        actor_id: owner,
+        actor_subject: "owner",
+        operation: MembershipOperation::Leave,
+        target: None,
+    };
+    let digest = "12".repeat(32);
+    let departure = mcp_membership_changes::preview(&pool, leave(), &digest)
+        .await
+        .unwrap();
+    mcp_membership_changes::apply(&pool, leave(), approval(&departure, &digest))
+        .await
+        .unwrap();
+    assert!(matches!(
+        mcp_membership_changes::apply(&pool, leave(), approval(&departure, &digest)).await,
+        Err(Error::Workflow(MembershipError::Forbidden))
+    ));
+    let retained = household_members::table
+        .filter(household_members::household_id.eq(first))
+        .select((
+            household_members::member_id,
+            household_members::role,
+            household_members::left_at.is_not_null(),
+        ))
+        .load::<(Uuid, String, bool)>(&mut conn)
+        .await
+        .unwrap();
+    assert!(retained.contains(&(owner, "MEMBER".into(), true)));
+    assert!(retained.contains(&(unlinked, "MEMBER".into(), true)));
+    assert!(retained.contains(&(member, "OWNER".into(), false)));
+    assert!(
+        load_household(&pool, owner, second)
+            .await
+            .unwrap()
+            .members
+            .iter()
+            .any(|row| row.id == owner)
+    );
+}
+
+fn approval<'a>(preview: &'a Preview, digest: &'a str) -> Approval<'a> {
+    Approval {
+        preview_digest: digest,
+        summary: &preview.summary,
+        expected_revision: preview.household_revision,
+    }
 }

@@ -312,24 +312,24 @@ pub async fn create_household_invitation(
     }
 }
 
+pub fn invitation_token_digest(token: &str) -> Option<[u8; 32]> {
+    let bytes = URL_SAFE_NO_PAD.decode(token.as_bytes()).ok()?;
+    (bytes.len() == 32).then(|| Sha256::digest(bytes).into())
+}
+
 pub async fn accept_household_invitation(
     ctx: &Context<'_>,
     input: AcceptHouseholdInvitationInput,
 ) -> Result<AcceptHouseholdInvitationResult> {
     let actor = crate::actor(ctx)?;
-    let token_bytes = match URL_SAFE_NO_PAD.decode(input.token.as_bytes()) {
-        Ok(bytes) if bytes.len() == 32 => bytes,
-        _ => {
-            return Ok(AcceptHouseholdInvitationUserError::new(MutationErrorCode::BadInput).into());
-        }
+    let Some(token_hash) = invitation_token_digest(&input.token) else {
+        return Ok(AcceptHouseholdInvitationUserError::new(MutationErrorCode::BadInput).into());
     };
-    let token_hash: [u8; 32] = Sha256::digest(token_bytes).into();
     match ctx
         .data::<Arc<dyn HouseholdInvitationHandler>>()?
         .accept(AcceptInvitationRequest {
             member_id: actor.0.to_string(),
             token_hash,
-            now: Utc::now(),
         })
         .await
     {

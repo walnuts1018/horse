@@ -42,31 +42,41 @@ pub(super) async fn read(
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
-    let editable =
-        match selective::editable_purchase(&state.pool, principal.member_id, purchase_id).await {
-            Ok(Some(editable)) if editable.record.revision == row.revision => {
-                let details = editable.record;
-                Some(json!({
-                    "timeOnly": editable.time_only,
-                    "merchant": details.merchant,
-                    "occurredAt": details.occurred_at,
-                    "datePrecision": details.date_precision,
-                    "items": details.items.into_iter().map(|item| json!({
-                        "id": encode_relay_uuid("PurchaseItem",item.id),
-                        "name":item.name,
-                        "categoryId":item.category_id.map(|id|encode_relay_uuid("Category",id)),
-                        "amountYen":item.amount_yen,
-                        "memberAllocations":item.member_allocations.into_iter().map(|share|json!({
-                            "memberId":encode_relay_uuid("Member",share.member_id),
-                            "weight":share.weight,"amountYen":share.amount_yen
-                        })).collect::<Vec<_>>()
-                    })).collect::<Vec<_>>(),
-                }))
-            }
-            Ok(Some(_)) => return StatusCode::CONFLICT.into_response(),
-            Ok(None) => None,
-            Err(error) => return draft_error(error),
-        };
+    let editable = match selective::editable_purchase(&state.pool, principal.member_id, purchase_id)
+        .await
+    {
+        Ok(Some(editable)) if editable.record.revision == row.revision => {
+            let details = editable.record;
+            Some(json!({
+                "timeOnly": editable.time_only,
+                "merchant": details.merchant,
+                "occurredAt": details.occurred_at,
+                "datePrecision": details.date_precision,
+                "items": details.items.into_iter().map(|item| json!({
+                    "id": encode_relay_uuid("PurchaseItem",item.id),
+                    "name":item.name,
+                    "categoryId":item.category_id.map(|id|encode_relay_uuid("Category",id)),
+                    "amountYen":item.amount_yen,
+                    "quantity":item.quantity_numerator.zip(item.quantity_denominator)
+                        .zip(item.quantity_unit.as_deref())
+                        .map(|((numerator, denominator), unit)| json!({ "numerator":numerator, "denominator":denominator, "unit":unit })),
+                    "printedUnitPrice":item.printed_unit_price_yen.zip(item.printed_unit_price_quantity_numerator)
+                        .zip(item.printed_unit_price_quantity_denominator).zip(item.printed_unit_price_unit.as_deref())
+                        .map(|(((amount_yen, numerator), denominator), unit)| json!({
+                            "amount_yen":amount_yen,
+                            "basis": { "numerator":numerator, "denominator":denominator, "unit":unit }
+                        })),
+                    "memberAllocations":item.member_allocations.into_iter().map(|share|json!({
+                        "memberId":encode_relay_uuid("Member",share.member_id),
+                        "weight":share.weight,"amountYen":share.amount_yen
+                    })).collect::<Vec<_>>()
+                })).collect::<Vec<_>>(),
+            }))
+        }
+        Ok(Some(_)) => return StatusCode::CONFLICT.into_response(),
+        Ok(None) => None,
+        Err(error) => return draft_error(error),
+    };
     let payer = match row.payer {
         PurchasePayer::Member(id) => {
             json!({"kind": "MEMBER", "memberId": encode_relay_uuid("Member", id)})
@@ -95,6 +105,7 @@ pub(super) struct CorrectionDraft {
     idempotency_key: String,
     reason: String,
     patch: Value,
+    item_replacement: Option<crate::mcp::update_purchase_tool::WebItemReplacement>,
 }
 
 pub(super) async fn draft(
@@ -116,6 +127,48 @@ pub(super) async fn draft(
     {
         return draft_error(selective::Error::Invalid);
     }
+    if let Some(replacement) = draft.item_replacement {
+        if !draft
+            .patch
+            .as_object()
+            .is_some_and(serde_json::Map::is_empty)
+        {
+            return draft_error(selective::Error::Invalid);
+        }
+        let current = match selective::editable_purchase(
+            &state.pool,
+            principal.member_id,
+            purchase_id,
+        )
+        .await
+        {
+            Ok(Some(editable)) if editable.record.revision != draft.expected_revision => {
+                return draft_error(selective::Error::Conflict);
+            }
+            Ok(Some(editable)) if !editable.time_only => editable.record,
+            Ok(Some(_)) => {
+                return draft_error(selective::Error::Blocked(
+                    cross_context_postgres::purchase_correction_approvals::CorrectionBlock::RecordedAdjustments,
+                ));
+            }
+            Ok(None) => return draft_error(selective::Error::NotFound),
+            Err(error) => return draft_error(error),
+        };
+        let proposal = match crate::mcp::update_purchase_tool::prepare_web_item_replacement(
+            &state.pool,
+            replacement,
+            &current,
+            principal.member_id,
+            reason.to_owned(),
+            draft.idempotency_key,
+        )
+        .await
+        {
+            Ok(proposal) => proposal,
+            Err(error) => return draft_error(proposal_error(error)),
+        };
+        return saved_draft(mcp_purchase_correction_proposals::record(&state.pool, proposal).await);
+    }
     let patch = match parse_patch(draft.patch) {
         Ok(patch) => patch,
         Err(error) => return draft_error(error),
@@ -133,23 +186,28 @@ pub(super) async fn draft(
         Err(error) => return draft_error(error),
     };
     proposed["webPatch"] = json!(patch);
-    match mcp_purchase_correction_proposals::record(
-        &state.pool,
-        CorrectionProposalInput {
-            household_id,
-            actor_id: principal.member_id,
-            purchase_id,
-            expected_revision: draft.expected_revision,
-            idempotency_key: draft.idempotency_key,
-            reason: reason.to_owned(),
-            proposed,
-            member_ids: patch.member_ids(),
-            category_ids: patch.category_ids(),
-            item_ids: patch.item_ids(),
-        },
+    saved_draft(
+        mcp_purchase_correction_proposals::record(
+            &state.pool,
+            CorrectionProposalInput {
+                household_id,
+                actor_id: principal.member_id,
+                purchase_id,
+                expected_revision: draft.expected_revision,
+                idempotency_key: draft.idempotency_key,
+                reason: reason.to_owned(),
+                proposed,
+                member_ids: patch.member_ids(),
+                category_ids: patch.category_ids(),
+                item_ids: patch.item_ids(),
+            },
+        )
+        .await,
     )
-    .await
-    {
+}
+
+fn saved_draft(result: Result<Uuid, CorrectionProposalError>) -> Response {
+    match result {
         Ok(proposal_id) => (
             [(header::CACHE_CONTROL, "private, no-store")],
             Json(json!({"proposalId":proposal_id})),

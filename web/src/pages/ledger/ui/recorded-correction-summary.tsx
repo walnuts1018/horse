@@ -7,7 +7,11 @@ import type {
 import type { RecordedPayer } from "../model/recorded-purchase-correction";
 
 import { formatYen } from "../../../shared/lib";
-import { recordedDateFields } from "../model/detail-correction";
+import {
+  displayMeasureFields,
+  recordedDateFields,
+  recordedMeasureFields,
+} from "../model/detail-correction";
 
 import styles from "./correct-recorded-purchase-form.module.css";
 
@@ -91,6 +95,76 @@ export function RecordedCorrectionDetails({
           </div>
         </dl>
       )}
+      {patch.itemReplacement?.items.map((item, index) => {
+        const original = baseline.items.find(({ id }) => id === item.item_id);
+        if (!original) {
+          return (
+            <section
+              className={styles.itemCard}
+              aria-label={item.name + "の追加"}
+              key={"added-" + index}
+            >
+              <h3>{item.name}を追加</h3>
+              <dl className={styles.summary}>
+                <div>
+                  <dt>金額</dt>
+                  <dd>{formatYen(item.amount_yen)}</dd>
+                </div>
+                <div>
+                  <dt>カテゴリ</dt>
+                  <dd>{category(item.category_id)}</dd>
+                </div>
+                {(item.quantity || item.printed_unit_price) && (
+                  <div>
+                    <dt>数量・印字単価</dt>
+                    <dd>
+                      {displayMeasureFields(
+                        recordedMeasureFields({
+                          quantity: item.quantity,
+                          printedUnitPrice: item.printed_unit_price,
+                        }),
+                      )}
+                    </dd>
+                  </div>
+                )}
+                <div>
+                  <dt>負担割合</dt>
+                  <dd>
+                    {item.member_allocations
+                      .map(({ member_id, weight }) => memberName(member_id) + " " + weight)
+                      .join(" / ") || "日付に対応する既定値"}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+          );
+        }
+        if (item.quantity === undefined && item.printed_unit_price === undefined) return null;
+        return (
+          <section
+            className={styles.itemCard}
+            aria-label={original.name + "の数量・印字単価"}
+            key={original.id}
+          >
+            <h3>{original.name}</h3>
+            <dl className={styles.summary}>
+              <Difference
+                label="数量・印字単価"
+                from={displayMeasureFields(recordedMeasureFields(original))}
+                to={displayMeasureFields(
+                  recordedMeasureFields({
+                    quantity: item.quantity === undefined ? original.quantity : item.quantity,
+                    printedUnitPrice:
+                      item.printed_unit_price === undefined
+                        ? original.printedUnitPrice
+                        : item.printed_unit_price,
+                  }),
+                )}
+              />
+            </dl>
+          </section>
+        );
+      })}
       {patch.items?.map((item) => {
         const original = baseline.items.find(({ id }) => id === item.id);
         if (!original) return null;

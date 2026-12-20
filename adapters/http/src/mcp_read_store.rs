@@ -128,6 +128,7 @@ fn encode_member_rows(rows: Option<&mut Value>, fields: &[&str]) {
 }
 
 fn encode_settings_member_ids(settings: &mut Value) {
+    encode_member_rows(settings.get_mut("members"), &["member_id"]);
     if let Some(defaults) = settings.get_mut("burden_defaults") {
         encode_member_rows(defaults.pointer_mut("/effective/weights"), &["member_id"]);
         if let Some(history) = defaults.get_mut("history").and_then(Value::as_array_mut) {
@@ -165,6 +166,19 @@ pub(super) async fn context_settings(
             'viewer_role', (SELECT role FROM allowed),
             'household_name', (SELECT name FROM allowed),
             'household_revision', (SELECT revision FROM allowed),
+            'members', COALESCE((
+                SELECT jsonb_agg(
+                    jsonb_build_object(
+                        'member_id', hm.member_id,
+                        'display_name', COALESCE(hm.display_name_override, m.display_name),
+                        'role', hm.role,
+                        'login_linked', m.oidc_subject NOT LIKE 'invite:%'
+                    ) ORDER BY hm.joined_at, hm.member_id
+                )
+                FROM household_members hm JOIN members m ON m.id = hm.member_id
+                WHERE hm.household_id = $1 AND hm.left_at IS NULL
+                  AND EXISTS (SELECT 1 FROM allowed)
+            ), '[]'::jsonb),
             'burden_defaults', jsonb_build_object(
                 'effective', (SELECT to_jsonb(h) - 'retired' FROM histories h
                     WHERE NOT h.retired AND h.effective_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tokyo')::date

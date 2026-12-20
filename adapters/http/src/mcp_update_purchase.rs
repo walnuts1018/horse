@@ -17,16 +17,19 @@ use cross_context_postgres::{
     },
     purchase_correction_approvals::CorrectionBlock,
 };
+use diesel::{ExpressionMethods, QueryDsl};
+use diesel_async::RunQueryDsl;
 use horse_graphql_api::{
     Actor, Schema, encode_household_id,
     node_id::{NodeKind, decode, encode},
 };
-use horse_postgres_common::PgPool;
+use horse_postgres_common::{PgPool, schema::public::purchase_member_allocation_weights};
+use household_postgres::member_allocation::get_member_allocation_defaults;
 use rmcp::{
     ErrorData,
     model::{CallToolResult, MetaObject, Tool, ToolAnnotations},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -60,7 +63,7 @@ enum Payer {
     Unknown,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MemberWeight {
     member_id: String,
@@ -74,10 +77,18 @@ struct Item {
     name: String,
     amount_yen: i64,
     category_id: Option<String>,
-    quantity: Option<PurchaseMeasureInput>,
-    printed_unit_price: Option<PurchaseUnitPriceInput>,
+    #[serde(default, deserialize_with = "optional_value")]
+    quantity: Option<Option<PurchaseMeasureInput>>,
+    #[serde(default, deserialize_with = "optional_value")]
+    printed_unit_price: Option<Option<PurchaseUnitPriceInput>>,
     #[serde(default)]
     member_allocations: Vec<MemberWeight>,
+}
+
+fn optional_value<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -117,10 +128,10 @@ fn update_schema() -> Value {
             "purchase_id":{"type":"string"},
             "expected_revision":{"type":"integer","minimum":1,"maximum":2147483646},
             "intent":{"enum":["edit_pending","propose_correction","propose_cancellation"]},
-            "occurred_on":{"type":"string","format":"date","description":"Local date in Japan. If it matches the recorded date, preserves the recorded time."},
+            "occurred_on":{"type":"string","format":"date","description":"Local date in Japan. With time_only, records a date without a time. Otherwise, the recorded time is kept when the date is unchanged."},
             "occurred_at":{"type":"string","format":"date-time","description":"Exact new transaction time with its UTC offset."},
             "merchant":{"type":"string","maxLength":240,"description":"Omit to preserve the recorded merchant. Use an empty string to clear it."},
-            "time_only":{"type":"boolean","description":"For a confirmed purchase, propose changing only the timestamp on the same Tokyo date. Omit payer and items."},
+            "time_only":{"type":"boolean","description":"For a confirmed purchase, propose changing only the date or timestamp. If the purchase has accounting adjustments, the Tokyo date must stay the same. Omit payer and items."},
             "burden_only":{"type":"boolean","description":"Propose changing the effective burden of a confirmed purchase. Supply member_allocations and reason, and omit all other replacement fields."},
             "payer":{"oneOf":[
                 {"type":"object","required":["kind","member_id"],"additionalProperties":false,
@@ -144,10 +155,10 @@ fn update_schema() -> Value {
 
 fn correction_constraints(single: bool) -> Value {
     let mut timestamp = json!({
-        "required":["occurred_at","reason"],
-        "not":{"anyOf":[{"required":["occurred_on"]},{"required":["merchant"]},
-                         {"required":["payer"]},{"required":["items"]},
-                         {"required":["member_allocations"]}]}
+        "required":["reason"],
+        "oneOf":[{"required":["occurred_on"]},{"required":["occurred_at"]}],
+        "not":{"anyOf":[{"required":["merchant"]},{"required":["payer"]},
+                         {"required":["items"]},{"required":["member_allocations"]}]}
     });
     let mut burden = json!({
         "required":["member_allocations","reason"],
@@ -193,7 +204,7 @@ fn correction_constraints(single: bool) -> Value {
 
 pub(super) fn tool() -> Tool {
     let schema = update_schema();
-    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a timestamp-only correction, set time_only to true, supply occurred_at and reason, and omit payer and items. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved. For confirmed purchase cancellation, use intent propose_cancellation with reason and the current purchase revision; omit all edit fields. Preview and explicitly approve the cancellation using the correction proposal tools.",
+    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a date or timestamp correction, set time_only to true and supply a reason and exactly one of occurred_on or occurred_at. Omit payer and items. Both dates must be in open accounting periods. Adjusted purchases can change time only on their current Tokyo date. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved. For confirmed purchase cancellation, use intent propose_cancellation with reason and the current purchase revision; omit all edit fields. Preview and explicitly approve the cancellation using the correction proposal tools.",
         Arc::new(schema.as_object().expect("schema is an object").clone()))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(true).idempotent(true).open_world(false))
         .with_meta(MetaObject(Map::from_iter([("securitySchemes".into(), json!([{ "type": "oauth2", "scopes": [] }]))])))
@@ -294,7 +305,6 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
     }
     if input.time_only {
         if !matches!(input.intent, Intent::ProposeCorrection)
-            || input.occurred_on.is_some()
             || input.merchant.is_some()
             || input.payer.is_some()
             || input.items.is_some()
@@ -304,12 +314,24 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
         {
             return Err(bad_input());
         }
-        let (time, _) = purchase_time(None, input.occurred_at.as_deref()).ok_or_else(bad_input)?;
-        let time = time.to_rfc3339();
+        let (time, precision) =
+            purchase_time(input.occurred_on.as_deref(), input.occurred_at.as_deref())
+                .ok_or_else(bad_input)?;
+        use bookkeeping_domain::purchase_commands::DatePrecision;
+        let (summary_time, precision, patch) = match precision {
+            DatePrecision::DateOnly => (
+                time.with_timezone(&tokyo()).to_rfc3339(),
+                "DATE_ONLY",
+                json!({"occurredOn":input.occurred_on}),
+            ),
+            DatePrecision::DateTime => {
+                let time = time.to_rfc3339();
+                (time.clone(), "DATE_TIME", json!({"occurredAt":time}))
+            }
+        };
         return Ok(Validated {
             fields: json!({
-                "occurredAt":time,"datePrecision":"DATE_TIME",
-                "mcpTimePatch":{"occurredAt":time}
+                "occurredAt":summary_time, "datePrecision":precision, "mcpTimePatch":patch
             }),
             members: BTreeSet::new(),
             categories: BTreeSet::new(),
@@ -371,13 +393,15 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
             let member_allocations = weights(&row.member_allocations, &mut members)?;
             let previous = item.map(|id| old_lines.get(&id).copied().ok_or_else(bad_input)).transpose()?;
             let quantity = match row.quantity.as_ref() {
-                Some(quantity) => Some(quantity.graphql().ok_or_else(bad_input)?),
+                Some(Some(quantity)) => Some(quantity.graphql().ok_or_else(bad_input)?),
+                Some(None) => None,
                 None => previous.and_then(|line| Some(graphql_measure(
                     line.quantity_numerator?, line.quantity_denominator?, line.quantity_unit.as_deref()?,
                 ))),
             };
             let unit_price = match row.printed_unit_price.as_ref() {
-                Some(price) => Some(price.graphql().ok_or_else(bad_input)?),
+                Some(Some(price)) => Some(price.graphql().ok_or_else(bad_input)?),
+                Some(None) => None,
                 None => previous.and_then(|line| Some(json!({
                     "amountYen": line.printed_unit_price_yen?,
                     "basis": graphql_measure(
@@ -541,6 +565,108 @@ fn proposal(
         category_ids: validated.categories.into_iter().collect(),
         item_ids: validated.items.into_iter().collect(),
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebItemReplacement {
+    merchant: Option<String>,
+    occurred_on: Option<String>,
+    occurred_at: Option<String>,
+    payer: Payer,
+    items: Vec<Item>,
+}
+
+pub(crate) async fn prepare_web_item_replacement(
+    pool: &PgPool,
+    mut replacement: WebItemReplacement,
+    current: &PurchaseCommandResult,
+    actor_id: Uuid,
+    reason: String,
+    idempotency_key: String,
+) -> Result<CorrectionProposalInput, CorrectionProposalError> {
+    let invalid = |_| CorrectionProposalError::InvalidReference;
+    let weights = {
+        use purchase_member_allocation_weights::dsl as saved;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|_| CorrectionProposalError::Persistence)?;
+        saved::purchase_member_allocation_weights
+            .filter(saved::household_id.eq(current.household_id))
+            .filter(saved::purchase_id.eq(current.id))
+            .order(saved::member_id)
+            .select((saved::member_id, saved::weight))
+            .load::<(Uuid, i32)>(&mut conn)
+            .await
+            .map_err(|_| CorrectionProposalError::Persistence)?
+            .into_iter()
+            .map(|(member, weight)| MemberWeight {
+                member_id: member.to_string(),
+                weight,
+            })
+            .collect()
+    };
+    if replacement
+        .items
+        .iter()
+        .any(|item| item.item_id.is_none() && item.member_allocations.is_empty())
+    {
+        let effective = get_member_allocation_defaults(
+            pool,
+            actor_id,
+            current.household_id,
+            current.occurred_at.with_timezone(&tokyo()).date_naive(),
+        )
+        .await
+        .map_err(|_| CorrectionProposalError::Persistence)?
+        .into_iter()
+        .map(|row| MemberWeight {
+            member_id: row.member_id.to_string(),
+            weight: row.weight,
+        })
+        .collect::<Vec<_>>();
+        for item in &mut replacement.items {
+            if item.item_id.is_none() && item.member_allocations.is_empty() {
+                item.member_allocations.clone_from(&effective);
+            }
+        }
+    }
+    let input = Input {
+        household_id: current.household_id,
+        purchase_id: current.id.to_string(),
+        expected_revision: i32::try_from(current.revision)
+            .map_err(|_| CorrectionProposalError::InvalidReference)?,
+        intent: Intent::ProposeCorrection,
+        occurred_on: replacement.occurred_on,
+        occurred_at: replacement.occurred_at,
+        merchant: replacement.merchant,
+        payer: Some(replacement.payer),
+        time_only: false,
+        burden_only: false,
+        member_allocations: weights,
+        items: Some(replacement.items),
+        reason: Some(reason),
+        idempotency_key,
+    };
+    let mut validated = validate(&input, current).map_err(invalid)?;
+    if current.items.len() != validated.items.len()
+        || current
+            .items
+            .iter()
+            .any(|item| item.member_allocations.is_empty())
+    {
+        return Err(CorrectionProposalError::InvalidReference);
+    }
+    if let Some(day) = input.occurred_on.as_deref() {
+        let (time, _) =
+            purchase_time(Some(day), None).ok_or(CorrectionProposalError::InvalidReference)?;
+        validated.fields["occurredAt"] = json!(time.with_timezone(&tokyo()).to_rfc3339());
+        validated.fields["datePrecision"] = json!("DATE_ONLY");
+    }
+    // Webの下書きを共有一覧から除外するにはwebPatchキーが必要なので、選択的な変更を持たない置換案ではnullを保存する。
+    validated.fields["webPatch"] = Value::Null;
+    proposal(input, actor_id, current.id, validated).map_err(invalid)
 }
 
 pub(super) fn batch_tool() -> Tool {

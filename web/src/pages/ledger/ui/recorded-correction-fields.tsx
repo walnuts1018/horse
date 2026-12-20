@@ -1,11 +1,17 @@
-import { Pencil, X } from "lucide-react";
+import { Pencil, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import type { Household } from "../../../shared/api";
 import type { EditableCorrectionBaseline } from "../api/correct-recorded-purchase";
 
+import { makeIdempotencyKey, type Household } from "../../../shared/api";
 import { formatYen, MAX_YEN } from "../../../shared/lib";
-import { recordedDateFields, type DetailDraft } from "../model/detail-correction";
+import {
+  displayMeasureFields,
+  recordedDateFields,
+  recordedMeasureFields,
+  type DetailDraft,
+  type MeasureDraft,
+} from "../model/detail-correction";
 import {
   correctionWeightMax,
   payerValue,
@@ -108,8 +114,10 @@ function PurchaseItemFields({
   memberName,
   disabled,
   bulkActive,
+  allowItemReplacement,
 }: {
   item: DetailItem;
+  allowItemReplacement: boolean;
   bulkActive: boolean;
   draft: NonNullable<DetailDraft["items"]>[string];
   household: Household;
@@ -122,6 +130,7 @@ function PurchaseItemFields({
     ({ id, archived }) => !archived || id === draftCategory,
   );
   const unavailableCategory = draftCategory && !categories.some(({ id }) => id === draftCategory);
+  const measure = draft.measure ?? recordedMeasureFields(item);
   const amounts = draft.weights
     ? Object.entries(draft.weights).filter(([, weight]) => Number(weight) > 0)
     : item.memberAllocations
@@ -210,6 +219,20 @@ function PurchaseItemFields({
           </button>
         </div>
       </EditableValue>
+      {allowItemReplacement && (
+        <EditableValue
+          label="数量・印字単価"
+          action={item.name + "の数量・印字単価を編集"}
+          value={displayMeasureFields(measure)}
+          disabled={disabled}
+        >
+          <MeasureFields
+            label={item.name}
+            value={measure}
+            onChange={(next) => change({ measure: next })}
+          />
+        </EditableValue>
+      )}
       {bulkActive ? (
         <div className={styles.valueLabel}>負担割合は全品目の設定を使用</div>
       ) : formerMember ? (
@@ -243,6 +266,144 @@ function PurchaseItemFields({
   );
 }
 
+function MeasureFields({
+  label,
+  onChange,
+  value,
+}: {
+  label: string;
+  onChange: (value: MeasureDraft) => void;
+  value: MeasureDraft;
+}) {
+  const fields: Array<{
+    key: keyof MeasureDraft;
+    label: string;
+    keyboard: "decimal" | "text" | "numeric";
+  }> = [
+    { key: "quantity", label: "数量", keyboard: "decimal" },
+    { key: "unit", label: "数量単位", keyboard: "text" },
+    { key: "printedPrice", label: "印字単価", keyboard: "numeric" },
+    { key: "printedBasis", label: "単価の基準量", keyboard: "decimal" },
+    { key: "printedUnit", label: "単価の単位", keyboard: "text" },
+  ];
+  return (
+    <div className={styles.measureInputs}>
+      {fields.map(({ key, label: name, keyboard }) => (
+        <label key={key}>
+          {name}
+          <input
+            aria-label={label + "の" + name}
+            inputMode={keyboard}
+            maxLength={keyboard === "text" ? 32 : 64}
+            value={value[key]}
+            onChange={(event) => onChange({ ...value, [key]: event.currentTarget.value })}
+          />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function AddedItemFields({
+  index,
+  item,
+  household,
+  inheritsWeights,
+  change,
+  remove,
+}: {
+  index: number;
+  item: NonNullable<DetailDraft["additions"]>[number]["item"];
+  household: Household;
+  inheritsWeights: boolean;
+  change: (patch: Partial<NonNullable<DetailDraft["additions"]>[number]["item"]>) => void;
+  remove: () => void;
+}) {
+  const label = "追加品目 " + (index + 1);
+  return (
+    <fieldset className={styles.itemCard}>
+      <legend>{label}</legend>
+      <div className={styles.measureInputs}>
+        <label>
+          品名
+          <input
+            aria-label={label + "の品名"}
+            maxLength={240}
+            value={item.name ?? ""}
+            onChange={(event) => change({ name: event.currentTarget.value })}
+          />
+        </label>
+        <label>
+          金額
+          <input
+            aria-label={label + "の金額"}
+            type="number"
+            inputMode="numeric"
+            min={-MAX_YEN}
+            max={MAX_YEN}
+            step={1}
+            value={item.amount ?? ""}
+            onChange={(event) => change({ amount: event.currentTarget.value })}
+          />
+        </label>
+        <label>
+          カテゴリ
+          <select
+            aria-label={label + "のカテゴリ"}
+            value={item.categoryId ?? ""}
+            onChange={(event) => change({ categoryId: event.currentTarget.value })}
+          >
+            <option value="">未分類</option>
+            {household.categories
+              .filter(({ archived }) => !archived)
+              .map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+          </select>
+        </label>
+      </div>
+      <details>
+        <summary>数量・印字単価</summary>
+        <MeasureFields
+          label={label}
+          value={item.measure ?? recordedMeasureFields({})}
+          onChange={(measure) => change({ measure })}
+        />
+      </details>
+      {!inheritsWeights && (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              checked={item.weights !== undefined}
+              onChange={(event) =>
+                change({
+                  weights: event.currentTarget.checked
+                    ? Object.fromEntries(household.members.map(({ id }) => [id, "0"]))
+                    : undefined,
+                })
+              }
+            />
+            負担割合を指定
+          </label>
+          {item.weights && (
+            <MemberWeightFields
+              members={household.members}
+              values={item.weights}
+              onChange={(weights) => change({ weights })}
+            />
+          )}
+        </>
+      )}
+      <button className="text-button" type="button" onClick={remove}>
+        {label}を外す
+      </button>
+    </fieldset>
+  );
+}
+
 export function RecordedCorrectionFields({
   baseline,
   payer,
@@ -251,8 +412,10 @@ export function RecordedCorrectionFields({
   onChange,
   memberName,
   disabled,
+  allowItemReplacement = false,
 }: {
   baseline: EditableCorrectionBaseline;
+  allowItemReplacement?: boolean;
   payer: RecordedPayer;
   household: Household;
   draft: DetailDraft;
@@ -382,6 +545,7 @@ export function RecordedCorrectionFields({
           const fields = (
             <PurchaseItemFields
               item={item}
+              allowItemReplacement={allowItemReplacement}
               bulkActive={Boolean(draft.allWeights)}
               draft={draft.items?.[item.id] ?? {}}
               household={household}
@@ -408,6 +572,39 @@ export function RecordedCorrectionFields({
             </details>
           );
         })}
+        {draft.additions?.map(({ key, item }, index) => (
+          <AddedItemFields
+            key={key}
+            index={index}
+            item={item}
+            household={household}
+            inheritsWeights={Boolean(draft.allWeights)}
+            change={(patch) =>
+              onChange({
+                additions: draft.additions?.map((addition) =>
+                  addition.key === key ? { key, item: { ...item, ...patch } } : addition,
+                ),
+              })
+            }
+            remove={() => {
+              const remaining = draft.additions?.filter((addition) => addition.key !== key);
+              onChange({ additions: remaining?.length ? remaining : undefined });
+            }}
+          />
+        ))}
+        {allowItemReplacement && baseline.items.length + (draft.additions?.length ?? 0) < 100 && (
+          <button
+            className="button button-soft"
+            type="button"
+            onClick={() =>
+              onChange({
+                additions: [...(draft.additions ?? []), { key: makeIdempotencyKey(), item: {} }],
+              })
+            }
+          >
+            <Plus size={16} aria-hidden="true" /> 品目を追加
+          </button>
+        )}
       </section>
     </fieldset>
   );

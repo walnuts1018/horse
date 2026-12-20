@@ -1,16 +1,37 @@
 import type {
   CorrectionDetailPatch,
   EditableCorrectionBaseline,
+  RecordedItemReplacement,
+  RecordedMeasure,
+  RecordedUnitPrice,
 } from "../api/correct-recorded-purchase";
 
-import { formatTokyoDateTimeLocal, MAX_YEN, parseTokyoDateTimeLocal } from "../../../shared/lib";
+import {
+  errorMessage,
+  formatQuantity,
+  formatYen,
+  formatTokyoDateTimeLocal,
+  MAX_YEN,
+  parseNonNegativeYen,
+  parseQuantity,
+  parseTokyoDateTimeLocal,
+} from "../../../shared/lib";
 import {
   correctionWeightMax,
   type RecordedPayer,
   payerValue,
 } from "./recorded-purchase-correction";
 
+export type MeasureDraft = {
+  quantity: string;
+  unit: string;
+  printedPrice: string;
+  printedBasis: string;
+  printedUnit: string;
+};
+
 type ItemDraft = {
+  measure?: MeasureDraft;
   name?: string;
   categoryId?: string;
   amount?: string;
@@ -23,7 +44,23 @@ export type DetailDraft = {
   time?: string;
   items?: Record<string, ItemDraft>;
   allWeights?: Record<string, string>;
+  additions?: Array<{ key: string; item: ItemDraft }>;
 };
+
+export function recordedMeasureFields(
+  item: Pick<EditableCorrectionBaseline["items"][number], "quantity" | "printedUnitPrice">,
+): MeasureDraft {
+  const { quantity, printedUnitPrice: price } = item;
+  const display = (measure: RecordedMeasure | undefined | null) =>
+    measure ? formatQuantity(String(measure.numerator), String(measure.denominator)) : "";
+  return {
+    quantity: display(quantity),
+    unit: quantity?.unit ?? "",
+    printedPrice: price ? String(price.amount_yen) : "",
+    printedBasis: display(price?.basis),
+    printedUnit: price?.basis.unit ?? "",
+  };
+}
 
 export function recordedDateFields(original: {
   occurredAt: string;
@@ -35,6 +72,16 @@ export function recordedDateFields(original: {
   const seconds = String(new Date(original.occurredAt).getUTCSeconds()).padStart(2, "0");
   const fraction = original.occurredAt.match(/:\d{2}(\.\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1] ?? "";
   return { day, time: seconds === "00" ? clock : clock + ":" + seconds, fraction };
+}
+
+export function displayMeasureFields(value: MeasureDraft) {
+  const quantity = value.quantity ? [value.quantity, value.unit].filter(Boolean).join(" ") : "";
+  const price = value.printedPrice
+    ? formatYen(Number(value.printedPrice)) +
+      " / " +
+      [value.printedBasis, value.printedUnit].filter(Boolean).join(" ")
+    : "";
+  return [quantity, price].filter(Boolean).join(" · ") || "未登録";
 }
 
 function compareRatio(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>) {
@@ -148,5 +195,130 @@ export function correctionDetailChanges(
     if (Object.keys(next).length > 1) changedItems.push(next);
   }
   if (changedItems.length) patch.items = changedItems;
+  try {
+    const replacement = itemReplacement(baseline, payer, draft, patch);
+    if (replacement) patch.itemReplacement = replacement;
+  } catch (reason) {
+    return { patch: null, issue: errorMessage(reason) };
+  }
   return { patch: Object.keys(patch).length > 0 ? patch : null };
+}
+
+function measureFields(values: MeasureDraft) {
+  const parse = (quantity: string, unit: string): RecordedMeasure | null => {
+    const value = parseQuantity(quantity, unit);
+    return value
+      ? {
+          numerator: Number(value.numerator),
+          denominator: Number(value.denominator),
+          unit: value.unit,
+        }
+      : null;
+  };
+  const quantity = parse(values.quantity, values.unit);
+  const basis = parse(values.printedBasis, values.printedUnit);
+  const amount = values.printedPrice.trim() ? parseNonNegativeYen(values.printedPrice) : null;
+  const price: RecordedUnitPrice | null =
+    basis && amount !== null ? { amount_yen: amount, basis } : null;
+  if (!price && (basis || values.printedPrice.trim())) {
+    throw new Error("印字単価、基準量、単位を確認してください。");
+  }
+  return { quantity, printed_unit_price: price };
+}
+
+const measureChanged = (left?: RecordedMeasure | null, right?: RecordedMeasure | null) =>
+  left?.numerator !== right?.numerator ||
+  left?.denominator !== right?.denominator ||
+  left?.unit !== right?.unit;
+
+function itemReplacement(
+  baseline: EditableCorrectionBaseline,
+  payer: RecordedPayer,
+  draft: DetailDraft,
+  patch: CorrectionDetailPatch,
+): RecordedItemReplacement | null {
+  const measures = new Map(
+    baseline.items.flatMap((item) => {
+      const edit = draft.items?.[item.id]?.measure;
+      if (!edit) return [];
+      const change = measureFields(edit);
+      const quantityChanged = measureChanged(item.quantity, change.quantity);
+      const priceChanged =
+        item.printedUnitPrice?.amount_yen !== change.printed_unit_price?.amount_yen ||
+        measureChanged(item.printedUnitPrice?.basis, change.printed_unit_price?.basis);
+      if (!quantityChanged && !priceChanged) return [];
+      return [
+        [
+          item.id,
+          {
+            ...(quantityChanged ? { quantity: change.quantity } : {}),
+            ...(priceChanged ? { printed_unit_price: change.printed_unit_price } : {}),
+          },
+        ] as const,
+      ];
+    }),
+  );
+  const additions = draft.additions ?? [];
+  if (!additions.length && !measures.size) return null;
+  if (baseline.items.length + additions.length > 100) {
+    throw new Error("品目は100件まで入力できます。");
+  }
+  if (draft.day && draft.day !== recordedDateFields(baseline).day) {
+    throw new Error("品目を訂正したあとに日付を変更してください。");
+  }
+  const nextPayer = patch.payer ?? payer;
+  if (nextPayer.kind === "UNKNOWN") throw new Error("支払元を選んでください。");
+  const asWeights = (
+    rows:
+      | EditableCorrectionBaseline["items"][number]["memberAllocations"]
+      | NonNullable<CorrectionDetailPatch["allMemberAllocations"]>,
+  ) =>
+    rows
+      .filter(({ weight }) => weight > 0)
+      .map(({ memberId, weight }) => ({ member_id: memberId, weight }));
+  if (baseline.items.some((item) => !item.memberAllocations.length)) {
+    throw new Error("登録済みの品目の負担を確認してから、品目を訂正してください。");
+  }
+  const all = draft.allWeights ? allocationWeights(draft.allWeights) : undefined;
+  if (all && "issue" in all) throw new Error(all.issue);
+  const edits = new Map(patch.items?.map((row) => [row.id, row]));
+  const items: RecordedItemReplacement["items"] = baseline.items.map((original) => {
+    const edit = edits.get(original.id);
+    return {
+      item_id: original.id,
+      name: edit?.name ?? original.name,
+      category_id: edit?.categoryId === undefined ? original.categoryId : edit.categoryId,
+      amount_yen: edit?.amountYen ?? original.amountYen,
+      ...measures.get(original.id),
+      member_allocations: asWeights(
+        patch.allMemberAllocations ?? edit?.memberAllocations ?? original.memberAllocations,
+      ),
+    };
+  });
+  for (const { item } of additions) {
+    const name = item.name?.trim();
+    if (!name) throw new Error("追加する品目の名前を入力してください。");
+    const amount = Number(item.amount);
+    if (!item.amount?.trim() || !Number.isSafeInteger(amount) || Math.abs(amount) > MAX_YEN)
+      throw new Error("追加する品目の金額を整数で入力してください。");
+    const explicit = item.weights ? allocationWeights(item.weights) : undefined;
+    if (explicit && "issue" in explicit) throw new Error(explicit.issue);
+    items.push({
+      name,
+      category_id: item.categoryId || null,
+      amount_yen: amount,
+      ...(item.measure ? measureFields(item.measure) : {}),
+      member_allocations: asWeights(all?.rows ?? explicit?.rows ?? []),
+    });
+  }
+  return {
+    merchant: patch.merchant,
+    occurred_on: patch.occurredOn,
+    occurred_at: patch.occurredAt,
+    payer:
+      nextPayer.kind === "MEMBER"
+        ? { kind: "member", member_id: nextPayer.memberId }
+        : { kind: "shared" },
+    items,
+  };
 }

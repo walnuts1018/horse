@@ -457,7 +457,7 @@ impl CorrectionBlock {
                 "負担割合を変更できません。会計の合計が0円でないこと、負担額が変わること、家計簿の現メンバーを指定していることを確認してください。"
             }
             Self::ReplacementDate => {
-                "一括置換で会計日を変更できません。帳簿の「会計の訂正」で日付を確認してください。"
+                "会計全体の置換では日付を変更できません。帳簿の「会計の訂正」で日付を指定してください。"
             }
         }
     }
@@ -480,7 +480,7 @@ impl CorrectionBlock {
                 "Check that the purchase has a non-zero total and that the active members and weights change the effective burden."
             }
             Self::ReplacementDate => {
-                "Replacement proposals cannot change the Tokyo accounting date or use future times. Check the date in the purchase correction form in the ledger."
+                "Full replacement proposals cannot change the Tokyo accounting date or use future times. Change an eligible date separately with update_purchase and time_only."
             }
         }
     }
@@ -570,6 +570,7 @@ pub(crate) fn selective_patch(
 ) -> Option<Result<crate::selective_purchase_correction::CorrectionPatch, serde_json::Error>> {
     proposed
         .get("webPatch")
+        .filter(|patch| !patch.is_null())
         .or_else(|| proposed.get("mcpTimePatch"))
         .or_else(|| proposed.get("mcpCancelPatch"))
         .map(|patch| serde_json::from_value(patch.clone()))
@@ -742,6 +743,12 @@ async fn evaluate(
                         &row,
                         CorrectionBlock::CancellationUnavailable.code(),
                     ));
+                    continue;
+                }
+                Err(TransactionError::Workflow(
+                    crate::selective_purchase_correction::Error::Blocked(reason),
+                )) => {
+                    summary.conflicts.push(conflict(&row, reason.code()));
                     continue;
                 }
                 Err(error) => match map_patch_error(error) {

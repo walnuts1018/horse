@@ -92,3 +92,27 @@ test("明細の訂正は選んだ項目だけ編集し、試算を確かめて�
   await expect(confirmation).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });
+
+test("確定済み会計の数量と追加品目を、精算の試算後に適用する", async ({ page }) => {
+  const id = encodeURIComponent("画面-会計の訂正--detailed");
+  await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+  await page.getByRole("button", { name: "会計を訂正" }).click();
+  const dialog = page.getByRole("dialog", { name: "会計の訂正", exact: true });
+  await dialog.locator("summary").filter({ hasText: "合成品目" }).click();
+  await dialog.getByRole("button", { name: "合成品目の数量・印字単価を編集" }).click();
+  const quantity = dialog.getByLabel("合成品目の数量", { exact: true });
+  await expect(quantity).toHaveValue("1");
+  await quantity.fill("2");
+  await dialog.getByRole("button", { name: "品目を追加", exact: true }).click();
+  await dialog.getByLabel("追加品目 1の品名", { exact: true }).fill("追加した品目");
+  await dialog.getByLabel("追加品目 1の金額", { exact: true }).fill("30");
+  await dialog.getByLabel("訂正理由").fill("レシートの品目を記録");
+  await dialog.getByRole("button", { name: "確認", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "訂正内容の確認" });
+  await expect(preview.getByText("1 個 → 2 個", { exact: true })).toBeVisible();
+  await expect(preview.getByRole("heading", { name: "追加した品目を追加" })).toBeVisible();
+  await expect(preview.getByText(/190 → .*220/)).toBeVisible();
+  await expect(preview.getByRole("region", { name: "精算への影響" })).toBeVisible();
+  await preview.getByRole("button", { name: "訂正する", exact: true }).click();
+  await expect(preview).toHaveCount(0);
+});

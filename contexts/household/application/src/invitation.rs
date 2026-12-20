@@ -78,7 +78,6 @@ pub struct CreateInvitationRequest {
 pub struct AcceptInvitationRequest {
     pub member_id: String,
     pub token_hash: [u8; 32],
-    pub now: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +201,7 @@ pub trait AcceptInvitationOperations {
         household_id: &HouseholdId,
         member_id: &MemberId,
     ) -> Result<MembershipStatus, Self::Error>;
+    async fn acceptance_time(&mut self) -> Result<DateTime<Utc>, Self::Error>;
     async fn persist(
         &mut self,
         decision: AcceptInvitationDecision,
@@ -214,7 +214,6 @@ pub async fn accept_invitation_by_token<O: AcceptInvitationOperations>(
     operations: &mut O,
     member_id: MemberId,
     expected_household_id: Option<HouseholdId>,
-    now: DateTime<Utc>,
 ) -> Result<HouseholdId, O::Error> {
     let household_id = operations.find_invitation_household_id().await?;
     if expected_household_id
@@ -231,6 +230,7 @@ pub async fn accept_invitation_by_token<O: AcceptInvitationOperations>(
     let membership = operations
         .load_membership(&household_id, &member_id)
         .await?;
+    let now = operations.acceptance_time().await?;
     let decision = decide_accept_invitation(
         household_domain::invitation::AcceptInvitationCommand {
             member_id,

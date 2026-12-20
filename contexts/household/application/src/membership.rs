@@ -32,6 +32,7 @@ pub struct RenameHouseholdMemberCommand {
     pub household_id: String,
     pub member_id: String,
     pub display_name: String,
+    pub expected_revision: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +40,7 @@ pub struct RenamedHouseholdMember {
     pub household_id: String,
     pub member_id: String,
     pub display_name: String,
+    pub revision: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +111,48 @@ pub trait HouseholdMembershipHandler: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<String, MembershipHandlerError>> + Send + 'a>>;
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum MembershipOperation {
+    Leave,
+    Remove,
+    TransferOwner,
+}
+
+pub fn decide_membership_change(
+    operation: MembershipOperation,
+    actor_id: ActorId,
+    household_id: HouseholdId,
+    member_id: MemberId,
+    facts: &MembershipFacts,
+) -> Result<MembershipChangeDecision, MembershipError> {
+    match operation {
+        MembershipOperation::Leave => membership::decide_leave_household(
+            actor_id,
+            household_id,
+            member_id,
+            facts.target_role.as_deref(),
+            facts.owner_count,
+            facts.has_active_funding_reference,
+        ),
+        MembershipOperation::Remove => membership::decide_remove_household_member(
+            actor_id,
+            household_id,
+            member_id,
+            facts.actor_role.as_deref(),
+            facts.target_role.as_deref(),
+            facts.owner_count,
+            facts.has_active_funding_reference,
+        ),
+        MembershipOperation::TransferOwner => membership::decide_transfer_owner(
+            actor_id,
+            household_id,
+            member_id,
+            facts.actor_role.as_deref(),
+            facts.target_role.as_deref(),
+        ),
+    }
+}
+
 pub trait LeaveHouseholdOperations {
     type Error: From<MembershipError>;
 
@@ -135,13 +179,12 @@ pub async fn leave_household<O: LeaveHouseholdOperations>(
             &command.member_id,
         )
         .await?;
-    let decision = membership::decide_leave_household(
+    let decision = decide_membership_change(
+        MembershipOperation::Leave,
         actor_id,
         household_id,
         member_id,
-        facts.target_role.as_deref(),
-        facts.owner_count,
-        facts.has_active_funding_reference,
+        &facts,
     )?;
     operations.persist(decision).await
 }
@@ -168,14 +211,12 @@ pub async fn remove_household_member<O: RemoveHouseholdMemberOperations>(
     let facts = operations
         .load_facts(&command.household_id, &command.actor_id, &command.member_id)
         .await?;
-    let decision = membership::decide_remove_household_member(
+    let decision = decide_membership_change(
+        MembershipOperation::Remove,
         actor_id,
         household_id,
         member_id,
-        facts.actor_role.as_deref(),
-        facts.target_role.as_deref(),
-        facts.owner_count,
-        facts.has_active_funding_reference,
+        &facts,
     )?;
     operations.persist(decision).await
 }
@@ -206,12 +247,12 @@ pub async fn transfer_owner<O: TransferHouseholdOwnerOperations>(
             &command.new_owner_id,
         )
         .await?;
-    let decision = membership::decide_transfer_owner(
+    let decision = decide_membership_change(
+        MembershipOperation::TransferOwner,
         actor_id,
         household_id,
         new_owner_id,
-        facts.actor_role.as_deref(),
-        facts.target_role.as_deref(),
+        &facts,
     )?;
     operations.persist(decision).await
 }

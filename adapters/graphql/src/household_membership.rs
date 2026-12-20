@@ -325,6 +325,7 @@ pub async fn rename_household_member(
             household_id: household_id.to_string(),
             member_id: member_id.to_string(),
             display_name: input.display_name,
+            expected_revision: None,
         })
         .await
     {

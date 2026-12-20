@@ -152,16 +152,16 @@ impl From<MembershipError> for HouseholdMembershipError {
     }
 }
 
-struct PostgresMembershipOperations<'a> {
+pub(crate) struct PostgresMembershipOperations<'a> {
     conn: &'a mut crate::AsyncPgConnection,
 }
 
 impl<'a> PostgresMembershipOperations<'a> {
-    fn new(conn: &'a mut crate::AsyncPgConnection) -> Self {
+    pub(crate) fn new(conn: &'a mut crate::AsyncPgConnection) -> Self {
         Self { conn }
     }
 
-    async fn load_facts(
+    pub(crate) async fn load_facts(
         &mut self,
         household_id: &str,
         actor_id: &str,
@@ -215,7 +215,7 @@ impl<'a> PostgresMembershipOperations<'a> {
         })
     }
 
-    async fn persist(
+    pub(crate) async fn persist(
         &mut self,
         decision: MembershipChangeDecision,
     ) -> Result<String, HouseholdMembershipError> {
@@ -264,14 +264,7 @@ impl<'a> PostgresMembershipOperations<'a> {
             MembershipChange::TransferOwner {
                 new_owner_was_owner,
             } => {
-                let linked = diesel::select(diesel::dsl::exists(
-                    public::members::table
-                        .filter(public::members::id.eq(member_id))
-                        .filter(public::members::oidc_subject.not_like("invite:%")),
-                ))
-                .get_result::<bool>(&mut *self.conn)
-                .await?;
-                if !linked {
+                if !member_login_is_linked(self.conn, member_id).await? {
                     return Err(HouseholdMembershipError::Conflict);
                 }
                 diesel::update(
@@ -306,6 +299,21 @@ impl<'a> PostgresMembershipOperations<'a> {
         .await?;
         Ok(household_id.to_string())
     }
+}
+
+pub(crate) async fn member_login_is_linked(
+    conn: &mut crate::AsyncPgConnection,
+    member_id: Uuid,
+) -> Result<bool, HouseholdMembershipError> {
+    use public::members;
+    diesel::select(diesel::dsl::exists(
+        members::table
+            .filter(members::id.eq(member_id))
+            .filter(members::oidc_subject.not_like("invite:%")),
+    ))
+    .get_result::<bool>(conn)
+    .await
+    .map_err(Into::into)
 }
 
 impl LeaveHouseholdOperations for PostgresMembershipOperations<'_> {
@@ -543,37 +551,54 @@ async fn rename_household_member_inner(
         .map_err(|error| HouseholdMembershipError::Pool(error.to_string()))?;
     (*pooled)
         .transaction::<RenamedHouseholdMember, HouseholdMembershipError, _>(async |conn| {
-            use public::household_members as members;
+            use public::{household_members as membership, members};
             let actor_role = load_locked_actor_role(conn, household_uuid, actor_uuid).await?;
             if !(actor_role.as_deref() == Some("OWNER")
                 || (actor_uuid == member_uuid && actor_role.is_some()))
             {
                 return Err(MembershipError::Forbidden.into());
             }
-            let changed = diesel::update(
-                members::table
-                    .filter(members::household_id.eq(household_uuid))
-                    .filter(members::member_id.eq(member_uuid))
-                    .filter(members::left_at.is_null()),
-            )
-            .set(members::display_name_override.eq(display_name))
-            .execute(&mut *conn)
-            .await?;
-            if changed != 1 {
-                return Err(HouseholdMembershipError::MemberNotFound);
-            }
-            record_change(
-                conn,
-                household_uuid,
-                member_uuid,
-                actor_uuid,
-                UiChangeDescriptor::new("household.member.renamed", "member", ["members"]),
-            )
-            .await?;
+            let revision =
+                check_rename_revision(conn, household_uuid, command.expected_revision).await?;
+            let (override_name, profile_name) = membership::table
+                .inner_join(members::table.on(members::id.eq(membership::member_id)))
+                .filter(membership::household_id.eq(household_uuid))
+                .filter(membership::member_id.eq(member_uuid))
+                .filter(membership::left_at.is_null())
+                .select((membership::display_name_override, members::display_name))
+                .first::<(Option<String>, String)>(&mut *conn)
+                .await
+                .optional()?
+                .ok_or(HouseholdMembershipError::MemberNotFound)?;
+            let revision = if override_name.as_deref().unwrap_or(&profile_name) == display_name {
+                revision
+            } else {
+                let changed = diesel::update(
+                    membership::table
+                        .filter(membership::household_id.eq(household_uuid))
+                        .filter(membership::member_id.eq(member_uuid))
+                        .filter(membership::left_at.is_null()),
+                )
+                .set(membership::display_name_override.eq(display_name))
+                .execute(&mut *conn)
+                .await?;
+                if changed != 1 {
+                    return Err(HouseholdMembershipError::MemberNotFound);
+                }
+                record_change(
+                    conn,
+                    household_uuid,
+                    member_uuid,
+                    actor_uuid,
+                    UiChangeDescriptor::new("household.member.renamed", "member", ["members"]),
+                )
+                .await?
+            };
             Ok(RenamedHouseholdMember {
                 household_id: household_uuid.to_string(),
                 member_id: member_uuid.to_string(),
                 display_name: display_name.to_owned(),
+                revision,
             })
         })
         .await
@@ -599,17 +624,8 @@ async fn rename_household_inner(
                 &command.name,
                 actor_role.as_deref(),
             )?;
-            let current_revision = households::table
-                .find(household_uuid)
-                .select(households::revision)
-                .first::<i64>(conn)
-                .await?;
-            if command
-                .expected_revision
-                .is_some_and(|revision| revision != current_revision)
-            {
-                return Err(HouseholdMembershipError::Conflict);
-            }
+            let current_revision =
+                check_rename_revision(conn, household_uuid, command.expected_revision).await?;
             let changed = diesel::update(
                 households::table
                     .filter(households::id.eq(household_uuid))
@@ -637,6 +653,23 @@ async fn rename_household_inner(
             })
         })
         .await
+}
+
+async fn check_rename_revision(
+    conn: &mut crate::AsyncPgConnection,
+    household_id: Uuid,
+    expected: Option<i64>,
+) -> Result<i64, HouseholdMembershipError> {
+    use public::households;
+    let revision = households::table
+        .find(household_id)
+        .select(households::revision)
+        .first::<i64>(conn)
+        .await?;
+    if expected.is_some_and(|expected| expected != revision) {
+        return Err(HouseholdMembershipError::Conflict);
+    }
+    Ok(revision)
 }
 
 pub async fn delete_household_workflow(

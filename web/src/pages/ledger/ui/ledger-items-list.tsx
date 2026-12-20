@@ -195,22 +195,24 @@ export function LedgerItemsList({
                     <span>購入 {formatYen(purchase.totalYen)}</span>
                   </div>
                   <div className="ledger-item-row-actions">
-                    <button
-                      className="text-button"
-                      type="button"
-                      disabled={
-                        editing !== null ||
-                        correctionTarget !== null ||
-                        purchase.status === "CLOSED" ||
-                        purchase.reviewStatus === "REJECTED"
-                      }
-                      onClick={() => {
-                        setInlineEditingItem(item.id);
-                        startEditing(purchase, item.id);
-                      }}
-                    >
-                      品目を編集
-                    </button>
+                    {!purchase.payer && (
+                      <button
+                        className="text-button"
+                        type="button"
+                        disabled={
+                          editing !== null ||
+                          correctionTarget !== null ||
+                          purchase.status === "CLOSED" ||
+                          purchase.reviewStatus === "REJECTED"
+                        }
+                        onClick={() => {
+                          setInlineEditingItem(item.id);
+                          startEditing(purchase, item.id);
+                        }}
+                      >
+                        品目を編集
+                      </button>
+                    )}
                     <button
                       className="text-button"
                       type="button"

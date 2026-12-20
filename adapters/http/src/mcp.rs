@@ -40,6 +40,10 @@ pub(crate) mod gateway;
 mod household_creation;
 #[path = "mcp_household_invitations.rs"]
 mod household_invitations;
+#[path = "mcp_household_join.rs"]
+mod household_join;
+#[path = "mcp_household_membership_changes.rs"]
+mod household_membership_changes;
 #[path = "mcp_jwt_assertion.rs"]
 mod jwt_assertion;
 #[path = "mcp_management_tools.rs"]
@@ -153,6 +157,32 @@ impl ServerHandler for Horse {
             )
             .await?
             .into());
+        }
+        if let Some(tool) = household_join::JoinTool::ALL
+            .into_iter()
+            .find(|tool| tool.name() == request.name)
+        {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(tool
+                .execute(&self.pool, &self.public_origin, actor, request.arguments)
+                .await?
+                .into());
+        }
+        if let Some(tool) = household_membership_changes::MembershipTool::ALL
+            .into_iter()
+            .find(|tool| tool.name() == request.name)
+        {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(tool
+                .execute(&self.pool, actor, &households.0, request.arguments)
+                .await?
+                .into());
         }
         if let Some(tool) = household_invitations::InvitationTool::ALL
             .into_iter()
@@ -409,6 +439,16 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .map(mcp_tool)
         .chain(pending_purchase_tool::tools())
         .chain(std::iter::once(household_creation::tool()))
+        .chain(
+            household_membership_changes::MembershipTool::ALL
+                .into_iter()
+                .map(household_membership_changes::MembershipTool::tool),
+        )
+        .chain(
+            household_join::JoinTool::ALL
+                .into_iter()
+                .map(household_join::JoinTool::tool),
+        )
         .chain(
             household_invitations::InvitationTool::ALL
                 .into_iter()

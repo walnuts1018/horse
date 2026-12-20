@@ -1,12 +1,22 @@
 use chrono::{Duration, Utc};
-use diesel::{ExpressionMethods, QueryDsl, insert_into};
-use diesel_async::RunQueryDsl;
+use diesel::{
+    ExpressionMethods, QueryDsl,
+    dsl::sql,
+    insert_into,
+    result::Error as DieselError,
+    sql_types::{Bool, Timestamptz},
+};
+use diesel_async::{AsyncConnection, RunQueryDsl};
 use horse_postgres_common::schema::public::{household_invitations, household_members, members};
 use horse_test_infra::{TestPostgres, apply_migrations};
 use household_application::{
     create_household::CreateHouseholdCommand,
-    invitation::{MemberId, RevokeInvitationCommand},
+    invitation::{
+        AcceptInvitationRequest, HouseholdInvitationHandler, InvitationError,
+        InvitationHandlerError, MemberId, RevokeInvitationCommand,
+    },
 };
+use household_postgres::household_invitation::PostgresHouseholdInvitationHandler;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -159,5 +169,65 @@ async fn another_household_owner_cannot_access_invitation_without_its_token() {
     assert!(other_household_membership.is_err());
     assert_ne!(invited_household_id, other_household_id);
 
+    let mut holder = pool.get().await.unwrap();
+    let accepting = holder
+        .transaction::<_, DieselError, _>(async |conn| {
+            household_invitations::table
+                .find(invitation_id)
+                .for_update()
+                .select(household_invitations::id)
+                .first::<Uuid>(&mut *conn)
+                .await?;
+            let handler = PostgresHouseholdInvitationHandler::new(pool.clone());
+            let accepting = tokio::spawn(async move {
+                handler
+                    .accept(AcceptInvitationRequest {
+                        member_id: other_household_owner.to_string(),
+                        token_hash: valid_token_hash,
+                    })
+                    .await
+            });
+
+            let mut observer = pool.get().await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let waiting = diesel::select(sql::<Bool>(
+                        "EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                                 AND pid <> pg_backend_pid()
+                                 AND wait_event_type = 'Lock'
+                                 AND query ILIKE '%household_invitations%'
+                                 AND query ILIKE '%FOR UPDATE%')",
+                    ))
+                    .get_result::<bool>(&mut *observer)
+                    .await?;
+                    if waiting {
+                        return Ok::<(), DieselError>(());
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("acceptance to wait on the invitation row")?;
+            // 受諾リクエストがロックを待ってから期限を迎える状況を、実時間の長い待機なしに作る。
+            diesel::update(household_invitations::table.find(invitation_id))
+                .set(household_invitations::expires_at.eq(sql::<Timestamptz>("clock_timestamp()")))
+                .execute(conn)
+                .await?;
+            Ok(accepting)
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        accepting.await.unwrap(),
+        Err(InvitationHandlerError::Decision(InvitationError::Expired))
+    ));
+    let consumed = household_invitations::table
+        .find(invitation_id)
+        .select(household_invitations::accepted_at)
+        .first::<Option<chrono::DateTime<Utc>>>(&mut *holder)
+        .await
+        .unwrap();
+    assert!(consumed.is_none());
+    drop(holder);
     postgres.terminate().await.unwrap();
 }

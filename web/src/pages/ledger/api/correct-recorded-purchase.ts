@@ -46,6 +46,20 @@ export function correctRecordedPurchase(input: CorrectRecordedPurchaseInput) {
   );
 }
 
+const measure = z.object({
+  numerator: z.number().int(),
+  denominator: z.number().int(),
+  unit: z.string(),
+});
+
+const printedUnitPrice = z.object({
+  amount_yen: z.number().int(),
+  basis: measure,
+});
+
+export type RecordedMeasure = z.infer<typeof measure>;
+export type RecordedUnitPrice = z.infer<typeof printedUnitPrice>;
+
 const editableBaseline = z.object({
   timeOnly: z.boolean().optional(),
   merchant: z.string(),
@@ -57,6 +71,8 @@ const editableBaseline = z.object({
       name: z.string(),
       categoryId: z.string().nullable(),
       amountYen: z.number().int(),
+      quantity: measure.nullish(),
+      printedUnitPrice: printedUnitPrice.nullish(),
       memberAllocations: z.array(
         z.object({ memberId: z.string(), weight: z.number().int(), amountYen: z.number().int() }),
       ),
@@ -96,7 +112,26 @@ type DetailItemPatch = {
   memberAllocations?: Array<{ memberId: string; weight: number }>;
 };
 
+type ItemReplacement = {
+  item_id?: string;
+  name: string;
+  category_id: string | null;
+  amount_yen: number;
+  quantity?: RecordedMeasure | null;
+  printed_unit_price?: RecordedUnitPrice | null;
+  member_allocations: Array<{ member_id: string; weight: number }>;
+};
+
+export type RecordedItemReplacement = {
+  merchant?: string;
+  occurred_on?: string;
+  occurred_at?: string;
+  payer: { kind: "shared" } | { kind: "member"; member_id: string };
+  items: ItemReplacement[];
+};
+
 export type CorrectionDetailPatch = {
+  itemReplacement?: RecordedItemReplacement;
   merchant?: string;
   occurredOn?: string;
   occurredAt?: string;
@@ -118,10 +153,19 @@ export async function createCorrectionDraft(
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify(
+      "itemReplacement" in input.patch
+        ? { ...input, patch: {}, itemReplacement: input.patch.itemReplacement }
+        : input,
+    ),
   });
-  if (response.status === 409) {
-    throw new Error("会計が更新されました。閉じて最新の内容を開き直してください。");
+  if (response.status === 409 || response.status === 400) {
+    const failure = z
+      .object({ error: z.string() })
+      .safeParse(await response.json().catch(() => null));
+    throw new Error(
+      failure.success ? failure.data.error : "会計を開き直し、訂正する項目を確認してください。",
+    );
   }
   if (response.status === 422) {
     throw new Error("締め済みの期間、統合済みの会計、または旧方式の記録は取り消せません。");

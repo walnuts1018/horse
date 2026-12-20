@@ -10,6 +10,7 @@ use horse_graphql_api::{
 use horse_postgres_common::{PgPool, schema::public::categories};
 use household_application::membership::{
     HouseholdMembershipHandler, MembershipError, MembershipHandlerError, RenameHouseholdCommand,
+    RenameHouseholdMemberCommand,
 };
 use household_postgres::{
     household_membership::PostgresHouseholdMembership,
@@ -35,16 +36,18 @@ pub(super) enum ManagementTool {
     PaymentHints,
     BurdenDefaults,
     RenameHousehold,
+    RenameHouseholdMember,
     LoanBalances,
     Transfer,
 }
 
 impl ManagementTool {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Categories,
         Self::PaymentHints,
         Self::BurdenDefaults,
         Self::RenameHousehold,
+        Self::RenameHouseholdMember,
         Self::LoanBalances,
         Self::Transfer,
     ];
@@ -55,6 +58,7 @@ impl ManagementTool {
             Self::PaymentHints => "manage_payment_hints",
             Self::BurdenDefaults => "manage_burden_defaults",
             Self::RenameHousehold => "rename_household",
+            Self::RenameHouseholdMember => "rename_household_member",
             Self::LoanBalances => "list_loan_balances",
             Self::Transfer => "create_transfer",
         }
@@ -122,6 +126,23 @@ impl ManagementTool {
                     "expected_revision": {"type":"string","pattern":"^[1-9][0-9]*$"},
                 }),
                 json!(["household_id", "name", "expected_revision"]),
+                false,
+                false,
+            ),
+            Self::RenameHouseholdMember => (
+                "Change an active member's display name in one household. A member can change their own name and an owner can change any active member's name. Read members and household_revision using get_household_context and confirm the previous and new names before changing it. This does not change the member's ZITADEL login, membership or role.",
+                json!({
+                    "household_id": uuid,
+                    "member_id": node,
+                    "display_name": {"type":"string","minLength":1,"maxLength":120},
+                    "expected_revision": {"type":"string","pattern":"^[1-9][0-9]*$"},
+                }),
+                json!([
+                    "household_id",
+                    "member_id",
+                    "display_name",
+                    "expected_revision"
+                ]),
                 false,
                 false,
             ),
@@ -288,6 +309,15 @@ struct RenameHouseholdArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RenameHouseholdMemberArgs {
+    household_id: Uuid,
+    member_id: String,
+    display_name: String,
+    expected_revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LoanBalanceArgs {
     household_id: Uuid,
     limit: Option<i32>,
@@ -329,6 +359,9 @@ pub(super) async fn execute(
         ManagementTool::RenameHousehold => {
             run_rename_household(pool, households, arguments(input)?).await?
         }
+        ManagementTool::RenameHouseholdMember => {
+            run_rename_member(pool, households, arguments(input)?).await?
+        }
         ManagementTool::LoanBalances => {
             run_loan_balances(schema, households, arguments(input)?).await?
         }
@@ -350,12 +383,7 @@ async fn run_rename_household(
     args: RenameHouseholdArgs,
 ) -> Result<Value, ErrorData> {
     let household = find_household(households, args.household_id)?;
-    let revision = args
-        .expected_revision
-        .parse::<i64>()
-        .ok()
-        .filter(|revision| *revision > 0 && revision.to_string() == args.expected_revision)
-        .ok_or_else(|| invalid("Copy household_revision from get_household_context."))?;
+    let revision = parse_household_revision(&args.expected_revision)?;
     let renamed = PostgresHouseholdMembership::new(pool.clone())
         .rename_household(RenameHouseholdCommand {
             actor_id: household.actor_id.to_string(),
@@ -364,28 +392,68 @@ async fn run_rename_household(
             expected_revision: Some(revision),
         })
         .await
-        .map_err(|error| match error {
-            MembershipHandlerError::Decision(MembershipError::InvalidName) => {
-                invalid("Enter a household name of 1 to 120 characters.")
-            }
-            MembershipHandlerError::Decision(MembershipError::Forbidden)
-            | MembershipHandlerError::NotFound => {
-                invalid("Only the current household owner can rename it.")
-            }
-            MembershipHandlerError::Conflict => ErrorData::invalid_params(
-                "The household changed. Refresh get_household_context before renaming it.",
-                Some(json!({"code": "HOUSEHOLD_REVISION_CHANGED"})),
-            ),
-            error => {
-                tracing::error!(?error, "Household rename failed");
-                ErrorData::internal_error("Could not rename the household.", None)
-            }
-        })?;
+        .map_err(|error| rename_error(error, "Only the current household owner can rename it."))?;
     Ok(json!({
         "household_id": renamed.household_id,
         "name": renamed.name,
         "household_revision": renamed.revision.to_string(),
     }))
+}
+
+async fn run_rename_member(
+    pool: &PgPool,
+    households: &[HouseholdContext],
+    args: RenameHouseholdMemberArgs,
+) -> Result<Value, ErrorData> {
+    let household = find_household(households, args.household_id)?;
+    let member_id = checked_id(&args.member_id, NodeKind::Member)?;
+    let renamed = PostgresHouseholdMembership::new(pool.clone())
+        .rename_member(RenameHouseholdMemberCommand {
+            actor_id: household.actor_id.to_string(),
+            household_id: household.household_id.to_string(),
+            member_id: member_id.to_string(),
+            display_name: args.display_name,
+            expected_revision: Some(parse_household_revision(&args.expected_revision)?),
+        })
+        .await
+        .map_err(|error| {
+            rename_error(
+                error,
+                "Only the household owner or the active member can change this display name.",
+            )
+        })?;
+    Ok(json!({
+        "household_id": renamed.household_id,
+        "member_id": encode(NodeKind::Member, member_id).as_str(),
+        "display_name": renamed.display_name,
+        "household_revision": renamed.revision.to_string(),
+    }))
+}
+
+fn parse_household_revision(input: &str) -> Result<i64, ErrorData> {
+    input
+        .parse::<i64>()
+        .ok()
+        .filter(|revision| *revision > 0 && revision.to_string() == input)
+        .ok_or_else(|| invalid("Copy household_revision from get_household_context."))
+}
+
+fn rename_error(error: MembershipHandlerError, forbidden_message: &'static str) -> ErrorData {
+    match error {
+        MembershipHandlerError::Decision(MembershipError::InvalidName) => {
+            invalid("Enter a name of 1 to 120 characters.")
+        }
+        MembershipHandlerError::Decision(MembershipError::Forbidden)
+        | MembershipHandlerError::NotFound => invalid(forbidden_message),
+        MembershipHandlerError::Conflict => ErrorData::invalid_params(
+            "The household changed. Refresh get_household_context and confirm the change again.",
+            Some(json!({"code": "HOUSEHOLD_REVISION_CHANGED"})),
+        ),
+        error => {
+            tracing::error!(?error, "Household name update failed");
+            ErrorData::internal_error("Could not update the name.", None)
+        }
+    }
 }
 
 fn arguments<T: DeserializeOwned>(input: Value) -> Result<T, ErrorData> {
@@ -1194,6 +1262,8 @@ mod tests {
     async fn settings_tools_share_web_category_and_schedule_rules() {
         use diesel_async::SimpleAsyncConnection;
         use horse_graphql_api::{MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
+        use household_application::household_query::HouseholdQuery;
+        use household_postgres::household_query::PostgresHouseholdQuery;
 
         let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
         horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
@@ -1220,7 +1290,9 @@ mod tests {
             .unwrap();
         }
 
-        let schema = Schema::build(QueryRoot, MutationRoot, SubscriptionRoot).finish();
+        let schema = Schema::build(QueryRoot, MutationRoot, SubscriptionRoot)
+            .data(Arc::new(PostgresHouseholdQuery::new(pool.clone())) as Arc<dyn HouseholdQuery>)
+            .finish();
         let (household, owner, member, category) = (
             Uuid::from_u128(1),
             Uuid::from_u128(2),
@@ -1346,6 +1418,66 @@ mod tests {
             Some(revision.as_str())
         );
         let stale = call(owner, tool, rename("Stale")).await.unwrap_err();
+        assert_eq!(stale.data.unwrap()["code"], "HOUSEHOLD_REVISION_CHANGED");
+
+        let context = [HouseholdContext {
+            household_id: household,
+            actor_id: member,
+            name: "Old cached name".into(),
+        }];
+        let listed_members = async || {
+            super::super::read_tools::execute(
+                &schema,
+                &pool,
+                &context,
+                super::super::read_tools::ReadParameters::Context,
+                json!({"household_id": household}).as_object().cloned(),
+            )
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap()
+        };
+        let before = listed_members().await;
+        let revision = before["household_revision"].as_str().unwrap();
+        assert_eq!(before["household"]["name"], "Family household");
+        assert_eq!(before["household_revision"], renamed["household_revision"]);
+        let member_node_id = encode(NodeKind::Member, member);
+        let member_name = |target| {
+            json!({
+                "household_id": household, "member_id": target,
+                "display_name": "  Household nickname  ", "expected_revision": revision,
+            })
+        };
+        let tool = ManagementTool::RenameHouseholdMember;
+        assert!(
+            call(
+                member,
+                tool,
+                member_name(encode(NodeKind::Member, owner).to_string()),
+            )
+            .await
+            .is_err()
+        );
+        let nickname = call(member, tool, member_name(member_node_id.to_string()))
+            .await
+            .unwrap();
+        assert_eq!(nickname["member_id"], member_node_id.as_str());
+        assert_eq!(nickname["display_name"], "Household nickname");
+        let after = listed_members().await;
+        assert_eq!(after["household_revision"], nickname["household_revision"]);
+        let new_name = after["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["member_id"] == member_node_id.as_str())
+            .unwrap();
+        assert_eq!(new_name["display_name"], "Household nickname");
+        assert_eq!(new_name["role"], "MEMBER");
+        assert_eq!(new_name["login_linked"], true);
+        let stale = call(owner, tool, member_name(member_node_id.to_string()))
+            .await
+            .unwrap_err();
         assert_eq!(stale.data.unwrap()["code"], "HOUSEHOLD_REVISION_CHANGED");
     }
 }

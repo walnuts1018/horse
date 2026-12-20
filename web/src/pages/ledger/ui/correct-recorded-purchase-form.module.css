@@ -239,3 +239,15 @@
   justify-self: start;
   min-block-size: 44px;
 }
+
+.measureInputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 0.5rem;
+}
+
+.measureInputs label {
+  display: grid;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}

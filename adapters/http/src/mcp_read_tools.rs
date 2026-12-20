@@ -46,7 +46,7 @@ pub(super) enum ReadParameters {
 pub(super) const READ_TOOLS: [ReadTool; 9] = [
     ReadTool {
         name: "get_household_context",
-        description: "List households visible to this user, or supply household_id for members, categories, burden defaults and their history, payment hints, and the current household_revision.",
+        description: "List households visible to this user, or supply household_id for members, categories, burden defaults and their history, payment hints, and the current household_revision. The top-level members and household_revision come from the same snapshot and can be used with rename_household_member.",
         parameters: ReadParameters::Context,
     },
     ReadTool {
@@ -491,9 +491,23 @@ pub(super) async fn execute(
                 ));
             }
             household["name"] = context["household_name"].clone();
+            if let Some(members) = context["members"].as_array() {
+                household["members"] = json!(
+                    members
+                        .iter()
+                        .map(|member| json!({
+                            "id": member["member_id"],
+                            "displayName": member["display_name"],
+                            "role": member["role"],
+                            "loginLinked": member["login_linked"],
+                        }))
+                        .collect::<Vec<_>>()
+                );
+            }
             omit_empty_legacy_context(&mut household);
             json!({ "household_id": id, "household": household,
                     "household_revision": context["household_revision"],
+                    "members": context["members"],
                     "viewer_role": context["viewer_role"],
                     "burden_defaults": context["burden_defaults"],
                     "payment_hints": context["payment_hints"] })
