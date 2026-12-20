@@ -458,36 +458,6 @@ export const ExcludeStatementLine: Story = {
       },
     });
   },
-  play: async ({ canvas, canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    const exclude = { name: "「駅前書店」の明細を照合から除外" };
-    await userEvent.click(await canvas.findByRole("button", exclude));
-    const dialog = within(await page.findByRole("dialog", { name: "照合から除外" }));
-    await expect(await dialog.findByText("駅前書店")).toBeVisible();
-    await userEvent.type(dialog.getByLabelText("除外の理由"), "購入対象外");
-    await userEvent.click(dialog.getByRole("button", { name: "除外する" }));
-    await expect(await canvas.findByText("一致候補がありません")).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "除外済み" }));
-    await expect(await canvas.findByText("駅前書店")).toBeVisible();
-    await expect(canvas.getByText("購入対象外")).toBeVisible();
-    await expect(canvas.queryByRole("button", exclude)).not.toBeInTheDocument();
-    await expect(canvas.queryByRole("button", { name: "照合・紐付け" })).not.toBeInTheDocument();
-
-    await userEvent.click(canvas.getByRole("button", { name: "照合済み" }));
-    const matched = within(await canvas.findByRole("region", { name: "照合済み" }));
-    await expect(await matched.findByText("照合先: 会計の中央薬局")).toBeVisible();
-    await userEvent.click(matched.getByRole("button", { name: "未照合に戻す" }));
-    const unlink = within(
-      await page.findByRole("alertdialog", { name: "この明細を未照合に戻しますか？" }),
-    );
-    await userEvent.click(unlink.getByRole("button", { name: "未照合に戻す" }));
-    await expect(await matched.findByText("該当する明細がありません。")).toBeVisible();
-    await expect(matched.queryByText("中央薬局", { exact: true })).not.toBeInTheDocument();
-
-    await userEvent.click(canvas.getByRole("button", { name: /^未照合$/u }));
-    await expect(await canvas.findByText("中央薬局", { exact: true })).toBeVisible();
-    await expect(canvas.queryByText("駅前書店", { exact: true })).not.toBeInTheDocument();
-  },
 };
 
 export const FilterPendingImpact: Story = {

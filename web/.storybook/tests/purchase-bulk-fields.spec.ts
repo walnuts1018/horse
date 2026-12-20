@@ -99,7 +99,7 @@ test("会計ごとに異なる項目を編集し、確認後にまとめて訂�
   await dialog.getByLabel("店舗", { exact: true }).fill("駅前食品店");
   await dialog.getByLabel("編集する会計").selectOption("story-purchase-a");
   await dialog.getByRole("button", { name: "食器用洗剤の品名を編集" }).click();
-  await dialog.getByLabel("食器用洗剤の品名").fill("台所用洗剤");
+  await dialog.getByRole("textbox", { name: "食器用洗剤の品名", exact: true }).fill("台所用洗剤");
   await dialog.getByLabel("訂正理由").fill("レシートと一致させる");
   await dialog.getByRole("button", { name: "2件の変更を確認" }).click();
   const approval = page.getByRole("dialog", { name: "一括訂正の確認" });

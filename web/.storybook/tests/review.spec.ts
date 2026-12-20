@@ -282,16 +282,41 @@ test("次のページを待たずに取引を確認でき、一括確定の対�
   await expect(page.getByRole("button", { name: "確定", exact: true })).toBeEnabled();
 });
 
-test("照合を解除した明細は照合済みから消えて未照合に戻る", async ({ page }) => {
+test("除外した明細は除外済みに残り、照合を解除した明細だけ未照合に戻る", async ({ page }) => {
   await page.goto(
     "/iframe.html?id=" +
       encodeURIComponent("画面-確認--exclude-statement-line") +
       "&viewMode=story",
   );
-  await expect(page.getByRole("button", { name: "未照合", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  const unmatched = page.getByRole("button", { name: "未照合", exact: true });
+  await expect(unmatched).toHaveAttribute("aria-pressed", "true");
+  const exclude = page.getByRole("button", { name: "「駅前書店」の明細を照合から除外" });
+  await exclude.click();
+  const exclusion = page.getByRole("dialog", { name: "照合から除外" });
+  await expect(exclusion.getByText("駅前書店", { exact: true })).toBeVisible();
+  await exclusion.getByLabel("除外の理由").fill("購入対象外");
+  await exclusion.getByRole("button", { name: "除外する", exact: true }).click();
+  await expect(exclusion).toBeHidden();
+  await expect(page.getByText("一致候補がありません")).toBeVisible();
+  await page.getByRole("button", { name: "除外済み", exact: true }).click();
+  const ignored = page.getByRole("region", { name: "除外済み" });
+  await expect(ignored.getByText("駅前書店", { exact: true })).toBeVisible();
+  await expect(ignored.getByText("購入対象外")).toBeVisible();
+  await expect(exclude).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "照合・紐付け" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "照合済み", exact: true }).click();
+  const matched = page.getByRole("region", { name: "照合済み" });
+  await expect(matched.getByText("照合先: 会計の中央薬局")).toBeVisible();
+  await matched.getByRole("button", { name: "未照合に戻す" }).click();
+  const unlink = page.getByRole("alertdialog", { name: "この明細を未照合に戻しますか？" });
+  await unlink.getByRole("button", { name: "未照合に戻す" }).click();
+  await expect(unlink).toBeHidden();
+  await expect(matched.getByText("該当する明細がありません。")).toBeVisible();
+  await expect(matched.getByText("中央薬局", { exact: true })).toHaveCount(0);
+
+  await unmatched.click();
+  await expect(unmatched).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("中央薬局", { exact: true })).toBeVisible();
   await expect(page.getByText("駅前書店", { exact: true })).toHaveCount(0);
 });
