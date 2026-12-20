@@ -52,9 +52,11 @@ const purchase: Purchase = {
 
 function CorrectionStory({
   withHistory = false,
+  closed = false,
   household = storyHousehold,
 }: {
   withHistory?: boolean;
+  closed?: boolean;
   household?: typeof storyHousehold;
 }) {
   const [open, setOpen] = useState(false);
@@ -78,7 +80,9 @@ function CorrectionStory({
                     },
                   ],
                 }
-              : purchase
+              : closed
+                ? { ...purchase, status: "CLOSED" }
+                : purchase
           }
           open={open}
           disabled={false}
@@ -114,6 +118,11 @@ export const Recorded: Story = {
             })
           : undefined,
     }),
+};
+
+export const ClosedPurchase: Story = {
+  ...Recorded,
+  args: { closed: true },
 };
 
 export const Detailed: Story = {

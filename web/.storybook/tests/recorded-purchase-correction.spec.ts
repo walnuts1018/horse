@@ -145,6 +145,26 @@ test("帳簿は調整後の負担と登録時の品目配分を区別する", as
   await expect(row.getByText(/負担 太郎 [¥￥]1,116/)).toBeVisible();
 });
 
+test("締め済み会計は品目取消の理由を確認でき、別の訂正は続けられる", async ({ page }) => {
+  const id = encodeURIComponent("画面-会計の訂正--closed-purchase");
+  await page.goto("/iframe.html?id=" + id + "&viewMode=story");
+  await page.getByRole("button", { name: "会計を訂正" }).click();
+  const editor = page.getByRole("dialog", { name: "会計の訂正", exact: true });
+  const cancellation = editor.locator("summary").filter({ hasText: "品目を取り消す" });
+  const blocked = editor.getByText("締め済みの期間のため、品目は取り消せません。");
+  await expect(blocked).toBeHidden();
+  await cancellation.focus();
+  await page.keyboard.press("Enter");
+  await expect(blocked).toBeVisible();
+  await cancellation.tap();
+  await expect(blocked).toBeHidden();
+  await expect(editor.getByRole("button", { name: "取消内容を確認" })).toHaveCount(0);
+  await editor.getByLabel("訂正後の合計").fill("120");
+  await editor.getByLabel("訂正理由").fill("実際の支払額を訂正");
+  await editor.getByRole("button", { name: "確認", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "訂正内容の確認" })).toBeVisible();
+});
+
 test("確定品目の取消は対象・合計・精算への影響を示し、確認するまで適用しない", async ({ page }) => {
   const id = encodeURIComponent("画面-会計の訂正--detailed");
   await page.goto("/iframe.html?id=" + id + "&viewMode=story");
