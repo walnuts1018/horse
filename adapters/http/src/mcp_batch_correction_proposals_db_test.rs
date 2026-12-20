@@ -173,6 +173,20 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     assert_eq!(before.member_amounts[&member_id], 800);
     assert_eq!(before.member_amounts[&other], 100);
 
+    let direct = json!({
+        "household_id":household_id,
+        "corrections":[{
+            "purchase_id":adjusted_purchase,"expected_revision":1,
+            "occurred_at":"2026-01-09T16:00:00Z"
+        }]
+    });
+    let redirected =
+        super::super::timestamp_corrections::run(&pool, &households, direct.as_object().cloned())
+            .await
+            .unwrap_err();
+    assert!(redirected.message.contains("time_only"));
+
+
     let mut time_input = json!({
         "household_id":household_id,
         "idempotency_key":"correct-time-only",

@@ -21,7 +21,7 @@ pub(super) const NAME: &str = "correct_purchase_timestamps";
 pub(super) fn tool() -> Tool {
     Tool::new(
         NAME,
-        "Correct only the time of confirmed purchases, within each purchase's existing Tokyo date. The timestamp must not be in the future. The purchase amounts, payers, allocations, and settlement cannot be edited through this tool. Show the planned timestamp changes for approval in the MCP client.",
+        "Correct only the time of confirmed purchases, within each purchase's existing Tokyo date. The timestamp must not be in the future. The purchase amounts, payers, allocations, and settlement cannot be edited through this tool. Show the planned timestamp changes for approval in the MCP client. For purchases with recorded adjustments, use update_purchase with intent propose_correction and time_only true, then preview and approve the proposal.",
         Arc::new(Map::from_iter([
             ("type".into(), json!("object")),
             ("additionalProperties".into(), json!(false)),
@@ -140,6 +140,10 @@ fn mcp_error(error: Error) -> ErrorData {
         Error::Conflict => ErrorData::invalid_params(
             "A purchase revision changed. Reload the selected purchases. Nothing was changed by this request.",
             Some(json!({"code":"REVISION_CONFLICT"})),
+        ),
+        Error::AdjustedPurchase => ErrorData::invalid_params(
+            "A selected purchase has recorded adjustments. Use update_purchase with intent propose_correction and time_only true, then preview the proposal and apply it after approval. Nothing was changed.",
+            Some(json!({"code":"UNSAFE_TIMESTAMP_CHANGE"})),
         ),
         Error::UnsafeChange => ErrorData::invalid_params(
             "Time-only changes must stay within the existing Tokyo purchase date, cannot be in the future, and cannot alter financial history or settlement. Nothing was changed.",

@@ -33,6 +33,7 @@ pub enum Error {
     Forbidden,
     Conflict,
     UnsafeChange,
+    AdjustedPurchase,
     Persistence,
 }
 
@@ -64,6 +65,8 @@ struct Purchase {
     recorded: bool,
     #[diesel(sql_type = Bool)]
     supports_timestamp_change: bool,
+    #[diesel(sql_type = Bool)]
+    has_adjustments: bool,
 }
 
 #[derive(QueryableByName)]
@@ -169,9 +172,9 @@ async fn correct_one(
                                  WHERE j.household_id = p.household_id AND j.source_id = p.id)
                 AND NOT EXISTS (SELECT 1 FROM purchase_corrections c
                                  WHERE c.household_id = p.household_id AND c.purchase_id = p.id)
-                AND NOT EXISTS (SELECT 1 FROM recorded_purchase_adjustments a
-                                 WHERE a.household_id = p.household_id AND a.purchase_id = p.id)
-               ) AS supports_timestamp_change
+               ) AS supports_timestamp_change,
+               EXISTS (SELECT 1 FROM recorded_purchase_adjustments a
+                       WHERE a.household_id = p.household_id AND a.purchase_id = p.id) AS has_adjustments
         FROM purchases p WHERE p.household_id = $1 AND p.id = $2 FOR UPDATE OF p
     ",
     )
@@ -214,6 +217,9 @@ async fn correct_one(
     }
     if row.revision != request.expected_revision || !row.recorded {
         return Err(reject(Error::Conflict));
+    }
+    if row.has_adjustments {
+        return Err(reject(Error::AdjustedPurchase));
     }
     let local = row.occurred_at.with_timezone(&TOKYO_OFFSET).date_naive();
     if !row.supports_timestamp_change
