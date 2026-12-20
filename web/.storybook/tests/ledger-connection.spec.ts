@@ -34,9 +34,13 @@ const ledgerStory = (name: string) =>
 
 test("絞り込みに一致しない会計を直リンクで開き、条件を保って戻る", async ({ page }) => {
   await page.goto(ledgerStory("direct-purchase"));
-  await expect(page.getByText("食器用洗剤", { exact: true })).toBeVisible();
+  const linked = page.getByRole("region", { name: "リンク先の会計" });
+  const list = page.getByRole("region", { name: "帳簿一覧" });
+  await expect(linked.getByText("食器用洗剤", { exact: true })).toBeVisible();
+  await expect(list.getByRole("button", { name: /^駅前スーパー/ })).toBeVisible();
+  await expect(list.getByRole("button", { name: /^ドラッグストア/ })).toHaveCount(0);
   await expect(page.getByRole("searchbox", { name: "店名・品名で検索" })).toHaveValue("牛乳");
-  await page.getByRole("button", { name: "帳簿一覧に戻る" }).press("Enter");
+  await linked.getByRole("button", { name: "帳簿一覧に戻る" }).press("Enter");
   await expect(page.getByText("食器用洗剤", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "帳簿一覧" })).toBeFocused();
   await expect(page.getByRole("button", { name: /^駅前スーパー/ })).toBeVisible();

@@ -164,7 +164,6 @@ export function LedgerPurchasesList({
   const inReviewQueue = filters.reviewStatusFilter === "PENDING";
   const reviewComplete = inReviewQueue && lastReview?.purchaseId === expanded && !visibleExpanded;
   const detachedPurchase = reviewComplete ? null : linkedPurchase.purchase;
-  const displayedPurchases = detachedPurchase ? [detachedPurchase, ...purchases] : purchases;
   const openedPurchase = purchases.find(({ id }) => id === expanded) ?? detachedPurchase;
   const openedId = openedPurchase?.id;
   const detachedId = detachedPurchase?.id;
@@ -273,6 +272,379 @@ export function LedgerPurchasesList({
   });
   const selectablePurchaseIds = new Set(visibleSelectablePurchaseIds);
   const selectingItems = selectionMode?.kind === "items";
+  const renderPurchase = (purchase: Purchase, detached = false) => (
+    <div
+      key={purchase.id}
+      className={`ledger-entry ${expanded === purchase.id ? "ledger-expanded" : ""}`}
+    >
+      <PurchaseOverview
+        purchase={purchase}
+        members={household.members}
+        expanded={expanded === purchase.id}
+        toggleRef={expanded === purchase.id ? expandedToggle : undefined}
+        detailsId={`ledger-purchase-detail-${purchase.id}`}
+        selecting={!detached && selectingPurchases}
+        selection={
+          !detached && selectingPurchases && selectablePurchaseIds.has(purchase.id)
+            ? {
+                checked: purchaseBulkEdit.selectedPurchases.has(purchase.id),
+                disabled: purchaseBulkEdit.pending,
+                onChange: (withRange) =>
+                  purchaseBulkEdit.selectPurchase(
+                    visibleSelectablePurchaseIds,
+                    purchase.id,
+                    withRange || selectionMode.range,
+                  ),
+              }
+            : undefined
+        }
+        onToggle={() => void openPurchase(expanded === purchase.id ? "" : purchase.id)}
+      />
+      {expanded === purchase.id && (
+        <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>
+          {detachedId === purchase.id && (
+            <button className="text-button" type="button" onClick={() => void openPurchase("")}>
+              帳簿一覧に戻る
+            </button>
+          )}
+          <div className="ledger-purchase-columns">
+            <div className="ledger-purchase-items">
+              <div className="ledger-purchase-detail-heading">
+                <h3>{purchase.effectiveSettlement ? "登録時の品目" : "品目"}</h3>
+                {purchase.origin === "AI" && <small>AI入力</small>}
+              </div>
+              <PurchaseOriginalAllocation purchase={purchase} members={household.members} />
+              {purchase.payer &&
+                purchase.status === "DRAFT" &&
+                purchase.reviewStatus === "PENDING" &&
+                (editingPending === purchase.id ? (
+                  <EditPendingPurchaseForm
+                    key={purchase.id}
+                    household={household}
+                    purchase={purchase}
+                    linkedItems={
+                      new Set(purchaseEvidence.flatMap(({ itemId }) => (itemId ? [itemId] : [])))
+                    }
+                    onDirty={() => setEditingRecordedDirty(true)}
+                    onCancel={() => void discardRecordedEdit()}
+                    onSaved={async () => {
+                      setEditingRecordedDirty(false);
+                      setEditingPending(null);
+                      await refresh();
+                    }}
+                  />
+                ) : (
+                  <button
+                    className="text-button"
+                    type="button"
+                    disabled={memoEditingId !== null}
+                    onClick={() => setEditingPending(purchase.id)}
+                  >
+                    買い物を編集
+                  </button>
+                ))}
+              {editing === purchase.id && purchaseDraft ? (
+                <PurchaseEditForm
+                  purchase={purchase}
+                  draft={purchaseDraft}
+                  itemDrafts={itemDrafts}
+                  accounts={household.accounts}
+                  saveState={purchaseSaveState}
+                  onChange={updatePurchaseDraft}
+                  onCancel={cancelEditing}
+                  onSave={savePurchase}
+                >
+                  <div className="purchase-edit-items">
+                    {purchase.items.map((item, index) => (
+                      <fieldset className="expanded-item-editor" key={item.id}>
+                        <legend>{`品目 ${index + 1}`}</legend>
+                        <PurchaseItemEditor
+                          item={item}
+                          draft={itemDrafts[item.id]}
+                          household={household}
+                          merchant={purchaseDraft.merchant}
+                          catalog={catalog}
+                          onChange={(updates) => updateItemDraft(item.id, updates)}
+                        />
+                      </fieldset>
+                    ))}
+                  </div>
+                </PurchaseEditForm>
+              ) : !purchase.payer && purchase.reviewStatus !== "REJECTED" ? (
+                <button
+                  className="text-button"
+                  type="button"
+                  disabled={memoEditingId !== null}
+                  onClick={() => startEditing(purchase)}
+                >
+                  買い物を編集
+                </button>
+              ) : null}
+              {purchase.payer && purchase.reviewStatus === "CONFIRMED" && (
+                <CorrectRecordedPurchaseForm
+                  key={purchase.id}
+                  household={household}
+                  purchase={purchase}
+                  open={adjusting === purchase.id}
+                  disabled={memoEditingId !== null}
+                  onOpen={() => setAdjusting(purchase.id)}
+                  onDirty={() => setEditingRecordedDirty(true)}
+                  onCancel={() => {
+                    setEditingRecordedDirty(false);
+                    setAdjusting(null);
+                  }}
+                  onSaved={async () => {
+                    setEditingRecordedDirty(false);
+                    setAdjusting(null);
+                    await refresh();
+                  }}
+                />
+              )}
+              {!selectionMode && (
+                <PurchaseRemovalAction
+                  householdId={household.id}
+                  purchase={purchase}
+                  disabled={
+                    memoEditingId !== null ||
+                    adjusting !== null ||
+                    editingPending !== null ||
+                    editing !== null
+                  }
+                  onRemoved={(restoreRevision) => {
+                    setRemoval({
+                      purchaseId: purchase.id,
+                      householdId: household.id,
+                      restoreRevision,
+                      restoreKey: makeIdempotencyKey(),
+                    });
+                    setRemovalError("");
+                    onFiltersChange({ purchaseId: "" });
+                    void refreshAfterRemoval();
+                  }}
+                />
+              )}
+              {(purchase.recordedAdjustments ?? []).map((adjustment) => (
+                <div className="purchase-correction-entry" key={adjustment.id}>
+                  <span>{adjustment.reason}</span>
+                  <b>{formatYen(adjustment.amountDeltaYen)}</b>
+                  <time dateTime={adjustment.occurredAt}>
+                    {formatTokyoDateTimeLocal(adjustment.occurredAt).slice(0, 10)}
+                  </time>
+                </div>
+              ))}
+              {(purchase.corrections ?? []).map((correction) => (
+                <div className="purchase-correction-entry" key={correction.id}>
+                  <span>
+                    {correction.__typename === "PurchaseItemCorrection" ? "品目返品" : "購入訂正"}
+                  </span>
+                  <b className={correction.amountDeltaYen < 0 ? "settlement-credit" : undefined}>
+                    {formatYen(correction.amountDeltaYen)}
+                  </b>
+                  <small>{correction.reason}</small>
+                </div>
+              ))}
+              {correctionPages[purchase.id]?.loading && <small>訂正履歴を取得中</small>}
+              {(() => {
+                const correctionPage = correctionPages[purchase.id];
+                if (!correctionPage) return null;
+                return (
+                  <>
+                    {correctionPage.error && (
+                      <>
+                        <InlineError message={correctionPage.error} />
+                        <button
+                          className="text-button"
+                          type="button"
+                          disabled={correctionPage.loading}
+                          onClick={() => void loadCorrections(purchase.id)}
+                        >
+                          再試行
+                        </button>
+                      </>
+                    )}
+                    {correctionPage.hasNextPage && (
+                      <button
+                        className="text-button"
+                        type="button"
+                        disabled={correctionPage.loading}
+                        onClick={() =>
+                          void loadCorrections(purchase.id, correctionPage.after ?? undefined)
+                        }
+                      >
+                        {correctionPage.loading ? "読み込み中" : "過去の訂正を読み込む"}
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+              {!selectingPurchases &&
+                editing !== purchase.id &&
+                (selectingItems ||
+                  (canSelectLedgerItems(purchase) && purchase.items.length > 0)) && (
+                  <LedgerSelectionControls
+                    active={selectingItems}
+                    count={ledgerItemBulkEdit.selectedCount}
+                    unit="品目"
+                    label="品目をまとめて選択"
+                    range={selectionMode?.range ?? false}
+                    rangeAvailable={purchase.items.length > 1}
+                    busy={bulkPending || purchaseBulkEdit.pending}
+                    onToggle={() =>
+                      onSelectionModeChange(
+                        selectingItems ? null : { kind: "items", purchaseId: purchase.id },
+                      )
+                    }
+                    onToggleRange={onSelectionRangeChange}
+                    onClear={ledgerItemBulkEdit.clearSelection}
+                  />
+                )}
+              {editing !== purchase.id &&
+                purchase.items.map((item) => (
+                  <div
+                    className={`expanded-item ${highlightedEvidenceItem === item.id ? "evidence-item-highlighted" : ""}`}
+                    key={item.id}
+                    data-selecting={selectingItems || undefined}
+                  >
+                    {selectingItems && canSelectLedgerItems(purchase) && (
+                      <label className="ledger-item-select-control">
+                        <input
+                          type="checkbox"
+                          aria-label={`${item.name}を選択`}
+                          checked={selectedItems.has(item.id)}
+                          onChange={(event) =>
+                            toggleSelection(
+                              `purchase:${purchase.id}`,
+                              purchase.items.map((visibleItem) => visibleItem.id),
+                              item.id,
+                              selectionMode.range ||
+                                (event.nativeEvent instanceof MouseEvent &&
+                                  event.nativeEvent.shiftKey),
+                            )
+                          }
+                          disabled={bulkPending}
+                        />
+                      </label>
+                    )}
+                    <span className="expanded-item-name">
+                      {item.name}
+                      {purchase.recordedAdjustments?.some(
+                        ({ cancelledItemId }) => cancelledItemId === item.id,
+                      ) && <small> 取消済み</small>}
+                    </span>
+                    <span className="expanded-item-category">
+                      {categories.find((category) => category.id === item.categoryId)?.label ??
+                        "未分類"}
+                    </span>
+                    <b>{formatYen(item.amountYen)}</b>
+                    <span className="expanded-item-allocation">
+                      {purchase.payer
+                        ? item.memberAllocations
+                            ?.map(({ memberId, amountYen }) => {
+                              const name =
+                                household.members.find(({ id }) => id === memberId)?.displayName ??
+                                "メンバー";
+                              return `${name} ${formatYen(amountYen)}`;
+                            })
+                            .join(" / ")
+                        : item.allocations.length === 1 && item.allocations[0]
+                          ? item.allocations[0].poolName
+                          : item.allocations
+                              .map((allocation) => `${allocation.poolName} ${allocation.weight}`)
+                              .join(" / ")}
+                    </span>
+                    {item.tags.length > 0 && (
+                      <span className="item-tag-list">
+                        {item.tags.map((tag) => (
+                          <i key={tag.id}>{tag.name}</i>
+                        ))}
+                      </span>
+                    )}
+                    {!purchase.payer &&
+                      purchase.reviewStatus !== "REJECTED" &&
+                      (correctionTarget?.purchaseId === purchase.id &&
+                      correctionTarget.itemId === item.id ? (
+                        <PurchaseCorrection
+                          householdId={household.id}
+                          accounts={household.accounts}
+                          purchase={purchase}
+                          item={item}
+                          onCancel={() => setCorrectionTarget(null)}
+                          onSaved={async () => {
+                            setCorrectionTarget(null);
+                            await refresh();
+                          }}
+                        />
+                      ) : (
+                        <button
+                          className="text-button correction-trigger"
+                          type="button"
+                          aria-label={`${item.name}の返品を記録`}
+                          disabled={getRemainingRefundAmount(item) <= 0}
+                          onClick={() => startCorrection(purchase, item)}
+                        >
+                          返品
+                        </button>
+                      ))}
+                  </div>
+                ))}
+            </div>
+            <PurchaseEvidence
+              purchase={purchase}
+              members={household.members}
+              evidence={purchaseEvidence}
+              error={evidenceError}
+              highlightedItemId={highlightedEvidenceItem}
+              onHighlightItem={setHighlightedEvidenceItem}
+              memoEditingId={memoEditingId}
+              onMemoEditingChange={setMemoEditingId}
+              onMemoSaved={updateMemo}
+              onRationaleSaved={updateRationale}
+            />
+          </div>
+          {purchase.reviewStatus === "PENDING" && purchase.status !== "CLOSED" && (
+            <PurchaseReviewActions
+              purchase={purchase}
+              members={household.members}
+              disabled={
+                editing === purchase.id ||
+                editingPending === purchase.id ||
+                postingPurchase === purchase.id ||
+                purchaseBulkEdit.pending ||
+                bulkPending ||
+                memoEditingId !== null
+              }
+              onReviewed={refresh}
+              onDecisionSaved={(decision) => {
+                if (!inReviewQueue) return;
+                const index = pendingPurchases.findIndex(({ id }) => id === purchase.id);
+                setLastReview({
+                  purchaseId: purchase.id,
+                  nextId: pendingPurchases.at(index + 1)?.id,
+                  decision,
+                });
+              }}
+              refreshError={refreshError}
+              refreshing={refreshing}
+            />
+          )}
+          {purchase.status === "DRAFT" &&
+            purchase.reviewStatus !== "PENDING" &&
+            purchase.reviewStatus !== "REJECTED" && (
+              <section className="ledger-purchase-actions">
+                <button
+                  className="button button-primary"
+                  type="button"
+                  disabled={postingPurchase === purchase.id || memoEditingId !== null}
+                  onClick={() => void postDraftPurchase(purchase)}
+                >
+                  {postingPurchase === purchase.id ? "記録しています" : "支出に記録"}
+                </button>
+              </section>
+            )}
+        </div>
+      )}
+    </div>
+  );
   return (
     <>
       {currentRemoval && (
@@ -343,21 +715,26 @@ export function LedgerPurchasesList({
           </button>
         </div>
       )}
+      {detachedPurchase && (
+        <section className="panel ledger-list" aria-label="リンク先の会計">
+          {renderPurchase(detachedPurchase, true)}
+        </section>
+      )}
       <section
         ref={listRegion}
         aria-label="帳簿一覧"
         tabIndex={-1}
         className={
-          displayedPurchases.length === 0 && !loadingFirstPage ? "ledger-list" : "panel ledger-list"
+          purchases.length === 0 && !loadingFirstPage ? "ledger-list" : "panel ledger-list"
         }
       >
-        {displayedPurchases.length === 0 && loadingFirstPage ? (
+        {purchases.length === 0 && loadingFirstPage ? (
           <div className="skeleton-list">
             <i />
             <i />
             <i />
           </div>
-        ) : displayedPurchases.length === 0 ? (
+        ) : purchases.length === 0 ? (
           <div className="panel empty-state">
             <p style={{ margin: 0 }}>
               {inReviewQueue && !refreshError && !hasNextPage
@@ -377,397 +754,7 @@ export function LedgerPurchasesList({
             ) : null}
           </div>
         ) : (
-          displayedPurchases.map((purchase) => (
-            <div
-              key={purchase.id}
-              className={`ledger-entry ${expanded === purchase.id ? "ledger-expanded" : ""}`}
-            >
-              <PurchaseOverview
-                purchase={purchase}
-                members={household.members}
-                expanded={expanded === purchase.id}
-                toggleRef={expanded === purchase.id ? expandedToggle : undefined}
-                detailsId={`ledger-purchase-detail-${purchase.id}`}
-                selecting={selectingPurchases}
-                selection={
-                  selectingPurchases && selectablePurchaseIds.has(purchase.id)
-                    ? {
-                        checked: purchaseBulkEdit.selectedPurchases.has(purchase.id),
-                        disabled: purchaseBulkEdit.pending,
-                        onChange: (withRange) =>
-                          purchaseBulkEdit.selectPurchase(
-                            visibleSelectablePurchaseIds,
-                            purchase.id,
-                            withRange || selectionMode.range,
-                          ),
-                      }
-                    : undefined
-                }
-                onToggle={() => void openPurchase(expanded === purchase.id ? "" : purchase.id)}
-              />
-              {expanded === purchase.id && (
-                <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>
-                  {detachedId === purchase.id && (
-                    <button
-                      className="text-button"
-                      type="button"
-                      onClick={() => void openPurchase("")}
-                    >
-                      帳簿一覧に戻る
-                    </button>
-                  )}
-                  <div className="ledger-purchase-columns">
-                    <div className="ledger-purchase-items">
-                      <div className="ledger-purchase-detail-heading">
-                        <h3>{purchase.effectiveSettlement ? "登録時の品目" : "品目"}</h3>
-                        {purchase.origin === "AI" && <small>AI入力</small>}
-                      </div>
-                      <PurchaseOriginalAllocation purchase={purchase} members={household.members} />
-                      {purchase.payer &&
-                        purchase.status === "DRAFT" &&
-                        purchase.reviewStatus === "PENDING" &&
-                        (editingPending === purchase.id ? (
-                          <EditPendingPurchaseForm
-                            key={purchase.id}
-                            household={household}
-                            purchase={purchase}
-                            linkedItems={
-                              new Set(
-                                purchaseEvidence.flatMap(({ itemId }) => (itemId ? [itemId] : [])),
-                              )
-                            }
-                            onDirty={() => setEditingRecordedDirty(true)}
-                            onCancel={() => void discardRecordedEdit()}
-                            onSaved={async () => {
-                              setEditingRecordedDirty(false);
-                              setEditingPending(null);
-                              await refresh();
-                            }}
-                          />
-                        ) : (
-                          <button
-                            className="text-button"
-                            type="button"
-                            disabled={memoEditingId !== null}
-                            onClick={() => setEditingPending(purchase.id)}
-                          >
-                            買い物を編集
-                          </button>
-                        ))}
-                      {editing === purchase.id && purchaseDraft ? (
-                        <PurchaseEditForm
-                          purchase={purchase}
-                          draft={purchaseDraft}
-                          itemDrafts={itemDrafts}
-                          accounts={household.accounts}
-                          saveState={purchaseSaveState}
-                          onChange={updatePurchaseDraft}
-                          onCancel={cancelEditing}
-                          onSave={savePurchase}
-                        >
-                          <div className="purchase-edit-items">
-                            {purchase.items.map((item, index) => (
-                              <fieldset className="expanded-item-editor" key={item.id}>
-                                <legend>{`品目 ${index + 1}`}</legend>
-                                <PurchaseItemEditor
-                                  item={item}
-                                  draft={itemDrafts[item.id]}
-                                  household={household}
-                                  merchant={purchaseDraft.merchant}
-                                  catalog={catalog}
-                                  onChange={(updates) => updateItemDraft(item.id, updates)}
-                                />
-                              </fieldset>
-                            ))}
-                          </div>
-                        </PurchaseEditForm>
-                      ) : !purchase.payer && purchase.reviewStatus !== "REJECTED" ? (
-                        <button
-                          className="text-button"
-                          type="button"
-                          disabled={memoEditingId !== null}
-                          onClick={() => startEditing(purchase)}
-                        >
-                          買い物を編集
-                        </button>
-                      ) : null}
-                      {purchase.payer && purchase.reviewStatus === "CONFIRMED" && (
-                        <CorrectRecordedPurchaseForm
-                          key={purchase.id}
-                          household={household}
-                          purchase={purchase}
-                          open={adjusting === purchase.id}
-                          disabled={memoEditingId !== null}
-                          onOpen={() => setAdjusting(purchase.id)}
-                          onDirty={() => setEditingRecordedDirty(true)}
-                          onCancel={() => {
-                            setEditingRecordedDirty(false);
-                            setAdjusting(null);
-                          }}
-                          onSaved={async () => {
-                            setEditingRecordedDirty(false);
-                            setAdjusting(null);
-                            await refresh();
-                          }}
-                        />
-                      )}
-                      {!selectionMode && (
-                        <PurchaseRemovalAction
-                          householdId={household.id}
-                          purchase={purchase}
-                          disabled={
-                            memoEditingId !== null ||
-                            adjusting !== null ||
-                            editingPending !== null ||
-                            editing !== null
-                          }
-                          onRemoved={(restoreRevision) => {
-                            setRemoval({
-                              purchaseId: purchase.id,
-                              householdId: household.id,
-                              restoreRevision,
-                              restoreKey: makeIdempotencyKey(),
-                            });
-                            setRemovalError("");
-                            onFiltersChange({ purchaseId: "" });
-                            void refreshAfterRemoval();
-                          }}
-                        />
-                      )}
-                      {(purchase.recordedAdjustments ?? []).map((adjustment) => (
-                        <div className="purchase-correction-entry" key={adjustment.id}>
-                          <span>{adjustment.reason}</span>
-                          <b>{formatYen(adjustment.amountDeltaYen)}</b>
-                          <time dateTime={adjustment.occurredAt}>
-                            {formatTokyoDateTimeLocal(adjustment.occurredAt).slice(0, 10)}
-                          </time>
-                        </div>
-                      ))}
-                      {(purchase.corrections ?? []).map((correction) => (
-                        <div className="purchase-correction-entry" key={correction.id}>
-                          <span>
-                            {correction.__typename === "PurchaseItemCorrection"
-                              ? "品目返品"
-                              : "購入訂正"}
-                          </span>
-                          <b
-                            className={
-                              correction.amountDeltaYen < 0 ? "settlement-credit" : undefined
-                            }
-                          >
-                            {formatYen(correction.amountDeltaYen)}
-                          </b>
-                          <small>{correction.reason}</small>
-                        </div>
-                      ))}
-                      {correctionPages[purchase.id]?.loading && <small>訂正履歴を取得中</small>}
-                      {(() => {
-                        const correctionPage = correctionPages[purchase.id];
-                        if (!correctionPage) return null;
-                        return (
-                          <>
-                            {correctionPage.error && (
-                              <>
-                                <InlineError message={correctionPage.error} />
-                                <button
-                                  className="text-button"
-                                  type="button"
-                                  disabled={correctionPage.loading}
-                                  onClick={() => void loadCorrections(purchase.id)}
-                                >
-                                  再試行
-                                </button>
-                              </>
-                            )}
-                            {correctionPage.hasNextPage && (
-                              <button
-                                className="text-button"
-                                type="button"
-                                disabled={correctionPage.loading}
-                                onClick={() =>
-                                  void loadCorrections(
-                                    purchase.id,
-                                    correctionPage.after ?? undefined,
-                                  )
-                                }
-                              >
-                                {correctionPage.loading ? "読み込み中" : "過去の訂正を読み込む"}
-                              </button>
-                            )}
-                          </>
-                        );
-                      })()}
-                      {!selectingPurchases &&
-                        editing !== purchase.id &&
-                        (selectingItems ||
-                          (canSelectLedgerItems(purchase) && purchase.items.length > 0)) && (
-                          <LedgerSelectionControls
-                            active={selectingItems}
-                            count={ledgerItemBulkEdit.selectedCount}
-                            unit="品目"
-                            label="品目をまとめて選択"
-                            range={selectionMode?.range ?? false}
-                            rangeAvailable={purchase.items.length > 1}
-                            busy={bulkPending || purchaseBulkEdit.pending}
-                            onToggle={() =>
-                              onSelectionModeChange(
-                                selectingItems ? null : { kind: "items", purchaseId: purchase.id },
-                              )
-                            }
-                            onToggleRange={onSelectionRangeChange}
-                            onClear={ledgerItemBulkEdit.clearSelection}
-                          />
-                        )}
-                      {editing !== purchase.id &&
-                        purchase.items.map((item) => (
-                          <div
-                            className={`expanded-item ${highlightedEvidenceItem === item.id ? "evidence-item-highlighted" : ""}`}
-                            key={item.id}
-                            data-selecting={selectingItems || undefined}
-                          >
-                            {selectingItems && canSelectLedgerItems(purchase) && (
-                              <label className="ledger-item-select-control">
-                                <input
-                                  type="checkbox"
-                                  aria-label={`${item.name}を選択`}
-                                  checked={selectedItems.has(item.id)}
-                                  onChange={(event) =>
-                                    toggleSelection(
-                                      `purchase:${purchase.id}`,
-                                      purchase.items.map((visibleItem) => visibleItem.id),
-                                      item.id,
-                                      selectionMode.range ||
-                                        (event.nativeEvent instanceof MouseEvent &&
-                                          event.nativeEvent.shiftKey),
-                                    )
-                                  }
-                                  disabled={bulkPending}
-                                />
-                              </label>
-                            )}
-                            <span className="expanded-item-name">
-                              {item.name}
-                              {purchase.recordedAdjustments?.some(
-                                ({ cancelledItemId }) => cancelledItemId === item.id,
-                              ) && <small> 取消済み</small>}
-                            </span>
-                            <span className="expanded-item-category">
-                              {categories.find((category) => category.id === item.categoryId)
-                                ?.label ?? "未分類"}
-                            </span>
-                            <b>{formatYen(item.amountYen)}</b>
-                            <span className="expanded-item-allocation">
-                              {purchase.payer
-                                ? item.memberAllocations
-                                    ?.map(({ memberId, amountYen }) => {
-                                      const name =
-                                        household.members.find(({ id }) => id === memberId)
-                                          ?.displayName ?? "メンバー";
-                                      return `${name} ${formatYen(amountYen)}`;
-                                    })
-                                    .join(" / ")
-                                : item.allocations.length === 1 && item.allocations[0]
-                                  ? item.allocations[0].poolName
-                                  : item.allocations
-                                      .map(
-                                        (allocation) =>
-                                          `${allocation.poolName} ${allocation.weight}`,
-                                      )
-                                      .join(" / ")}
-                            </span>
-                            {item.tags.length > 0 && (
-                              <span className="item-tag-list">
-                                {item.tags.map((tag) => (
-                                  <i key={tag.id}>{tag.name}</i>
-                                ))}
-                              </span>
-                            )}
-                            {!purchase.payer &&
-                              purchase.reviewStatus !== "REJECTED" &&
-                              (correctionTarget?.purchaseId === purchase.id &&
-                              correctionTarget.itemId === item.id ? (
-                                <PurchaseCorrection
-                                  householdId={household.id}
-                                  accounts={household.accounts}
-                                  purchase={purchase}
-                                  item={item}
-                                  onCancel={() => setCorrectionTarget(null)}
-                                  onSaved={async () => {
-                                    setCorrectionTarget(null);
-                                    await refresh();
-                                  }}
-                                />
-                              ) : (
-                                <button
-                                  className="text-button correction-trigger"
-                                  type="button"
-                                  aria-label={`${item.name}の返品を記録`}
-                                  disabled={getRemainingRefundAmount(item) <= 0}
-                                  onClick={() => startCorrection(purchase, item)}
-                                >
-                                  返品
-                                </button>
-                              ))}
-                          </div>
-                        ))}
-                    </div>
-                    <PurchaseEvidence
-                      purchase={purchase}
-                      members={household.members}
-                      evidence={purchaseEvidence}
-                      error={evidenceError}
-                      highlightedItemId={highlightedEvidenceItem}
-                      onHighlightItem={setHighlightedEvidenceItem}
-                      memoEditingId={memoEditingId}
-                      onMemoEditingChange={setMemoEditingId}
-                      onMemoSaved={updateMemo}
-                      onRationaleSaved={updateRationale}
-                    />
-                  </div>
-                  {purchase.reviewStatus === "PENDING" && purchase.status !== "CLOSED" && (
-                    <PurchaseReviewActions
-                      purchase={purchase}
-                      members={household.members}
-                      disabled={
-                        editing === purchase.id ||
-                        editingPending === purchase.id ||
-                        postingPurchase === purchase.id ||
-                        purchaseBulkEdit.pending ||
-                        bulkPending ||
-                        memoEditingId !== null
-                      }
-                      onReviewed={refresh}
-                      onDecisionSaved={(decision) => {
-                        if (!inReviewQueue) return;
-                        const index = pendingPurchases.findIndex(({ id }) => id === purchase.id);
-                        setLastReview({
-                          purchaseId: purchase.id,
-                          nextId: pendingPurchases.at(index + 1)?.id,
-                          decision,
-                        });
-                      }}
-                      refreshError={refreshError}
-                      refreshing={refreshing}
-                    />
-                  )}
-                  {purchase.status === "DRAFT" &&
-                    purchase.reviewStatus !== "PENDING" &&
-                    purchase.reviewStatus !== "REJECTED" && (
-                      <section className="ledger-purchase-actions">
-                        <button
-                          className="button button-primary"
-                          type="button"
-                          disabled={postingPurchase === purchase.id || memoEditingId !== null}
-                          onClick={() => void postDraftPurchase(purchase)}
-                        >
-                          {postingPurchase === purchase.id ? "記録しています" : "支出に記録"}
-                        </button>
-                      </section>
-                    )}
-                </div>
-              )}
-            </div>
-          ))
+          purchases.map((purchase) => renderPurchase(purchase))
         )}
       </section>
       {subscriptionError && (
