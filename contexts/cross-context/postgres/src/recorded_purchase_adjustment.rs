@@ -337,18 +337,20 @@ impl BurdenAdjustment {
             .chain(self.after.members.keys())
             .collect::<std::collections::BTreeSet<_>>();
         let mut result = proposed.clone();
-        result["effectiveBurdenChanges"] = serde_json::json!(members
-            .into_iter()
-            .map(|id| {
-                let member_id = id.to_string();
-                serde_json::json!({
-                    "memberId":member_id,
-                    "displayName":names.get(&member_id).map_or("Member", String::as_str),
-                    "beforeYen":self.before.members.get(id).copied().unwrap_or(0),
-                    "afterYen":self.after.members.get(id).copied().unwrap_or(0),
+        result["effectiveBurdenChanges"] = serde_json::json!(
+            members
+                .into_iter()
+                .map(|id| {
+                    let member_id = id.to_string();
+                    serde_json::json!({
+                        "memberId":member_id,
+                        "displayName":names.get(&member_id).map_or("Member", String::as_str),
+                        "beforeYen":self.before.members.get(id).copied().unwrap_or(0),
+                        "afterYen":self.after.members.get(id).copied().unwrap_or(0),
+                    })
                 })
-            })
-            .collect::<Vec<_>>());
+                .collect::<Vec<_>>()
+        );
         result
     }
 }
@@ -378,7 +380,9 @@ pub(crate) async fn plan_burden_adjustment(
         conn,
         household,
         total,
-        weights.iter().map(|weight| (weight.member_id, weight.weight)),
+        weights
+            .iter()
+            .map(|weight| (weight.member_id, weight.weight)),
     )
     .await?;
     if corrected == members {
@@ -545,11 +549,10 @@ async fn explicit_shares(
 ) -> Result<MoneyByMember, TxError> {
     let weights = weights.into_iter().collect::<Vec<_>>();
     let members = weights.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-    let active =
-        household_postgres::household_access::member_ids_for_household(
-            conn, household, &members, true, false,
-        )
-        .await?;
+    let active = household_postgres::household_access::member_ids_for_household(
+        conn, household, &members, true, false,
+    )
+    .await?;
     if active.len() != members.len() {
         return Err(invalid());
     }
