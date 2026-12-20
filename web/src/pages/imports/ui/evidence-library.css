@@ -182,7 +182,6 @@ label .evidence-upload-source-control > select {
 
 .inline-evidence-form textarea {
   font: inherit;
-  resize: vertical;
 }
 
 .evidence-inline-text {
