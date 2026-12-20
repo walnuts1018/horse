@@ -1,6 +1,7 @@
 import type { PurchaseHistoryQuery$data } from "../../src/shared/api/__generated__/PurchaseHistoryQuery.graphql";
 
 import { japanMonth } from "../../src/shared/lib";
+import { isRecord } from "../../src/shared/lib/guard";
 import {
   storyBankId,
   storyCardId,
@@ -176,8 +177,7 @@ export const householdGraphql = {
     filter,
     includeCancelled,
   }: Record<string, unknown>) => {
-    const criteria =
-      typeof filter === "object" && filter !== null ? (filter as Record<string, unknown>) : {};
+    const criteria = isRecord(filter) ? filter : {};
     const fromMember = { fromMemberName: "太郎", toMemberName: null, toMemberId: null };
     const settlement = {
       id: "activity-settlement",

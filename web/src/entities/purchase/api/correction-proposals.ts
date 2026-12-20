@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const proposal = z.object({
+const proposalSchema = z.object({
   id: z.string(),
   purchase_id: z.string(),
   base_revision: z.number().int(),
@@ -14,7 +14,7 @@ const proposal = z.object({
 });
 
 const page = z.object({
-  proposals: z.array(proposal),
+  proposals: z.array(proposalSchema),
   next_cursor: z.string().nullable(),
 });
 
@@ -53,7 +53,7 @@ const preview = z.object({
   unknown_after_yen: z.number().int().optional(),
 });
 
-export type CorrectionProposal = z.infer<typeof proposal>;
+export type CorrectionProposal = z.infer<typeof proposalSchema>;
 export type CorrectionPreview = z.infer<typeof preview>;
 
 export const CORRECTION_BATCH_LIMIT = 100;

@@ -47,17 +47,19 @@ export type DetailDraft = {
   additions?: Array<{ key: string; item: ItemDraft }>;
 };
 
+function displayRecordedMeasure(measure?: RecordedMeasure | null) {
+  return measure ? formatQuantity(String(measure.numerator), String(measure.denominator)) : "";
+}
+
 export function recordedMeasureFields(
   item: Pick<EditableCorrectionBaseline["items"][number], "quantity" | "printedUnitPrice">,
 ): MeasureDraft {
   const { quantity, printedUnitPrice: price } = item;
-  const display = (measure: RecordedMeasure | undefined | null) =>
-    measure ? formatQuantity(String(measure.numerator), String(measure.denominator)) : "";
   return {
-    quantity: display(quantity),
+    quantity: displayRecordedMeasure(quantity),
     unit: quantity?.unit ?? "",
     printedPrice: price ? String(price.amount_yen) : "",
-    printedBasis: display(price?.basis),
+    printedBasis: displayRecordedMeasure(price?.basis),
     printedUnit: price?.basis.unit ?? "",
   };
 }
@@ -204,19 +206,20 @@ export function correctionDetailChanges(
   return { patch: Object.keys(patch).length > 0 ? patch : null };
 }
 
+function parseRecordedMeasure(quantity: string, unit: string): RecordedMeasure | null {
+  const value = parseQuantity(quantity, unit);
+  return value
+    ? {
+        numerator: Number(value.numerator),
+        denominator: Number(value.denominator),
+        unit: value.unit,
+      }
+    : null;
+}
+
 function measureFields(values: MeasureDraft) {
-  const parse = (quantity: string, unit: string): RecordedMeasure | null => {
-    const value = parseQuantity(quantity, unit);
-    return value
-      ? {
-          numerator: Number(value.numerator),
-          denominator: Number(value.denominator),
-          unit: value.unit,
-        }
-      : null;
-  };
-  const quantity = parse(values.quantity, values.unit);
-  const basis = parse(values.printedBasis, values.printedUnit);
+  const quantity = parseRecordedMeasure(values.quantity, values.unit);
+  const basis = parseRecordedMeasure(values.printedBasis, values.printedUnit);
   const amount = values.printedPrice.trim() ? parseNonNegativeYen(values.printedPrice) : null;
   const price: RecordedUnitPrice | null =
     basis && amount !== null ? { amount_yen: amount, basis } : null;
@@ -230,6 +233,12 @@ const measureChanged = (left?: RecordedMeasure | null, right?: RecordedMeasure |
   left?.numerator !== right?.numerator ||
   left?.denominator !== right?.denominator ||
   left?.unit !== right?.unit;
+
+function serializeReplacementWeights(rows: readonly { memberId: string; weight: number }[]) {
+  return rows
+    .filter(({ weight }) => weight > 0)
+    .map(({ memberId, weight }) => ({ member_id: memberId, weight }));
+}
 
 function itemReplacement(
   baseline: EditableCorrectionBaseline,
@@ -268,14 +277,6 @@ function itemReplacement(
   }
   const nextPayer = patch.payer ?? payer;
   if (nextPayer.kind === "UNKNOWN") throw new Error("支払元を選んでください。");
-  const asWeights = (
-    rows:
-      | EditableCorrectionBaseline["items"][number]["memberAllocations"]
-      | NonNullable<CorrectionDetailPatch["allMemberAllocations"]>,
-  ) =>
-    rows
-      .filter(({ weight }) => weight > 0)
-      .map(({ memberId, weight }) => ({ member_id: memberId, weight }));
   if (baseline.items.some((item) => !item.memberAllocations.length)) {
     throw new Error("登録済みの品目の負担を確認してから、品目を訂正してください。");
   }
@@ -290,7 +291,7 @@ function itemReplacement(
       category_id: edit?.categoryId === undefined ? original.categoryId : edit.categoryId,
       amount_yen: edit?.amountYen ?? original.amountYen,
       ...measures.get(original.id),
-      member_allocations: asWeights(
+      member_allocations: serializeReplacementWeights(
         patch.allMemberAllocations ?? edit?.memberAllocations ?? original.memberAllocations,
       ),
     };
@@ -308,7 +309,7 @@ function itemReplacement(
       category_id: item.categoryId || null,
       amount_yen: amount,
       ...(item.measure ? measureFields(item.measure) : {}),
-      member_allocations: asWeights(all?.rows ?? explicit?.rows ?? []),
+      member_allocations: serializeReplacementWeights(all?.rows ?? explicit?.rows ?? []),
     });
   }
   return {

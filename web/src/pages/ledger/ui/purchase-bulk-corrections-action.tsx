@@ -49,6 +49,10 @@ function selectionIdentity(rows: Purchase[]) {
   return JSON.stringify(rows.map(({ id, revision }) => [id, revision]));
 }
 
+function purchaseLabel(row: { baseline: EditableCorrectionBaseline }) {
+  return `${formatTokyoDate(row.baseline.occurredAt)} ・ ${row.baseline.merchant || "店名なし"}`;
+}
+
 export function PurchaseBulkCorrectionsAction({
   household,
   selected,
@@ -69,8 +73,8 @@ export function PurchaseBulkCorrectionsAction({
   const [discard, setDiscard] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [openedSelection, setOpenedSelection] = useState("");
   const busy = useRef(false);
-  const selection = useRef("");
   const request = useRef<{ payload: string; key: string }>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const active = eligible.find(({ id }) => id === activeId);
@@ -97,7 +101,7 @@ export function PurchaseBulkCorrectionsAction({
   const invalid = calculated.find(({ issue }) => issue);
   const stale =
     open &&
-    (selection.current !== selectionIdentity(eligible) ||
+    (openedSelection !== selectionIdentity(eligible) ||
       Boolean(active && baselineResult.data && baselineResult.data.revision !== active.revision));
   const baseline = baselineResult.data;
   const editable = baseline?.editable;
@@ -107,11 +111,7 @@ export function PurchaseBulkCorrectionsAction({
 
   if (eligible.length < 2 && !open) return null;
 
-  function label(row: { baseline: EditableCorrectionBaseline }) {
-    return `${formatTokyoDate(row.baseline.occurredAt)} ・ ${row.baseline.merchant || "店名なし"}`;
-  }
-
-  function update(update: Partial<DetailDraft>) {
+  function update(patch: Partial<DetailDraft>) {
     if (!active || !editable || !baseline || stale) return;
     setError("");
     setEntries((current) => {
@@ -121,7 +121,7 @@ export function PurchaseBulkCorrectionsAction({
         expectedRevision: active.revision,
         baseline: editable,
         payer: baseline.payer,
-        draft: { ...previous?.draft, ...update },
+        draft: { ...previous?.draft, ...patch },
       });
     });
   }
@@ -155,7 +155,7 @@ export function PurchaseBulkCorrectionsAction({
       });
       if (prepared.kind === "error") {
         const item = prepared.correctionIndex === null ? undefined : rows[prepared.correctionIndex];
-        setError(item ? `「${label(item)}」: ${prepared.error}` : prepared.error);
+        setError(item ? `「${purchaseLabel(item)}」: ${prepared.error}` : prepared.error);
         return;
       }
       const byPurchase = new Map(
@@ -225,7 +225,7 @@ export function PurchaseBulkCorrectionsAction({
           return;
         }
         setOpen(true);
-        selection.current = selectionIdentity(eligible);
+        setOpenedSelection(selectionIdentity(eligible));
         setActiveId(eligible[0]?.id ?? "");
         setEntries(new Map());
         setReason("");
@@ -279,7 +279,7 @@ export function PurchaseBulkCorrectionsAction({
                   className={styles.itemCard}
                   open={approval.rows.length <= 3}
                 >
-                  <summary>{label(row)}</summary>
+                  <summary>{purchaseLabel(row)}</summary>
                   <RecordedCorrectionDetails
                     baseline={row.baseline}
                     payer={row.payer}
@@ -376,7 +376,7 @@ export function PurchaseBulkCorrectionsAction({
                   />
                 ))}
               {invalid?.issue && (
-                <InlineError message={`「${label(invalid)}」: ${invalid.issue}`} />
+                <InlineError message={`「${purchaseLabel(invalid)}」: ${invalid.issue}`} />
               )}
               <label>
                 訂正理由
