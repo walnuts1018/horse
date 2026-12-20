@@ -108,6 +108,12 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
                 .layer::<_, Infallible>(same_origin.clone())
                 .layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
         )
+        .route(
+            "/documents/{id}/metadata",
+            axum::routing::put(mcp::document_tools::update_web)
+                .layer::<_, Infallible>(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
         .route("/documents/{id}/matches", get(document_matches))
         .route(
             "/documents/{id}",

@@ -162,7 +162,7 @@ fn respond(result: Result<Value, Error>) -> Response {
         Ok(value) => Json(value).into_response(),
         Err(Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(Error::Conflict) => StatusCode::CONFLICT.into_response(),
-        Err(Error::Pool | Error::Database(_) | Error::Document(_)) => {
+        Err(Error::Pool | Error::Database(_) | Error::Document(_) | Error::Metadata(_)) => {
             StatusCode::SERVICE_UNAVAILABLE.into_response()
         }
     })

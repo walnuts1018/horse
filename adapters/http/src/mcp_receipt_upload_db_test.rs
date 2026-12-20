@@ -269,6 +269,82 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
     .unwrap();
     assert_eq!(recovered["title"], "Saved label");
     assert_eq!(recovered["source_kind"], "card");
+    assert_eq!(recovered["metadata_revision"], 2);
+    let update = async |revision, title: &str, kind: Option<&str>| {
+        let mut input = json!({
+            "household_id": household_id,
+            "document_id": document.document_id,
+            "expected_revision": revision,
+            "title": title,
+        });
+        if let Some(kind) = kind {
+            input["source_kind"] = json!(kind);
+        }
+        super::super::document_tools::update_mcp(
+            &pool,
+            &actor,
+            &households,
+            input.as_object().cloned(),
+        )
+        .await
+    };
+    let blocked = update(2, "Not saved", Some("bank")).await.unwrap_err();
+    assert_eq!(blocked.data.unwrap()["code"], "DOCUMENT_SOURCE_KIND_LOCKED");
+    let original_registration = json!({
+        "household_id": household_id,
+        "title": "Saved label",
+        "source_kind": "card",
+        "evidence": {"kind": "file", "document_id": document.document_id}
+    });
+    assert_eq!(
+        mcp("register_evidence", original_registration.clone())
+            .await
+            .unwrap()["metadata_revision"],
+        2
+    );
+    let renamed = update(2, "店舗のカード利用控え", None)
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(renamed["metadata_revision"], 3);
+    let stale = update(2, "Old title", None).await.unwrap_err();
+    assert_eq!(stale.data.unwrap()["code"], "STALE_DOCUMENT_METADATA");
+    let outdated = mcp("register_evidence", original_registration)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        outdated.data.unwrap()["code"],
+        "DOCUMENT_METADATA_VERSION_REQUIRED"
+    );
+    let read_back = DocumentTool::Get
+        .call(
+            &pool,
+            &households,
+            json!({
+                "household_id": household_id,
+                "document_id": document.document_id
+            })
+            .as_object()
+            .cloned(),
+        )
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(read_back["name"], "receipt.png");
+    assert_eq!(read_back["title"], "店舗のカード利用控え");
+    assert_eq!(read_back["source_kind"], "card");
+    assert_eq!(read_back["sha256"], "ab".repeat(32));
+    assert_eq!(read_back["source_kind_editable"], false);
+    let next = update(3, "12月の控え", None)
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(next["title"], "12月の控え");
+    assert_eq!(next["metadata_revision"], 4);
+    assert_eq!(snapshot().await, before);
     let response = crate::purchase_evidence_representation(&pool, member_id, existing).await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), 8192).await.unwrap();
@@ -370,6 +446,58 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
             actor_id: member_id,
         },
     ];
+    {
+        let mut conn = pool.get().await.unwrap();
+        let pair = sql_query(
+            "INSERT INTO source_document_attachments
+                (household_id, parent_document_id, child_document_id, attachment_index, filename, mime_type)
+             SELECT parent.household_id, parent.id, child.id, 0, child.original_filename, child.mime_type
+             FROM source_documents parent JOIN source_documents child
+               ON child.household_id = parent.household_id
+             WHERE parent.household_id = $1 AND parent.original_filename = 'receipt.eml'
+               AND child.original_filename = 'invoice.pdf'
+             RETURNING jsonb_build_array(parent_document_id, child_document_id) AS value",
+        )
+        .bind::<SqlUuid, _>(household_id)
+        .get_result::<Snapshot>(&mut *conn)
+        .await
+        .unwrap()
+        .value;
+        drop(conn);
+        for (document_id, kind) in pair.as_array().unwrap().iter().zip(["email", "order"]) {
+            let mut patch = json!({
+                "household_id": household_id,
+                "document_id": document_id,
+                "expected_revision": 1,
+                "title": "資料の表示名",
+                "source_kind": "bank",
+            });
+            let result = super::super::document_tools::update_mcp(
+                &pool,
+                &actor,
+                &households,
+                patch.as_object().cloned(),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(result.data.unwrap()["code"], "DOCUMENT_SOURCE_KIND_LOCKED");
+            patch.as_object_mut().unwrap().remove("source_kind");
+            let renamed = super::super::document_tools::update_mcp(
+                &pool,
+                &actor,
+                &households,
+                patch.as_object().cloned(),
+            )
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+            assert_eq!(renamed["title"], "資料の表示名");
+            assert_eq!(renamed["source_kind"], kind);
+            assert_eq!(renamed["metadata_revision"], 2);
+        }
+    }
+
     let call = async |tool: DocumentTool, input: Value| {
         tool.call(&pool, &both, input.as_object().cloned())
             .await

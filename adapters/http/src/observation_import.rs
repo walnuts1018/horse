@@ -214,7 +214,7 @@ pub(super) async fn register(pool: &PgPool, actor: Principal<'_>, request: Reque
             Json(json!({"error": "同じ明細IDで内容の異なる記録が見つかりました。今回の明細は登録されていません。"})),
         )
             .into_response(),
-        Err(Error::Pool | Error::Database(_) | Error::Document(_)) => {
+        Err(Error::Pool | Error::Database(_) | Error::Document(_) | Error::Metadata(_)) => {
             StatusCode::SERVICE_UNAVAILABLE.into_response()
         }
     }

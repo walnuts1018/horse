@@ -7,8 +7,11 @@ use axum::{
 use chrono::{DateTime, Utc};
 use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl, Queryable,
+    dsl::sql,
+    sql_types::{Bool, Integer, Text},
 };
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
+use evidence_postgres::document_metadata;
 use horse_graphql_api::node_id::{NodeKind, encode};
 use horse_postgres_common::PgPool;
 use serde::{Serialize, Serializer};
@@ -70,6 +73,9 @@ pub(super) struct DocumentRow {
     source_kind: String,
     name: String,
     created_at: DateTime<Utc>,
+    title: String,
+    metadata_revision: i32,
+    source_kind_editable: bool,
 }
 
 #[derive(Serialize)]
@@ -99,6 +105,9 @@ impl DocumentMetadata {
             "id": self.row.id,
             "householdId": self.household_id,
             "name": self.row.name,
+            "title": self.row.title,
+            "metadataRevision": self.row.metadata_revision,
+            "sourceKindEditable": self.row.source_kind_editable,
             "sha256": self.row.sha256,
             "mimeType": self.row.mime_type,
             "sourceKind": self.row.source_kind,
@@ -355,6 +364,9 @@ pub(super) async fn list(
             source_documents::source_kind,
             source_documents::original_filename,
             source_documents::created_at,
+            sql::<Text>(document_metadata::TITLE),
+            sql::<Integer>(document_metadata::REVISION),
+            sql::<Bool>(document_metadata::KIND_EDITABLE),
         ))
         .load::<DocumentRow>(&mut *pooled)
         .await
@@ -423,6 +435,9 @@ pub(super) async fn load_document_header(
                 source_documents::source_kind,
                 source_documents::original_filename,
                 source_documents::created_at,
+                sql::<Text>(document_metadata::TITLE),
+                sql::<Integer>(document_metadata::REVISION),
+                sql::<Bool>(document_metadata::KIND_EDITABLE),
             ),
         ))
         .first::<(Uuid, DocumentRow)>(conn)

@@ -65,7 +65,7 @@ impl Operation {
     const fn description(self) -> &'static str {
         match self {
             Self::RegisterEvidence => {
-                "Record text, a URL reference, an external reference or a personal statement, or reuse an uploaded file. URLs are stored, not visited. Returns the saved title and source_kind. Use attach_purchase_evidence to link the document to an existing purchase."
+                "Record text, a URL reference, an external reference or a personal statement, or reuse an uploaded file. URLs are stored, not visited. Returns the saved title, source_kind and metadata_revision. For changes to existing details, use update_document_metadata. Use attach_purchase_evidence to link the document to an existing purchase."
             }
             Self::AttachPurchaseEvidence => {
                 "Attach an existing document to a pending or confirmed purchase in the same household. Use the document_id from register_evidence or a successful receipt upload. Repeating the link returns the existing attachment. Purchase amounts, items, payer, and review status remain unchanged."
@@ -758,6 +758,7 @@ pub(super) async fn execute(
                 "source_reference": "evidence",
                 "title": stored.title,
                 "source_kind": stored.source_kind,
+                "metadata_revision": stored.metadata_revision,
                 "created": created,
             })
         }
@@ -1042,6 +1043,7 @@ pub(super) fn storage_error(error: Error) -> ErrorData {
             "The source data or association changed. Refresh the observation before retrying.",
         ),
         Error::Pool => ErrorData::internal_error("Database unavailable.", None),
+        Error::Metadata(error) => super::document_tools::metadata_error(error),
         // DB errors may contain the source text or external identifier; only their category is logged.
         Error::Database(_) | Error::Document(_) => {
             tracing::warn!("MCP observation database operation failed");

@@ -29,7 +29,7 @@ mod document_deletions;
 #[path = "mcp_document_download.rs"]
 pub(crate) mod document_download;
 #[path = "mcp_document_tools.rs"]
-mod document_tools;
+pub(crate) mod document_tools;
 #[path = "mcp_evidence_memos.rs"]
 mod evidence_memos;
 #[path = "mcp_file_credentials.rs"]
@@ -262,6 +262,20 @@ impl ServerHandler for Horse {
             .await?
             .into());
         }
+        if request.name == document_tools::UPDATE_METADATA {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(document_tools::update_mcp(
+                &self.pool,
+                actor,
+                &households.0,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
         if let Some(tool) = document_tools::DocumentTool::ALL
             .into_iter()
             .find(|tool| tool.name() == request.name)
@@ -489,6 +503,7 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
                 .map(household_invitations::InvitationTool::tool),
         )
         .chain(evidence_memos::tools())
+        .chain(std::iter::once(document_tools::update_metadata_tool()))
         .chain(document_deletions::tools())
         .chain(
             document_tools::DocumentTool::ALL

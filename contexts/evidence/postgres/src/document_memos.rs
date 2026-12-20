@@ -291,6 +291,35 @@ struct LockedRow {
     household_id: Uuid,
 }
 
+pub(crate) async fn lock_documents(
+    conn: &mut AsyncPgConnection,
+    household_id: Option<Uuid>,
+    actor: Actor<'_>,
+    ids: &[Uuid],
+) -> Result<Uuid, Error> {
+    // 同じ順で文書を排他ロックし、メモの一括編集や原本を参照する明細登録との競合を避ける。
+    let rows = sql_query(
+        "SELECT d.household_id
+         FROM source_documents d
+         JOIN household_members hm ON hm.household_id = d.household_id
+         JOIN members m ON m.id = hm.member_id
+         WHERE hm.member_id = $1 AND hm.left_at IS NULL AND m.oidc_subject = $2
+           AND ($3::uuid IS NULL OR d.household_id = $3) AND d.id = ANY($4)
+         ORDER BY d.id FOR UPDATE OF d FOR SHARE OF hm, m",
+    )
+    .bind::<SqlUuid, _>(actor.member_id)
+    .bind::<Text, _>(actor.subject)
+    .bind::<Nullable<SqlUuid>, _>(household_id)
+    .bind::<Array<SqlUuid>, _>(ids)
+    .load::<LockedRow>(conn)
+    .await?;
+    let household = rows.as_slice().first().ok_or(Error::NotFound)?.household_id;
+    if rows.len() != ids.len() || rows.iter().any(|row| row.household_id != household) {
+        return Err(Error::NotFound);
+    }
+    Ok(household)
+}
+
 pub async fn update(
     pool: &PgPool,
     household_id: Option<Uuid>,
@@ -304,26 +333,7 @@ pub async fn update(
     validate_ids(&mut ids)?;
     let mut conn = pool.get().await.map_err(|_| Error::Unavailable)?;
     conn.transaction::<_, Error, _>(async move |conn| {
-        // 原本の行を同じ順でロックしてから最新版を読むため、複数の一括更新が交差しても版を取り違えない。
-        let rows = sql_query(
-            "SELECT d.household_id
-             FROM source_documents d
-             JOIN household_members hm ON hm.household_id = d.household_id
-             JOIN members m ON m.id = hm.member_id
-             WHERE hm.member_id = $1 AND hm.left_at IS NULL AND m.oidc_subject = $2
-               AND ($3 IS NULL OR d.household_id = $3) AND d.id = ANY($4)
-             ORDER BY d.id FOR NO KEY UPDATE OF d FOR SHARE OF hm, m",
-        )
-        .bind::<SqlUuid, _>(actor.member_id)
-        .bind::<Text, _>(actor.subject)
-        .bind::<Nullable<SqlUuid>, _>(household_id)
-        .bind::<Array<SqlUuid>, _>(&ids)
-        .load::<LockedRow>(conn)
-        .await?;
-        let household = rows.as_slice().first().ok_or(Error::NotFound)?.household_id;
-        if rows.len() != ids.len() || rows.iter().any(|row| row.household_id != household) {
-            return Err(Error::NotFound);
-        }
+        let household = lock_documents(conn, household_id, actor, &ids).await?;
         let mut current = read(conn, household, actor.member_id, &ids).await?;
         for change in &updates {
             let memo = current.get(&change.document_id).ok_or(Error::NotFound)?;

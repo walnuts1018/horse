@@ -10,6 +10,9 @@ export type StoredDocument = StoredDocumentReference &
     householdId: string;
     mimeType: string;
     sourceKind: string;
+    title: string;
+    metadataRevision: number | null;
+    sourceKindEditable: boolean;
     createdAt: string;
     isConfirmed: boolean;
     hasEvidence: boolean;
@@ -45,12 +48,39 @@ export function parseStoredDocument(value: unknown): StoredDocument {
     householdId: entry.householdId,
     mimeType: entry.mimeType,
     sourceKind: entry.sourceKind,
+    title: typeof entry.title === "string" ? entry.title : base.name,
+    metadataRevision: typeof entry.metadataRevision === "number" ? entry.metadataRevision : null,
+    sourceKindEditable: entry.sourceKindEditable === true,
     createdAt: entry.createdAt,
     isConfirmed: entry.confirmations.length > 0,
     hasEvidence: entry.hasEvidence,
     attachments: entry.attachments.map(reference),
     attachmentParent: entry.attachmentParent == null ? null : reference(entry.attachmentParent),
   };
+}
+
+export async function updateStoredDocumentMetadata(
+  documentId: string,
+  update: { expected_revision: number; title?: string; source_kind?: string },
+) {
+  const response = await fetch(`/documents/${encodeURIComponent(documentId)}/metadata`, {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(update),
+  });
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    return {
+      ok: false,
+      conflict: response.status === 409,
+      message:
+        isRecord(body) && typeof body.message === "string"
+          ? body.message
+          : "添付の詳細を保存できませんでした。",
+    } as const;
+  }
+  return { ok: true } as const;
 }
 
 export async function readStoredDocument(documentId: string, signal?: AbortSignal) {

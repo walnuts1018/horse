@@ -22,6 +22,7 @@ import {
 } from "../model/documents";
 import { AttachEvidenceForm } from "./attach-evidence-form";
 import { BulkEvidenceMemos } from "./bulk-evidence-memos";
+import { DocumentMetadataEditor } from "./document-metadata-editor";
 import { InlineEvidenceForm } from "./inline-evidence-form";
 
 import "./evidence-library.css";
@@ -344,7 +345,7 @@ export function EvidenceLibrary({
                   >
                     <FileText size={18} />
                     <span>
-                      <strong>{document.name}</strong>
+                      <strong>{document.title}</strong>
                       <small>
                         {sourceKindLabel(document.sourceKind)} ·{" "}
                         {document.isConfirmed ? "確認済み" : "未確認"}
@@ -396,11 +397,28 @@ export function EvidenceLibrary({
           {selectedId && selected.isPending && <output>添付を開いています…</output>}
           {active && (
             <>
-              <h2>{active.name}</h2>
+              <h2>{active.title}</h2>
               <p>
                 {sourceKindLabel(active.sourceKind)} · {active.isConfirmed ? "確認済み" : "未確認"}
               </p>
               <div className="evidence-library-actions">
+                {active.metadataRevision !== null && (
+                  <DocumentMetadataEditor
+                    key={active.id}
+                    document={active}
+                    onRefreshed={(current) => {
+                      client.setQueryData(["stored-document", householdId, current.id], current);
+                    }}
+                    onSaved={async () => {
+                      await Promise.all([
+                        client.invalidateQueries({ queryKey: listKey }),
+                        client.invalidateQueries({
+                          queryKey: ["stored-document", householdId, active.id],
+                        }),
+                      ]);
+                    }}
+                  />
+                )}
                 <AttachEvidenceForm
                   key={active.id}
                   householdId={householdId}

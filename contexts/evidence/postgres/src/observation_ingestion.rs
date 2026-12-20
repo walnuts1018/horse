@@ -36,6 +36,7 @@ pub enum Error {
     Pool,
     Database(DieselError),
     Document(crate::document_registration::RegisterDocumentError),
+    Metadata(crate::document_metadata::Error),
 }
 
 impl From<DieselError> for Error {
@@ -112,9 +113,9 @@ pub struct RegisteredEvidence {
     pub title: String,
     #[diesel(sql_type = Text)]
     pub source_kind: String,
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pub metadata_revision: i32,
 }
-
-const REGISTERED_EVIDENCE_COLUMNS: &str = "id AS document_id, COALESCE(metadata->>'evidenceTitle', original_filename) AS title, source_kind";
 
 pub async fn register_evidence(
     pool: &PgPool,
@@ -131,27 +132,29 @@ pub async fn register_evidence(
                 source_kind,
             } => {
                 if title.is_some() || source_kind.is_some() {
-                    // 原本のファイル名は保存時の情報なので、表示名は別の値として保存する。
-                    let stored = sql_query(format!(
-                        "UPDATE source_documents
-                         SET source_kind = COALESCE($4, source_kind),
-                             metadata = metadata
-                                 || CASE WHEN $3::text IS NULL THEN '{{}}'::jsonb
-                                         ELSE jsonb_build_object('evidenceTitle', $3) END
-                                 || CASE WHEN $4::text IS DISTINCT FROM source_kind AND $4 IS NOT NULL
-                                              AND NOT (metadata ? 'uploadedSourceKind')
-                                         THEN jsonb_build_object('uploadedSourceKind', source_kind)
-                                         ELSE '{{}}'::jsonb END
-                         WHERE household_id = $1 AND id = $2
-                         RETURNING {REGISTERED_EVIDENCE_COLUMNS}",
-                    ))
-                    .bind::<SqlUuid, _>(principal.household_id)
-                    .bind::<SqlUuid, _>(document_id)
-                    .bind::<Nullable<Text>, _>(title)
-                    .bind::<Nullable<Text>, _>(source_kind)
-                    .get_result::<RegisteredEvidence>(conn)
-                    .await?;
-                    return Ok((stored, false));
+                    let stored = crate::document_metadata::update_in_transaction(
+                        conn,
+                        Some(principal.household_id),
+                        crate::document_memos::Actor {
+                            member_id: principal.member_id,
+                            subject: principal.subject,
+                        },
+                        document_id,
+                        None,
+                        title,
+                        source_kind,
+                    )
+                    .await
+                    .map_err(Error::Metadata)?;
+                    return Ok((
+                        RegisteredEvidence {
+                            document_id,
+                            title: stored.title,
+                            source_kind: stored.source_kind,
+                            metadata_revision: stored.metadata_revision,
+                        },
+                        false,
+                    ));
                 }
                 (document_id, false)
             }
@@ -183,8 +186,10 @@ pub async fn register_evidence(
             }
         };
         let stored = sql_query(format!(
-            "SELECT {REGISTERED_EVIDENCE_COLUMNS} FROM source_documents
-             WHERE household_id = $1 AND id = $2 FOR KEY SHARE",
+            "SELECT id AS document_id, {title} AS title, source_kind, {revision} AS metadata_revision
+             FROM source_documents WHERE household_id = $1 AND id = $2 FOR KEY SHARE",
+            title = crate::document_metadata::TITLE,
+            revision = crate::document_metadata::REVISION,
         ))
         .bind::<SqlUuid, _>(principal.household_id)
         .bind::<SqlUuid, _>(document_id)

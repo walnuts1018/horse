@@ -42,6 +42,22 @@ const documents = [
 function setupEvidence(state: "populated" | "empty" | "failure") {
   let registered = false;
   let linked = false;
+  let cardTitle = documents[1]?.name ?? "";
+  let cardKind = "card";
+  let cardRevision = 1;
+  let cardChangedElsewhere = false;
+  const readDocuments = () =>
+    documents.map((document) =>
+      document.id === "story-evidence-card"
+        ? {
+            ...document,
+            title: cardTitle,
+            sourceKind: cardKind,
+            metadataRevision: cardRevision,
+            sourceKindEditable: true,
+          }
+        : document,
+    );
   const inlineNote = {
     ...baseDocument,
     id: "story-evidence-note",
@@ -121,6 +137,28 @@ function setupEvidence(state: "populated" | "empty" | "failure") {
           return Response.json({ id: inlineNote.id, duplicate: false });
         });
       }
+      if (request.method === "PUT" && pathname === "/documents/story-evidence-card/metadata") {
+        return request.json().then((payload: unknown) => {
+          if (
+            !isRecord(payload) ||
+            payload.expected_revision !== cardRevision ||
+            typeof payload.title !== "string" ||
+            payload.source_kind !== "bank"
+          ) {
+            return Response.json({}, { status: 400 });
+          }
+          if (!cardChangedElsewhere) {
+            cardTitle = "別の端末で付けた名前";
+            cardRevision += 1;
+            cardChangedElsewhere = true;
+            return Response.json({ message: "添付の詳細が変更されました。" }, { status: 409 });
+          }
+          cardTitle = payload.title;
+          cardKind = payload.source_kind;
+          cardRevision += 1;
+          return Response.json({ metadata_revision: cardRevision });
+        });
+      }
       if (request.method !== "GET") return Response.json({}, { status: 405 });
       if (registered && pathname === `/documents/${inlineNote.id}/content`) {
         return new Response("購入履歴\n注文123", { headers: { "Content-Type": "text/plain" } });
@@ -131,25 +169,27 @@ function setupEvidence(state: "populated" | "empty" | "failure") {
           documents:
             state === "empty" && !registered
               ? []
-              : (registered ? [inlineNote, ...documents] : documents).filter((document) => {
-                  const store = searchParams.get("store");
-                  const sourceKind = searchParams.get("sourceKind");
-                  const confirmed = searchParams.get("confirmed");
-                  const date = document.createdAt.slice(0, 10);
-                  const from = searchParams.get("from");
-                  const to = searchParams.get("to");
-                  return (
-                    (!store || document.name.includes(store)) &&
-                    (!sourceKind || sourceKind === document.sourceKind) &&
-                    (!confirmed ||
-                      (confirmed === "true") === Boolean(document.confirmations.length)) &&
-                    (!from || date >= from) &&
-                    (!to || date <= to)
-                  );
-                }),
+              : (registered ? [inlineNote, ...readDocuments()] : readDocuments()).filter(
+                  (document) => {
+                    const store = searchParams.get("store");
+                    const sourceKind = searchParams.get("sourceKind");
+                    const confirmed = searchParams.get("confirmed");
+                    const date = document.createdAt.slice(0, 10);
+                    const from = searchParams.get("from");
+                    const to = searchParams.get("to");
+                    return (
+                      (!store || document.name.includes(store)) &&
+                      (!sourceKind || sourceKind === document.sourceKind) &&
+                      (!confirmed ||
+                        (confirmed === "true") === Boolean(document.confirmations.length)) &&
+                      (!from || date >= from) &&
+                      (!to || date <= to)
+                    );
+                  },
+                ),
         });
       }
-      const document = (registered ? [inlineNote, ...documents] : documents).find(
+      const document = (registered ? [inlineNote, ...readDocuments()] : readDocuments()).find(
         ({ id }) => pathname === `/documents/${id}`,
       );
       if (document)
@@ -191,6 +231,33 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Documents: Story = { name: "証憑一覧" };
+export const EditDocument: Story = {
+  name: "添付の詳細編集",
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: /12月のカード明細/ }));
+    await userEvent.click(await canvas.findByRole("button", { name: "詳細を編集" }));
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("alertdialog", { name: "添付の詳細" }));
+    await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+    const title = dialog.getByLabelText("表示名");
+    await userEvent.clear(title);
+    await userEvent.type(title, "12月の銀行明細");
+    await userEvent.selectOptions(dialog.getByLabelText("資料の種類"), "bank");
+    await userEvent.click(dialog.getByRole("button", { name: "保存" }));
+    await expect(await dialog.findByText("現在の表示名：別の端末で付けた名前")).toBeVisible();
+    await expect(title).toHaveValue("12月の銀行明細");
+    await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+    await userEvent.click(dialog.getByRole("button", { name: "最新版から編集を続ける" }));
+    await expect(title).toHaveValue("12月の銀行明細");
+    await userEvent.click(dialog.getByRole("button", { name: "保存" }));
+    await expect(await canvas.findByRole("heading", { name: "12月の銀行明細" })).toBeVisible();
+    await expect(canvas.getByRole("link", { name: "ダウンロード" })).toHaveAttribute(
+      "download",
+      "12月のカード明細.csv",
+    );
+  },
+};
 export const Preview: Story = {
   name: "レシートの詳細",
   globals: { viewport: { value: "mobile", isRotated: false } },
