@@ -28,6 +28,13 @@ test("別の端末で未確認に戻した取引が件数と一覧に戻る", as
   await expect(page.getByRole("heading", { name: "再確認する中央市場" })).toBeVisible();
   await expect(page.getByText("未確認 2件", { exact: true })).toBeVisible();
   await expect(page.getByText("確認を取り消す (1件)", { exact: true })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "確定", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "駅前店" })).toBeFocused();
+  await page.getByText("確認を取り消す (1件)", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "未確認に戻す", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "未確認に戻す", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "再確認する中央市場" })).toBeVisible();
 });
 
 test("一括確定の前に件数・合計・未精算額を表示する", async ({ page }) => {

@@ -209,6 +209,7 @@ export function PurchaseReviewQueueView({
     const pendingRevision = pendingRevisions.get(purchase.id);
     return pendingRevision === undefined || pendingRevision < expectedRevision;
   });
+  if (visibleUndo.length !== undo.length) setUndo(visibleUndo);
   const next = pending.at(0);
   const [reviewed, setReviewed] = useState<Purchase>();
   const selected = reviewed && pending.find(({ id }) => id === reviewed.id);
@@ -237,14 +238,15 @@ export function PurchaseReviewQueueView({
       }
       return revisions;
     });
-    if (decision !== "DELETE") {
-      setUndo((current) => [
-        ...rows
-          .filter(({ status }) => status === "DRAFT")
-          .map((purchase) => ({ purchase, expectedRevision: purchase.revision + 1 })),
-        ...current,
-      ]);
-    }
+    const ids = new Set(rows.map(({ id }) => id));
+    setUndo((current) => [
+      ...(decision === "DELETE"
+        ? []
+        : rows
+            .filter(({ status }) => status === "DRAFT")
+            .map((purchase) => ({ purchase, expectedRevision: purchase.revision + 1 }))),
+      ...current.filter(({ purchase }) => !ids.has(purchase.id)),
+    ]);
     setReviewed(undefined);
     reportDirty(false);
     setFocusRequest((current) => current + 1);

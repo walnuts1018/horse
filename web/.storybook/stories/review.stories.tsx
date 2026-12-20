@@ -144,7 +144,7 @@ function ReviewStory({
           review={async ({ purchaseId, decision, expectedRevision }) => {
             const selected = records.find(({ id }) => id === purchaseId);
             if (selected?.revision !== expectedRevision) throw new Error("取引が更新されました。");
-            if (withExternalReopen && decision === "CONFIRM") return;
+            if (withExternalReopen && decision === "CONFIRM" && selected.revision === 1) return;
             const statuses = {
               CONFIRM: "CONFIRMED",
               REJECT: "REJECTED",
