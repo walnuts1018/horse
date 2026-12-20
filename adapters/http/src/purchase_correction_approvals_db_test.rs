@@ -134,10 +134,7 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
         .unwrap();
     let active = remaining["proposals"].as_array().unwrap();
     assert_eq!(active.len(), 2);
-    let replacement_row = active
-        .iter()
-        .find(|row| row["id"] == json!(first))
-        .unwrap();
+    let replacement_row = active.iter().find(|row| row["id"] == json!(first)).unwrap();
     assert_eq!(replacement_row["status"], "pending");
     assert_eq!(replacement_row["current_revision"], 1);
     assert_eq!(
