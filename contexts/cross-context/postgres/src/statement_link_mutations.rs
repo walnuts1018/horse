@@ -204,6 +204,7 @@ impl StatementLinkMutationsHandler for PostgresStatementLinkMutations {
         Ok(PurchaseProjection {
             payer: result.payer,
             recorded_adjustments: result.recorded_adjustments,
+            effective_settlement: result.effective_settlement,
             id: result.id,
             household_id: result.household_id,
             occurred_at: result.occurred_at,

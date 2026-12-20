@@ -247,14 +247,20 @@ impl ApplicationQuery for PostgresPurchaseSearchQuery {
             if accessible_household_ids.is_empty() {
                 return Ok(Vec::new());
             }
-            crate::purchase_command_result::load_purchase_command_results_on(
-                &mut conn,
-                &accessible_household_ids,
-                purchase_ids,
-            )
-            .await
-            .map(|results| results.into_iter().map(to_projection).collect())
-            .map_err(|error| ApplicationError::Infrastructure(format!("{error:?}")))
+            conn.build_transaction()
+                .repeatable_read()
+                .read_only()
+                .run(async move |conn| {
+                    crate::purchase_command_result::load_purchase_command_results_on(
+                        conn,
+                        &accessible_household_ids,
+                        purchase_ids,
+                    )
+                    .await
+                })
+                .await
+                .map(|results| results.into_iter().map(to_projection).collect())
+                .map_err(|error| ApplicationError::Infrastructure(format!("{error:?}")))
         })
     }
 }
@@ -298,6 +304,7 @@ fn to_projection(result: PurchaseCommandResult) -> PurchaseProjection {
     PurchaseProjection {
         payer: result.payer,
         recorded_adjustments: result.recorded_adjustments,
+        effective_settlement: result.effective_settlement,
         id: result.id,
         household_id: result.household_id,
         occurred_at: result.occurred_at,

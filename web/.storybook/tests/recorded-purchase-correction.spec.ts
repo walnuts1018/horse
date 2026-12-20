@@ -116,3 +116,20 @@ test("確定済み会計の数量と追加品目を、精算の試算後に適�
   await preview.getByRole("button", { name: "訂正する", exact: true }).click();
   await expect(preview).toHaveCount(0);
 });
+
+test("帳簿は調整後の負担と登録時の品目配分を区別する", async ({ page }) => {
+  const id = encodeURIComponent("画面-帳簿--adjusted-purchases");
+  await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+  const row = page.getByRole("button", { name: /^合成カフェ/ });
+  await expect(row.getByText(/支払い 太郎/)).toBeVisible();
+  await expect(row.getByText(/負担 太郎 [¥￥]1,116/)).toBeVisible();
+  await expect(row.getByText(/花子|372|744/)).toHaveCount(0);
+  const unadjusted = page.getByRole("button", { name: /^ドラッグストア/ });
+  await expect(unadjusted.getByText(/支払い 共用/)).toBeVisible();
+
+  await row.click();
+  await expect(page.getByRole("heading", { name: "登録時の品目" })).toBeVisible();
+  await expect(page.getByText("登録時の支払い 共用")).toBeVisible();
+  await expect(page.getByText(/登録時の負担 花子 [¥￥]372 · 太郎 [¥￥]744/)).toBeVisible();
+  await expect(row.getByText(/負担 太郎 [¥￥]1,116/)).toBeVisible();
+});

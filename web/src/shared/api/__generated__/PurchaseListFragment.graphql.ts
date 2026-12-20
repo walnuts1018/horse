@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<25f2819daa20eab29461b4e974c3c760>>
+ * @generated SignedSource<<b8be74c3faa17f076c39b74a94926a62>>
  * @lightSyntaxTransform
  */
 
@@ -24,6 +24,17 @@ export type PurchaseListFragment$data = {
         readonly correctionCount: number;
         readonly createdAt: string;
         readonly datePrecision: PurchaseDatePrecision;
+        readonly effectiveSettlement: {
+          readonly memberAmounts: ReadonlyArray<{
+            readonly amountYen: number;
+            readonly memberId: string;
+          }>;
+          readonly payer: {
+            readonly kind: PurchasePayerKind;
+            readonly memberId: string | null | undefined;
+          };
+          readonly totalYen: number;
+        } | null | undefined;
         readonly hasEvidence: boolean;
         readonly householdId: string;
         readonly id: string;
@@ -155,25 +166,51 @@ v4 = {
 v5 = {
   "alias": null,
   "args": null,
-  "kind": "ScalarField",
-  "name": "amountYen",
+  "concreteType": "PurchasePayer",
+  "kind": "LinkedField",
+  "name": "payer",
+  "plural": false,
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "kind",
+      "storageKey": null
+    },
+    (v4/*:: as any*/)
+  ],
   "storageKey": null
 },
 v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "name",
+  "name": "totalYen",
   "storageKey": null
 },
 v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "amountYen",
+  "storageKey": null
+},
+v8 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "name",
+  "storageKey": null
+},
+v9 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "remainingRefundableAmountYen",
   "storageKey": null
 },
-v8 = [
+v10 = [
   {
     "alias": null,
     "args": null,
@@ -196,14 +233,14 @@ v8 = [
     "storageKey": null
   }
 ],
-v9 = {
+v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "revision",
   "storageKey": null
 },
-v10 = {
+v12 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
@@ -328,22 +365,30 @@ return {
                   "name": "sourceKinds",
                   "storageKey": null
                 },
+                (v5/*:: as any*/),
                 {
                   "alias": null,
                   "args": null,
-                  "concreteType": "PurchasePayer",
+                  "concreteType": "EffectivePurchaseSettlement",
                   "kind": "LinkedField",
-                  "name": "payer",
+                  "name": "effectiveSettlement",
                   "plural": false,
                   "selections": [
+                    (v5/*:: as any*/),
+                    (v6/*:: as any*/),
                     {
                       "alias": null,
                       "args": null,
-                      "kind": "ScalarField",
-                      "name": "kind",
+                      "concreteType": "EffectivePurchaseMemberAmount",
+                      "kind": "LinkedField",
+                      "name": "memberAmounts",
+                      "plural": true,
+                      "selections": [
+                        (v4/*:: as any*/),
+                        (v7/*:: as any*/)
+                      ],
                       "storageKey": null
-                    },
-                    (v4/*:: as any*/)
+                    }
                   ],
                   "storageKey": null
                 },
@@ -389,7 +434,7 @@ return {
                       "name": "paymentAccountId",
                       "storageKey": null
                     },
-                    (v5/*:: as any*/),
+                    (v7/*:: as any*/),
                     {
                       "alias": null,
                       "args": null,
@@ -399,7 +444,7 @@ return {
                       "plural": false,
                       "selections": [
                         (v1/*:: as any*/),
-                        (v6/*:: as any*/)
+                        (v8/*:: as any*/)
                       ],
                       "storageKey": null
                     }
@@ -415,9 +460,9 @@ return {
                   "plural": true,
                   "selections": [
                     (v1/*:: as any*/),
-                    (v6/*:: as any*/),
-                    (v5/*:: as any*/),
+                    (v8/*:: as any*/),
                     (v7/*:: as any*/),
+                    (v9/*:: as any*/),
                     {
                       "alias": null,
                       "args": null,
@@ -432,7 +477,7 @@ return {
                       "kind": "LinkedField",
                       "name": "quantity",
                       "plural": false,
-                      "selections": (v8/*:: as any*/),
+                      "selections": (v10/*:: as any*/),
                       "storageKey": null
                     },
                     {
@@ -443,7 +488,7 @@ return {
                       "name": "printedUnitPrice",
                       "plural": false,
                       "selections": [
-                        (v5/*:: as any*/),
+                        (v7/*:: as any*/),
                         {
                           "alias": null,
                           "args": null,
@@ -451,7 +496,7 @@ return {
                           "kind": "LinkedField",
                           "name": "basis",
                           "plural": false,
-                          "selections": (v8/*:: as any*/),
+                          "selections": (v10/*:: as any*/),
                           "storageKey": null
                         }
                       ],
@@ -482,7 +527,7 @@ return {
                       ],
                       "storageKey": null
                     },
-                    (v9/*:: as any*/),
+                    (v11/*:: as any*/),
                     {
                       "alias": null,
                       "args": null,
@@ -506,8 +551,8 @@ return {
                       "plural": true,
                       "selections": [
                         (v4/*:: as any*/),
-                        (v10/*:: as any*/),
-                        (v5/*:: as any*/)
+                        (v12/*:: as any*/),
+                        (v7/*:: as any*/)
                       ],
                       "storageKey": null
                     },
@@ -533,8 +578,8 @@ return {
                           "name": "poolName",
                           "storageKey": null
                         },
-                        (v10/*:: as any*/),
-                        (v5/*:: as any*/)
+                        (v12/*:: as any*/),
+                        (v7/*:: as any*/)
                       ],
                       "storageKey": null
                     },
@@ -548,7 +593,7 @@ return {
                       "selections": [
                         (v1/*:: as any*/),
                         (v2/*:: as any*/),
-                        (v6/*:: as any*/),
+                        (v8/*:: as any*/),
                         {
                           "alias": null,
                           "args": null,
@@ -556,20 +601,14 @@ return {
                           "name": "archived",
                           "storageKey": null
                         },
-                        (v9/*:: as any*/)
+                        (v11/*:: as any*/)
                       ],
                       "storageKey": null
                     }
                   ],
                   "storageKey": null
                 },
-                {
-                  "alias": null,
-                  "args": null,
-                  "kind": "ScalarField",
-                  "name": "totalYen",
-                  "storageKey": null
-                },
+                (v6/*:: as any*/),
                 {
                   "alias": null,
                   "args": null,
@@ -584,8 +623,8 @@ return {
                   "name": "correctionCount",
                   "storageKey": null
                 },
-                (v7/*:: as any*/),
                 (v9/*:: as any*/),
+                (v11/*:: as any*/),
                 {
                   "alias": null,
                   "args": null,
@@ -689,6 +728,6 @@ return {
 };
 })();
 
-(node as any).hash = "0226947a380b8a5c551f6f4b4cb2bb97";
+(node as any).hash = "3d5b5c7e5bc762858088d5ae5cbddcb2";
 
 export default node;

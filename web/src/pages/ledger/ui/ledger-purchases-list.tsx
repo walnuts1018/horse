@@ -21,7 +21,7 @@ import { PurchaseCorrection } from "./purchase-correction";
 import { PurchaseEditForm } from "./purchase-edit-form";
 import { PurchaseEvidence } from "./purchase-evidence";
 import { PurchaseItemEditor } from "./purchase-item-editor";
-import { PurchaseOverview } from "./purchase-overview";
+import { PurchaseOriginalAllocation, PurchaseOverview } from "./purchase-overview";
 import { PurchaseRemovalAction } from "./purchase-removal-action";
 import { PurchaseReviewActions } from "./purchase-review-actions";
 
@@ -368,7 +368,6 @@ export function LedgerPurchasesList({
               <PurchaseOverview
                 purchase={purchase}
                 members={household.members}
-                amount={formatYen(purchase.totalYen)}
                 expanded={expanded === purchase.id}
                 toggleRef={visibleExpanded === purchase.id ? expandedToggle : undefined}
                 detailsId={`ledger-purchase-detail-${purchase.id}`}
@@ -394,9 +393,10 @@ export function LedgerPurchasesList({
                   <div className="ledger-purchase-columns">
                     <div className="ledger-purchase-items">
                       <div className="ledger-purchase-detail-heading">
-                        <h3>品目</h3>
+                        <h3>{purchase.effectiveSettlement ? "登録時の品目" : "品目"}</h3>
                         {purchase.origin === "AI" && <small>AI入力</small>}
                       </div>
+                      <PurchaseOriginalAllocation purchase={purchase} members={household.members} />
                       {purchase.payer &&
                         purchase.status === "DRAFT" &&
                         purchase.reviewStatus === "PENDING" &&

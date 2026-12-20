@@ -4,7 +4,13 @@ import { useState } from "react";
 import { expect, fn, userEvent } from "storybook/test";
 
 import { LedgerPage, parseLedgerSearch, type LedgerSearch } from "../../src/pages/ledger";
-import { mockStoryApi, storyHousehold, StorySurface } from "./fixtures";
+import {
+  mockStoryApi,
+  storyHousehold,
+  storyOtherMemberId,
+  StorySurface,
+  storyViewerId,
+} from "./fixtures";
 import { householdGraphql } from "./household-data";
 
 const onAdd = fn();
@@ -117,6 +123,76 @@ export const RecordedPurchases: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "まとめて選択" }));
     await expect(canvas.getByRole("checkbox", { name: "八百屋の購入を選択" })).not.toBeChecked();
   },
+};
+
+function adjustedPurchases(variables: Parameters<typeof householdGraphql.PurchasesQuery>[0]) {
+  const result = recordedPurchases(variables);
+  return {
+    purchases: {
+      ...result.purchases,
+      edges: result.purchases.edges.map((edge) =>
+        edge.node.id === "story-purchase-b"
+          ? {
+              ...edge,
+              node: {
+                ...edge.node,
+                merchant: "合成カフェ",
+                totalYen: 1116,
+                recordedAdjustments: [
+                  {
+                    id: "adjustment-original",
+                    occurredAt: edge.node.occurredAt,
+                    amountDeltaYen: -1116,
+                    reason: "負担の訂正",
+                  },
+                  {
+                    id: "adjustment-replacement",
+                    occurredAt: edge.node.occurredAt,
+                    amountDeltaYen: 1116,
+                    reason: "負担の訂正",
+                  },
+                ],
+                effectiveSettlement: {
+                  payer: { kind: "MEMBER", memberId: storyOtherMemberId },
+                  totalYen: 1116,
+                  memberAmounts: [{ memberId: storyOtherMemberId, amountYen: 1116 }],
+                },
+                items: edge.node.items.map((item) => ({
+                  ...item,
+                  amountYen: 1116,
+                  memberAllocations: [
+                    { memberId: storyViewerId, weight: 1, amountYen: 372 },
+                    { memberId: storyOtherMemberId, weight: 2, amountYen: 744 },
+                  ],
+                })),
+              },
+            }
+          : edge,
+      ),
+    },
+  };
+}
+
+export const AdjustedPurchases: Story = {
+  globals: { viewport: { value: "narrow", isRotated: false } },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        PurchasesQuery: adjustedPurchases,
+        PurchasePaginationQuery: adjustedPurchases,
+      },
+      http: (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/purchases/story-purchase-b/memo") {
+          return Response.json({ text: "", revision: 0, editable: true, maxLength: 16_000 });
+        }
+        if (pathname === "/purchases/story-purchase-b/evidence") {
+          return Response.json({ evidence: [] });
+        }
+        return new Response(null, { status: 404 });
+      },
+    }),
 };
 
 export const EvidenceDetail: Story = {

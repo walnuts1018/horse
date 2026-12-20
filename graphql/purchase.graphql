@@ -22,6 +22,7 @@ type Purchase implements Node {
   sourceKinds: [SourceKind!]!
   payer: PurchasePayer
   recordedAdjustments: [RecordedPurchaseAdjustment!]!
+  effectiveSettlement: EffectivePurchaseSettlement
   paymentAllocations: [PurchasePayment!]!
   items: [PurchaseItem!]!
   correctionAmountYen: Long!
@@ -119,6 +120,17 @@ extend type Query {
 type PurchasePayer {
   kind: PurchasePayerKind!
   memberId: ID
+}
+
+type EffectivePurchaseSettlement {
+  payer: PurchasePayer!
+  totalYen: Long!
+  memberAmounts: [EffectivePurchaseMemberAmount!]!
+}
+
+type EffectivePurchaseMemberAmount {
+  memberId: ID!
+  amountYen: Long!
 }
 
 type RecordedPurchaseAdjustment {

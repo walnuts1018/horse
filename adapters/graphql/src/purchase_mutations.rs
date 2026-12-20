@@ -76,6 +76,19 @@ pub enum PurchasePayerKind {
 }
 
 #[derive(Clone, Debug, SimpleObject)]
+pub struct EffectivePurchaseSettlement {
+    pub payer: PurchasePayerObject,
+    pub total_yen: Long,
+    pub member_amounts: Vec<EffectivePurchaseMemberAmount>,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct EffectivePurchaseMemberAmount {
+    pub member_id: ID,
+    pub amount_yen: Long,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
 #[graphql(name = "PurchasePayer")]
 pub struct PurchasePayerObject {
     pub kind: PurchasePayerKind,
@@ -168,6 +181,7 @@ pub struct PurchaseObject {
     pub payment_allocations: Vec<PurchasePayment>,
     pub payer: Option<PurchasePayerObject>,
     pub recorded_adjustments: Vec<RecordedPurchaseAdjustment>,
+    pub effective_settlement: Option<EffectivePurchaseSettlement>,
     pub items: Vec<PurchaseItem>,
     pub correction_amount_yen: Long,
     pub correction_count: i32,
@@ -1566,6 +1580,20 @@ impl TryFrom<bookkeeping_application::purchase_search_query::PurchaseProjection>
             .collect::<std::result::Result<Vec<_>, &'static str>>()?;
         Ok(Self {
             payer: value.payer.map(Into::into),
+            effective_settlement: value.effective_settlement.map(|settlement| {
+                EffectivePurchaseSettlement {
+                    payer: settlement.payer.into(),
+                    total_yen: Long(settlement.total_yen),
+                    member_amounts: settlement
+                        .member_amounts
+                        .into_iter()
+                        .map(|(member, amount)| EffectivePurchaseMemberAmount {
+                            member_id: encode_node_id("Member", member),
+                            amount_yen: Long(amount),
+                        })
+                        .collect(),
+                }
+            }),
             recorded_adjustments: value
                 .recorded_adjustments
                 .into_iter()
@@ -1610,6 +1638,7 @@ pub(crate) fn purchase_projection(
     PurchaseObject::try_from(bookkeeping_application::purchase_search_query::PurchaseProjection {
         payer: None,
         recorded_adjustments: Vec::new(),
+        effective_settlement: None,
         id: value.id,
         household_id: value.household_id,
         occurred_at: value.occurred_at,
@@ -1786,6 +1815,7 @@ mod tests {
             payments: Vec::new(),
             payer: None,
             recorded_adjustments: Vec::new(),
+            effective_settlement: None,
         })
         .unwrap();
 

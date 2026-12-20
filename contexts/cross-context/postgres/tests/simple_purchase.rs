@@ -21,7 +21,7 @@ use bookkeeping_postgres::monthly_spending_query::{
 };
 use chrono::{FixedOffset, TimeZone, Utc};
 use cross_context_postgres::{
-    purchase_command_result::load_purchase_command_result,
+    purchase_command_result::{load_purchase_command_result, load_purchase_command_results},
     purchase_mutations::PostgresPurchaseMutationHandler,
     purchase_review,
     recorded_purchase_adjustment::{correct_recorded_purchase, read_recorded_purchase_baseline},
@@ -234,6 +234,30 @@ async fn payer_drives_review_and_monthly_totals_without_creating_legacy_accounts
         read_recorded_purchase_baseline(&pool, Uuid::from_u128(999), draft_id).await,
         Err(WorkflowFailure::NotFound)
     ));
+
+    let one = adjusted.effective_settlement.as_ref().unwrap();
+    assert_eq!(one.total_yen, baseline.total_yen);
+    assert_eq!(one.payer, baseline.payer);
+    assert_eq!(one.member_amounts, baseline.member_amounts);
+    let listed = load_purchase_command_results(&pool, &[household_id], &[shared_id, draft_id])
+        .await
+        .unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .find(|purchase| purchase.id == draft_id)
+            .unwrap()
+            .effective_settlement,
+        adjusted.effective_settlement,
+    );
+    assert!(
+        listed
+            .iter()
+            .find(|purchase| purchase.id == shared_id)
+            .unwrap()
+            .effective_settlement
+            .is_none()
+    );
 
     let adjustment_month = adjusted.recorded_adjustments[0]
         .occurred_at

@@ -1145,6 +1145,7 @@ mod tests {
             payments: vec![],
             payer: None,
             recorded_adjustments: vec![],
+            effective_settlement: None,
             items: vec![PurchaseItemCommandResult {
                 id: item_id,
                 name: "Item".into(),

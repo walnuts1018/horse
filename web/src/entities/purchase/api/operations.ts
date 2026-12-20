@@ -24,6 +24,17 @@ export const purchaseHistoryQuery = graphql`
             kind
             memberId
           }
+          effectiveSettlement {
+            payer {
+              kind
+              memberId
+            }
+            totalYen
+            memberAmounts {
+              memberId
+              amountYen
+            }
+          }
           recordedAdjustments {
             id
             occurredAt
@@ -121,6 +132,17 @@ export const purchaseListFragment = graphql`
           payer {
             kind
             memberId
+          }
+          effectiveSettlement {
+            payer {
+              kind
+              memberId
+            }
+            totalYen
+            memberAmounts {
+              memberId
+              amountYen
+            }
           }
           recordedAdjustments {
             id

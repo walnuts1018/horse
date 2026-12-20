@@ -21,11 +21,11 @@ export const purchaseReviewLabel = (status: Purchase["reviewStatus"]) => {
 export function purchaseRowSummary(purchase: Purchase, members: Household["members"]) {
   const memberName = (id: string) =>
     members.find((member) => member.id === id)?.displayName ?? "メンバー";
-  const payer =
-    purchase.payer?.kind === "SHARED"
+  const payerName = (payer: Purchase["payer"]) =>
+    payer?.kind === "SHARED"
       ? "共用"
-      : purchase.payer?.kind === "MEMBER" && purchase.payer.memberId
-        ? memberName(purchase.payer.memberId)
+      : payer?.kind === "MEMBER" && payer.memberId
+        ? memberName(payer.memberId)
         : "未確認";
   const totals = new Map<string, number>();
   let incompleteAllocation = false;
@@ -36,12 +36,28 @@ export function purchaseRowSummary(purchase: Purchase, members: Household["membe
       totals.set(memberId, (totals.get(memberId) ?? 0) + amountYen);
     }
   }
-  const shares = [...totals.values()].some((amount) => amount !== 0)
-    ? [...totals]
-        .filter(([, amount]) => amount !== 0)
-        .map(([id, amount]) => `${memberName(id)} ${formatYen(amount)}`)
-    : [];
-  if (incompleteAllocation) shares.push("未設定");
+  const originalShares = [...totals]
+    .filter(([, amount]) => amount !== 0)
+    .map(([id, amount]) => `${memberName(id)} ${formatYen(amount)}`);
+  if (incompleteAllocation) originalShares.push("未設定");
+  const adjusted =
+    purchase.reviewStatus === "CONFIRMED" && Boolean(purchase.recordedAdjustments?.length);
+  const effective = purchase.effectiveSettlement;
+  const original = adjusted
+    ? { payer: payerName(purchase.payer), shares: originalShares, totalYen: purchase.totalYen }
+    : null;
+  const payer = effective
+    ? payerName(effective.payer)
+    : adjusted
+      ? "確認できません"
+      : payerName(purchase.payer);
+  const shares = effective
+    ? effective.memberAmounts
+        .filter(({ amountYen }) => amountYen !== 0)
+        .map(({ memberId, amountYen }) => `${memberName(memberId)} ${formatYen(amountYen)}`)
+    : adjusted
+      ? ["確認できません"]
+      : originalShares;
   const reasons: string[] = [];
   if (purchase.reviewStatus === "PENDING") {
     if (purchase.payer?.kind !== "MEMBER" && purchase.payer?.kind !== "SHARED") {
@@ -57,5 +73,12 @@ export function purchaseRowSummary(purchase: Purchase, members: Household["membe
         .map((kind) => sourceLabels[kind])
         .join("・") || "原本あり"
     : "原本なし";
-  return { payer, shares, reasons, evidence };
+  return {
+    payer,
+    shares,
+    reasons,
+    evidence,
+    original,
+    totalYen: effective?.totalYen ?? purchase.totalYen,
+  };
 }

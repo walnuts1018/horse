@@ -550,15 +550,6 @@ async fn effective_balances(
         .try_fold(0_i64, |total, amount| {
             total.checked_add(amount).ok_or_else(conflict)
         })?;
-    if initial_members
-        .iter()
-        .try_fold(0_i64, |total, (_, amount)| {
-            total.checked_add(*amount).ok_or_else(conflict)
-        })?
-        != original_total
-    {
-        return Err(conflict());
-    }
     let delta_members = member_deltas::table
         .inner_join(adjustments::table.on(adjustments::id.eq(member_deltas::adjustment_id)))
         .filter(member_deltas::household_id.eq(household))
@@ -566,19 +557,42 @@ async fn effective_balances(
         .select((member_deltas::member_id, member_deltas::amount_delta_yen))
         .load::<(Uuid, i64)>(conn)
         .await?;
-    let mut members = MoneyByMember::new();
-    for (member, amount) in initial_members.into_iter().chain(delta_members) {
-        add_amount(&mut members, member, amount)?;
-    }
-
-    let rows = adjustments::table
+    let payer_deltas = adjustments::table
         .filter(adjustments::household_id.eq(household))
         .filter(adjustments::purchase_id.eq(purchase))
         .select((adjustments::payer_member_id, adjustments::amount_delta_yen))
         .load::<(Option<Uuid>, i64)>(conn)
         .await?;
+    effective_balances_from_rows(
+        initial_payer,
+        original_total,
+        initial_members,
+        delta_members,
+        payer_deltas,
+    )
+}
+
+pub(crate) fn effective_balances_from_rows(
+    initial_payer: PurchasePayer,
+    original_total: i64,
+    initial_members: impl IntoIterator<Item = (Uuid, i64)>,
+    delta_members: impl IntoIterator<Item = (Uuid, i64)>,
+    payer_deltas: impl IntoIterator<Item = (Option<Uuid>, i64)>,
+) -> Result<(PurchasePayer, MoneyByMember, i64), TxError> {
+    let mut members = MoneyByMember::new();
+    let mut allocated = 0_i64;
+    for (member, amount) in initial_members {
+        allocated = allocated.checked_add(amount).ok_or_else(conflict)?;
+        add_amount(&mut members, member, amount)?;
+    }
+    if allocated != original_total {
+        return Err(conflict());
+    }
+    for (member, amount) in delta_members {
+        add_amount(&mut members, member, amount)?;
+    }
     let mut payers = MoneyByPayer::from([(payer_key(initial_payer)?, original_total)]);
-    for (member, amount) in rows {
+    for (member, amount) in payer_deltas {
         add_amount(&mut payers, member, amount)?;
     }
     members.retain(|_, amount| *amount != 0);

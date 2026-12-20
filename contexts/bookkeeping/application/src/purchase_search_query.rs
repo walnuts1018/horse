@@ -109,6 +109,14 @@ pub struct PurchaseProjection {
     pub payments: Vec<PurchasePaymentProjection>,
     pub payer: Option<PurchasePayer>,
     pub recorded_adjustments: Vec<RecordedAdjustmentProjection>,
+    pub effective_settlement: Option<EffectivePurchaseSettlement>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EffectivePurchaseSettlement {
+    pub payer: PurchasePayer,
+    pub total_yen: i64,
+    pub member_amounts: std::collections::BTreeMap<Uuid, i64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

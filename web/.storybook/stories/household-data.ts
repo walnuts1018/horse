@@ -75,6 +75,7 @@ const purchase = (
     correctionAmountYen: 0,
     correctionCount: 0,
     recordedAdjustments: [],
+    effectiveSettlement: null,
     remainingRefundableAmountYen: amountYen,
     revision: 1,
     status: "POSTED",

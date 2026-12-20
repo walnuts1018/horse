@@ -1,5 +1,5 @@
 use bookkeeping_application::purchase_search_query::{
-    MemberAllocationProjection, RecordedAdjustmentProjection,
+    EffectivePurchaseSettlement, MemberAllocationProjection, RecordedAdjustmentProjection,
 };
 use bookkeeping_domain::{purchase_payer::PurchasePayer, review::ReviewStatus};
 use bookkeeping_postgres::purchase_payer::{load_purchase_payer, load_purchase_payers};
@@ -11,7 +11,7 @@ use diesel::{
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
 
-use crate::{PgPool, schema::public};
+use crate::{PgPool, recorded_purchase_adjustment::effective_balances_from_rows, schema::public};
 
 #[derive(Debug, Clone)]
 pub struct PurchaseCommandResult {
@@ -36,6 +36,7 @@ pub struct PurchaseCommandResult {
     pub payments: Vec<PurchasePaymentCommandResult>,
     pub payer: Option<PurchasePayer>,
     pub recorded_adjustments: Vec<RecordedAdjustmentProjection>,
+    pub effective_settlement: Option<EffectivePurchaseSettlement>,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +108,22 @@ pub async fn load_purchase_command_result(
     household_id: Uuid,
     purchase_id: Uuid,
 ) -> Result<PurchaseCommandResult, PurchaseCommandResultError> {
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| PurchaseCommandResultError::Pool(error.to_string()))?;
+    conn.build_transaction()
+        .repeatable_read()
+        .read_only()
+        .run(async move |conn| load_single_purchase(conn, household_id, purchase_id).await)
+        .await
+}
+
+async fn load_single_purchase(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_id: Uuid,
+    purchase_id: Uuid,
+) -> Result<PurchaseCommandResult, PurchaseCommandResultError> {
     use public::{
         accounting_periods::dsl as periods, accounts::dsl as accounts,
         evidence_links::dsl as evidence, pools::dsl as pools,
@@ -117,10 +134,6 @@ pub async fn load_purchase_command_result(
         tags::dsl as tags,
     };
 
-    let mut conn = pool
-        .get()
-        .await
-        .map_err(|error| PurchaseCommandResultError::Pool(error.to_string()))?;
     let base = purchases::purchases
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::id.eq(purchase_id))
@@ -147,7 +160,7 @@ pub async fn load_purchase_command_result(
             DateTime<Utc>,
             Option<Uuid>,
             String,
-        )>(&mut *conn)
+        )>(conn)
         .await
         .optional()?
         .ok_or(PurchaseCommandResultError::PurchaseNotFound)?;
@@ -157,7 +170,7 @@ pub async fn load_purchase_command_result(
         .filter(periods::household_id.eq(household_id))
         .filter(periods::period_start.eq(period_start))
         .select(periods::status)
-        .first::<String>(&mut *conn)
+        .first::<String>(conn)
         .await
         .optional()?;
     let status = match base.4.as_str() {
@@ -206,7 +219,7 @@ pub async fn load_purchase_command_result(
             Option<i64>,
             Option<i64>,
             Option<String>,
-        )>(&mut *conn)
+        )>(conn)
         .await?;
     let item_ids = item_rows.iter().map(|row| row.0).collect::<Vec<_>>();
     // 明細ごとに割当・タグ・訂正を引くとクエリ数が明細数に比例するため、明細ID群で一括取得してから明細へ割り当てる。
@@ -226,7 +239,7 @@ pub async fn load_purchase_command_result(
                 allocations::amount_yen,
             ))
             .order_by((allocations::item_id, allocations::pool_id))
-            .load::<(Uuid, Uuid, String, i64, i64)>(&mut *conn)
+            .load::<(Uuid, Uuid, String, i64, i64)>(conn)
             .await?
     };
     let mut allocations_by_item = std::collections::HashMap::new();
@@ -257,7 +270,7 @@ pub async fn load_purchase_command_result(
                 tags::revision,
             ))
             .order_by((item_tags::item_id, tags::id))
-            .load::<(Uuid, Uuid, String, bool, i64)>(&mut *conn)
+            .load::<(Uuid, Uuid, String, bool, i64)>(conn)
             .await?
     };
     let mut tags_by_item = std::collections::HashMap::new();
@@ -272,7 +285,7 @@ pub async fn load_purchase_command_result(
         .filter(corrections::household_id.eq(household_id))
         .filter(corrections::purchase_id.eq(purchase_id))
         .select((corrections::item_id, corrections::amount_delta_yen))
-        .load::<(Option<Uuid>, i64)>(&mut *conn)
+        .load::<(Option<Uuid>, i64)>(conn)
         .await?;
     let mut item_correction_totals = std::collections::HashMap::<Uuid, i64>::new();
     let mut correction_amount_yen = 0_i64;
@@ -288,7 +301,7 @@ pub async fn load_purchase_command_result(
         }
     }
     let mut member_allocations =
-        load_member_allocations(&mut conn, &[household_id], &[purchase_id]).await?;
+        load_member_allocations(conn, &[household_id], &[purchase_id]).await?;
     let mut item_results = Vec::with_capacity(item_rows.len());
     let mut total_yen = 0_i64;
     for row in item_rows {
@@ -337,7 +350,7 @@ pub async fn load_purchase_command_result(
             accounts::pool_id,
             payments::amount_yen,
         ))
-        .load::<(Uuid, String, String, Option<String>, Option<Uuid>, i64)>(&mut *conn)
+        .load::<(Uuid, String, String, Option<String>, Option<Uuid>, i64)>(conn)
         .await?;
     if payment_rows.is_empty()
         && let Some(account_id) = base.8
@@ -351,7 +364,7 @@ pub async fn load_purchase_command_result(
                 accounts::card_last4,
                 accounts::pool_id,
             ))
-            .first::<(Uuid, String, String, Option<String>, Option<Uuid>)>(&mut *conn)
+            .first::<(Uuid, String, String, Option<String>, Option<Uuid>)>(conn)
             .await
             .optional()?
     {
@@ -377,7 +390,7 @@ pub async fn load_purchase_command_result(
         .filter(evidence::purchase_id.eq(Some(purchase_id)))
         .select(documents::source_kind)
         .distinct()
-        .load::<String>(&mut *conn)
+        .load::<String>(conn)
         .await?;
     let confirmed_source_kinds = confirmations::source_confirmations
         .inner_join(
@@ -387,7 +400,7 @@ pub async fn load_purchase_command_result(
         .filter(confirmations::purchase_id.eq(Some(purchase_id)))
         .select(documents::source_kind)
         .distinct()
-        .load::<String>(&mut *conn)
+        .load::<String>(conn)
         .await?;
     let mut source_kinds = evidence_rows;
     source_kinds.extend(confirmed_source_kinds);
@@ -397,7 +410,7 @@ pub async fn load_purchase_command_result(
         .filter(evidence::household_id.eq(household_id))
         .filter(evidence::purchase_id.eq(Some(purchase_id)))
         .select(evidence::id)
-        .first::<Uuid>(&mut *conn)
+        .first::<Uuid>(conn)
         .await
         .optional()?
         .is_some()
@@ -405,7 +418,7 @@ pub async fn load_purchase_command_result(
             .filter(confirmations::household_id.eq(household_id))
             .filter(confirmations::purchase_id.eq(Some(purchase_id)))
             .select(confirmations::id)
-            .first::<Uuid>(&mut *conn)
+            .first::<Uuid>(conn)
             .await
             .optional()?
             .is_some();
@@ -413,15 +426,18 @@ pub async fn load_purchase_command_result(
         .checked_add(correction_amount_yen)
         .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;
 
-    let payer = load_purchase_payer(&mut conn, household_id, purchase_id).await?;
-    let recorded_adjustments =
-        load_recorded_adjustments(&mut conn, &[household_id], &[purchase_id])
-            .await?
-            .remove(&purchase_id)
-            .unwrap_or_default();
+    let payer = load_purchase_payer(conn, household_id, purchase_id).await?;
+    let review_status = parse_review_status(&base.9)?;
+    let adjustments = load_recorded_adjustments(conn, &[household_id], &[purchase_id])
+        .await?
+        .remove(&purchase_id)
+        .unwrap_or_default();
+    let effective_settlement =
+        adjustments.effective_settlement(review_status, payer, total_yen, &item_results);
     Ok(PurchaseCommandResult {
         payer,
-        recorded_adjustments,
+        recorded_adjustments: adjustments.history,
+        effective_settlement,
         id: purchase_id,
         household_id,
         occurred_at: base.0,
@@ -429,7 +445,7 @@ pub async fn load_purchase_command_result(
         merchant: base.2,
         origin: base.3,
         status,
-        review_status: parse_review_status(&base.9)?,
+        review_status,
         revision: base.5,
         created_at: base.6,
         updated_at: base.7,
@@ -467,7 +483,13 @@ pub async fn load_purchase_command_results(
         .get()
         .await
         .map_err(|error| PurchaseCommandResultError::Pool(error.to_string()))?;
-    load_purchase_command_results_on(&mut conn, household_ids, purchase_ids).await
+    conn.build_transaction()
+        .repeatable_read()
+        .read_only()
+        .run(async move |conn| {
+            load_purchase_command_results_on(conn, household_ids, purchase_ids).await
+        })
+        .await
 }
 
 pub(crate) async fn load_purchase_command_results_on(
@@ -915,9 +937,15 @@ pub(crate) async fn load_purchase_command_results_on(
             .unwrap_or_default();
         source_kinds.sort();
         source_kinds.dedup();
+        let payer = payers.remove(&base.0);
+        let review_status = parse_review_status(&base.11)?;
+        let adjustments = adjustments.remove(&base.0).unwrap_or_default();
+        let effective_settlement =
+            adjustments.effective_settlement(review_status, payer, total_yen, &items);
         results.push(PurchaseCommandResult {
-            payer: payers.remove(&base.0),
-            recorded_adjustments: adjustments.remove(&base.0).unwrap_or_default(),
+            payer,
+            recorded_adjustments: adjustments.history,
+            effective_settlement,
             id: base.0,
             household_id: base.1,
             occurred_at: base.2,
@@ -925,7 +953,7 @@ pub(crate) async fn load_purchase_command_results_on(
             merchant: base.4,
             origin: base.5,
             status,
-            review_status: parse_review_status(&base.11)?,
+            review_status,
             revision: base.7,
             created_at: base.8,
             updated_at: base.9,
@@ -944,15 +972,54 @@ pub(crate) async fn load_purchase_command_results_on(
     Ok(results)
 }
 
+#[derive(Default)]
+struct PurchaseAdjustmentRows {
+    history: Vec<RecordedAdjustmentProjection>,
+    payer_deltas: Vec<(Option<Uuid>, i64)>,
+    member_deltas: Vec<(Uuid, i64)>,
+}
+
+impl PurchaseAdjustmentRows {
+    fn effective_settlement(
+        &self,
+        status: ReviewStatus,
+        payer: Option<PurchasePayer>,
+        total_yen: i64,
+        items: &[PurchaseItemCommandResult],
+    ) -> Option<EffectivePurchaseSettlement> {
+        if self.history.is_empty() || status != ReviewStatus::Confirmed {
+            return None;
+        }
+        let original_members = items.iter().flat_map(|item| {
+            item.member_allocations
+                .iter()
+                .map(|member| (member.member_id, member.amount_yen))
+        });
+        let (payer, member_amounts, total_yen) = effective_balances_from_rows(
+            payer?,
+            total_yen,
+            original_members,
+            self.member_deltas.iter().copied(),
+            self.payer_deltas.iter().copied(),
+        )
+        .ok()?;
+        Some(EffectivePurchaseSettlement {
+            payer,
+            total_yen,
+            member_amounts,
+        })
+    }
+}
+
 async fn load_recorded_adjustments(
     conn: &mut diesel_async::AsyncPgConnection,
     household_ids: &[Uuid],
     purchase_ids: &[Uuid],
-) -> Result<
-    std::collections::HashMap<Uuid, Vec<RecordedAdjustmentProjection>>,
-    PurchaseCommandResultError,
-> {
-    use public::recorded_purchase_adjustments::dsl as a;
+) -> Result<std::collections::HashMap<Uuid, PurchaseAdjustmentRows>, PurchaseCommandResultError> {
+    use public::{
+        recorded_purchase_adjustment_member_deltas::dsl as m,
+        recorded_purchase_adjustments::dsl as a,
+    };
     let rows = a::recorded_purchase_adjustments
         .filter(a::household_id.eq_any(household_ids))
         .filter(a::purchase_id.eq_any(purchase_ids))
@@ -963,24 +1030,44 @@ async fn load_recorded_adjustments(
             a::occurred_at,
             a::reason,
             a::amount_delta_yen,
+            a::payer_member_id,
         ))
-        .load::<(Uuid, Uuid, DateTime<Utc>, String, i64)>(conn)
+        .load::<(Uuid, Uuid, DateTime<Utc>, String, i64, Option<Uuid>)>(conn)
         .await?;
-    let mut result = std::collections::HashMap::<Uuid, Vec<RecordedAdjustmentProjection>>::new();
-    for (purchase, id, occurred_at, reason, amount_delta_yen) in rows {
+    let mut result = std::collections::HashMap::<Uuid, PurchaseAdjustmentRows>::new();
+    for (purchase, id, occurred_at, reason, amount_delta_yen, payer_member_id) in rows {
         let entries = result.entry(purchase).or_default();
-        if let Some(last) = entries.last_mut().filter(|entry| entry.id == id) {
+        entries
+            .payer_deltas
+            .push((payer_member_id, amount_delta_yen));
+        if let Some(last) = entries.history.last_mut().filter(|entry| entry.id == id) {
             last.amount_delta_yen = last
                 .amount_delta_yen
                 .checked_add(amount_delta_yen)
                 .ok_or(PurchaseCommandResultError::NumericOutOfRange)?;
         } else {
-            entries.push(RecordedAdjustmentProjection {
+            entries.history.push(RecordedAdjustmentProjection {
                 id,
                 occurred_at,
                 reason,
                 amount_delta_yen,
             });
+        }
+    }
+    if result.is_empty() {
+        return Ok(result);
+    }
+    let adjusted_ids = result.keys().copied().collect::<Vec<_>>();
+    let member_rows = m::recorded_purchase_adjustment_member_deltas
+        .inner_join(a::recorded_purchase_adjustments.on(a::id.eq(m::adjustment_id)))
+        .filter(m::household_id.eq_any(household_ids))
+        .filter(a::purchase_id.eq_any(&adjusted_ids))
+        .select((a::purchase_id, m::member_id, m::amount_delta_yen))
+        .load::<(Uuid, Uuid, i64)>(conn)
+        .await?;
+    for (purchase, member, amount) in member_rows {
+        if let Some(entries) = result.get_mut(&purchase) {
+            entries.member_deltas.push((member, amount));
         }
     }
     Ok(result)

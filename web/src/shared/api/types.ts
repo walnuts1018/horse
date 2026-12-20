@@ -184,6 +184,11 @@ export type Purchase = {
   hasEvidence: boolean;
   sourceKinds: string[];
   payer?: LedgerPurchasePayer | null;
+  effectiveSettlement?: {
+    payer: LedgerPurchasePayer;
+    totalYen: number;
+    memberAmounts: ReadonlyArray<{ memberId: string; amountYen: number }>;
+  } | null;
   recordedAdjustments?: readonly {
     id: string;
     occurredAt: string;

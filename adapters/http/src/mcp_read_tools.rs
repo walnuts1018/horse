@@ -70,12 +70,12 @@ pub(super) const READ_TOOLS: [ReadTool; 10] = [
     },
     ReadTool {
         name: "search_purchases",
-        description: "Recommended: set response_format to snake_case. Filter purchases by query, reporting merchant, category, payer, burden member, source, or evidence. Use limit and the previous page_info.next_cursor as cursor with the same filters. The response includes purchases, total_count, and page_info.",
+        description: "Recommended: set response_format to snake_case. Filter purchases by query, reporting merchant, category, payer, burden member, source, or evidence. Use limit and the previous page_info.next_cursor as cursor with the same filters. The response includes purchases, total_count, and page_info. When effective_settlement is present, use its payer, total_yen and member_amounts; item allocations and top-level payer/total remain the original record.",
         parameters: ReadParameters::Purchases,
     },
     ReadTool {
         name: "get_purchase",
-        description: "Recommended: set response_format to snake_case to read a purchase by purchase_id. Set include_memo:true to read its own memo and revision, not evidence memos. Set include_adjustment_baseline:true for current effective payer, total and burden on a confirmed purchase before proposing an adjustment. You can also recover the ID of your own MCP purchase by the original idempotency_key after an ambiguous failure. A not_found registration does not prove the original request is no longer in progress.",
+        description: "Recommended: set response_format to snake_case to read a purchase by purchase_id. Set include_memo:true to read its own memo and revision, not evidence memos. When effective_settlement is present, use its payer, total_yen and member_amounts; item allocations and top-level payer/total remain the original record. Set include_adjustment_baseline:true to also get the adjustment input baseline. You can also recover the ID of your own MCP purchase by the original idempotency_key after an ambiguous failure. A not_found registration does not prove the original request is no longer in progress.",
         parameters: ReadParameters::Purchase,
     },
     ReadTool {
@@ -565,6 +565,8 @@ const PURCHASE_FIELDS: &str = "fragment McpPurchase on Purchase {
     id householdId occurredAt datePrecision merchant origin hasEvidence sourceKinds
     totalYen currency status reviewStatus revision
     payer { kind memberId }
+    effectiveSettlement { payer { kind memberId } totalYen memberAmounts { memberId amountYen } }
+    recordedAdjustments { id occurredAt amountDeltaYen reason }
     items { id name amountYen categoryId quantity { numerator denominator unit }
             printedUnitPrice { amountYen basis { numerator denominator unit } }
             allocations { poolId poolName weight amountYen }

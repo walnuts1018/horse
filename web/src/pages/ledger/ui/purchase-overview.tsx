@@ -5,12 +5,12 @@ import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
 import type { Household, Purchase } from "../../../shared/api";
 
 import { purchaseOccurredAtLabel } from "../../../entities/purchase";
+import { formatYen } from "../../../shared/lib";
 import { purchaseReviewLabel, purchaseRowSummary } from "../model/purchase-row-summary";
 
 export function PurchaseOverview({
   purchase,
   members,
-  amount,
   expanded,
   detailsId,
   selecting,
@@ -20,7 +20,6 @@ export function PurchaseOverview({
 }: {
   purchase: Purchase;
   members: Household["members"];
-  amount: string;
   expanded: boolean;
   detailsId: string;
   selecting: boolean;
@@ -30,7 +29,7 @@ export function PurchaseOverview({
 }) {
   const merchant = purchase.merchant || "店舗未入力";
   const state = purchaseReviewLabel(purchase.reviewStatus);
-  const { payer, shares, reasons, evidence } = purchaseRowSummary(purchase, members);
+  const { payer, shares, reasons, evidence, totalYen } = purchaseRowSummary(purchase, members);
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
   return (
@@ -67,7 +66,7 @@ export function PurchaseOverview({
           <span>{purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)}</span>
         </span>
         <span className="purchase-overview-value">
-          <strong>{amount}</strong>
+          <strong>{formatYen(totalYen)}</strong>
           <span data-review-status={purchase.reviewStatus}>{state}</span>
         </span>
         <Chevron aria-hidden size={16} />
@@ -88,5 +87,24 @@ export function PurchaseOverview({
         </span>
       </button>
     </div>
+  );
+}
+
+export function PurchaseOriginalAllocation({
+  purchase,
+  members,
+}: {
+  purchase: Purchase;
+  members: Household["members"];
+}) {
+  if (purchase.reviewStatus !== "CONFIRMED" || !purchase.recordedAdjustments?.length) return null;
+  const { original } = purchaseRowSummary(purchase, members);
+  if (!original) return null;
+  return (
+    <p className="purchase-overview-facts">
+      <span>登録時の支払い {original.payer}</span>
+      <span>登録時の負担 {original.shares.length ? original.shares.join(" · ") : "なし"}</span>
+      <span>登録時の合計 {formatYen(original.totalYen)}</span>
+    </p>
   );
 }
