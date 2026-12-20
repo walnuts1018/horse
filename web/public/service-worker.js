@@ -1,4 +1,4 @@
-const CACHE_NAME = "horse-static-v7";
+const CACHE_NAME = "horse-static-v8";
 const OFFLINE_URL = "/offline.html";
 const OFFLINE_SCRIPT = "/offline-shell.js";
 const API_PATHS = ["/graphql", "/auth/", "/events", "/documents", "/purchases/", "/exports/"];
@@ -9,7 +9,13 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll([OFFLINE_URL, OFFLINE_SCRIPT, "/icons/horse-192.png"]))
+      .then((cache) =>
+        cache.addAll(
+          [OFFLINE_URL, OFFLINE_SCRIPT, "/icons/horse-192.png"].map(
+            (url) => new Request(new URL(url, self.location.origin), { cache: "reload" }),
+          ),
+        ),
+      )
       .then(() => self.skipWaiting()),
   );
 });

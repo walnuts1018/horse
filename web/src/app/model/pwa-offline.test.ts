@@ -41,33 +41,55 @@ it("does not overwrite another tab's edited, cleared or missing draft", () => {
   expect(compare(original, undefined, "key")).toBe(false);
 });
 
-it("waits for the offline cache before activating a new service worker", async () => {
-  const handlers: Record<string, (event: unknown) => void> = {};
-  const order: string[] = [];
-  runInNewContext(asset("service-worker.js"), {
-    URL,
-    Response,
-    fetch: vi.fn(),
-    caches: {
-      open: vi.fn().mockResolvedValue({
-        addAll: vi.fn(async () => {
-          order.push("cached");
-        }),
-      }),
-    },
-    self: {
-      location: { origin: "https://horse.sample.walnuts.dev" },
-      skipWaiting: vi.fn(() => order.push("activated")),
-      addEventListener(event: string, cb: (event: unknown) => void) {
-        handlers[event] = cb;
+it.each([true, false])(
+  "only activates after caching the entire offline shell (cache succeeds: %s)",
+  async (success) => {
+    const handlers: Record<string, (event: unknown) => void> = {};
+    const origin = "https://horse.sample.walnuts.dev";
+    let completeCache!: () => void;
+    let failCache!: (error: Error) => void;
+    const cached = new Promise<void>((resolve, reject) => {
+      completeCache = resolve;
+      failCache = reject;
+    });
+    const addAll = vi.fn((_requests: Request[]) => cached);
+    const skipWaiting = vi.fn();
+    runInNewContext(asset("service-worker.js"), {
+      URL,
+      Request,
+      Response,
+      fetch: vi.fn(),
+      caches: { open: vi.fn().mockResolvedValue({ addAll }) },
+      self: {
+        location: { origin },
+        skipWaiting,
+        addEventListener(event: string, cb: (event: unknown) => void) {
+          handlers[event] = cb;
+        },
       },
-    },
-  });
-  let waited: Promise<unknown> | undefined;
-  handlers.install?.({ waitUntil: (promise: Promise<unknown>) => (waited = promise) });
-  await waited;
-  expect(order).toEqual(["cached", "activated"]);
-});
+    });
+    let waited: Promise<unknown> | undefined;
+    handlers.install?.({ waitUntil: (promise: Promise<unknown>) => (waited = promise) });
+    await Promise.resolve();
+    expect(
+      addAll.mock.calls[0]?.[0].map(({ url, cache }) => [new URL(url).pathname, cache]),
+    ).toEqual([
+      ["/offline.html", "reload"],
+      ["/offline-shell.js", "reload"],
+      ["/icons/horse-192.png", "reload"],
+    ]);
+    expect(skipWaiting).not.toHaveBeenCalled();
+    if (success) {
+      completeCache();
+      await waited;
+      expect(skipWaiting).toHaveBeenCalledOnce();
+    } else {
+      failCache(new Error("assets unavailable"));
+      await expect(waited).rejects.toThrow("assets unavailable");
+      expect(skipWaiting).not.toHaveBeenCalled();
+    }
+  },
+);
 
 it("builds a scoped outbox purchase using both saved and currently entered items", () => {
   const makeInput = runInNewContext(
@@ -152,6 +174,26 @@ it("keeps a signed recorded purchase, payer, and member shares without legacy ac
   ).toThrow("支払い元");
 });
 
+it.each([
+  ["2026-12-20T00:00", "2026-12-19T15:00:00.000Z", "DATE_TIME"],
+  ["2026-12-20T12:34:56", "2026-12-20T03:34:56.000Z", "DATE_TIME"],
+  ["2026-12-20", "2026-12-19T15:00:00.000Z", "DATE_ONLY"],
+])("preserves the offline purchase time in %s", (occurredAt, expected, datePrecision) => {
+  const makeInput = runInNewContext(
+    asset("offline-shell.js").replace("void start();", "purchaseInput;"),
+  );
+  const scope = { householdId: "household", accounts: [{ id: "account", name: "銀行" }] };
+  const draft = { occurredAt, merchant: "", itemName: "米", itemAmount: "125", items: [] };
+  expect(makeInput(draft, scope, "account", "operation")).toMatchObject({
+    occurredAt: expected,
+    datePrecision,
+    idempotencyKey: "operation",
+  });
+  expect(() =>
+    makeInput({ ...draft, occurredAt: "2026-02-30T12:34:56" }, scope, "account", "operation"),
+  ).toThrow("購入日");
+});
+
 it("labels pending and failed outbox entries separately", () => {
   const label = runInNewContext(
     asset("offline-shell.js").replace("void start();", "outboxStatusLabel;"),
@@ -166,8 +208,8 @@ it("renders and parses offline datetimes in Asia/Tokyo independent of the proces
   const tokyo = runInNewContext(
     asset("offline-shell.js").replace("void start();", "tokyoDateTimeLocal;"),
   );
-  expect(tokyo(new Date("2026-03-01T03:00:00Z"))).toBe("2026-03-01T12:00");
-  expect(tokyo(new Date("2026-12-31T15:30:00Z"))).toBe("2027-01-01T00:30");
+  expect(tokyo(new Date("2026-03-01T03:00:00Z"))).toBe("2026-03-01T12:00:00");
+  expect(tokyo(new Date("2026-12-31T15:30:56Z"))).toBe("2027-01-01T00:30:56");
 });
 
 it("serves the offline shell script from Cache Storage without intercepting API navigation", async () => {

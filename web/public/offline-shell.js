@@ -88,16 +88,17 @@ function tokyoDateTimeLocal(date = new Date()) {
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
+      second: "2-digit",
       hourCycle: "h23",
     })
       .formatToParts(date)
       .map((part) => [part.type, part.value]),
   );
-  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
 function parseTokyoDateTimeLocal(value) {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value)) return undefined;
   const withSeconds = value.length === 16 ? `${value}:00` : value;
   const date = new Date(`${withSeconds}+09:00`);
   return Number.isNaN(date.getTime()) ? undefined : date;
@@ -178,7 +179,7 @@ function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
     throw new Error("支払い元を選んでください。");
   const dateOnly = !draft.occurredAt.includes("T");
   const date = parseTokyoDateTimeLocal(dateOnly ? `${draft.occurredAt}T00:00` : draft.occurredAt);
-  if (!date || tokyoDateTimeLocal(date).slice(0, dateOnly ? 10 : 16) !== draft.occurredAt) {
+  if (!date || tokyoDateTimeLocal(date).slice(0, draft.occurredAt.length) !== draft.occurredAt) {
     throw new Error("購入日を確認してください。");
   }
   const rows = draft.items.slice();
@@ -514,14 +515,36 @@ async function start() {
     const occurredAt = form.elements.namedItem("occurredAt");
     const includeTime = form.elements.namedItem("includeTime");
     includeTime.checked = currentDraft.occurredAt.includes("T");
-    occurredAt.type = includeTime.checked ? "datetime-local" : "date";
-    occurredAt.value = currentDraft.occurredAt;
-    let time = currentDraft.occurredAt.slice(11) || "00:00";
-    includeTime.addEventListener("input", () => {
-      const date = occurredAt.value.slice(0, 10);
-      if (occurredAt.type === "datetime-local") time = occurredAt.value.slice(11) || time;
+    let time = currentDraft.occurredAt.slice(11, 16) || "00:00";
+    // 時刻ピッカーが分までしか返さない環境でも、日付や時分の変更で秒が失われないよう別に入力する。
+    const seconds = addInput(
+      form,
+      "秒（任意）",
+      "occurredAtSeconds",
+      currentDraft.occurredAt.slice(17),
+      "text",
+      "numeric",
+    );
+    const secondsField = seconds.closest("label");
+    includeTime.closest("label").after(secondsField);
+    seconds.maxLength = 2;
+    seconds.pattern = "[0-5]?[0-9]";
+    const writeDate = (date) => {
       occurredAt.type = includeTime.checked ? "datetime-local" : "date";
       occurredAt.value = includeTime.checked && date ? `${date}T${time}` : date;
+      secondsField.hidden = !includeTime.checked;
+      seconds.disabled = !includeTime.checked;
+    };
+    const readDate = () => {
+      const value = occurredAt.value;
+      if (!includeTime.checked || !value || !seconds.value) return value;
+      return `${value}:${seconds.value.padStart(2, "0")}`;
+    };
+    writeDate(currentDraft.occurredAt.slice(0, 10));
+    includeTime.addEventListener("input", () => {
+      const date = occurredAt.value.slice(0, 10);
+      if (occurredAt.type === "datetime-local") time = occurredAt.value.slice(11, 16) || time;
+      writeDate(date);
     });
     const itemName = form.elements.namedItem("itemName");
     const itemAmount = form.elements.namedItem("itemAmount");
@@ -540,7 +563,7 @@ async function start() {
     const readCurrentDraft = () => ({
       ...currentDraft,
       merchant: form.elements.namedItem("merchant").value,
-      occurredAt: form.elements.namedItem("occurredAt").value,
+      occurredAt: readDate(),
       itemName: form.elements.namedItem("itemName").value,
       itemAmount: form.elements.namedItem("itemAmount").value,
       items: readEditedItems(),
