@@ -12,6 +12,7 @@ export {
 } from "./api/use-purchase-mutations";
 export { mapUpdatePurchaseItemInput } from "./api/map-update-purchase-item-input";
 export { useSavePurchaseItemEdits } from "./api/use-save-purchase-item-edits";
+export { usePurchaseById } from "./api/use-purchase-by-id";
 export { useHouseholdPurchases } from "./api/use-household-purchases";
 export { readHouseholdPurchases } from "./api/read-household-purchases";
 export { readLinkablePurchases } from "./api/read-linkable-purchases";

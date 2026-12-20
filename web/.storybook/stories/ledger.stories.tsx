@@ -356,3 +356,31 @@ const receiptEvidenceStory = (count: number): Story => ({
 
 export const OneReceiptImage = receiptEvidenceStory(1);
 export const MultipleReceiptImages = receiptEvidenceStory(2);
+
+const directPurchaseId = "story-purchase-a";
+
+export const DirectPurchase: Story = {
+  args: { initialFilters: { purchaseId: directPurchaseId, search: "牛乳" } },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        PurchaseByIdQuery: ({ id }) => ({
+          node:
+            householdGraphql.PurchasesQuery({}).purchases.edges.find(({ node }) => node.id === id)
+              ?.node ?? null,
+        }),
+      },
+    }),
+};
+
+export const UnavailableDirectPurchase: Story = {
+  args: { initialFilters: { purchaseId: directPurchaseId, search: "牛乳" } },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        PurchaseByIdQuery: () => ({ node: null }),
+      },
+    }),
+};

@@ -3,7 +3,7 @@ import { useDeferredValue, useState } from "react";
 import type { Household, SourceKind, Tag, UnmatchedObservationState } from "../../../shared/api";
 import type { LedgerSelectionMode, LedgerSelectionTarget } from "../model/ledger-selection-mode";
 
-import { useHouseholdPurchases } from "../../../entities/purchase";
+import { useHouseholdPurchases, usePurchaseById } from "../../../entities/purchase";
 import { errorMessage } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { SwipeTabPanel } from "../../../shared/ui/swipe-tab-panel";
@@ -167,6 +167,15 @@ function LedgerPurchaseResults({
     poolId: poolFilter || undefined,
     ...toPurchaseAmountVariables(filters, viewMode),
   });
+  const linkedPurchase = usePurchaseById(
+    household.id,
+    viewMode === "purchases" &&
+      filters.purchaseId &&
+      !purchases.some(({ id }) => id === filters.purchaseId)
+      ? filters.purchaseId
+      : null,
+    refreshing,
+  );
   const selectionKey = JSON.stringify(serializeLedgerSearch({ ...filters, purchaseId: "" }));
   const [selectionSession, setSelectionSession] = useState<{
     scope: string;
@@ -190,7 +199,7 @@ function LedgerPurchaseResults({
   const { mutate: deletePurchaseItems } = useBulkDeletePurchaseItemsMutation();
   const ledgerItemBulkEdit = useLedgerItemBulkEdit({
     householdId: household.id,
-    purchases,
+    purchases: linkedPurchase.purchase ? [linkedPurchase.purchase, ...purchases] : purchases,
     refresh,
     deletePurchaseItems,
     selectionKey:
@@ -347,6 +356,7 @@ function LedgerPurchaseResults({
               purchaseBulkEdit={purchaseBulkEdit}
               ledgerItemBulkEdit={ledgerItemBulkEdit}
               purchaseEditor={purchaseEditor}
+              linkedPurchase={linkedPurchase}
               correctionPages={correctionPages}
               loadCorrections={loadCorrections}
               refresh={refresh}

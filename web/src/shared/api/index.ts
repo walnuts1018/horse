@@ -54,6 +54,7 @@ export type {
   AcceptHouseholdInvitationMutation$data,
   AcceptHouseholdInvitationMutation$variables,
 } from "./__generated__/AcceptHouseholdInvitationMutation.graphql";
+export type { PurchaseByIdQuery } from "./__generated__/PurchaseByIdQuery.graphql";
 export type { PurchaseListFragment$data } from "./__generated__/PurchaseListFragment.graphql";
 export type { BulkDeletePurchaseItemsMutation } from "./__generated__/BulkDeletePurchaseItemsMutation.graphql";
 export type {

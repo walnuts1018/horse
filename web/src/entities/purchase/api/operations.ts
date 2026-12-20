@@ -6,62 +6,78 @@ export const purchasesQuery = graphql`
   }
 `;
 
+export const purchaseByIdQuery = graphql`
+  query PurchaseByIdQuery($id: ID!) {
+    node(id: $id) {
+      ... on Purchase @alias(as: "purchase") {
+        ...PurchaseSummaryFields @relay(mask: false)
+      }
+    }
+  }
+`;
+
+export const purchaseSummaryFields = graphql`
+  fragment PurchaseSummaryFields on Purchase {
+    id
+    householdId
+    occurredAt
+    datePrecision
+    merchant
+    origin
+    hasEvidence
+    sourceKinds
+    payer {
+      kind
+      memberId
+    }
+    effectiveSettlement {
+      payer {
+        kind
+        memberId
+      }
+      totalYen
+      memberAmounts {
+        memberId
+        amountYen
+      }
+    }
+    recordedAdjustments {
+      id
+      cancelledItemId
+      occurredAt
+      amountDeltaYen
+      reason
+    }
+    paymentAllocations {
+      paymentAccountId
+      amountYen
+      account {
+        id
+        name
+      }
+    }
+    items {
+      ...PurchaseItemFields @relay(mask: false)
+    }
+    totalYen
+    correctionAmountYen
+    correctionCount
+    remainingRefundableAmountYen
+    revision
+    status
+    reviewStatus
+    createdAt
+    updatedAt
+  }
+`;
+
 export const purchaseHistoryQuery = graphql`
   query PurchaseHistoryQuery($filter: PurchaseFilter!, $first: Int, $after: String) {
     purchases(filter: $filter, after: $after, first: $first) {
       edges {
         cursor
         node {
-          id
-          householdId
-          occurredAt
-          datePrecision
-          merchant
-          origin
-          hasEvidence
-          sourceKinds
-          payer {
-            kind
-            memberId
-          }
-          effectiveSettlement {
-            payer {
-              kind
-              memberId
-            }
-            totalYen
-            memberAmounts {
-              memberId
-              amountYen
-            }
-          }
-          recordedAdjustments {
-            id
-            cancelledItemId
-            occurredAt
-            amountDeltaYen
-            reason
-          }
-          paymentAllocations {
-            paymentAccountId
-            amountYen
-            account {
-              id
-              name
-            }
-          }
-          items {
-            ...PurchaseItemFields @relay(mask: false)
-          }
-          totalYen
-          correctionAmountYen
-          correctionCount
-          remainingRefundableAmountYen
-          revision
-          status
-          reviewStatus
-          createdAt
-          updatedAt
+          ...PurchaseSummaryFields @relay(mask: false)
         }
       }
       pageInfo {
@@ -122,56 +138,7 @@ export const purchaseListFragment = graphql`
       edges {
         cursor
         node {
-          id
-          householdId
-          occurredAt
-          datePrecision
-          merchant
-          origin
-          hasEvidence
-          sourceKinds
-          payer {
-            kind
-            memberId
-          }
-          effectiveSettlement {
-            payer {
-              kind
-              memberId
-            }
-            totalYen
-            memberAmounts {
-              memberId
-              amountYen
-            }
-          }
-          recordedAdjustments {
-            id
-            cancelledItemId
-            occurredAt
-            amountDeltaYen
-            reason
-          }
-          paymentAllocations {
-            paymentAccountId
-            amountYen
-            account {
-              id
-              name
-            }
-          }
-          items {
-            ...PurchaseItemFields @relay(mask: false)
-          }
-          totalYen
-          correctionAmountYen
-          correctionCount
-          remainingRefundableAmountYen
-          revision
-          status
-          reviewStatus
-          createdAt
-          updatedAt
+          ...PurchaseSummaryFields @relay(mask: false)
         }
       }
       pageInfo {

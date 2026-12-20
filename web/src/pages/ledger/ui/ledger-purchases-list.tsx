@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { LedgerSearch } from "../model/ledger-search";
 
 import { categoryOptions } from "../../../entities/household";
-import { useHouseholdPurchases } from "../../../entities/purchase";
+import { useHouseholdPurchases, usePurchaseById } from "../../../entities/purchase";
 import { makeIdempotencyKey, type Household, type Purchase } from "../../../shared/api";
 import { errorMessage, formatTokyoDateTimeLocal, formatYen } from "../../../shared/lib";
 import { InlineError, useConfirm } from "../../../shared/ui";
@@ -42,6 +42,7 @@ export function LedgerPurchasesList({
   onSelectionModeChange,
   onSelectionRangeChange,
   purchaseEditor,
+  linkedPurchase,
   correctionPages,
   loadCorrections,
   refresh,
@@ -66,6 +67,7 @@ export function LedgerPurchasesList({
   purchaseBulkEdit: ReturnType<typeof usePurchaseBulkEdit>;
   ledgerItemBulkEdit: ReturnType<typeof useLedgerItemBulkEdit>;
   purchaseEditor: ReturnType<typeof useLedgerPurchaseEditor>;
+  linkedPurchase: ReturnType<typeof usePurchaseById>;
   correctionPages: PurchaseQueryState["correctionPages"];
   loadCorrections: PurchaseQueryState["loadCorrections"];
   refresh: () => void | Promise<void>;
@@ -85,6 +87,8 @@ export function LedgerPurchasesList({
   const categories = categoryOptions(household.categories);
   const loadingFirstPage = !moreError && (loadingMore || hasNextPage);
   const expandedToggle = useRef<HTMLButtonElement>(null);
+  const listRegion = useRef<HTMLElement>(null);
+  const restoreListFocus = useRef(false);
   const [editingPending, setEditingPending] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState<string | null>(null);
   const [editingRecordedDirty, setEditingRecordedDirty] = useState(false);
@@ -110,16 +114,6 @@ export function LedgerPurchasesList({
     return true;
   };
   const expanded = filters.purchaseId || null;
-  const {
-    evidence: purchaseEvidence,
-    error: evidenceError,
-    updateMemo,
-    updateRationale,
-  } = usePurchaseEvidence(
-    expanded,
-    refreshing || memoEditingId !== null,
-    purchases.find(({ id }) => id === expanded)?.hasEvidence,
-  );
   const [removal, setRemoval] = useState<{
     purchaseId: string;
     householdId: string;
@@ -169,6 +163,24 @@ export function LedgerPurchasesList({
   const focusOpenedReview = useRef<string | null>(null);
   const inReviewQueue = filters.reviewStatusFilter === "PENDING";
   const reviewComplete = inReviewQueue && lastReview?.purchaseId === expanded && !visibleExpanded;
+  const detachedPurchase = reviewComplete ? null : linkedPurchase.purchase;
+  const displayedPurchases = detachedPurchase ? [detachedPurchase, ...purchases] : purchases;
+  const openedPurchase = purchases.find(({ id }) => id === expanded) ?? detachedPurchase;
+  const openedId = openedPurchase?.id;
+  const detachedId = detachedPurchase?.id;
+  const {
+    evidence: purchaseEvidence,
+    error: evidenceError,
+    updateMemo,
+    updateRationale,
+  } = usePurchaseEvidence(
+    openedPurchase?.id ?? null,
+    refreshing || memoEditingId !== null,
+    openedPurchase?.hasEvidence,
+  );
+  useEffect(() => {
+    if (openedId && !Object.hasOwn(correctionPages, openedId)) void loadCorrections(openedId);
+  }, [correctionPages, loadCorrections, openedId]);
   const pendingPurchases = inReviewQueue
     ? purchases.filter(
         ({ reviewStatus, status }) => reviewStatus === "PENDING" && status !== "CLOSED",
@@ -178,9 +190,16 @@ export function LedgerPurchasesList({
     pendingPurchases.find(({ id }) => id === lastReview?.nextId) ?? pendingPurchases.at(0);
 
   useEffect(() => {
-    if (!visibleExpanded) return;
+    if (!expanded && restoreListFocus.current) {
+      restoreListFocus.current = false;
+      listRegion.current?.focus();
+    }
+    if (!openedId) return;
     const toggle = expandedToggle.current;
-    if (focusOpenedReview.current === visibleExpanded) {
+    if (
+      focusOpenedReview.current === openedId ||
+      (detachedId && document.activeElement === document.body)
+    ) {
       focusOpenedReview.current = null;
       toggle?.focus({ preventScroll: true });
     }
@@ -189,7 +208,7 @@ export function LedgerPurchasesList({
       behavior: reduceMotion ? "instant" : "smooth",
       block: "nearest",
     });
-  }, [visibleExpanded]);
+  }, [detachedId, expanded, openedId]);
 
   useEffect(() => {
     if (reviewComplete) (nextReview.current ?? reviewResult.current)?.focus();
@@ -229,6 +248,8 @@ export function LedgerPurchasesList({
     if (selectionMode?.kind === "items" && purchaseId !== selectionMode.purchaseId) {
       onSelectionModeChange(null);
     }
+    restoreListFocus.current =
+      !purchaseId && Boolean(detachedPurchase || linkedPurchase.unavailable);
     onFiltersChange({ purchaseId });
     if (
       purchaseId &&
@@ -310,18 +331,33 @@ export function LedgerPurchasesList({
           onClear={purchaseBulkEdit.clearSelection}
         />
       )}
+      {!reviewComplete && linkedPurchase.loading && <output>会計を読み込んでいます</output>}
+      {!reviewComplete && linkedPurchase.unavailable && (
+        <div className="panel empty-state">
+          <output>会計を表示できません</output>
+          <button className="button button-soft" type="button" onClick={linkedPurchase.retry}>
+            再試行
+          </button>
+          <button className="text-button" type="button" onClick={() => void openPurchase("")}>
+            帳簿一覧に戻る
+          </button>
+        </div>
+      )}
       <section
+        ref={listRegion}
+        aria-label="帳簿一覧"
+        tabIndex={-1}
         className={
-          purchases.length === 0 && !loadingFirstPage ? "ledger-list" : "panel ledger-list"
+          displayedPurchases.length === 0 && !loadingFirstPage ? "ledger-list" : "panel ledger-list"
         }
       >
-        {purchases.length === 0 && loadingFirstPage ? (
+        {displayedPurchases.length === 0 && loadingFirstPage ? (
           <div className="skeleton-list">
             <i />
             <i />
             <i />
           </div>
-        ) : purchases.length === 0 ? (
+        ) : displayedPurchases.length === 0 ? (
           <div className="panel empty-state">
             <p style={{ margin: 0 }}>
               {inReviewQueue && !refreshError && !hasNextPage
@@ -341,7 +377,7 @@ export function LedgerPurchasesList({
             ) : null}
           </div>
         ) : (
-          purchases.map((purchase) => (
+          displayedPurchases.map((purchase) => (
             <div
               key={purchase.id}
               className={`ledger-entry ${expanded === purchase.id ? "ledger-expanded" : ""}`}
@@ -350,7 +386,7 @@ export function LedgerPurchasesList({
                 purchase={purchase}
                 members={household.members}
                 expanded={expanded === purchase.id}
-                toggleRef={visibleExpanded === purchase.id ? expandedToggle : undefined}
+                toggleRef={expanded === purchase.id ? expandedToggle : undefined}
                 detailsId={`ledger-purchase-detail-${purchase.id}`}
                 selecting={selectingPurchases}
                 selection={
@@ -371,6 +407,15 @@ export function LedgerPurchasesList({
               />
               {expanded === purchase.id && (
                 <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>
+                  {detachedId === purchase.id && (
+                    <button
+                      className="text-button"
+                      type="button"
+                      onClick={() => void openPurchase("")}
+                    >
+                      帳簿一覧に戻る
+                    </button>
+                  )}
                   <div className="ledger-purchase-columns">
                     <div className="ledger-purchase-items">
                       <div className="ledger-purchase-detail-heading">
