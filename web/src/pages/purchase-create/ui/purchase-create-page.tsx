@@ -33,6 +33,7 @@ import { usePurchaseDraft } from "../model/use-purchase-draft";
 import { usePurchaseSubmission } from "../model/use-purchase-submission";
 import { EditPurchaseDetails, EditPurchaseMerchant } from "./edit-purchase-details";
 import { EditPurchasePayments } from "./edit-purchase-payments";
+import { PurchaseDuplicateCandidatesDialog } from "./purchase-duplicate-candidates-dialog";
 import { PurchaseItemsComposer } from "./purchase-items-composer";
 import { PurchaseRecordingFields } from "./purchase-recording-fields";
 
@@ -488,6 +489,12 @@ function PurchaseCreatePageContent({
           merchant={merchant}
           recentMerchants={recentMerchants}
           onMerchantChange={updateMerchant}
+        />
+        <PurchaseDuplicateCandidatesDialog
+          householdId={household.id}
+          date={allocationDate}
+          merchant={merchant}
+          amount={itemTotal >= 0 ? itemTotal : undefined}
         />
       </div>
       <PurchaseItemsComposer

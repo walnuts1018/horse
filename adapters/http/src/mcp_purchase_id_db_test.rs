@@ -114,5 +114,37 @@ async fn purchase_id_round_trips_between_mcp_tools_and_replays() {
     .await;
     assert_eq!(pending["purchases"][0]["purchase_id"], purchase_id);
 
+    let criteria = || {
+        json!({
+            "date": "2026-12-19",
+            "merchant": "Shop",
+            "amount_yen": 500,
+        })
+    };
+    let mut mcp_input = criteria();
+    mcp_input["household_id"] = json!(household_id);
+    let candidates = read(ReadParameters::DuplicateCandidates, mcp_input).await;
+    let raw_household_id = horse_graphql_api::encode_household_id(household_id);
+    let web = crate::purchase_duplicate_candidates::web_response(
+        &pool,
+        raw_household_id.as_str(),
+        households[0].actor_id,
+        serde_json::from_value(criteria()).unwrap(),
+    )
+    .await;
+    assert_eq!(web.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(web.into_body(), 8192).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), candidates);
+    assert_eq!(candidates["candidates"][0]["purchase_id"], purchase_id);
+    assert_eq!(candidates["candidates"][0]["items"][0]["name"], "Apple");
+    let denied = crate::purchase_duplicate_candidates::web_response(
+        &pool,
+        raw_household_id.as_str(),
+        Uuid::from_u128(0x20),
+        serde_json::from_value(criteria()).unwrap(),
+    )
+    .await;
+    assert_eq!(denied.status(), axum::http::StatusCode::NOT_FOUND);
+
     postgres.terminate().await.unwrap();
 }

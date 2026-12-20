@@ -1,9 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { fn } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 
 import { PurchaseCreatePage } from "../../src/pages/purchase-create";
 import { japanMonth, savePurchaseDraft } from "../../src/shared/lib";
+import { isRecord } from "../../src/shared/lib/guard";
 import {
   mockStoryApi,
   storyFoodCategoryId,
@@ -13,6 +14,16 @@ import {
   StorySurface,
 } from "./fixtures";
 import { householdGraphql } from "./household-data";
+
+const purchaseGraphql = {
+  ...householdGraphql,
+  MemberAllocationDefaultsQuery: () => ({
+    memberAllocationDefaults: [
+      { memberId: storyViewerId, weight: 2 },
+      { memberId: storyOtherMemberId, weight: 3 },
+    ],
+  }),
+};
 
 const meta = {
   title: "画面/買い物を追加",
@@ -32,18 +43,7 @@ const meta = {
       </StorySurface>
     ),
   ],
-  beforeEach: () =>
-    mockStoryApi({
-      graphql: {
-        ...householdGraphql,
-        MemberAllocationDefaultsQuery: () => ({
-          memberAllocationDefaults: [
-            { memberId: storyViewerId, weight: 2 },
-            { memberId: storyOtherMemberId, weight: 3 },
-          ],
-        }),
-      },
-    }),
+  beforeEach: () => mockStoryApi({ graphql: purchaseGraphql }),
 } satisfies Meta<typeof PurchaseCreatePage>;
 
 export default meta;
@@ -82,6 +82,48 @@ export const Filled: Story = {
         },
       ],
     });
+    return mockStoryApi({
+      graphql: purchaseGraphql,
+      http: async (request) => {
+        if (
+          new URL(request.url).pathname !== `/purchases/duplicate-candidates/${filledHousehold.id}`
+        )
+          return undefined;
+        const input: unknown = await request.json();
+        if (!isRecord(input) || input.merchant !== "駅前スーパー" || input.amount_yen !== 426) {
+          return Response.json({}, { status: 400 });
+        }
+        return Response.json({
+          candidates: [
+            {
+              uuid: "fixture-duplicate-purchase",
+              kind: "purchase",
+              document_uuid: null,
+              occurred_at: "2026-12-06T08:00:00Z",
+              merchant: "駅前スーパー",
+              amount_yen: 426,
+              date_difference_days: 0,
+              amount_difference_yen: 0,
+              review_status: "confirmed",
+              item_count: 1,
+              items: [{ id: "fixture-item", name: "登録済みのパン", amount_yen: 426 }],
+              evidence: [],
+            },
+          ],
+        });
+      },
+    });
+  },
+  play: async ({ canvas, canvasElement, args }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await canvas.findByDisplayValue("駅前スーパー")).toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "重複を確認" }));
+    const dialog = within(await page.findByRole("dialog", { name: "重複候補" }));
+    await expect(dialog.getByLabelText("金額(円)")).toHaveValue(426);
+    await userEvent.click(dialog.getByRole("button", { name: "候補を検索" }));
+    await userEvent.click(await dialog.findByText("品目1件", { exact: true }));
+    await expect(dialog.getByText("登録済みのパン")).toBeVisible();
+    await expect(args.onQueued).not.toHaveBeenCalled();
   },
 };
 

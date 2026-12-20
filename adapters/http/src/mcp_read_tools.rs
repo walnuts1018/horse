@@ -17,7 +17,10 @@ use super::{
     read_contract::{ResponseFormat, arguments, check_fields, input_error, use_alias},
 };
 
-use crate::purchase_audit::{self, AuditError};
+use crate::{
+    purchase_audit::{self, AuditError},
+    purchase_duplicate_candidates,
+};
 #[path = "mcp_read_store.rs"]
 mod store;
 
@@ -149,7 +152,7 @@ impl ReadParameters {
                 json!({
                     "household_id": household,
                     "date": { "type": "string", "format": "date", "description": "Calendar date in Asia/Tokyo" },
-                    "amount_yen": { "type": "integer", "minimum": 0 },
+                    "amount_yen": { "type": "integer", "minimum": 0, "maximum": bookkeeping_domain::MAX_YEN },
                     "merchant": { "type": "string", "minLength": 1, "maxLength": 200 },
                     "first": page_size,
                 }),
@@ -705,23 +708,34 @@ pub(super) async fn execute(
         ReadParameters::DuplicateCandidates => {
             let args: DuplicateArguments = arguments(input, &input_schema)?;
             let entry = household(args.household_id)?;
-            let merchant = args.merchant.trim();
-            if merchant.is_empty() || merchant.chars().count() > 200 {
-                return Err(input_error(
+            let first = i64::from(page_limit(args.first, None)?);
+            let input = purchase_duplicate_candidates::Search::new(
+                args.date,
+                args.amount_yen,
+                &args.merchant,
+                first,
+            )
+            .map_err(|error| match error {
+                purchase_duplicate_candidates::Invalid::Merchant => input_error(
                     "merchant",
                     "out_of_range",
                     "Use a shop name between 1 and 200 characters.",
-                ));
-            }
-            let first = i64::from(page_limit(args.first, None)?);
-            if args.amount_yen < 0 {
-                return Err(input_error(
+                ),
+                purchase_duplicate_candidates::Invalid::Amount => input_error(
                     "amount_yen",
                     "out_of_range",
-                    "Use a non-negative amount.",
-                ));
-            }
-            store::duplicates(pool, entry, args.date, args.amount_yen, merchant, first).await?
+                    "Use a non-negative amount within Horse's supported range.",
+                ),
+            })?;
+            let mut conn = pool.get().await.map_err(store::query_error)?;
+            purchase_duplicate_candidates::execute(
+                &mut conn,
+                entry.household_id,
+                entry.actor_id,
+                input,
+            )
+            .await
+            .map_err(store::query_error)?
         }
         ReadParameters::Pending => {
             let args: PendingArguments = arguments(input, &input_schema)?;

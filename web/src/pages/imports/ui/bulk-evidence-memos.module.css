@@ -1,0 +1,71 @@
+.form,
+.search label,
+.editor label {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.search {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.search label {
+  flex: 1 1 8.5rem;
+  min-inline-size: 0;
+}
+
+.search input,
+.editor textarea {
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+
+.rows {
+  display: grid;
+  gap: 0.55rem;
+  max-block-size: min(43dvh, 25rem);
+  min-inline-size: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice,
+.editor {
+  min-inline-size: 0;
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.choice {
+  display: flex;
+  align-items: start;
+  gap: 0.6rem;
+  min-block-size: 44px;
+}
+
+.choice small {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice > span {
+  min-inline-size: 0;
+}
+
+.editor textarea {
+  font: inherit;
+}
+
+.editor p {
+  white-space: pre-wrap;
+}

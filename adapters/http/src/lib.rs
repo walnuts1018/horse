@@ -1,3 +1,4 @@
+mod bulk_document_memos;
 mod category_colors;
 mod document_reads;
 mod household_export;
@@ -9,6 +10,7 @@ mod observation_review;
 mod purchase_audit;
 mod purchase_correction_approvals;
 mod purchase_correction_baseline;
+mod purchase_duplicate_candidates;
 mod purchase_memo;
 mod transfer_revision;
 pub use mcp::gateway::{McpGatewayConfig, router as mcp_gateway_router};
@@ -117,6 +119,14 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             post(confirm_document_evidence).layer(same_origin.clone()),
         )
         .route(
+            "/purchases/evidence-memos/{household}",
+            get(bulk_document_memos::list).merge(
+                axum::routing::put(bulk_document_memos::apply)
+                    .route_layer(same_origin.clone())
+                    .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),
+            ),
+        )
+        .route(
             "/purchases/{id}/evidence/attach",
             post(mcp::observation_tools::attach_evidence)
                 .layer::<_, Infallible>(same_origin.clone())
@@ -166,6 +176,12 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/purchases/merchant-spending/{household}",
             get(merchant_aliases::spending),
+        )
+        .route(
+            "/purchases/duplicate-candidates/{household}",
+            post(purchase_duplicate_candidates::web)
+                .layer::<_, Infallible>(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024)),
         )
         .route(
             "/purchases/observation-import/{household}",

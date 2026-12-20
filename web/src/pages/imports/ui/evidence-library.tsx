@@ -21,6 +21,7 @@ import {
   type DocumentFilters,
 } from "../model/documents";
 import { AttachEvidenceForm } from "./attach-evidence-form";
+import { BulkEvidenceMemos } from "./bulk-evidence-memos";
 import { InlineEvidenceForm } from "./inline-evidence-form";
 
 import "./evidence-library.css";
@@ -186,6 +187,14 @@ export function EvidenceLibrary({
               setSelectedId(id);
               setNotice(duplicate ? "登録済みの添付を開きました" : "添付を登録しました");
               await client.invalidateQueries({ queryKey: listKey });
+            }}
+          />
+          <BulkEvidenceMemos
+            householdId={householdId}
+            disabled={pending}
+            onSaved={(count) => {
+              setNotice(`${count}件のメモを保存しました`);
+              void client.invalidateQueries({ queryKey: ["purchase-evidence"] });
             }}
           />
           <button

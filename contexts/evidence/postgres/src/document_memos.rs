@@ -122,6 +122,71 @@ pub async fn lookup(
 }
 
 #[derive(QueryableByName)]
+struct EditableMemoRow {
+    #[diesel(sql_type = SqlUuid)]
+    document_id: Uuid,
+    #[diesel(sql_type = Text)]
+    name: String,
+    #[diesel(sql_type = Text)]
+    text: String,
+    #[diesel(sql_type = Integer)]
+    revision: i32,
+    #[diesel(sql_type = Integer)]
+    max_length: i32,
+}
+
+pub async fn list_editable(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    actor_id: Uuid,
+    search: &str,
+    after: Option<Uuid>,
+) -> Result<Value, Error> {
+    let rows = sql_query(
+        "SELECT v.document_id, COALESCE(d.metadata->>'evidenceTitle', d.original_filename) AS name,
+                v.text, v.revision, v.max_length
+         FROM source_document_memos v
+         JOIN source_documents d ON d.household_id = v.household_id AND d.id = v.document_id
+         JOIN household_members hm ON hm.household_id = v.household_id
+         WHERE v.household_id = $1 AND hm.member_id = $2 AND hm.left_at IS NULL
+           AND (v.kind = 'text' OR v.created_by = $2)
+           AND ($3 IS NULL OR v.document_id < $3)
+           AND ($4 = '' OR strpos(lower(COALESCE(d.metadata->>'evidenceTitle', d.original_filename)),
+                                  lower($4)) > 0)
+         ORDER BY v.document_id DESC LIMIT $5",
+    )
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<SqlUuid, _>(actor_id)
+    .bind::<Nullable<SqlUuid>, _>(after)
+    .bind::<Text, _>(search)
+    .bind::<diesel::sql_types::BigInt, _>((MAX_MEMOS + 1) as i64)
+    .load::<EditableMemoRow>(conn)
+    .await?;
+    let next_cursor = if rows.len() > MAX_MEMOS {
+        rows.get(MAX_MEMOS - 1).map(|row| row.document_id)
+    } else {
+        None
+    };
+    let memos = rows
+        .into_iter()
+        .take(MAX_MEMOS)
+        .map(|row| {
+            json!({
+                "documentId": row.document_id,
+                "name": row.name,
+                "memo": Memo {
+                    text: row.text,
+                    revision: row.revision,
+                    editable: true,
+                    max_length: row.max_length,
+                }.json(),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"memos": memos, "nextCursor": next_cursor, "maximum": MAX_MEMOS}))
+}
+
+#[derive(QueryableByName)]
 struct PurchaseMemoRow {
     #[diesel(sql_type = SqlUuid)]
     purchase_id: Uuid,

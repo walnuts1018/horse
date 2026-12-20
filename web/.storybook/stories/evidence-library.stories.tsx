@@ -254,3 +254,74 @@ export const RegisterExternalReference: Story = {
     await expect(await canvas.findByText("会計に添付しました")).toBeVisible();
   },
 };
+
+export const EditMemosTogether: Story = {
+  name: "添付メモの一括置換",
+  globals: { viewport: { value: "mobile", isRotated: false } },
+  beforeEach: () => {
+    const endpoint = `/purchases/evidence-memos/${storyHousehold.id}`;
+    return mockStoryApi({
+      graphql: householdGraphql,
+      http: async (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/documents") return Response.json({ documents: [] });
+        if (pathname !== endpoint) return undefined;
+        if (request.method === "GET") {
+          return Response.json({
+            memos: [
+              {
+                documentId: "note-a",
+                name: "買い物のメモ",
+                memo: { text: "出典: 元メモ", revision: 1, maxLength: 16000 },
+              },
+              {
+                documentId: "note-b",
+                name: "領収書のメモ",
+                memo: { text: "参考: 元メモ", revision: 2, maxLength: 4000 },
+              },
+            ],
+            nextCursor: null,
+            maximum: 25,
+          });
+        }
+        const updates: unknown = await request.json();
+        const expected = [
+          { documentId: "note-a", expectedRevision: 1, text: "出典: 移行済み" },
+          { documentId: "note-b", expectedRevision: 2, text: "参考: 移行済み" },
+        ];
+        const matches =
+          Array.isArray(updates) &&
+          updates.length === expected.length &&
+          expected.every((entry) =>
+            updates.some(
+              (update) =>
+                isRecord(update) &&
+                update.documentId === entry.documentId &&
+                update.expectedRevision === entry.expectedRevision &&
+                update.text === entry.text,
+            ),
+          );
+        return request.method === "PUT" && matches
+          ? Response.json({ saved: 2 })
+          : new Response(null, { status: 409 });
+      },
+    });
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "メモを一括編集" }));
+    const dialog = within(await page.findByRole("dialog", { name: "添付のメモを一括編集" }));
+    await userEvent.click(await dialog.findByRole("checkbox", { name: /買い物のメモ/ }));
+    await userEvent.click(dialog.getByRole("checkbox", { name: /領収書のメモ/ }));
+    await userEvent.click(dialog.getByRole("button", { name: "2件を編集" }));
+    await userEvent.click(dialog.getByText("文字列をまとめて置換"));
+    await userEvent.type(dialog.getByLabelText("検索する文字列"), "元メモ");
+    await userEvent.type(dialog.getByLabelText("置き換える文字列"), "移行済み");
+    await userEvent.click(dialog.getByRole("button", { name: "下書きに反映" }));
+    await expect(dialog.getByLabelText("買い物のメモ")).toHaveValue("出典: 移行済み");
+    await expect(dialog.getByLabelText("領収書のメモ")).toHaveValue("参考: 移行済み");
+    await userEvent.click(dialog.getByRole("button", { name: "変更2件を保存" }));
+    await expect(await canvas.findByText("2件のメモを保存しました")).toBeVisible();
+  },
+};

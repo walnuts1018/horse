@@ -151,15 +151,46 @@ async fn memo_edits_keep_originals_and_reject_all_changes_on_conflict() {
     .unwrap_err();
     assert_eq!(duplicate.data.unwrap()["code"], "INVALID_INPUT");
 
-    let updated = save(json!([
-        list_note(&id, 1, "現在のメモ"),
-        list_note(&other, 2, "更新後の申告")
-    ]))
-    .await
-    .unwrap()
-    .structured_content
-    .unwrap();
-    assert_eq!(updated["memos"].as_array().unwrap().len(), 2);
+    let editable = crate::bulk_document_memos::list_web(
+        &pool,
+        household_id,
+        reader_household[0].actor_id,
+        serde_json::from_value(json!({})).unwrap(),
+    )
+    .await;
+    assert_eq!(editable.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(editable.into_body(), 8192)
+        .await
+        .unwrap();
+    let editable: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(editable["memos"].as_array().unwrap().len(), 1);
+    assert_eq!(editable["memos"][0]["documentId"], id);
+
+    let web_actor = Actor {
+        member_id: writer_household[0].actor_id,
+        subject: "writer",
+    };
+    let updates = |other_revision| {
+        serde_json::from_value(json!([
+            {"documentId": id, "expectedRevision": 1, "text": "現在のメモ"},
+            {"documentId": other, "expectedRevision": other_revision, "text": "更新後の申告"},
+        ]))
+        .unwrap()
+    };
+    let stale =
+        crate::bulk_document_memos::apply_web(&pool, household_id, web_actor, updates(1)).await;
+    assert_eq!(stale.status(), axum::http::StatusCode::CONFLICT);
+    assert_eq!(list(json!([id])).await, initial);
+    let updated =
+        crate::bulk_document_memos::apply_web(&pool, household_id, web_actor, updates(2)).await;
+    assert_eq!(updated.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(updated.into_body(), 8192)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"saved": 2})
+    );
     assert_eq!(
         list(json!([id])).await["memos"][0]["memo"]["text"],
         "現在のメモ"

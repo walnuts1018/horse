@@ -214,3 +214,64 @@
     min-height: 44px;
   }
 }
+
+.duplicateForm,
+.duplicateFields,
+.duplicateFields > label {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.duplicateFields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
+.duplicateFields > label {
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.duplicateFields input {
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+
+.duplicateResults {
+  display: grid;
+  max-block-size: min(42dvh, 22rem);
+  overflow: auto;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.duplicateCandidate {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.duplicateSummary,
+.duplicateItem {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.duplicateCandidate small {
+  display: block;
+  color: var(--muted);
+}
+
+.duplicateCandidate details summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.duplicateCandidate details[open] summary {
+  margin-block-end: 0.35rem;
+}
