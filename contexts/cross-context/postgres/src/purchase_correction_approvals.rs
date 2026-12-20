@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bookkeeping_application::{
     actual_settlement::ActualSettlement, simple_purchase::EditPendingPurchase,
+    workflow_failure::WorkflowFailure,
 };
 use chrono::{DateTime, Utc};
 use diesel::{
@@ -17,7 +18,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::purchase_merge::UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE;
+use crate::{
+    purchase_merge::UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE,
+    recorded_purchase_adjustment::{
+        BurdenAdjustment, BurdenApproval, apply_burden_adjustment, burden_patch,
+        plan_burden_adjustment,
+    },
+};
 
 pub const MAX_PROPOSALS: usize = 100;
 const MAX_ACTIVE_PREVIEWS: i64 = 10;
@@ -414,6 +421,7 @@ pub enum CorrectionBlock {
     LegacyAccounting,
     UnknownPayer,
     ReplacementDate,
+    EffectiveBurden,
 }
 
 impl CorrectionBlock {
@@ -423,18 +431,22 @@ impl CorrectionBlock {
             Self::LegacyAccounting => "legacy_accounting",
             Self::UnknownPayer => "unknown_payer",
             Self::ReplacementDate => "replacement_date",
+            Self::EffectiveBurden => "effective_burden",
         }
     }
 
     pub fn japanese(self) -> &'static str {
         match self {
             Self::RecordedAdjustments => {
-                "調整履歴がある会計は置換できません。同じ日の時刻は訂正できます。会計全体の負担を直すには、帳簿の「会計を訂正」で負担割合を指定してください。"
+                "調整履歴がある会計は置換できません。同じ日の時刻は訂正できます。会計全体の負担だけなら、合計を変えずに負担割合を訂正できます。"
             }
             Self::LegacyAccounting => {
                 "旧形式で計上した会計は置換できません。帳簿の「会計の訂正」で利用できる変更を確認してください。"
             }
             Self::UnknownPayer => "支払元を確定してから訂正してください。",
+            Self::EffectiveBurden => {
+                "負担割合を変更できません。会計の合計が0円でないこと、負担額が変わること、家計簿の現メンバーを指定していることを確認してください。"
+            }
             Self::ReplacementDate => {
                 "一括置換で会計日を変更できません。帳簿の「会計の訂正」で日付を確認してください。"
             }
@@ -444,12 +456,15 @@ impl CorrectionBlock {
     pub fn english(self) -> &'static str {
         match self {
             Self::RecordedAdjustments => {
-                "This purchase has recorded adjustments. To correct its time on the same Tokyo date, use update_purchase with time_only. To change the effective burden, open the purchase correction form in the ledger and enter the corrected allocation."
+                "This purchase has recorded adjustments. To correct its time on the same Tokyo date, use update_purchase with time_only. To change the effective burden without changing the total or payer, use update_purchase with burden_only."
             }
             Self::LegacyAccounting => {
                 "This purchase has legacy accounting records and cannot be replaced. Check the available changes in the purchase correction form in the ledger."
             }
             Self::UnknownPayer => "Choose a known payer before proposing a replacement.",
+            Self::EffectiveBurden => {
+                "Check that the purchase has a non-zero total and that the active members and weights change the effective burden."
+            }
             Self::ReplacementDate => {
                 "Replacement proposals cannot change the Tokyo accounting date or use future times. Check the date in the purchase correction form in the ledger."
             }
@@ -571,6 +586,7 @@ fn initial_preview() -> Preview {
 enum PreparedCorrection {
     Replacement(Box<EditPendingPurchase>),
     Fields(Box<crate::selective_purchase_correction::PatchPlan>),
+    Burden(Box<BurdenAdjustment>),
 }
 
 fn map_patch_error(error: crate::selective_purchase_correction::TxError) -> TxError {
@@ -578,6 +594,15 @@ fn map_patch_error(error: crate::selective_purchase_correction::TxError) -> TxEr
         TransactionError::Workflow(crate::selective_purchase_correction::Error::Persistence) => {
             fail(Error::Persistence)
         }
+        TransactionError::Workflow(_) => fail(Error::Conflict),
+        TransactionError::Database(error) => TransactionError::Database(error),
+        TransactionError::Pool(error) => TransactionError::Pool(error),
+    }
+}
+
+fn map_adjustment_error(error: crate::recorded_purchase_adjustment::TxError) -> TxError {
+    match error {
+        TransactionError::Workflow(WorkflowFailure::Infrastructure(_)) => fail(Error::Persistence),
         TransactionError::Workflow(_) => fail(Error::Conflict),
         TransactionError::Database(error) => TransactionError::Database(error),
         TransactionError::Pool(error) => TransactionError::Pool(error),
@@ -610,6 +635,7 @@ async fn evaluate(
         .collect::<BTreeSet<_>>();
     let mut commands = Vec::new();
     let as_of = Utc::now();
+    let names = names(conn, actor.household_id).await?;
     for row in rows {
         if row.proposed.get("webPatch").is_some() && row.proposed_by != actor.member_id {
             return Err(fail(Error::Forbidden));
@@ -629,6 +655,50 @@ async fn evaluate(
             continue;
         }
         let eligibility = eligible(conn, actor.household_id, row.purchase_id).await?;
+        if let Some(weights) = burden_patch(&row.proposed) {
+            if let Some(reason) = eligibility.block_for_selective(true) {
+                summary.conflicts.push(conflict(&row, reason.code()));
+                continue;
+            }
+            let Ok(weights) = weights else {
+                summary.conflicts.push(conflict(&row, "invalid_proposal"));
+                continue;
+            };
+            let planned = match plan_burden_adjustment(
+                conn,
+                actor.household_id,
+                row.purchase_id,
+                row.occurred_at,
+                as_of,
+                &weights,
+            )
+            .await
+            {
+                Ok(plan) => plan,
+                Err(error) => match map_adjustment_error(error) {
+                    TransactionError::Workflow(Exit::Failure(Error::Conflict)) => {
+                        summary
+                            .conflicts
+                            .push(conflict(&row, CorrectionBlock::EffectiveBurden.code()));
+                        continue;
+                    }
+                    error => return Err(error),
+                },
+            };
+            summary.changes.push(Change {
+                proposal_ids: vec![row.id],
+                purchase_id: row.purchase_id,
+                merchant: row.merchant.clone(),
+                before_yen: planned.total(),
+                after_yen: planned.total(),
+                before_occurred_at: row.occurred_at,
+                after_occurred_at: row.occurred_at,
+                previous: row.previous.clone(),
+                proposed: planned.display(&row.proposed, &names),
+            });
+            commands.push((row, PreparedCorrection::Burden(Box::new(planned))));
+            continue;
+        }
         if let Some(patch) = selective_patch(&row.proposed) {
             let Ok(patch) = patch else {
                 summary.conflicts.push(conflict(&row, "invalid_proposal"));
@@ -756,6 +826,23 @@ async fn evaluate(
                             TransactionError::Pool(error) => TransactionError::Pool(error),
                         })?;
                 }
+                PreparedCorrection::Burden(planned) => {
+                    apply_burden_adjustment(
+                        conn,
+                        BurdenApproval {
+                            household: actor.household_id,
+                            purchase: row.purchase_id,
+                            actor: actor.member_id,
+                            proposal: row.id,
+                            revision: row.base_revision,
+                            now: as_of,
+                            reason: &row.reason,
+                        },
+                        *planned,
+                    )
+                    .await
+                    .map_err(map_adjustment_error)?;
+                }
                 PreparedCorrection::Fields(planned) => {
                     crate::selective_purchase_correction::apply(conn,*planned,actor.member_id,as_of)
                         .await.map_err(map_patch_error)?;
@@ -780,7 +867,6 @@ async fn evaluate(
         return Ok(summary);
     }
     let after = settlement(conn, actor, as_of).await?;
-    let names = names(conn, actor.household_id).await?;
     summary.settlement_before = settlement_view(&before, &names);
     summary.settlement_after = settlement_view(&after, &names);
     summary.shared_before_yen = before.shared_carry_yen;

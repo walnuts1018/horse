@@ -1,3 +1,4 @@
+use bookkeeping_application::workflow_failure::WorkflowFailure;
 use chrono::{DateTime, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, QueryableByName, sql_query,
@@ -16,6 +17,7 @@ use crate::{
     purchase_correction_approvals::{
         CorrectionBlock, eligible, replacement_block, selective_patch,
     },
+    recorded_purchase_adjustment::{burden_patch, plan_burden_adjustment},
     schema::public::{categories, purchase_items, purchases},
 };
 
@@ -347,7 +349,39 @@ async fn record_one(
     }
     let blocked = |reason| TransactionError::Workflow(CorrectionProposalError::Blocked(reason));
     let eligibility = eligible(conn, input.household_id, input.purchase_id).await?;
-    if let Some(patch) = selective_patch(&input.proposed) {
+    if let Some(weights) = burden_patch(&input.proposed) {
+        if let Some(reason) = eligibility.block_for_selective(true) {
+            return Err(blocked(reason));
+        }
+        if !(1..=500).contains(&input.reason.chars().count())
+            || input.reason.trim() != input.reason
+            || input.reason.chars().any(char::is_control)
+        {
+            return Err(invalid());
+        }
+        let weights = weights.map_err(|_| invalid())?;
+        plan_burden_adjustment(
+            conn,
+            input.household_id,
+            input.purchase_id,
+            occurred_at,
+            Utc::now(),
+            &weights,
+        )
+        .await
+        .map_err(|error| match error {
+            TransactionError::Workflow(WorkflowFailure::NotFound) => not_found(),
+            TransactionError::Workflow(WorkflowFailure::Conflict) => conflict(),
+            TransactionError::Workflow(WorkflowFailure::Decision(_)) => {
+                blocked(CorrectionBlock::EffectiveBurden)
+            }
+            TransactionError::Workflow(WorkflowFailure::Infrastructure(_)) => {
+                TransactionError::Workflow(CorrectionProposalError::Persistence)
+            }
+            TransactionError::Database(error) => TransactionError::Database(error),
+            TransactionError::Pool(error) => TransactionError::Pool(error),
+        })?;
+    } else if let Some(patch) = selective_patch(&input.proposed) {
         let patch = patch.map_err(|_| invalid())?;
         let preserves_adjustments = patch.preserves_recorded_adjustments(occurred_at);
         if let Some(reason) = eligibility.block_for_selective(preserves_adjustments) {

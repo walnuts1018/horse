@@ -84,6 +84,8 @@ struct Input {
     #[serde(default)]
     time_only: bool,
     #[serde(default)]
+    burden_only: bool,
+    #[serde(default)]
     member_allocations: Vec<MemberWeight>,
     items: Option<Vec<Item>>,
     reason: Option<String>,
@@ -98,7 +100,7 @@ fn update_schema() -> Value {
     json!({
         "type":"object","additionalProperties":false,
         "required":["household_id","purchase_id","expected_revision","intent","idempotency_key"],
-        "allOf":[time_only_schema(true)],
+        "allOf":correction_constraints(true),
         "not":{"required":["occurred_on","occurred_at"]},
         "properties":{
             "household_id":{"type":"string","format":"uuid"},
@@ -109,6 +111,7 @@ fn update_schema() -> Value {
             "occurred_at":{"type":"string","format":"date-time","description":"Exact new transaction time with its UTC offset."},
             "merchant":{"type":"string","maxLength":240,"description":"Omit to preserve the recorded merchant. Use an empty string to clear it."},
             "time_only":{"type":"boolean","description":"For a confirmed purchase, propose changing only the timestamp on the same Tokyo date. Omit payer and items."},
+            "burden_only":{"type":"boolean","description":"Propose changing the effective burden of a confirmed purchase. Supply member_allocations and reason, and omit all other replacement fields."},
             "payer":{"oneOf":[
                 {"type":"object","required":["kind","member_id"],"additionalProperties":false,
                  "properties":{"kind":{"const":"member"},"member_id":{"type":"string"}}},
@@ -129,30 +132,38 @@ fn update_schema() -> Value {
     })
 }
 
-fn time_only_schema(single: bool) -> Value {
-    let timestamp = json!({
+fn correction_constraints(single: bool) -> Value {
+    let mut timestamp = json!({
         "required":["occurred_at","reason"],
         "not":{"anyOf":[{"required":["occurred_on"]},{"required":["merchant"]},
-                          {"required":["payer"]},{"required":["items"]},
-                          {"required":["member_allocations"]}]}
+                         {"required":["payer"]},{"required":["items"]},
+                         {"required":["member_allocations"]}]}
     });
-    let timestamp = if single {
-        let mut fields = timestamp;
-        fields["properties"] = json!({"intent":{"const":"propose_correction"}});
-        fields
-    } else {
-        timestamp
-    };
-    json!({
-        "if":{"required":["time_only"],"properties":{"time_only":{"const":true}}},
-        "then":timestamp,
-        "else":{"required":["payer","items"]}
-    })
+    let mut burden = json!({
+        "required":["member_allocations","reason"],
+        "properties":{"member_allocations":{"minItems":1},"reason":{"maxLength":500}},
+        "not":{"anyOf":[{"required":["occurred_on"]},{"required":["occurred_at"]},
+                         {"required":["merchant"]},{"required":["payer"]},{"required":["items"]}]}
+    });
+    timestamp["properties"] = json!({"burden_only":{"const":false}});
+    burden["properties"]["time_only"] = json!({"const":false});
+    if single {
+        timestamp["properties"]["intent"] = json!({"const":"propose_correction"});
+        burden["properties"]["intent"] = json!({"const":"propose_correction"});
+    }
+    let time_mode = json!({"required":["time_only"],"properties":{"time_only":{"const":true}}});
+    let burden_mode =
+        json!({"required":["burden_only"],"properties":{"burden_only":{"const":true}}});
+    json!([
+        {"if":{"not":{"anyOf":[time_mode,burden_mode]}},"then":{"required":["payer","items"]}},
+        {"if":time_mode,"then":timestamp},
+        {"if":burden_mode,"then":burden}
+    ])
 }
 
 pub(super) fn tool() -> Tool {
     let schema = update_schema();
-    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a timestamp-only correction, set time_only to true, supply occurred_at and reason, and omit payer and items.",
+    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a timestamp-only correction, set time_only to true, supply occurred_at and reason, and omit payer and items. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved.",
         Arc::new(schema.as_object().expect("schema is an object").clone()))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(true).idempotent(true).open_world(false))
         .with_meta(MetaObject(Map::from_iter([("securitySchemes".into(), json!([{ "type": "oauth2", "scopes": [] }]))])))
@@ -197,6 +208,39 @@ fn weights(rows: &[MemberWeight], members: &mut BTreeSet<Uuid>) -> Result<Vec<Va
 }
 
 fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated, ErrorData> {
+    if input.burden_only {
+        if !matches!(input.intent, Intent::ProposeCorrection)
+            || input.time_only
+            || input.occurred_on.is_some()
+            || input.occurred_at.is_some()
+            || input.merchant.is_some()
+            || input.payer.is_some()
+            || input.items.is_some()
+            || !(1..=100).contains(&input.member_allocations.len())
+            || !text(&input.idempotency_key, 1, 200)
+            || !(1..i32::MAX).contains(&input.expected_revision)
+        {
+            return Err(bad_input());
+        }
+        let mut members = BTreeSet::new();
+        let allocations = input
+            .member_allocations
+            .iter()
+            .map(|weight| {
+                let id = canonical(&weight.member_id, NodeKind::Member)?;
+                if weight.weight <= 0 || !members.insert(id) {
+                    return Err(bad_input());
+                }
+                Ok(json!({"memberId":id,"weight":weight.weight}))
+            })
+            .collect::<Result<Vec<_>, ErrorData>>()?;
+        return Ok(Validated {
+            fields: json!({"mcpBurdenPatch":allocations}),
+            members,
+            categories: BTreeSet::new(),
+            items: BTreeSet::new(),
+        });
+    }
     if input.time_only {
         if !matches!(input.intent, Intent::ProposeCorrection)
             || input.occurred_on.is_some()
@@ -432,7 +476,7 @@ fn proposal(
 ) -> Result<CorrectionProposalInput, ErrorData> {
     let reason = input
         .reason
-        .filter(|reason| text(reason, 1, 2000))
+        .filter(|reason| text(reason, 1, if input.burden_only { 500 } else { 2000 }))
         .ok_or_else(bad_input)?;
     Ok(CorrectionProposalInput {
         household_id: input.household_id,
@@ -457,10 +501,10 @@ pub(super) fn batch_tool() -> Tool {
         entry_properties.remove(key);
     }
     entry["required"] = json!(["purchase_id", "expected_revision", "reason"]);
-    entry["allOf"] = json!([time_only_schema(false)]);
+    entry["allOf"] = correction_constraints(false);
     Tool::new(
         BATCH_NAME,
-        "Create up to 100 proposals for distinct confirmed purchases in one household. Each correction uses the same replacement fields as update_purchase with propose_correction, but household and idempotency key are shared by the batch. If any purchase, revision, or reference is invalid nothing is created. This never edits or approves purchases, including zero-net changes.",
+        "Create up to 100 proposals for distinct confirmed purchases in one household. Each correction can use the same replacement, time_only, or burden_only mode as update_purchase with propose_correction. Household and idempotency key are shared by the batch. If any purchase, revision, or reference is invalid nothing is created. This never edits or approves purchases, including zero-net changes.",
         Arc::new(Map::from_iter([
             ("type".into(), json!("object")),
             ("additionalProperties".into(), json!(false)),

@@ -156,9 +156,7 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     .unwrap();
 
     use cross_context_postgres::{
-        recorded_purchase_adjustment::{
-            correct_recorded_purchase, read_recorded_purchase_baseline,
-        },
+        recorded_purchase_adjustment::read_recorded_purchase_baseline,
         selective_purchase_correction::editable_purchase,
     };
     let editable = editable_purchase(&pool, member_id, adjusted_purchase)
@@ -240,23 +238,64 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     assert_eq!(after.revision, before.revision + 1);
     assert_eq!(after.member_amounts, before.member_amounts);
 
-    correct_recorded_purchase(
+    let burden = |revision, key| {
+        json!({
+            "household_id":household_id,"idempotency_key":key,
+            "corrections":[{
+                "purchase_id":adjusted_purchase,"expected_revision":revision,
+                "burden_only":true,"member_allocations":[{"member_id":other,"weight":1}],
+                "reason":"Correct total burden"
+            }]
+        })
+    };
+    let propose_burden = async |input: &Value| {
+        let response = send(input).await.unwrap().structured_content.unwrap();
+        assert_eq!(response["applied"], false);
+        json!({"household_id":household_id,"proposal_ids":[response["proposals"][0]["proposal_id"]]})
+    };
+    let proposal = propose_burden(&burden(after.revision, "old-burden")).await;
+    let mut approval = proposal.clone();
+    let preview = invoke("preview_purchase_correction_proposals", proposal).await;
+    assert_ne!(preview["settlement_before"], preview["settlement_after"]);
+    assert_eq!(
+        preview["changes"][0]["proposed"]["effectiveBurdenChanges"],
+        json!([
+            {"memberId":member_id,"displayName":"Owner","beforeYen":800,"afterYen":0},
+            {"memberId":other,"displayName":"Other","beforeYen":100,"afterYen":900}
+        ])
+    );
+    assert_eq!(preview["changes"][0]["before_yen"], 900);
+    assert_eq!(preview["changes"][0]["after_yen"], 900);
+    assert_eq!(baseline().await.member_amounts, after.member_amounts);
+    approval["preview_id"] = preview["preview_id"].clone();
+
+    diesel::update(purchases::table.find(adjusted_purchase))
+        .set(purchases::revision.eq(after.revision + 1))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let stale = crate::purchase_correction_approvals::mcp(
         &pool,
-        bookkeeping_application::simple_purchase::CorrectRecordedPurchase {
-            actor_id: member_id,
-            household_id,
-            purchase_id: adjusted_purchase,
-            expected_revision: after.revision,
-            idempotency_key: "same-total-burden".into(),
-            request_fingerprint: [1; 32],
-            replacement_total_yen: after.total_yen,
-            payer: None,
-            member_weights: vec![(other, 1)],
-            reason: "Correct total burden".into(),
-        },
+        "apply_purchase_correction_proposals",
+        approval.as_object().cloned(),
+        |id| (id == household_id).then_some(member_id),
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(stale.is_err());
+    assert_eq!(baseline().await.member_amounts, after.member_amounts);
+
+    let mut approval = propose_burden(&burden(after.revision + 1, "current-burden")).await;
+    let preview = invoke("preview_purchase_correction_proposals", approval.clone()).await;
+    assert!(preview["preview_id"].is_string(), "{preview}");
+    approval["preview_id"] = preview["preview_id"].clone();
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", approval.clone()).await,
+        preview
+    );
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", approval).await,
+        preview
+    );
     let corrected = baseline().await;
     assert_eq!(corrected.total_yen, 900);
     assert_eq!(
