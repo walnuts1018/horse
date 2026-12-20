@@ -358,17 +358,26 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
   await page.goto(`/households/${householdId}/ledger`);
   await page.getByRole("button", { name: /E2Eスーパー/ }).click();
   await page.getByRole("button", { name: "買い物を編集" }).click();
-  const purchaseDate = page.getByLabel("購入日時", { exact: true });
+  const purchaseDate = page.getByLabel("購入日", { exact: true });
   const originalDate = await purchaseDate.inputValue();
+  const purchaseTime = page.getByLabel("購入時刻（任意）", { exact: true });
+  await expect(purchaseTime).toHaveValue(/^[0-9]{2}:[0-9]{2}/);
+  const originalTime = await purchaseTime.inputValue();
   await purchaseDate.fill("");
   await page.getByRole("button", { name: "買い物を保存" }).click();
   await expect(purchaseDate).toBeFocused();
+  await expect(purchaseDate).toHaveValue("");
   await purchaseDate.fill(originalDate);
   const editedItem = page.getByLabel("品名", { exact: true }).first();
   await editedItem.fill("青りんご");
   await editedItem.press("Enter");
   await expect(page.getByText("保存済み", { exact: true })).toBeVisible();
   await page.reload();
+  await page.getByRole("button", { name: /E2Eスーパー/ }).click();
+  await page.getByRole("button", { name: "買い物を編集" }).click();
+  await expect(purchaseDate).toHaveValue(originalDate);
+  await expect(purchaseTime).toHaveValue(originalTime);
+  await page.getByRole("button", { name: "キャンセル", exact: true }).click();
   const filtersButton = page.getByRole("button", {
     name: "絞り込み",
     exact: true,
