@@ -1,4 +1,5 @@
 use async_graphql::{Request, Variables};
+use catalog_postgres::{category::CategoryWorkflowError, category_color};
 use chrono::{DateTime, NaiveDate, Utc};
 use diesel::{ExpressionMethods, QueryDsl, dsl::exists};
 use diesel_async::RunQueryDsl;
@@ -7,6 +8,9 @@ use horse_graphql_api::{
     node_id::{NodeKind, decode, encode},
 };
 use horse_postgres_common::{PgPool, schema::public::categories};
+use household_postgres::member_allocation::{
+    MemberAllocationError, get_member_allocation_defaults, scheduled_revisions,
+};
 use rmcp::{
     ErrorData,
     model::{CallToolResult, MetaObject, Tool, ToolAnnotations},
@@ -17,6 +21,7 @@ use std::{collections::HashSet, sync::Arc};
 use uuid::Uuid;
 
 use super::HouseholdContext;
+use crate::{category_colors, member_allocation_schedule};
 
 #[derive(Clone, Copy)]
 pub(super) enum ManagementTool {
@@ -48,13 +53,14 @@ impl ManagementTool {
         let node = json!({"type":"string","minLength":1,"maxLength":100,"description":"ID returned by get_household_context, or its UUID."});
         let (description, properties, required, destructive, idempotent) = match self {
             Self::Categories => (
-                "Create, rename, archive, or restore a category using the same household permissions as Horse Web. Archiving hides the category from new selections without deleting purchase history. Show the exact category and change to the user before applying it.",
+                "Create, rename, archive, or restore a category, or list or set chart colors, using the same household permissions as Horse Web. Set chart_color to null to restore the automatic color. Archiving hides the category from new selections without deleting purchase history. Show the exact category and change to the user before applying it.",
                 json!({
                     "household_id": uuid,
-                    "action": {"type":"string","enum":["create","rename","archive","restore"]},
+                    "action": {"type":"string","enum":["create","rename","archive","restore","list_colors","set_color"]},
                     "name": {"type":"string","minLength":1,"maxLength":80,"description":"Required when creating or renaming."},
                     "category_id": node,
                     "parent_category_id": node,
+                    "chart_color": {"type":["integer","null"],"minimum":0,"maximum":5,"description":"Required for set_color. Null restores the automatic chart color."},
                 }),
                 json!(["household_id", "action"]),
                 true,
@@ -78,10 +84,13 @@ impl ManagementTool {
                 false,
             ),
             Self::BurdenDefaults => (
-                "Set owner-managed default expense weights effective from the requested Japan calendar date. Replaces the default at that date; does not rewrite the recorded allocations of existing purchases. Confirm the date and all member weights before applying.",
+                "Read the effective expense weights on a Japan calendar date (get), or list future revisions and their version strings (list). Owners can schedule a new rule (create) or revise or cancel a future rule using its original_date and expected_version. Omit action for the existing set-at-date operation. These changes do not alter recorded purchases. Confirm the exact dates and weights before making changes.",
                 json!({
                     "household_id": uuid,
-                    "effective_from": {"type":"string","format":"date"},
+                    "action": {"type":"string","enum":["list","get","create","revise","cancel"]},
+                    "effective_from": {"type":"string","format":"date","description":"Requested date for get, or new effective date when writing."},
+                    "original_date": {"type":"string","format":"date","description":"Existing scheduled date for revise or cancel."},
+                    "expected_version": {"type":"string","pattern":"^[1-9][0-9]*$","description":"Copy the current version string from action list."},
                     "allocations": {
                         "type":"array","minItems":1,"maxItems":100,
                         "items":{"type":"object","required":["member_id","weight"],
@@ -89,7 +98,7 @@ impl ManagementTool {
                         "additionalProperties":false}
                     }
                 }),
-                json!(["household_id", "effective_from", "allocations"]),
+                json!(["household_id"]),
                 true,
                 false,
             ),
@@ -117,16 +126,26 @@ impl ManagementTool {
                 true,
             ),
         };
-        Tool::new(
-            self.name(),
-            description,
-            Arc::new(object(json!({
-                "type":"object",
-                "properties":properties,
-                "required":required,
-                "additionalProperties":false
-            }))),
-        )
+        let mut input_schema = object(json!({
+            "type":"object",
+            "properties":properties,
+            "required":required,
+            "additionalProperties":false
+        }));
+        if matches!(self, Self::BurdenDefaults) {
+            input_schema.insert(
+                "oneOf".to_owned(),
+                json!([
+                    {"not":{"required":["action"]}, "required":["effective_from","allocations"]},
+                    {"properties":{"action":{"const":"list"}}, "required":["action"]},
+                    {"properties":{"action":{"const":"get"}}, "required":["action","effective_from"]},
+                    {"properties":{"action":{"const":"create"}}, "required":["action","effective_from","allocations"]},
+                    {"properties":{"action":{"const":"revise"}}, "required":["action","original_date","expected_version","effective_from","allocations"]},
+                    {"properties":{"action":{"const":"cancel"}}, "required":["action","original_date","expected_version"]}
+                ]),
+            );
+        }
+        Tool::new(self.name(), description, Arc::new(input_schema))
         .with_annotations(
             ToolAnnotations::new()
                 .read_only(false)
@@ -161,6 +180,14 @@ enum CategoryArgs {
     Restore {
         household_id: Uuid,
         category_id: String,
+    },
+    ListColors {
+        household_id: Uuid,
+    },
+    SetColor {
+        household_id: Uuid,
+        category_id: String,
+        chart_color: Value,
     },
 }
 
@@ -239,7 +266,7 @@ pub(super) async fn execute(
         }
         ManagementTool::PaymentHints => run_hint(schema, households, arguments(input)?).await?,
         ManagementTool::BurdenDefaults => {
-            run_burden_defaults(schema, households, arguments(input)?).await?
+            run_burden_action(schema, pool, households, input).await?
         }
         ManagementTool::Transfer => run_transfer(schema, households, arguments(input)?).await?,
     };
@@ -414,6 +441,26 @@ async fn run_category(
 ) -> Result<Value, ErrorData> {
     let archive = matches!(&args, CategoryArgs::Archive { .. });
     let (entry, document, data) = match args {
+        CategoryArgs::ListColors { household_id } => {
+            let entry = find_household(households, household_id)?;
+            return category_colors::list_payload(pool, household_id, entry.actor_id)
+                .await
+                .map_err(category_color_error);
+        }
+        CategoryArgs::SetColor {
+            household_id,
+            category_id,
+            chart_color,
+        } => {
+            let entry = find_household(households, household_id)?;
+            let id = checked_id(&category_id, NodeKind::Category)?;
+            let color = category_colors::parse_color(&chart_color)
+                .ok_or_else(|| invalid("Use a chart_color from 0 to 5, or null for automatic color."))?;
+            let row = category_color::set(pool, household_id, entry.actor_id, id, color)
+                .await
+                .map_err(category_color_error)?;
+            return Ok(category_colors::to_json(row));
+        }
         CategoryArgs::Create {
             household_id,
             name,
@@ -467,6 +514,18 @@ async fn run_category(
     let outcome =
         union_result(run_graphql(schema, entry, document, json!({"input":data}), "result").await?)?;
     Ok(json!({"category":outcome["result"]}))
+}
+
+fn category_color_error(error: CategoryWorkflowError) -> ErrorData {
+    match error {
+        CategoryWorkflowError::NotAMember | CategoryWorkflowError::CategoryNotFound => {
+            invalid("The category or household is not available to this user.")
+        }
+        error => {
+            tracing::warn!(?error, "MCP category color operation failed");
+            mutation_failure()
+        }
+    }
 }
 
 fn member_id(input: &str) -> Result<String, ErrorData> {
@@ -531,6 +590,97 @@ async fn run_hint(
             Ok(json!({"deleted":true,"hint_id":hint_id}))
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EffectiveBurdenArgs {
+    effective_from: NaiveDate,
+}
+
+async fn run_burden_action(
+    schema: &Schema,
+    pool: &PgPool,
+    households: &[HouseholdContext],
+    mut input: Value,
+) -> Result<Value, ErrorData> {
+    let Some(fields) = input.as_object_mut() else {
+        return Err(invalid("Check the required fields and data types for this action."));
+    };
+    if !fields.contains_key("action") {
+        return run_burden_defaults(schema, households, arguments(input)?).await;
+    }
+    let household_id = arguments(fields.remove("household_id").unwrap_or(Value::Null))?;
+    let entry = find_household(households, household_id)?;
+    match fields.get("action").and_then(Value::as_str) {
+        Some("list") if fields.len() == 1 => {
+            let rows = scheduled_revisions(pool, entry.actor_id, household_id)
+                .await
+                .map_err(burden_error)?;
+            Ok(json!({"scheduled": member_allocation_schedule::revisions_json(rows)}))
+        }
+        Some("get") => {
+            fields.remove("action");
+            let selection: EffectiveBurdenArgs = arguments(input)?;
+            let weights = get_member_allocation_defaults(
+                pool,
+                entry.actor_id,
+                household_id,
+                selection.effective_from,
+            )
+            .await
+            .map_err(burden_error)?;
+            let allocations = weights
+                .into_iter()
+                .map(|weight| json!({
+                    "member_id": encode(NodeKind::Member, weight.member_id).as_str(),
+                    "weight": weight.weight,
+                }))
+                .collect::<Vec<_>>();
+            Ok(json!({"effective_from": selection.effective_from, "allocations": allocations}))
+        }
+        _ => {
+            member_allocation_schedule::apply_change(
+                pool,
+                entry.actor_id,
+                household_id,
+                arguments(input)?,
+            )
+            .await
+            .map_err(burden_error)?;
+            Ok(json!({"updated": true}))
+        }
+    }
+}
+
+fn burden_error(error: MemberAllocationError) -> ErrorData {
+    let (code, message) = match error {
+        MemberAllocationError::Invalid(_) => (
+            "INVALID_ALLOCATION",
+            "Use a valid date and one positive weight per selected member of this household.",
+        ),
+        MemberAllocationError::NotFound => (
+            "HOUSEHOLD_UNAVAILABLE",
+            "This household is unavailable, or the requested change requires its owner.",
+        ),
+        MemberAllocationError::Conflict => (
+            "STALE_SCHEDULE",
+            "The schedule changed or the replacement date is taken. List the schedule again.",
+        ),
+        MemberAllocationError::Started => (
+            "ALLOCATION_ALREADY_STARTED",
+            "Only a future rule can be changed or canceled. Create a new rule instead.",
+        ),
+        MemberAllocationError::Unchanged => (
+            "UNCHANGED_ALLOCATION",
+            "The proposed weights do not change the household's burden ratios.",
+        ),
+        error => {
+            tracing::warn!(?error, "MCP allocation schedule operation failed");
+            return mutation_failure();
+        }
+    };
+    ErrorData::invalid_params(message, Some(json!({"code": code})))
 }
 
 async fn run_burden_defaults(
@@ -785,5 +935,134 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn settings_tools_share_web_category_and_schedule_rules() {
+        use diesel_async::SimpleAsyncConnection;
+        use horse_graphql_api::{MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
+
+        let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+        horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+        let pool = horse_postgres_common::connect(postgres.connection_url())
+            .await
+            .unwrap();
+        {
+            let mut conn = pool.get().await.unwrap();
+            conn.batch_execute(
+                r#"
+                INSERT INTO households (id, name)
+                  VALUES ('00000000-0000-0000-0000-000000000001', 'Home');
+                INSERT INTO members (id, oidc_subject, display_name) VALUES
+                  ('00000000-0000-0000-0000-000000000002', 'owner', 'Owner'),
+                  ('00000000-0000-0000-0000-000000000003', 'member', 'Member');
+                INSERT INTO household_members (household_id, member_id, role) VALUES
+                  ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'OWNER'),
+                  ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000003', 'MEMBER');
+                INSERT INTO categories (id, household_id, name)
+                  VALUES ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', 'Food');
+                "#,
+            )
+            .await
+            .unwrap();
+        }
+
+        let schema = Schema::build(QueryRoot, MutationRoot, SubscriptionRoot).finish();
+        let (household, owner, member, category) = (
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            Uuid::from_u128(3),
+            Uuid::from_u128(4),
+        );
+        let call = async |actor, tool, args: Value| {
+            let households = [HouseholdContext {
+                household_id: household,
+                actor_id: actor,
+                name: "Home".to_owned(),
+            }];
+            execute(
+                &schema,
+                &pool,
+                &households,
+                tool,
+                args.as_object().cloned(),
+            )
+            .await
+            .map(|result| result.structured_content.unwrap())
+        };
+        let colors = ManagementTool::Categories;
+        let color_request = |color| {
+            json!({
+                "household_id": household, "action": "set_color",
+                "category_id": category, "chart_color": color,
+            })
+        };
+        assert_eq!(
+            call(member, colors, color_request(json!(5))).await.unwrap()["chart_color"],
+            5
+        );
+        let listed = call(
+            member,
+            colors,
+            json!({"household_id": household, "action": "list_colors"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed["colors"][0]["chart_color"], 5);
+        assert_eq!(
+            call(member, colors, color_request(Value::Null))
+                .await
+                .unwrap()["chart_color"],
+            Value::Null
+        );
+
+        let schedule = ManagementTool::BurdenDefaults;
+        let future = Utc::now().date_naive() + chrono::Days::new(4);
+        let future_target = future + chrono::Days::new(1);
+        let desired = json!([{"member_id": owner, "weight": 1}, {"member_id": member, "weight": 3}]);
+        let create = json!({
+            "household_id": household, "action":"create",
+            "effective_from": future, "allocations": desired,
+        });
+        let denied = call(member, schedule, create.clone()).await.unwrap_err();
+        assert_eq!(denied.data.unwrap()["code"], "HOUSEHOLD_UNAVAILABLE");
+        call(owner, schedule, create).await.unwrap();
+        let list = json!({"household_id": household, "action": "list"});
+        let current = call(member, schedule, list.clone()).await.unwrap();
+        let version = current["scheduled"][0]["version"].as_str().unwrap();
+        let revise = json!({
+            "household_id": household, "action": "revise",
+            "original_date": future, "expected_version": version,
+            "effective_from": future_target, "allocations": desired,
+        });
+        call(owner, schedule, revise).await.unwrap();
+        let old_cancel = json!({
+            "household_id": household, "action": "cancel",
+            "original_date": future, "expected_version": version,
+        });
+        let stale = call(owner, schedule, old_cancel).await.unwrap_err();
+        assert_eq!(stale.data.unwrap()["code"], "STALE_SCHEDULE");
+        let current = call(member, schedule, list.clone()).await.unwrap();
+        let version = current["scheduled"][0]["version"].as_str().unwrap();
+        assert_eq!(current["scheduled"][0]["effective_from"], json!(future_target));
+        let weights = call(
+            member,
+            schedule,
+            json!({"household_id": household, "action": "get", "effective_from": future_target}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(weights["allocations"][1]["weight"], 3);
+        call(
+            owner,
+            schedule,
+            json!({
+                "household_id": household, "action": "cancel",
+                "original_date": future_target, "expected_version": version,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(call(member, schedule, list).await.unwrap()["scheduled"], json!([]));
     }
 }

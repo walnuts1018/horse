@@ -103,13 +103,14 @@ impl ReadParameters {
                 json!({
                     "household_id": household,
                     "query": { "type": "string", "maxLength": 200 },
-                    "reporting_merchant": { "type": "string", "maxLength": 200, "description": "Exact reporting name from get_merchant_spending. Use the same month's from/to and review selection to match the breakdown." },
+                    "reporting_merchant": { "type": "string", "maxLength": 200, "description": "Exact reporting name from get_merchant_spending. Use the same month's from/to and spending_scope to match the breakdown." },
                     "search": { "type": "string", "maxLength": 200, "deprecated": true, "description": "Use query instead." },
                     "from": { "type": "string", "format": "date-time" },
                     "to": { "type": "string", "format": "date-time" },
                     "minimum_amount_yen": { "type": "integer", "minimum": 0 },
                     "maximum_amount_yen": { "type": "integer", "minimum": 0 },
                     "review_status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "REJECTED"] },
+                    "spending_scope": { "type": "string", "enum": ["CONFIRMED", "INCLUDING_PENDING"], "description": "Match Web spending eligibility. For a merchant breakdown, use CONFIRMED unless include_pending was true." },
                     "cursor": cursor,
                     "limit": page_size,
                     "after": deprecated(cursor, "Use cursor instead."),
@@ -301,6 +302,7 @@ struct SearchArguments {
     minimum_amount_yen: Option<i64>,
     maximum_amount_yen: Option<i64>,
     review_status: Option<ReviewStatus>,
+    spending_scope: Option<SpendingScope>,
     cursor: Option<String>,
     limit: Option<i64>,
     #[serde(default)]
@@ -313,6 +315,13 @@ enum ReviewStatus {
     Pending,
     Confirmed,
     Rejected,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum SpendingScope {
+    Confirmed,
+    IncludingPending,
 }
 
 #[derive(Deserialize)]
@@ -535,6 +544,7 @@ pub(super) async fn execute(
                         "minimumAmount": args.minimum_amount_yen,
                         "maximumAmount": args.maximum_amount_yen,
                         "reviewStatus": args.review_status,
+                        "spendingScope": args.spending_scope,
                     },
                     "after": args.cursor,
                     "first": first,

@@ -9,8 +9,10 @@ use catalog_postgres::{
     category_color::{self, CategoryColor},
 };
 use horse_graphql_api::node_id::{NodeKind, decode_category_id, encode};
+use horse_postgres_common::PgPool;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::{ApiState, SessionPrincipal, decode_household_id};
 
@@ -29,8 +31,8 @@ pub(super) async fn list(
     let Some(household) = decode_household_id(&household) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match category_color::list(&state.pool, household, actor.member_id).await {
-        Ok(rows) => no_store(json!({"colors": rows.into_iter().map(to_json).collect::<Vec<_>>()})),
+    match list_payload(&state.pool, household, actor.member_id).await {
+        Ok(payload) => no_store(payload),
         Err(error) => failure(error),
     }
 }
@@ -47,13 +49,8 @@ pub(super) async fn change(
     ) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let color = match change.chart_color {
-        Value::Null => None,
-        Value::Number(color) => match color.as_i64() {
-            Some(index @ 0..=5) => Some(index as i16),
-            _ => return StatusCode::BAD_REQUEST.into_response(),
-        },
-        _ => return StatusCode::BAD_REQUEST.into_response(),
+    let Some(color) = parse_color(&change.chart_color) else {
+        return StatusCode::BAD_REQUEST.into_response();
     };
     match category_color::set(&state.pool, household, actor.member_id, id, color).await {
         Ok(row) => no_store(to_json(row)),
@@ -61,7 +58,27 @@ pub(super) async fn change(
     }
 }
 
-fn to_json(row: CategoryColor) -> Value {
+pub(super) async fn list_payload(
+    pool: &PgPool,
+    household: Uuid,
+    actor: Uuid,
+) -> Result<Value, CategoryWorkflowError> {
+    let rows = category_color::list(pool, household, actor).await?;
+    Ok(json!({"colors": rows.into_iter().map(to_json).collect::<Vec<_>>()}))
+}
+
+pub(super) fn parse_color(color: &Value) -> Option<Option<i16>> {
+    match color {
+        Value::Null => Some(None),
+        Value::Number(color) => match color.as_i64() {
+            Some(index @ 0..=5) => Some(Some(index as i16)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(super) fn to_json(row: CategoryColor) -> Value {
     json!({"category_id": encode(NodeKind::Category, row.id).as_str(), "chart_color": row.chart_color})
 }
 

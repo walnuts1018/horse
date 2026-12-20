@@ -5,12 +5,14 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::NaiveDate;
+use horse_postgres_common::PgPool;
 use household_postgres::member_allocation::{
     MemberAllocationError, MemberAllocationIssue, MemberAllocationWeight, ScheduleChange,
     ScheduledRevision, modify_schedule, scheduled_revisions,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::{ApiState, SessionPrincipal, decode_household_id, decode_relay_uuid};
 
@@ -25,20 +27,23 @@ pub(super) async fn list(
     match scheduled_revisions(&state.pool, actor.member_id, household).await {
         Ok(rows) => (
             [(header::CACHE_CONTROL, "private, no-store")],
-            Json(
-                rows.into_iter()
-                    .map(|row| {
-                        json!({
-                            "effective_from": row.effective_from.to_string(),
-                            "version": row.version.to_string(),
-                        })
-                    })
-                    .collect::<Vec<_>>(),
-            ),
+            Json(revisions_json(rows)),
         )
             .into_response(),
         Err(reason) => error(reason),
     }
+}
+
+pub(super) fn revisions_json(rows: Vec<ScheduledRevision>) -> Value {
+    json!(rows
+        .into_iter()
+        .map(|row| {
+            json!({
+                "effective_from": row.effective_from,
+                "version": row.version.to_string(),
+            })
+        })
+        .collect::<Vec<_>>())
 }
 
 #[derive(Deserialize)]
@@ -89,7 +94,9 @@ fn weights(values: Vec<Weight>) -> Result<Vec<MemberAllocationWeight>, MemberAll
         .into_iter()
         .map(|value| {
             Ok(MemberAllocationWeight {
-                member_id: decode_relay_uuid(&value.member_id, "Member")
+                member_id: Uuid::parse_str(&value.member_id)
+                    .ok()
+                    .or_else(|| decode_relay_uuid(&value.member_id, "Member"))
                     .ok_or(MemberAllocationIssue::InvalidMember)?,
                 weight: value.weight,
             })
@@ -106,42 +113,7 @@ pub(super) async fn change(
     let Some(household) = decode_household_id(&household) else {
         return error(MemberAllocationError::NotFound);
     };
-    let result = async {
-        let allocations;
-        let change = match action {
-            Action::Create {
-                effective_from,
-                allocations: input,
-            } => {
-                allocations = weights(input)?;
-                ScheduleChange::Create {
-                    date: date(&effective_from)?,
-                    weights: &allocations,
-                }
-            }
-            Action::Revise {
-                original_date,
-                expected_version,
-                effective_from,
-                allocations: input,
-            } => {
-                allocations = weights(input)?;
-                ScheduleChange::Revise {
-                    original: original(&original_date, &expected_version)?,
-                    replacement: Some((date(&effective_from)?, &allocations)),
-                }
-            }
-            Action::Cancel {
-                original_date,
-                expected_version,
-            } => ScheduleChange::Revise {
-                original: original(&original_date, &expected_version)?,
-                replacement: None,
-            },
-        };
-        modify_schedule(&state.pool, actor.member_id, household, change).await
-    }
-    .await;
+    let result = apply_change(&state.pool, actor.member_id, household, action).await;
     match result {
         Ok(()) => (
             [(header::CACHE_CONTROL, "private, no-store")],
@@ -150,6 +122,47 @@ pub(super) async fn change(
             .into_response(),
         Err(reason) => error(reason),
     }
+}
+
+pub(super) async fn apply_change(
+    pool: &PgPool,
+    actor: Uuid,
+    household: Uuid,
+    action: Action,
+) -> Result<(), MemberAllocationError> {
+    let allocations;
+    let change = match action {
+        Action::Create {
+            effective_from,
+            allocations: input,
+        } => {
+            allocations = weights(input)?;
+            ScheduleChange::Create {
+                date: date(&effective_from)?,
+                weights: &allocations,
+            }
+        }
+        Action::Revise {
+            original_date,
+            expected_version,
+            effective_from,
+            allocations: input,
+        } => {
+            allocations = weights(input)?;
+            ScheduleChange::Revise {
+                original: original(&original_date, &expected_version)?,
+                replacement: Some((date(&effective_from)?, &allocations)),
+            }
+        }
+        Action::Cancel {
+            original_date,
+            expected_version,
+        } => ScheduleChange::Revise {
+            original: original(&original_date, &expected_version)?,
+            replacement: None,
+        },
+    };
+    modify_schedule(pool, actor, household, change).await
 }
 
 fn error(reason: MemberAllocationError) -> Response {
