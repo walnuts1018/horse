@@ -397,8 +397,8 @@ fn error_details(error: MergeError) -> (&'static str, &'static str, &'static str
         ),
         MergeError::DifferentPurchase => (
             "DIFFERENT_PURCHASE",
-            "Choose the same merchant, Tokyo calendar date, and known payer. A replacement time must stay within that date and not be in the future.",
-            "店舗・日付・支払元が同じ会計を選んでください。時刻は会計日と同じ日で、現在より前を指定してください。",
+            "Choose purchases with the same merchant, Tokyo calendar date, and known payer. All selected purchases and the merged purchase must have occurred before now.",
+            "店舗・日付・支払元が同じ会計を選んでください。選択した会計と統合後の会計は、どちらも同じ日付で現在より前の時刻が必要です。",
         ),
         MergeError::UnsupportedEvidence => (
             "CONFLICTING_EVIDENCE",

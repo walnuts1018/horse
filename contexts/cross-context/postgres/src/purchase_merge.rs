@@ -438,7 +438,10 @@ async fn load_preview(
     let tokyo = FixedOffset::east_opt(9 * 3600).expect("valid Tokyo offset");
     let date = target.occurred_at.with_timezone(&tokyo).date_naive();
     let occurred_at = command.occurred_at.unwrap_or(target.occurred_at);
-    if occurred_at > Utc::now() || occurred_at.with_timezone(&tokyo).date_naive() != date {
+    let purchase_times = rows.iter().map(|row| row.occurred_at);
+    if occurred_at.with_timezone(&tokyo).date_naive() != date
+        || !all_merge_times_elapsed(Utc::now(), occurred_at, purchase_times)
+    {
         return Err(reject(MergeError::DifferentPurchase));
     }
     let month = date
@@ -598,6 +601,18 @@ async fn read_amounts(
     ))
 }
 
+fn all_merge_times_elapsed(
+    now: DateTime<Utc>,
+    merged_at: DateTime<Utc>,
+    purchase_times: impl IntoIterator<Item = DateTime<Utc>>,
+) -> bool {
+    // The balance excludes purchases at or after its cutoff. Moving an item across that cutoff
+    // would change the current balance even when the item's amount and allocation stay unchanged.
+    std::iter::once(merged_at)
+        .chain(purchase_times)
+        .all(|occurred_at| occurred_at < now)
+}
+
 fn reject(error: MergeError) -> TxError {
     TransactionError::Workflow(error)
 }
@@ -612,5 +627,26 @@ fn map_error(error: TxError) -> MergeError {
             MergeError::Changed
         }
         TransactionError::Database(_) | TransactionError::Pool(_) => MergeError::Persistence,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, Utc};
+
+    use super::all_merge_times_elapsed;
+
+    #[test]
+    fn merge_cannot_pull_a_same_day_future_purchase_into_current_settlement() {
+        let at = |value: &str| value.parse::<DateTime<Utc>>().unwrap();
+        let midnight = at("2026-12-20T00:00:00+09:00");
+        let now = at("2026-12-20T00:30:00+09:00");
+        let before = at("2026-12-20T00:15:00+09:00");
+        let after = at("2026-12-20T01:00:00+09:00");
+
+        assert!(all_merge_times_elapsed(now, before, [midnight, before]));
+        assert!(!all_merge_times_elapsed(now, before, [midnight, after]));
+        assert!(!all_merge_times_elapsed(now, after, [midnight, before]));
+        assert!(!all_merge_times_elapsed(now, before, [midnight, now]));
     }
 }
