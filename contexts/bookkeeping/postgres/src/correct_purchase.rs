@@ -119,6 +119,24 @@ pub async fn correct_purchase(
     evidence: &impl EvidenceOperations,
     policy: &mut impl super::settlement_preview::PolicySettlementData,
 ) -> Result<PersistedCorrectPurchase, CorrectPurchasePersistenceError> {
+    let mut pooled = pool
+        .get()
+        .await
+        .map_err(|error| CorrectPurchasePersistenceError::Pool(error.to_string()))?;
+    (*pooled)
+        .transaction(async |conn| {
+            correct_purchase_in_transaction(conn, request, evidence, policy, None).await
+        })
+        .await
+}
+
+pub async fn correct_purchase_in_transaction(
+    conn: &mut diesel_async::AsyncPgConnection,
+    request: CorrectPurchaseRequest,
+    evidence: &impl EvidenceOperations,
+    policy: &mut impl super::settlement_preview::PolicySettlementData,
+    expected_observation_id: Option<Uuid>,
+) -> Result<PersistedCorrectPurchase, CorrectPurchasePersistenceError> {
     let household_id = parse_uuid(&request.household_id, "household_id")?;
     let purchase_id = parse_uuid(&request.purchase_id, "purchase_id")?;
     let actor_id = parse_uuid(&request.actor_id, "actor_id")?;
@@ -141,42 +159,35 @@ pub async fn correct_purchase(
         idempotency_key: request.idempotency_key.clone(),
         request_fingerprint: request.request_fingerprint,
     };
-    let mut pooled = pool
-        .get()
-        .await
-        .map_err(|error| CorrectPurchasePersistenceError::Pool(error.to_string()))?;
-    (*pooled)
-        .transaction::<PersistedCorrectPurchase, CorrectPurchasePersistenceError, _>(async |conn| {
-            let mut operations = PgCorrectPurchaseOperations {
-                conn,
-                evidence,
-                policy,
-                request,
-                household_id,
-                purchase_id,
-                actor_id,
-                item_id,
-                persist_input,
-                source_observation: None,
-            };
-            let result = bookkeeping_application::correct_purchase_workflow::correct_purchase(
-                &mut operations,
-            )
-            .await
-            .map_err(|error| match error {
-                bookkeeping_application::correct_purchase_workflow::CorrectPurchaseWorkflowError::Operations(error) => error,
-                bookkeeping_application::correct_purchase_workflow::CorrectPurchaseWorkflowError::Decision(_)
-                | bookkeeping_application::correct_purchase_workflow::CorrectPurchaseWorkflowError::InvalidLoadedCorrection => {
-                    CorrectPurchasePersistenceError::InvalidDecision
-                }
-            })?;
-            Ok(PersistedCorrectPurchase {
-                correction_id: result.correction_id,
-                journal_id: result.journal_id,
-                ledger_entry_id: result.ledger_entry_id,
-            })
-        })
-        .await
+    let mut operations = PgCorrectPurchaseOperations {
+        conn,
+        evidence,
+        policy,
+        request,
+        household_id,
+        purchase_id,
+        actor_id,
+        item_id,
+        persist_input,
+        expected_observation_id,
+        source_observation: None,
+    };
+    let result = bookkeeping_application::correct_purchase_workflow::correct_purchase(
+        &mut operations,
+    )
+    .await
+    .map_err(|error| match error {
+        bookkeeping_application::correct_purchase_workflow::CorrectPurchaseWorkflowError::Operations(error) => error,
+        bookkeeping_application::correct_purchase_workflow::CorrectPurchaseWorkflowError::Decision(_)
+        | bookkeeping_application::correct_purchase_workflow::CorrectPurchaseWorkflowError::InvalidLoadedCorrection => {
+            CorrectPurchasePersistenceError::InvalidDecision
+        }
+    })?;
+    Ok(PersistedCorrectPurchase {
+        correction_id: result.correction_id,
+        journal_id: result.journal_id,
+        ledger_entry_id: result.ledger_entry_id,
+    })
 }
 
 struct PgCorrectPurchaseOperations<'a, E: EvidenceOperations, P> {
@@ -189,6 +200,7 @@ struct PgCorrectPurchaseOperations<'a, E: EvidenceOperations, P> {
     actor_id: Uuid,
     item_id: Option<Uuid>,
     persist_input: PersistCorrectPurchase,
+    expected_observation_id: Option<Uuid>,
     source_observation: Option<LoadedStatementRefund>,
 }
 
@@ -464,7 +476,7 @@ impl<E: EvidenceOperations, P: super::settlement_preview::PolicySettlementData>
                 household_id,
                 document_id,
                 reference,
-                None,
+                self.expected_observation_id,
             )
             .await?;
             if statement.observation.kind != "REFUND" || statement.observation.amount_yen >= 0 {

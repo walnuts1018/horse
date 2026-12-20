@@ -27,7 +27,7 @@ use crate::{
 };
 
 pub const MAX_PROPOSALS: usize = 100;
-const MAX_ACTIVE_PREVIEWS: i64 = 10;
+pub(crate) const MAX_ACTIVE_PREVIEWS: i64 = 10;
 
 #[derive(Clone, Copy)]
 pub struct Actor {
@@ -389,7 +389,7 @@ pub async fn apply(
         let stored = sql_query("SELECT payload, applied_at FROM purchase_correction_batch_previews
                                 WHERE household_id = $1 AND member_id = $2
                                   AND membership_joined_at = $3 AND id = $4
-                                  AND expires_at > clock_timestamp() FOR UPDATE")
+                                  AND expires_at > clock_timestamp() AND payload ? 'ids' FOR UPDATE")
             .bind::<SqlUuid, _>(actor.household_id)
             .bind::<SqlUuid, _>(actor.member_id)
             .bind::<Timestamptz, _>(joined_at)
@@ -937,10 +937,10 @@ struct MemberName {
     display_name: String,
 }
 
-async fn names(
+pub(crate) async fn names(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
-) -> Result<BTreeMap<String, String>, TxError> {
+) -> Result<BTreeMap<String, String>, diesel::result::Error> {
     Ok(sql_query(
         "SELECT m.id, COALESCE(hm.display_name_override, m.display_name) AS display_name
                   FROM household_members hm JOIN members m ON m.id = hm.member_id
@@ -954,7 +954,7 @@ async fn names(
     .collect())
 }
 
-fn settlement_view(
+pub(crate) fn settlement_view(
     snapshot: &ActualSettlement,
     names: &BTreeMap<String, String>,
 ) -> Vec<SettlementMember> {

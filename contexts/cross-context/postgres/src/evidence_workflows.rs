@@ -297,7 +297,7 @@ pub async fn correct_purchase(
     .map_err(map_correct_purchase_error)
 }
 
-fn map_correct_purchase_error(
+pub(crate) fn map_correct_purchase_error(
     error: correct_purchase::CorrectPurchasePersistenceError,
 ) -> WorkflowFailure<WorkflowRejection, correct_purchase::CorrectPurchasePersistenceError> {
     use correct_purchase::CorrectPurchasePersistenceError as E;
@@ -308,6 +308,7 @@ fn map_correct_purchase_error(
         | E::RefundExceedsPurchaseBalance
         | E::RefundExceedsItemBalance
         | E::StatementAlreadyConfirmed
+        | E::StatementObservationSuperseded
         | E::RefundDoesNotMatchCorrection => WorkflowFailure::Conflict,
         E::PurchaseNotFound
         | E::SourceDocumentNotFound

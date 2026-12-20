@@ -56,7 +56,10 @@ struct IdRow {
     id: Uuid,
 }
 
-async fn authorize(conn: &mut AsyncPgConnection, principal: &Principal<'_>) -> Result<(), Error> {
+pub async fn authorize(
+    conn: &mut AsyncPgConnection,
+    principal: &Principal<'_>,
+) -> Result<(), Error> {
     sql_query(
         "SELECT hm.member_id AS id FROM household_members hm
          JOIN members m ON m.id = hm.member_id
