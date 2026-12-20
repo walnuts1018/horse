@@ -1,4 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
+
+const documentTop = (locator: Locator) =>
+  locator.evaluate((element) => element.getBoundingClientRect().top + window.scrollY);
 
 test("凡例の件数が変わってもグラフが移動しない", async ({ page, viewport }) => {
   if (!viewport) throw new Error("The chart layout test requires a viewport");
@@ -10,7 +13,8 @@ test("凡例の件数が変わってもグラフが移動しない", async ({ pa
   const donut = page.locator(".spending-donut");
   const trend = page.locator(".spending-card").nth(1);
   await page.evaluate(() => document.fonts.ready);
-  const [donutStart, trendStart] = await Promise.all([donut.boundingBox(), trend.boundingBox()]);
+  const chartPositions = () => Promise.all([documentTop(donut), documentTop(trend)]);
+  const initialPositions = await chartPositions();
   const fill = await page
     .locator(".spending-donut-segment")
     .first()
@@ -40,8 +44,7 @@ test("凡例の件数が変わってもグラフが移動しない", async ({ pa
   expect(await legend.evaluate((node) => node.scrollHeight)).toBeLessThanOrEqual(
     await legend.evaluate((node) => node.clientHeight),
   );
-  expect((await donut.boundingBox())?.y).toBe(donutStart?.y);
-  expect((await trend.boundingBox())?.y).toBe(trendStart?.y);
+  expect(await chartPositions()).toEqual(initialPositions);
   await page
     .getByRole("button", { name: /^2026年12月のカテゴリ/ })
     .click({ position: { x: 15, y: 30 } });
@@ -57,8 +60,7 @@ test("凡例の件数が変わってもグラフが移動しない", async ({ pa
   await page.keyboard.press("Escape");
   await selectPrevious.click();
   await expect(page.getByText("この月の支出はありません")).toBeVisible();
-  expect((await donut.boundingBox())?.y).toBe(donutStart?.y);
-  expect((await trend.boundingBox())?.y).toBe(trendStart?.y);
+  expect(await chartPositions()).toEqual(initialPositions);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     width,
   );
