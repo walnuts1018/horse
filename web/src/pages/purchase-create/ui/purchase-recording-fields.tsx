@@ -1,12 +1,12 @@
 import { Popover } from "@base-ui/react/popover";
 import { ChevronDown } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import type { Household, PurchaseMemberWeight, PurchaseRecordingInput } from "../../../shared/api";
 import type { PurchaseDraftItem } from "../../../shared/lib";
 
 import { formatYen } from "../../../shared/lib";
-import { maxMemberWeight, splitPurchaseMemberYen } from "../model/purchase-recording";
+import { previewPurchaseMemberWeights, sumPurchaseMemberYen } from "../model/purchase-recording";
 
 import styles from "./purchase-recording-fields.module.css";
 
@@ -14,8 +14,6 @@ export type MemberAllocationPresentation = {
   defaults?: readonly PurchaseMemberWeight[];
   defaultLabel?: string;
 };
-
-const weightDivisor = (a: number, b: number): number => (b ? weightDivisor(b, a % b) : a);
 
 export function MemberAllocationEditor({
   title,
@@ -40,17 +38,10 @@ export function MemberAllocationEditor({
   const [open, setOpen] = useState(false);
   const explicit = Boolean(allocations?.length);
   const effective = explicit ? allocations : defaults;
-  const shares = new Map<string, number>();
-  let editableTotal = 0;
-  for (const [index, amount] of amounts.entries()) {
-    const override = itemOverrides?.[index];
-    if (!override?.length) editableTotal += amount;
-    for (const [memberId, yen] of splitPurchaseMemberYen(
-      amount,
-      override?.length ? override : effective,
-    ))
-      shares.set(memberId, (shares.get(memberId) ?? 0) + yen);
-  }
+  const mismatchId = useId();
+  const editableAmounts = amounts.filter((_, index) => !itemOverrides?.[index]?.length);
+  const editableTotal = editableAmounts.reduce((sum, amount) => sum + amount, 0);
+  const shares = sumPurchaseMemberYen(amounts, effective, itemOverrides);
   const summary = members
     .filter(({ id }) => shares.has(id))
     .map(({ id, displayName }) => `${displayName} ${formatYen(shares.get(id))}`)
@@ -61,16 +52,11 @@ export function MemberAllocationEditor({
     clearEditor();
     setOpen(false);
   };
-  const draftValues = members.map(({ id }) => Number(edit?.[id] ?? 0));
   const absoluteTotal = Math.abs(editableTotal);
-  const editsSum = draftValues.reduce((sum, value) => sum + value, 0);
-  const weightScale = draftValues.reduce(weightDivisor, 0) || 1;
-  const validEdit =
-    absoluteTotal > 0 &&
-    editsSum === absoluteTotal &&
-    draftValues.every(
-      (value) => Number.isInteger(value) && value >= 0 && value / weightScale <= maxMemberWeight,
-    );
+  const targets = members.map(({ id }) => ({ memberId: id, yen: Number(edit?.[id] ?? 0) }));
+  const editsSum = targets.reduce((sum, { yen }) => sum + yen, 0);
+  const preview = edit ? previewPurchaseMemberWeights(editableAmounts, targets) : undefined;
+  const mismatch = preview && !preview.exact;
   return (
     <Popover.Root
       open={open}
@@ -120,19 +106,27 @@ export function MemberAllocationEditor({
                 ))}
                 <output>
                   {formatYen(editsSum)} / {formatYen(absoluteTotal)}
+                  {mismatch && (
+                    <span id={mismatchId} className={styles.mismatch}>
+                      円単位で丸めると
+                      {members
+                        .map(
+                          ({ id, displayName }) =>
+                            `${displayName} ${formatYen(preview.shares.get(id) ?? 0)}`,
+                        )
+                        .join("・")}
+                      になります。指定額に合わせるには、品目ごとの負担額を変更してください。
+                    </span>
+                  )}
                 </output>
                 <button
                   type="button"
                   className="button button-primary"
-                  disabled={!validEdit}
-                  onClick={() =>
-                    apply(
-                      members.flatMap(({ id }, index) => {
-                        const weight = (draftValues[index] ?? 0) / weightScale;
-                        return weight > 0 ? [{ memberId: id, weight }] : [];
-                      }),
-                    )
-                  }
+                  aria-describedby={mismatch ? mismatchId : undefined}
+                  disabled={!preview?.exact}
+                  onClick={() => {
+                    if (preview?.exact) apply(preview.weights);
+                  }}
                 >
                   適用
                 </button>
@@ -151,10 +145,13 @@ export function MemberAllocationEditor({
                   type="button"
                   className="text-button"
                   onClick={() => {
-                    const starting = splitPurchaseMemberYen(absoluteTotal, effective);
+                    const starting = sumPurchaseMemberYen(editableAmounts, effective);
                     setEdit(
                       Object.fromEntries(
-                        members.map(({ id }) => [id, String(starting.get(id) ?? 0)]),
+                        members.map(({ id }) => {
+                          const value = (starting.get(id) ?? 0) * Math.sign(editableTotal);
+                          return [id, value >= 0 ? String(value) : ""];
+                        }),
                       ),
                     );
                   }}

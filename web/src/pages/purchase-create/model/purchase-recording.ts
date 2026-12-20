@@ -106,3 +106,50 @@ export function splitPurchaseMemberYen(
     ]),
   );
 }
+
+export function sumPurchaseMemberYen(
+  amounts: readonly number[],
+  allocations: readonly PurchaseMemberWeight[] | undefined,
+  itemOverrides?: readonly (readonly PurchaseMemberWeight[] | undefined)[],
+): Map<string, number> {
+  const shares = new Map<string, number>();
+  for (const [index, amount] of amounts.entries()) {
+    const override = itemOverrides?.[index];
+    for (const [memberId, yen] of splitPurchaseMemberYen(
+      amount,
+      override?.length ? override : allocations,
+    ))
+      shares.set(memberId, (shares.get(memberId) ?? 0) + yen);
+  }
+  return shares;
+}
+
+const weightDivisor = (a: number, b: number): number => (b ? weightDivisor(b, a % b) : a);
+
+export function previewPurchaseMemberWeights(
+  amounts: readonly number[],
+  targets: readonly { memberId: string; yen: number }[],
+) {
+  const total = amounts.reduce((sum, amount) => sum + amount, 0);
+  const targetTotal = targets.reduce((sum, { yen }) => sum + yen, 0);
+  if (
+    !Number.isSafeInteger(total) ||
+    !total ||
+    targetTotal !== Math.abs(total) ||
+    !targets.every(({ yen }) => Number.isSafeInteger(yen) && yen >= 0)
+  )
+    return undefined;
+
+  const scale = targets.reduce((divisor, { yen }) => weightDivisor(divisor, yen), 0);
+  const weights = targets.flatMap(({ memberId, yen }) =>
+    yen ? [{ memberId, weight: yen / scale }] : [],
+  );
+  if (weights.some(({ weight }) => weight > maxMemberWeight)) return undefined;
+
+  // 保存時は品目ごとに端数を配るため、会計合計から作った比率と指定額が一致するか確認する。
+  const shares = sumPurchaseMemberYen(amounts, weights);
+  const exact = targets.every(
+    ({ memberId, yen }) => (shares.get(memberId) ?? 0) === Math.sign(total) * yen,
+  );
+  return { weights, shares, exact };
+}
