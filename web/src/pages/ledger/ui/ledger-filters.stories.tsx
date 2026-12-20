@@ -4,7 +4,11 @@ import { useRef, useState } from "react";
 
 import type { Household, Tag } from "../../../shared/api";
 
-import { defaultLedgerSearch, type LedgerSearch } from "../model/ledger-search";
+import {
+  defaultLedgerFilters,
+  defaultLedgerSearch,
+  type LedgerSearch,
+} from "../model/ledger-search";
 import { LedgerFilters } from "./ledger-filters";
 
 import "./ledger-page.css";
@@ -51,6 +55,8 @@ function FilterStory({
   cancelFirstSearch?: boolean;
 }) {
   const [filters, setFilters] = useState(initialFilters);
+  const [filtersReset, setFiltersReset] = useState(0);
+  const disclosureButton = useRef<HTMLButtonElement>(null);
   const cancelledSearch = useRef(false);
 
   return (
@@ -59,6 +65,13 @@ function FilterStory({
         household={household}
         filters={filters}
         tags={tags}
+        filtersReset={filtersReset}
+        disclosureButton={disclosureButton}
+        onClearFilters={() => {
+          setFiltersReset((current) => current + 1);
+          setFilters((current) => ({ ...current, ...defaultLedgerFilters }));
+          disclosureButton.current?.focus();
+        }}
         onFiltersChange={(updates) => {
           if (cancelFirstSearch && "search" in updates && !cancelledSearch.current) {
             cancelledSearch.current = true;

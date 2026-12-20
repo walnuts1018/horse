@@ -4,6 +4,7 @@ import { useState } from "react";
 import { expect, fn, userEvent } from "storybook/test";
 
 import { LedgerPage, parseLedgerSearch, type LedgerSearch } from "../../src/pages/ledger";
+import { isRecord } from "../../src/shared/lib/guard";
 import { differentlyParentedCategories } from "./duplicate-category-data";
 import {
   mockStoryApi,
@@ -12,7 +13,7 @@ import {
   StorySurface,
   storyViewerId,
 } from "./fixtures";
-import { householdGraphql } from "./household-data";
+import { householdGraphql, pageConnection } from "./household-data";
 
 const onAdd = fn();
 const onUnsavedChanges = fn();
@@ -49,6 +50,39 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Purchases: Story = {};
+
+export const EmptyMerchantSearch: Story = {
+  args: {
+    initialFilters: {
+      merchantFilter: "閉店した店舗",
+      spendingScope: "CONFIRMED",
+      amountBasis: "effective",
+      minimumAmount: "100",
+    },
+  },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        PurchasesQuery: (variables) => {
+          const result = householdGraphql.PurchasesQuery(variables);
+          if (!isRecord(variables.filter)) return result;
+          const { reportingMerchant, spendingScope } = variables.filter;
+          const matching = result.purchases.edges.filter(
+            ({ node }) =>
+              (reportingMerchant === undefined || node.merchant === reportingMerchant) &&
+              (spendingScope !== "CONFIRMED" || node.reviewStatus === "CONFIRMED"),
+          );
+          return {
+            purchases: {
+              ...pageConnection(matching.map(({ node }) => node)),
+              syncCursor: result.purchases.syncCursor,
+            },
+          };
+        },
+      },
+    }),
+};
 
 export const CategoryFilters: Story = {
   args: { household: { ...storyHousehold, categories: differentlyParentedCategories } },

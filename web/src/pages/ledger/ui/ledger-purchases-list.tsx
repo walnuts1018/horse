@@ -35,6 +35,7 @@ export function LedgerPurchasesList({
   purchases,
   filters,
   onFiltersChange,
+  onClearFilters,
   purchaseBulkEdit,
   ledgerItemBulkEdit,
   selectionMode,
@@ -61,6 +62,7 @@ export function LedgerPurchasesList({
   purchases: Purchase[];
   filters: LedgerSearch;
   onFiltersChange: (updates: Partial<LedgerSearch>) => void;
+  onClearFilters: () => void;
   purchaseBulkEdit: ReturnType<typeof usePurchaseBulkEdit>;
   ledgerItemBulkEdit: ReturnType<typeof useLedgerItemBulkEdit>;
   purchaseEditor: ReturnType<typeof useLedgerPurchaseEditor>;
@@ -329,30 +331,7 @@ export function LedgerPurchasesList({
                   : "まだ買い物が記録されていません"}
             </p>
             {filtersActive ? (
-              <button
-                className="button button-soft"
-                type="button"
-                onClick={() =>
-                  onFiltersChange({
-                    search: "",
-                    fromMonth: "",
-                    toMonth: "",
-                    categoryFilter: "",
-                    payerFilter: "",
-                    allocationFilter: "",
-                    sourceFilter: "",
-                    pendingReasonFilter: "",
-                    poolFilter: "",
-                    accountFilter: "",
-                    tagFilter: "",
-                    originFilter: "",
-                    reviewStatusFilter: "",
-                    evidenceFilter: "",
-                    minimumAmount: "",
-                    maximumAmount: "",
-                  })
-                }
-              >
+              <button className="button button-soft" type="button" onClick={onClearFilters}>
                 絞り込みを解除
               </button>
             ) : onAdd && !inReviewQueue ? (

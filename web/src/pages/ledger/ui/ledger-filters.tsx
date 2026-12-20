@@ -1,3 +1,5 @@
+import type { RefObject } from "react";
+
 import { Dialog } from "@base-ui/react/dialog";
 import { SlidersHorizontal, X } from "lucide-react";
 import { useCallback, useId, useRef, useState } from "react";
@@ -29,13 +31,19 @@ export function LedgerFilters({
   filters,
   tags,
   onFiltersChange,
+  onClearFilters,
   onViewModeChange,
+  filtersReset,
+  disclosureButton,
 }: {
   household: Household;
   filters: LedgerSearch;
   tags: Tag[];
   onFiltersChange: (updates: Partial<LedgerSearch>) => void;
+  onClearFilters: () => void;
   onViewModeChange: (mode: LedgerSearch["viewMode"]) => void;
+  filtersReset: number;
+  disclosureButton: RefObject<HTMLButtonElement | null>;
 }) {
   const [searchReset, setSearchReset] = useState(0);
   const categories = categoryOptions(household.categories);
@@ -72,7 +80,6 @@ export function LedgerFilters({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filterEdits, setFilterEdits] = useState<Partial<LedgerSearch>>({});
   const rangeErrorId = useId();
-  const disclosureButton = useRef<HTMLButtonElement>(null);
   const dialogTitle = useRef<HTMLHeadingElement>(null);
   const draft = { ...filters, ...filterEdits };
   const stageFilters = (updates: Partial<LedgerSearch>) =>
@@ -217,7 +224,11 @@ export function LedgerFilters({
         </fieldset>
         <div className={styles.controls}>
           {recordMode === "purchases" && (
-            <LedgerSearchInput search={search} reset={searchReset} onSearchChange={submitSearch} />
+            <LedgerSearchInput
+              search={search}
+              reset={filtersReset + searchReset}
+              onSearchChange={submitSearch}
+            />
           )}
 
           <Dialog.Root
@@ -639,37 +650,7 @@ export function LedgerFilters({
               <X size={14} aria-hidden="true" />
             </button>
           ))}
-          <button
-            className="text-button"
-            type="button"
-            onClick={() => {
-              setSearchReset((current) => current + 1);
-              onFiltersChange({
-                search: "",
-                fromMonth: "",
-                toMonth: "",
-                categoryFilter: "",
-                merchantFilter: undefined,
-                payerFilter: "",
-                allocationFilter: "",
-                sourceFilter: "",
-                pendingReasonFilter: "",
-                poolFilter: "",
-                accountFilter: "",
-                tagFilter: "",
-                originFilter: "",
-                reviewStatusFilter: "",
-                spendingScope: "",
-                evidenceFilter: "",
-                minimumAmount: "",
-                maximumAmount: "",
-                amountBasis: undefined,
-                observationSourceFilter: "",
-                observationStateFilter: "UNMATCHED",
-              });
-              disclosureButton.current?.focus();
-            }}
-          >
+          <button className="text-button" type="button" onClick={onClearFilters}>
             条件をすべて解除
           </button>
         </fieldset>

@@ -42,6 +42,7 @@ type LedgerResultsProps = {
   tags: Tag[];
   fetchKey: number;
   onFiltersChange: (updates: Partial<LedgerSearch>) => void;
+  onClearFilters: () => void;
   onViewModeChange: (viewMode: LedgerSearch["viewMode"]) => void;
   onAdd: () => void;
   onRecordedPurchaseDirty: (dirty: boolean) => void;
@@ -72,6 +73,7 @@ function LedgerPurchaseResults({
   tags,
   fetchKey,
   onFiltersChange,
+  onClearFilters,
   onViewModeChange,
   onAdd,
   onRecordedPurchaseDirty,
@@ -341,6 +343,7 @@ function LedgerPurchaseResults({
               purchases={purchases}
               filters={filters}
               onFiltersChange={onFiltersChange}
+              onClearFilters={onClearFilters}
               purchaseBulkEdit={purchaseBulkEdit}
               ledgerItemBulkEdit={ledgerItemBulkEdit}
               purchaseEditor={purchaseEditor}

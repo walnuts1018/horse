@@ -7,7 +7,7 @@ import type { LedgerSearch } from "../model/ledger-search";
 import { readTags } from "../../../entities/tag";
 import { errorMessage } from "../../../shared/lib";
 import { InlineError, LoadingState, RetryBoundary } from "../../../shared/ui";
-import { serializeLedgerSearch } from "../model/ledger-search";
+import { defaultLedgerFilters, serializeLedgerSearch } from "../model/ledger-search";
 import { LedgerFilters } from "./ledger-filters";
 import { LedgerResults } from "./ledger-results";
 
@@ -124,6 +124,13 @@ function LedgerContents({
       active = false;
     };
   }, [household.id]);
+  const [filtersReset, setFiltersReset] = useState(0);
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const clearFilters = useCallback(() => {
+    setFiltersReset((current) => current + 1);
+    onFiltersChange(defaultLedgerFilters);
+    filterButton.current?.focus();
+  }, [onFiltersChange]);
   const changeViewMode = useCallback(
     (viewMode: LedgerSearch["viewMode"]) => onFiltersChange({ recordMode: "purchases", viewMode }),
     [onFiltersChange],
@@ -155,6 +162,9 @@ function LedgerContents({
         filters={effectiveFilters}
         tags={tags}
         onFiltersChange={onFiltersChange}
+        onClearFilters={clearFilters}
+        filtersReset={filtersReset}
+        disclosureButton={filterButton}
         onViewModeChange={changeViewMode}
       />
       {tagsState.error && <InlineError message={tagsState.error} />}
@@ -171,6 +181,7 @@ function LedgerContents({
               tags={tags}
               fetchKey={fetchKey}
               onFiltersChange={onFiltersChange}
+              onClearFilters={clearFilters}
               onViewModeChange={changeViewMode}
               onAdd={onAdd}
               onRecordedPurchaseDirty={reportRecordedPurchaseDirty}

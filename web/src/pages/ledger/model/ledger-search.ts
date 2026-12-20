@@ -79,14 +79,12 @@ export function getLedgerMonthPresetRange(
   };
 }
 
-export const defaultLedgerSearch: LedgerSearch = {
-  purchaseId: "",
-  recordMode: "purchases",
-  viewMode: "purchases",
+export const defaultLedgerFilters = {
   search: "",
   fromMonth: "",
   toMonth: "",
   categoryFilter: "",
+  merchantFilter: undefined,
   payerFilter: "",
   allocationFilter: "",
   sourceFilter: "",
@@ -102,6 +100,14 @@ export const defaultLedgerSearch: LedgerSearch = {
   observationStateFilter: "UNMATCHED",
   minimumAmount: "",
   maximumAmount: "",
+  amountBasis: undefined,
+} satisfies Omit<LedgerSearch, "purchaseId" | "recordMode" | "viewMode">;
+
+export const defaultLedgerSearch: LedgerSearch = {
+  ...defaultLedgerFilters,
+  purchaseId: "",
+  recordMode: "purchases",
+  viewMode: "purchases",
 };
 
 export function toPurchaseAmountVariables(
