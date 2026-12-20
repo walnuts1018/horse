@@ -161,12 +161,12 @@ pub async fn load_repayment_command_context_with_conn(
         .optional()?
         .ok_or(FinancialCommandContextError::LoanNotFound)?;
     let (lender_id, borrower_id, principal) = loan_row;
-    let repayments =
-        crate::loan_balance_query::active_repayments(conn, household_id, &[loan_id]).await?;
-    let repaid = repayments.into_iter().try_fold(0_i64, |sum, repayment| {
-        sum.checked_add(repayment.amount_yen)
-            .ok_or(FinancialCommandContextError::InvalidLoan)
-    })?;
+    let repaid =
+        crate::loan_balance_query::active_repayment_totals(conn, &[household_id], &[loan_id])
+            .await?
+            .get(&(household_id, loan_id))
+            .copied()
+            .unwrap_or_default();
     let principal =
         PositiveYen::new(principal).map_err(|_| FinancialCommandContextError::InvalidLoan)?;
     let repaid = Yen::new(repaid).map_err(|_| FinancialCommandContextError::InvalidLoan)?;

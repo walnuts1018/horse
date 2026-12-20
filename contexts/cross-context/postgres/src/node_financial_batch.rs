@@ -2,6 +2,7 @@ use bookkeeping_domain::review::ReviewStatus;
 use std::collections::HashMap;
 
 use async_trait::async_trait;
+use bookkeeping_postgres::loan_balance_query::active_repayment_totals;
 use cross_context_application::node_financial_batch::{
     BudgetProjection, FundingScheduleProjection, LoanBalanceProjection, NodeFinancialBatchInput,
     NodeFinancialBatchProjection, NodeFinancialBatchQuery,
@@ -227,27 +228,11 @@ impl NodeFinancialBatchQuery for PostgresNodeFinancialBatchQuery {
                     .await
                     .map_err(|error| format!("{error:?}"))?;
                 let created_at_by_journal = ledger_rows.into_iter().collect::<HashMap<_, _>>();
-                let loan_ids = loans.iter().map(|(id, ..)| Some(*id)).collect::<Vec<_>>();
-                let repayment_rows = public::transfers::table
-                    .filter(public::transfers::household_id.eq_any(&input.household_ids))
-                    .filter(public::transfers::loan_id.eq_any(&loan_ids))
-                    .filter(public::transfers::kind.eq("REPAYMENT"))
-                    .select((public::transfers::loan_id, public::transfers::amount_yen))
-                    .load::<(Option<Uuid>, i64)>(&mut conn)
-                    .await
-                    .map_err(|error| format!("{error:?}"))?;
-                let mut repaid_by_id: HashMap<Uuid, i64> = HashMap::with_capacity(loans.len());
-                for (loan_id, amount_yen) in repayment_rows {
-                    if let Some(loan_id) = loan_id {
-                        let total = repaid_by_id
-                            .get(&loan_id)
-                            .copied()
-                            .unwrap_or_default()
-                            .checked_add(amount_yen)
-                            .ok_or_else(|| format!("loan {loan_id} repayment total overflow"))?;
-                        repaid_by_id.insert(loan_id, total);
-                    }
-                }
+                let loan_ids = loans.iter().map(|(id, ..)| *id).collect::<Vec<_>>();
+                let repaid_by_id =
+                    active_repayment_totals(&mut conn, &input.household_ids, &loan_ids)
+                        .await
+                        .map_err(|error| format!("{error:?}"))?;
                 for (id, household_id, journal_id, from_member_id, to_member_id, principal_yen) in
                     loans
                 {
@@ -260,7 +245,10 @@ impl NodeFinancialBatchQuery for PostgresNodeFinancialBatchQuery {
                         from_member_id,
                         to_member_id,
                         principal_yen,
-                        repaid_yen: repaid_by_id.get(&id).copied().unwrap_or_default(),
+                        repaid_yen: repaid_by_id
+                            .get(&(household_id, id))
+                            .copied()
+                            .unwrap_or_default(),
                         created_at: *created_at,
                     });
                 }

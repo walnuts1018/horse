@@ -1030,12 +1030,12 @@ async fn validate_repayment(
     if expected_borrower != borrower_id || expected_lender != lender_id {
         return Err(RecordTransferPersistenceError::LoanDirectionMismatch);
     }
-    let repayments =
-        crate::loan_balance_query::active_repayments(conn, household_id, &[loan_id]).await?;
-    let repaid = repayments.into_iter().try_fold(0_i64, |sum, repayment| {
-        sum.checked_add(repayment.amount_yen)
-            .ok_or(RecordTransferPersistenceError::RepaymentExceedsOutstanding)
-    })?;
+    let repaid =
+        crate::loan_balance_query::active_repayment_totals(conn, &[household_id], &[loan_id])
+            .await?
+            .get(&(household_id, loan_id))
+            .copied()
+            .unwrap_or_default();
     if repaid > principal || amount > principal - repaid {
         return Err(RecordTransferPersistenceError::RepaymentExceedsOutstanding);
     }

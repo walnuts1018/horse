@@ -1,3 +1,4 @@
+use bookkeeping_postgres::loan_balance_query::active_repayment_totals;
 use chrono::{DateTime, Utc};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl};
 use diesel_async::RunQueryDsl;
@@ -264,36 +265,7 @@ pub async fn load_transfer_ledger_entry_results(
             .load::<(Uuid, Uuid, Uuid, Uuid, i64, DateTime<Utc>)>(&mut *conn)
             .await?
     };
-    let repayments = if loan_ids.is_empty() {
-        Vec::new()
-    } else {
-        public::transfers::table
-            .filter(public::transfers::household_id.eq_any(household_ids))
-            .filter(
-                public::transfers::loan_id
-                    .eq_any(loan_ids.iter().copied().map(Some).collect::<Vec<_>>()),
-            )
-            .filter(public::transfers::kind.eq("REPAYMENT"))
-            .select((
-                public::transfers::household_id,
-                public::transfers::loan_id,
-                public::transfers::amount_yen,
-            ))
-            .load::<(Uuid, Option<Uuid>, i64)>(&mut *conn)
-            .await?
-    };
-    let mut repaid_by_loan = HashMap::<(Uuid, Uuid), i64>::new();
-    for (household_id, loan_id, amount_yen) in repayments {
-        if let Some(loan_id) = loan_id {
-            let total = repaid_by_loan
-                .get(&(household_id, loan_id))
-                .copied()
-                .unwrap_or_default()
-                .checked_add(amount_yen)
-                .ok_or(FinancialCommandResultError::InvalidStoredBalance)?;
-            repaid_by_loan.insert((household_id, loan_id), total);
-        }
-    }
+    let repaid_by_loan = active_repayment_totals(&mut conn, household_ids, &loan_ids).await?;
     let mut loans_by_key = HashMap::with_capacity(loan_rows.len());
     for (id, household_id, lender_member_id, borrower_member_id, principal_yen, created_at) in
         loan_rows
@@ -451,18 +423,11 @@ async fn load_loan_balance(
         .await
         .optional()?
         .ok_or(FinancialCommandResultError::MissingLoan)?;
-    let repayments = public::transfers::table
-        .filter(public::transfers::household_id.eq(household_id))
-        .filter(public::transfers::loan_id.eq(Some(loan_id)))
-        .filter(public::transfers::kind.eq("REPAYMENT"))
-        .select(public::transfers::amount_yen)
-        .load::<i64>(conn)
-        .await?;
-    let repaid = repayments.into_iter().try_fold(0_i64, |total, value| {
-        total
-            .checked_add(value)
-            .ok_or(FinancialCommandResultError::InvalidStoredBalance)
-    })?;
+    let repaid = active_repayment_totals(conn, &[household_id], &[loan_id])
+        .await?
+        .get(&(household_id, loan_id))
+        .copied()
+        .unwrap_or_default();
     let balance = principal
         .checked_sub(repaid)
         .ok_or(FinancialCommandResultError::InvalidStoredBalance)?;

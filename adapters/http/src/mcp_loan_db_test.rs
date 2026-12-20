@@ -5,6 +5,7 @@ use cross_context_application::{
     settlement_workflow::SettlementWorkflow,
 };
 use cross_context_postgres::{
+    financial_command_result::load_transfer_ledger_entry_result,
     financial_mutations::PostgresFinancialMutations,
     node_financial_batch::PostgresNodeFinancialBatchQuery,
     settlement_workflow::PostgresSettlementWorkflow,
@@ -15,6 +16,8 @@ use diesel::{
 };
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_graphql_api::{MutationError, MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
+use household_application::household_query::HouseholdQuery;
+use household_postgres::household_query::PostgresHouseholdQuery;
 
 use super::*;
 
@@ -47,6 +50,7 @@ async fn loan_and_repayment_tools_share_the_web_ledger_and_recheck_outstanding_a
                 as Arc<dyn FinancialMutationsHandler>)
             .data(Arc::new(PostgresNodeFinancialBatchQuery::new(pool.clone()))
                 as Arc<dyn NodeFinancialBatchQuery>)
+            .data(Arc::new(PostgresHouseholdQuery::new(pool.clone())) as Arc<dyn HouseholdQuery>)
             .data(Arc::new(PostgresSettlementWorkflow::new(pool.clone()))
                 as Arc<dyn SettlementWorkflow>)
             .finish();
@@ -193,11 +197,35 @@ async fn loan_and_repayment_tools_share_the_web_ledger_and_recheck_outstanding_a
             .unwrap()
             .is_empty()
     );
-    if raced.is_err() {
-        call(borrower, write, recovery.clone()).await.unwrap();
-    }
-    call(borrower, write, recovery).await.unwrap();
-    assert_eq!(balances().await.unwrap()["loans"][0]["balance_yen"], 249);
+    let recovered = match raced {
+        Ok(recovered) => recovered,
+        Err(_) => call(borrower, write, recovery.clone()).await.unwrap(),
+    };
+    assert_eq!(recovered["loan"]["balance_yen"], 249);
+    let recovery_replay = call(borrower, write, recovery).await.unwrap();
+    assert_eq!(recovery_replay, recovered);
+    assert_eq!(balances().await.unwrap()["loans"][0], recovered["loan"]);
+
+    let direct = run_graphql(
+        &schema,
+        &context[0],
+        "query ($id: ID!) { node(id: $id) { ... on LoanBalance { repaidYen balanceYen } } }",
+        json!({"id": loan_id}),
+        "node",
+    )
+    .await
+    .unwrap();
+    assert_eq!(direct, json!({"repaidYen": 751, "balanceYen": 249}));
+
+    let ledger_id = decode(
+        recovered["record_id"].as_str().unwrap(),
+        NodeKind::LedgerEntry,
+    )
+    .unwrap();
+    let ledger_entry = load_transfer_ledger_entry_result(&pool, household_id, ledger_id)
+        .await
+        .unwrap();
+    assert_eq!(ledger_entry.loan.unwrap().balance_yen, 249);
     let replay = transfer_tool("cancel_transfer", to_cancel.clone())
         .await
         .structured_content
@@ -210,7 +238,6 @@ async fn loan_and_repayment_tools_share_the_web_ledger_and_recheck_outstanding_a
         transfer_tool("cancel_transfer", changed_key).await.is_error,
         Some(true)
     );
-    assert_eq!(balances().await.unwrap()["loans"][0]["repaid_yen"], 751);
     assert_eq!(settlement_adjustment_counts().await, (2, 0));
 
     let search = transfer_tool(
