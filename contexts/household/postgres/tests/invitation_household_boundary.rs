@@ -4,7 +4,7 @@ use diesel::{
     dsl::sql,
     insert_into,
     result::Error as DieselError,
-    sql_types::{Bool, Timestamptz},
+    sql_types::{Bool, Integer, Timestamptz},
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use horse_postgres_common::schema::public::{household_invitations, household_members, members};
@@ -16,7 +16,10 @@ use household_application::{
         InvitationHandlerError, MemberId, RevokeInvitationCommand,
     },
 };
-use household_postgres::household_invitation::PostgresHouseholdInvitationHandler;
+use household_postgres::household_invitation::{
+    HouseholdInvitationError, McpInvitationError, PostgresHouseholdInvitationHandler,
+    accept_mcp_invitation,
+};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -172,6 +175,9 @@ async fn another_household_owner_cannot_access_invitation_without_its_token() {
     let mut holder = pool.get().await.unwrap();
     let accepting = holder
         .transaction::<_, DieselError, _>(async |conn| {
+            let blocker_pid = diesel::select(sql::<Integer>("pg_backend_pid()"))
+                .get_result::<i32>(&mut *conn)
+                .await?;
             household_invitations::table
                 .find(invitation_id)
                 .for_update()
@@ -191,13 +197,15 @@ async fn another_household_owner_cannot_access_invitation_without_its_token() {
             let mut observer = pool.get().await.unwrap();
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 loop {
-                    let waiting = diesel::select(sql::<Bool>(
-                        "EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-                                 AND pid <> pg_backend_pid()
-                                 AND wait_event_type = 'Lock'
-                                 AND query ILIKE '%household_invitations%'
-                                 AND query ILIKE '%FOR UPDATE%')",
-                    ))
+                    let waiting = diesel::select(
+                        sql::<Bool>("EXISTS (SELECT 1 FROM pg_stat_activity AS activity WHERE ")
+                            .bind::<Integer, _>(blocker_pid)
+                            .sql(
+                                " = ANY(pg_blocking_pids(activity.pid))
+                                  AND activity.query ILIKE '%household_invitations%'
+                                  AND activity.query ILIKE '%FOR UPDATE%')",
+                            ),
+                    )
                     .get_result::<bool>(&mut *observer)
                     .await?;
                     if waiting {
@@ -217,9 +225,23 @@ async fn another_household_owner_cannot_access_invitation_without_its_token() {
         })
         .await
         .unwrap();
+    let result = accepting.await.unwrap();
+    assert!(
+        matches!(result, Err(InvitationHandlerError::Conflict)),
+        "{result:?}"
+    );
     assert!(matches!(
-        accepting.await.unwrap(),
-        Err(InvitationHandlerError::Decision(InvitationError::Expired))
+        accept_mcp_invitation(
+            &pool,
+            "invitation-boundary-other-owner",
+            valid_token_hash,
+            invited_household_id,
+            "Invited household",
+        )
+        .await,
+        Err(McpInvitationError::Invitation(
+            HouseholdInvitationError::Workflow(InvitationError::Expired)
+        ))
     ));
     let consumed = household_invitations::table
         .find(invitation_id)
@@ -228,6 +250,15 @@ async fn another_household_owner_cannot_access_invitation_without_its_token() {
         .await
         .unwrap();
     assert!(consumed.is_none());
+    let joined = diesel::select(diesel::dsl::exists(
+        household_members::table
+            .filter(household_members::household_id.eq(invited_household_id))
+            .filter(household_members::member_id.eq(other_household_owner)),
+    ))
+    .get_result::<bool>(&mut *holder)
+    .await
+    .unwrap();
+    assert!(!joined);
     drop(holder);
     postgres.terminate().await.unwrap();
 }
