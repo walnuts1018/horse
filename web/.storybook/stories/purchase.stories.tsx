@@ -183,3 +183,26 @@ export const CategoryChoices: Story = {
     return mockStoryApi({ graphql: purchaseGraphql });
   },
 };
+
+function PurchaseTimeStory(props: ComponentProps<typeof PurchaseCreatePage>) {
+  const [queuedDate, setQueuedDate] = useState("");
+  return (
+    <>
+      <PurchaseCreatePage
+        {...props}
+        onQueued={(key) => {
+          void listPurchaseOutbox(props.memberId, props.household.id).then((entries) => {
+            const queued = entries.find((entry) => entry.idempotencyKey === key);
+            if (queued) setQueuedDate(`${queued.input.datePrecision} ${queued.input.occurredAt}`);
+          });
+        }}
+      />
+      <output aria-label="送信する購入日時">{queuedDate}</output>
+    </>
+  );
+}
+
+export const TimeEntry: Story = {
+  args: { household: { ...storyHousehold, id: "story-purchase-time-entry" } },
+  render: (args) => <PurchaseTimeStory {...args} />,
+};

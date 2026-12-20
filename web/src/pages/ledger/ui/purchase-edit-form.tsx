@@ -5,6 +5,7 @@ import { Plus, X } from "lucide-react";
 import type { Household, Purchase } from "../../../shared/api";
 import type { PurchaseDraft } from "../model/purchase-draft";
 
+import { PurchaseTimeInput } from "../../../entities/purchase";
 import { formatYen } from "../../../shared/lib";
 import { purchaseDraftTotalYen } from "../model/purchase-draft-total";
 
@@ -29,6 +30,13 @@ export function PurchaseEditForm({
   saveState: "unsaved" | "saving" | "saved" | "conflict";
   children: ReactNode;
 }) {
+  const [day = "", time = ""] = draft.occurredAt.split("T");
+  const setDateTime = (nextDay: string, nextTime: string) =>
+    onChange({
+      ...draft,
+      occurredAt: nextTime ? `${nextDay}T${nextTime}` : nextDay,
+      datePrecision: nextTime ? "DATE_TIME" : "DATE_ONLY",
+    });
   const saveStateLabel = {
     unsaved: "未保存の変更があります",
     saving: "保存中",
@@ -61,14 +69,19 @@ export function PurchaseEditForm({
         />
       </label>
       <label>
-        {draft.datePrecision === "DATE_ONLY" ? "購入日" : "購入日時"}
+        購入日
         <input
-          type={draft.datePrecision === "DATE_ONLY" ? "date" : "datetime-local"}
-          value={draft.occurredAt}
-          onChange={(event) => onChange({ ...draft, occurredAt: event.target.value })}
+          type="date"
+          value={day}
+          onChange={(event) => setDateTime(event.currentTarget.value, time)}
           required
         />
       </label>
+      <PurchaseTimeInput
+        label="購入時刻（任意）"
+        value={time}
+        onChange={(nextTime) => setDateTime(day, nextTime)}
+      />
       {children}
       <div className="purchase-edit-payments">
         <b>決済内訳</b>

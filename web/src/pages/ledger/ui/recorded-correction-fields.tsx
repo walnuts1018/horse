@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EditableCorrectionBaseline } from "../api/correct-recorded-purchase";
 
 import { categoryOptions } from "../../../entities/household";
+import { PurchaseTimeInput } from "../../../entities/purchase";
 import { makeIdempotencyKey, type Household } from "../../../shared/api";
 import { formatYen, MAX_YEN } from "../../../shared/lib";
 import {
@@ -42,7 +43,8 @@ function EditableValue({
   const button = useRef<HTMLButtonElement>(null);
   const restore = useRef(false);
   useEffect(() => {
-    if (editing) input.current?.querySelector<HTMLElement>("input, select")?.focus();
+    if (editing)
+      input.current?.querySelector<HTMLElement>("[data-edit-focus], input, select")?.focus();
     else if (restore.current) button.current?.focus();
   }, [editing]);
   return (
@@ -450,12 +452,11 @@ export function RecordedCorrectionFields({
             value={(draft.time ?? time) || "未登録"}
             disabled={disabled}
           >
-            <input
-              aria-label="時刻"
-              type="time"
-              step={1}
+            <PurchaseTimeInput
+              label="時刻"
+              showLabel={false}
               value={draft.time ?? time}
-              onChange={(event) => onChange({ time: event.currentTarget.value })}
+              onChange={(nextTime) => onChange({ time: nextTime })}
             />
           </EditableValue>
           <EditableValue

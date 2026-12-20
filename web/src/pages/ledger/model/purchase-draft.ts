@@ -1,7 +1,6 @@
 import type { Purchase } from "../../../shared/api";
 
-import { purchaseDateInputValue } from "../../../entities/purchase";
-import { formatTokyoDateTimeLocal } from "../../../shared/lib";
+import { recordedDateFields } from "./detail-correction";
 
 export type PurchaseDraft = {
   merchant: string;
@@ -11,22 +10,10 @@ export type PurchaseDraft = {
 };
 
 export function createPurchaseDraft(purchase: Purchase): PurchaseDraft {
-  if (purchase.datePrecision === "DATE_ONLY") {
-    return {
-      merchant: purchase.merchant,
-      occurredAt: purchaseDateInputValue(purchase.occurredAt),
-      datePrecision: purchase.datePrecision,
-      paymentAllocations: purchase.paymentAllocations.map((payment) => ({
-        key: crypto.randomUUID(),
-        paymentAccountId: payment.paymentAccountId,
-        amountYen: String(payment.amountYen),
-      })),
-    };
-  }
+  const { day, time } = recordedDateFields(purchase);
   return {
     merchant: purchase.merchant,
-    // DATE_ONLY と同じ Asia/Tokyo 基準に揃え、ブラウザのタイムゾーンで表示がずれないようにする。
-    occurredAt: formatTokyoDateTimeLocal(purchase.occurredAt),
+    occurredAt: time ? `${day}T${time}` : day,
     datePrecision: purchase.datePrecision,
     paymentAllocations: purchase.paymentAllocations.map((payment) => ({
       key: crypto.randomUUID(),

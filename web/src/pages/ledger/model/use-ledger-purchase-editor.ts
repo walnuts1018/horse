@@ -27,6 +27,7 @@ import {
 import { useConfirm } from "../../../shared/ui";
 import { readLedgerPurchase } from "../api/read-ledger-purchase";
 import { loadConflictBaseline } from "./conflict-baseline";
+import { correctedPurchaseDate } from "./detail-correction";
 import {
   createLedgerItemDraft,
   ledgerItemFieldPatch,
@@ -612,24 +613,21 @@ export function useLedgerPurchaseEditor({
       setEditError("決済元と金額を確認してください");
       return;
     }
-    let occurredAt = purchase.occurredAt;
-    if (purchaseDraft.occurredAt !== baselinePurchaseDraftRef.current?.occurredAt) {
-      // 日付のみは正午、日時は画面表示と同じAsia/Tokyoとして解釈する。
-      const parsed =
-        purchaseDraft.datePrecision === "DATE_ONLY"
-          ? parseTokyoDateTimeLocal(`${purchaseDraft.occurredAt}T12:00`)
-          : parseTokyoDateTimeLocal(purchaseDraft.occurredAt);
-      if (!parsed) {
-        setEditError("購入日時を入力してください");
-        return;
-      }
-      occurredAt = parsed;
+    const [day = "", time = ""] = purchaseDraft.occurredAt.split("T");
+    const dateEdit = correctedPurchaseDate(purchase, { day, time });
+    if ("issue" in dateEdit) {
+      setEditError(dateEdit.issue);
+      return;
     }
+    const occurredAt =
+      dateEdit.occurredAt ??
+      (dateEdit.occurredOn ? parseTokyoDateTimeLocal(`${dateEdit.occurredOn}T12:00`) : null) ??
+      purchase.occurredAt;
     const patch = { merchant: purchaseDraft.merchant.trim(), occurredAt, paymentAllocations };
     const purchasePatch = {
       ...(patch.merchant !== purchase.merchant ? { merchant: patch.merchant } : {}),
-      ...(Date.parse(patch.occurredAt) !== Date.parse(purchase.occurredAt)
-        ? { occurredAt: patch.occurredAt }
+      ...(dateEdit.occurredAt || dateEdit.occurredOn
+        ? { occurredAt: patch.occurredAt, datePrecision: purchaseDraft.datePrecision }
         : {}),
       ...(paymentAllocationsChanged ? { paymentAllocations } : {}),
     };
@@ -676,7 +674,7 @@ export function useLedgerPurchaseEditor({
           apply: (latest) =>
             changeConflict({
               label: "買い物と品目",
-              localValue: `${patch.merchant} · ${purchaseOccurredAtLabel(patch.occurredAt, purchase.datePrecision)}`,
+              localValue: `${patch.merchant} · ${purchaseOccurredAtLabel(patch.occurredAt, purchasePatch.datePrecision ?? purchase.datePrecision)}`,
               serverValue: `${latest.merchant} · ${purchaseOccurredAtLabel(latest.occurredAt, latest.datePrecision)}`,
               retry: async () => {
                 const latestItemRevisions = new Map(

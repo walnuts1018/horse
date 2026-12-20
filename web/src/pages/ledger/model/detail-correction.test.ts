@@ -43,6 +43,17 @@ describe("recorded purchase detail correction", () => {
     });
   });
 
+  it("区別する: 時刻の解除と午前0時への訂正", () => {
+    expect(correctionDetailChanges(recorded, payer, { time: "" })).toEqual({
+      patch: { occurredOn: "2026-01-10" },
+    });
+    expect(
+      correctionDetailChanges({ ...recorded, datePrecision: "DATE_ONLY" }, payer, {
+        time: "00:00",
+      }),
+    ).toEqual({ patch: { occurredAt: "2026-01-10T00:00:00+09:00" } });
+  });
+
   it("sends explicit all-item weights in place of individual weight changes, but keeps other changes", () => {
     expect(
       correctionDetailChanges(recorded, payer, {

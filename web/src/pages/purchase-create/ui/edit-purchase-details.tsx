@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 
 import type { Purchase } from "../../../shared/api";
 
+import { PurchaseTimeInput } from "../../../entities/purchase";
 import { formatTokyoDate, formatYen } from "../../../shared/lib";
 
 export function EditPurchaseMerchant({
@@ -64,9 +65,12 @@ export function EditPurchaseDetails({
   onCopyPurchase: (purchase: Purchase, mode: "replace" | "append") => void;
 }) {
   const [pendingCopy, setPendingCopy] = useState<Purchase | null>(null);
+  const [day = "", time = ""] = occurredAt.split("T");
+  const updateDateTime = (nextDay: string, nextTime: string) =>
+    onOccurredAtChange(nextTime ? `${nextDay}T${nextTime}` : nextDay);
   const setDate = (daysAgo: number) => {
     const date = formatTokyoDate(new Date(Date.now() - daysAgo * 86_400_000).toISOString());
-    onOccurredAtChange(occurredAt.includes("T") ? `${date}${occurredAt.slice(10)}` : date);
+    updateDateTime(date, time);
   };
   const requestCopy = (purchase: Purchase) => {
     if (currentItemCount > 0) setPendingCopy(purchase);
@@ -102,11 +106,11 @@ export function EditPurchaseDetails({
           <label htmlFor="occurred">日付</label>
           <input
             id="occurred"
-            type={occurredAt.includes("T") ? "datetime-local" : "date"}
-            value={occurredAt}
+            type="date"
+            value={day}
             aria-invalid={occurredAtError}
             aria-describedby={occurredAtError ? "purchase-occurred-at-error" : undefined}
-            onChange={(event) => onOccurredAtChange(event.target.value)}
+            onChange={(event) => updateDateTime(event.currentTarget.value, time)}
           />
           {occurredAtError && (
             <small className="entry-error" id="purchase-occurred-at-error" role="alert">
@@ -122,6 +126,11 @@ export function EditPurchaseDetails({
             </button>
           </div>
         </div>
+        <PurchaseTimeInput
+          label="時刻（任意）"
+          value={time}
+          onChange={(nextTime) => updateDateTime(day, nextTime)}
+        />
         {recentPurchases.length > 0 && (
           <div className="field-group purchase-copy-section">
             <span>履歴からコピー</span>

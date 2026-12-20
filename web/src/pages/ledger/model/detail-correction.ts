@@ -165,6 +165,22 @@ export function correctionItemMetadataChanges(
   return { patch: items.length > 0 ? { itemMetadata: items } : null };
 }
 
+export function correctedPurchaseDate(
+  baseline: Parameters<typeof recordedDateFields>[0],
+  draft: Pick<DetailDraft, "day" | "time">,
+): Pick<CorrectionDetailPatch, "occurredOn" | "occurredAt"> | { issue: string } {
+  const original = recordedDateFields(baseline);
+  const day = draft.day ?? original.day;
+  const time = draft.time ?? original.time;
+  const timeUnchanged = sameClock(time, original.time);
+  if (day === original.day && timeUnchanged) return {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return { issue: "日付を入力してください。" };
+  const local = day + "T" + (canonicalClock(time) || "00:00:00");
+  if (!parseTokyoDateTimeLocal(local)) return { issue: "購入日時を確認してください。" };
+  if (!time) return { occurredOn: day };
+  return { occurredAt: local + (timeUnchanged ? original.fraction : "") + "+09:00" };
+}
+
 export function correctionDetailChanges(
   baseline: EditableCorrectionBaseline,
   payer: RecordedPayer,
@@ -180,21 +196,9 @@ export function correctionDetailChanges(
     } else return { patch: null, issue: "支払元を選んでください。" };
   }
 
-  const originalDate = recordedDateFields(baseline);
-  const day = draft.day ?? originalDate.day;
-  const time = draft.time ?? originalDate.time;
-  const timeUnchanged = sameClock(time, originalDate.time);
-  if (day !== originalDate.day || !timeUnchanged) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return { patch: null, issue: "日付を入力してください。" };
-    if (!time) patch.occurredOn = day;
-    else {
-      const clock = canonicalClock(time);
-      const local = day + "T" + clock;
-      if (!parseTokyoDateTimeLocal(local))
-        return { patch: null, issue: "時刻を確認してください。" };
-      patch.occurredAt = local + (timeUnchanged ? originalDate.fraction : "") + "+09:00";
-    }
-  }
+  const dateEdit = correctedPurchaseDate(baseline, draft);
+  if ("issue" in dateEdit) return { patch: null, issue: dateEdit.issue };
+  Object.assign(patch, dateEdit);
 
   if (draft.allWeights) {
     const allocation = allocationWeights(draft.allWeights);
