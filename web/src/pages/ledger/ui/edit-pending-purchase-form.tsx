@@ -1,4 +1,4 @@
-import { useRef, useState, type SubmitEvent } from "react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import type { RecordedMeasure } from "../api/correct-recorded-purchase";
 
@@ -123,6 +123,7 @@ export function EditPendingPurchaseForm({
   onCancel: () => void;
   onSaved: () => Promise<void> | void;
 }) {
+  const formId = useId();
   const [merchant, setMerchant] = useState(purchase.merchant);
   const [original] = useState(() => ({
     ...recordedDateFields(purchase),
@@ -316,27 +317,38 @@ export function EditPendingPurchaseForm({
               </details>
               <details>
                 <summary>負担割合</summary>
-                {household.members.map((member) => (
-                  <label key={member.id}>
-                    {member.displayName}
-                    {burden.preview.has(member.id) && (
-                      <output>{formatYen(burden.preview.get(member.id))}</output>
-                    )}
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={2_147_483_647}
-                      step={1}
-                      value={row.weights[member.id] ?? ""}
-                      onChange={(event) =>
-                        updateRow(row.key, {
-                          weights: { ...row.weights, [member.id]: event.currentTarget.value },
-                        })
-                      }
-                    />
-                  </label>
-                ))}
+                {household.members.map((member) => {
+                  const weightId = `${formId}-${row.key}-weight-${member.id}`;
+                  const previewId = `${weightId}-preview`;
+                  const amount = burden.preview.get(member.id);
+                  return (
+                    <div key={member.id}>
+                      <div className="review-item-line">
+                        <label htmlFor={weightId}>{member.displayName}</label>
+                        {amount !== undefined && (
+                          <output id={previewId} htmlFor={weightId}>
+                            {formatYen(amount)}
+                          </output>
+                        )}
+                      </div>
+                      <input
+                        id={weightId}
+                        aria-describedby={amount === undefined ? undefined : previewId}
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={2_147_483_647}
+                        step={1}
+                        value={row.weights[member.id] ?? ""}
+                        onChange={(event) =>
+                          updateRow(row.key, {
+                            weights: { ...row.weights, [member.id]: event.currentTarget.value },
+                          })
+                        }
+                      />
+                    </div>
+                  );
+                })}
                 {burden.hasFormerMembers && (
                   <div className="review-item-line">
                     <span>退会済みのメンバー</span>
