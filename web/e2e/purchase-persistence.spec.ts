@@ -120,6 +120,7 @@ function postPurchase(request: APIRequestContext, input: Record<string, unknown>
           __typename
           ... on CreateAndPostPurchaseSuccess {
             result {
+              id
               status
             }
           }
@@ -129,7 +130,7 @@ function postPurchase(request: APIRequestContext, input: Record<string, unknown>
     z.object({
       createAndPostPurchase: z.object({
         __typename: z.literal("CreateAndPostPurchaseSuccess"),
-        result: z.object({ status: z.literal("POSTED") }),
+        result: z.object({ id: z.string(), status: z.literal("POSTED") }),
       }),
     }),
     { input },
@@ -338,10 +339,12 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
     z.object({ createAccount: z.object({ result: z.object({ id: z.string() }) }) }),
     { input: { householdId, poolId, name: "E2E銀行", kind: "BANK" } },
   );
-  await postPurchase(request, {
+  const occurredAt = new Date();
+  occurredAt.setUTCMilliseconds(0);
+  const { createAndPostPurchase } = await postPurchase(request, {
     householdId,
     idempotencyKey: crypto.randomUUID(),
-    occurredAt: new Date().toISOString(),
+    occurredAt: occurredAt.toISOString(),
     merchant: "E2Eスーパー",
     paymentAllocations: [{ paymentAccountId: createAccount.result.id, amountYen: 436 }],
     items: [
@@ -362,7 +365,6 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
   const originalDate = await purchaseDate.inputValue();
   const purchaseTime = page.getByLabel("購入時刻（任意）", { exact: true });
   await expect(purchaseTime).toHaveValue(/^[0-9]{2}:[0-9]{2}/);
-  const originalTime = await purchaseTime.inputValue();
   await purchaseDate.fill("");
   await page.getByRole("button", { name: "買い物を保存" }).click();
   await expect(purchaseDate).toBeFocused();
@@ -373,11 +375,21 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
   await editedItem.press("Enter");
   await expect(page.getByText("保存済み", { exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: /E2Eスーパー/ }).click();
-  await page.getByRole("button", { name: "買い物を編集" }).click();
-  await expect(purchaseDate).toHaveValue(originalDate);
-  await expect(purchaseTime).toHaveValue(originalTime);
-  await page.getByRole("button", { name: "キャンセル", exact: true }).click();
+  const { node: savedPurchase } = await graphql(
+    request,
+    `
+      query SavedPurchaseDate($id: ID!) {
+        node(id: $id) {
+          ... on Purchase {
+            occurredAt
+          }
+        }
+      }
+    `,
+    z.object({ node: z.object({ occurredAt: z.string() }) }),
+    { id: createAndPostPurchase.result.id },
+  );
+  expect(new Date(savedPurchase.occurredAt).toISOString()).toBe(occurredAt.toISOString());
   const filtersButton = page.getByRole("button", {
     name: "絞り込み",
     exact: true,
