@@ -48,7 +48,7 @@ export const NarrowFilters: Story = {
   },
 };
 
-export const RecordedPurchases: Story = {
+export const RecordedPurchasesInitial: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },
   beforeEach: () =>
     mockStoryApi({
@@ -92,6 +92,10 @@ export const RecordedPurchases: Story = {
         },
       },
     }),
+};
+
+export const RecordedPurchases: Story = {
+  ...RecordedPurchasesInitial,
   play: async ({ canvas }) => {
     await expect(
       canvas.queryByRole("checkbox", { name: "駅前スーパーの購入を選択" }),

@@ -56,9 +56,13 @@ test("複数の確定済み会計は新しい時刻を比較してから一括�
     return route.fulfill({ json: preview });
   });
   await page.goto(
-    "/iframe.html?id=" + encodeURIComponent("画面-帳簿--recorded-purchases") + "&viewMode=story",
+    "/iframe.html?id=" +
+      encodeURIComponent("画面-帳簿--recorded-purchases-initial") +
+      "&viewMode=story",
   );
-  await page.getByRole("button", { name: "まとめて選択" }).click();
+  const selection = page.getByRole("button", { name: "まとめて選択", exact: true });
+  await expect(selection).toBeVisible();
+  await selection.tap();
   await page.getByRole("checkbox", { name: "駅前スーパーの購入を選択" }).check();
   await page.getByRole("checkbox", { name: "ドラッグストアの購入を選択" }).check();
   await page.getByRole("button", { name: "時刻をまとめて訂正" }).click();
