@@ -34,6 +34,7 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
       if (
         current.routeId === "/households/$householdId/settings" &&
         next.routeId === current.routeId &&
+        current.pathname === next.pathname &&
         current.params.householdId === next.params.householdId
       ) {
         return false;
