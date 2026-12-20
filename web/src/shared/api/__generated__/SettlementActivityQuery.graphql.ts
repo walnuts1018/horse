@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d8da3af6663d2bbdb46fff142d079975>>
+ * @generated SignedSource<<8d22a02cddc984a731f66d866f32f832>>
  * @lightSyntaxTransform
  */
 
@@ -10,10 +10,19 @@
 import type { ConcreteRequest } from 'relay-runtime';
 export type SettlementActivityKind = "GIFT" | "LOAN" | "REPAYMENT" | "SETTLEMENT_TRANSFER" | "SHARED_DEPOSIT" | "%future added value";
 export type SettlementActivityState = "ACTIVE" | "CANCELLED" | "%future added value";
+export type SettlementActivityFilter = {
+  amountYen?: number | null | undefined;
+  before?: string | null | undefined;
+  from?: string | null | undefined;
+  fromMemberId?: string | null | undefined;
+  toMemberId?: string | null | undefined;
+};
 export type SettlementActivityQuery$variables = {
   after?: string | null | undefined;
+  filter?: SettlementActivityFilter | null | undefined;
   first?: number | null | undefined;
   householdId: string;
+  includeCancelled: boolean;
   kinds?: ReadonlyArray<SettlementActivityKind> | null | undefined;
 };
 export type SettlementActivityQuery$data = {
@@ -56,19 +65,29 @@ var v0 = {
 v1 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "first"
+  "name": "filter"
 },
 v2 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "householdId"
+  "name": "first"
 },
 v3 = {
   "defaultValue": null,
   "kind": "LocalArgument",
+  "name": "householdId"
+},
+v4 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "includeCancelled"
+},
+v5 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
   "name": "kinds"
 },
-v4 = [
+v6 = [
   {
     "alias": null,
     "args": [
@@ -79,6 +98,11 @@ v4 = [
       },
       {
         "kind": "Variable",
+        "name": "filter",
+        "variableName": "filter"
+      },
+      {
+        "kind": "Variable",
         "name": "first",
         "variableName": "first"
       },
@@ -86,6 +110,11 @@ v4 = [
         "kind": "Variable",
         "name": "householdId",
         "variableName": "householdId"
+      },
+      {
+        "kind": "Variable",
+        "name": "includeCancelled",
+        "variableName": "includeCancelled"
       },
       {
         "kind": "Variable",
@@ -253,38 +282,42 @@ return {
       (v0/*:: as any*/),
       (v1/*:: as any*/),
       (v2/*:: as any*/),
-      (v3/*:: as any*/)
+      (v3/*:: as any*/),
+      (v4/*:: as any*/),
+      (v5/*:: as any*/)
     ],
     "kind": "Fragment",
     "metadata": null,
     "name": "SettlementActivityQuery",
-    "selections": (v4/*:: as any*/),
+    "selections": (v6/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
     "argumentDefinitions": [
+      (v3/*:: as any*/),
       (v2/*:: as any*/),
-      (v1/*:: as any*/),
       (v0/*:: as any*/),
-      (v3/*:: as any*/)
+      (v5/*:: as any*/),
+      (v4/*:: as any*/),
+      (v1/*:: as any*/)
     ],
     "kind": "Operation",
     "name": "SettlementActivityQuery",
-    "selections": (v4/*:: as any*/)
+    "selections": (v6/*:: as any*/)
   },
   "params": {
-    "cacheID": "38e4c8e984145ebfc18505618f0ce055",
+    "cacheID": "2133ce89b7251b30ad4aaca7470e120b",
     "id": null,
     "metadata": {},
     "name": "SettlementActivityQuery",
     "operationKind": "query",
-    "text": "query SettlementActivityQuery(\n  $householdId: ID!\n  $first: Int\n  $after: String\n  $kinds: [SettlementActivityKind!]\n) {\n  settlementActivity(householdId: $householdId, first: $first, after: $after, kinds: $kinds) {\n    edges {\n      node {\n        id\n        recordId\n        revision\n        editable\n        fromMemberId\n        toMemberId\n        kind\n        occurredAt\n        amountYen\n        fromMemberName\n        toMemberName\n        description\n        state\n        affectsSettlement\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n"
+    "text": "query SettlementActivityQuery(\n  $householdId: ID!\n  $first: Int\n  $after: String\n  $kinds: [SettlementActivityKind!]\n  $includeCancelled: Boolean!\n  $filter: SettlementActivityFilter\n) {\n  settlementActivity(householdId: $householdId, first: $first, after: $after, kinds: $kinds, includeCancelled: $includeCancelled, filter: $filter) {\n    edges {\n      node {\n        id\n        recordId\n        revision\n        editable\n        fromMemberId\n        toMemberId\n        kind\n        occurredAt\n        amountYen\n        fromMemberName\n        toMemberName\n        description\n        state\n        affectsSettlement\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "afa4fb2c40263640cee13be61cde030e";
+(node as any).hash = "fd980f7b5ebe39198d620190d0a7abc5";
 
 export default node;

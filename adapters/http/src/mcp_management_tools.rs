@@ -35,15 +35,17 @@ pub(super) enum ManagementTool {
     PaymentHints,
     BurdenDefaults,
     RenameHousehold,
+    LoanBalances,
     Transfer,
 }
 
 impl ManagementTool {
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::Categories,
         Self::PaymentHints,
         Self::BurdenDefaults,
         Self::RenameHousehold,
+        Self::LoanBalances,
         Self::Transfer,
     ];
 
@@ -53,6 +55,7 @@ impl ManagementTool {
             Self::PaymentHints => "manage_payment_hints",
             Self::BurdenDefaults => "manage_burden_defaults",
             Self::RenameHousehold => "rename_household",
+            Self::LoanBalances => "list_loan_balances",
             Self::Transfer => "create_transfer",
         }
     }
@@ -122,13 +125,27 @@ impl ManagementTool {
                 false,
                 false,
             ),
-            Self::Transfer => (
-                "Record money that was already transferred. Does not move money or schedule a payment. Confirm the household, participants, actual timestamp, yen amount, and whether this was a shared deposit, a settlement transfer, or a gift. Settlement transfers affect unsettled balances. Gifts do not. personal_transfer is an alias for settlement_transfer. Reuse the same idempotency_key for the same real transfer.",
+            Self::LoanBalances => (
+                "List the household's recorded loans and current repayments. Use the unmodified next_cursor to get the next page and the returned loan_id and participants to record a repayment.",
                 json!({
                     "household_id": uuid,
-                    "kind":{"type":"string","enum":["shared_deposit","settlement_transfer","gift","personal_transfer"],"description":"Use settlement_transfer for personal payments toward household settlement. personal_transfer is a compatibility alias. Use gift only for transfers that should not affect settlement."},
+                    "limit": {"type":"integer","minimum":1,"maximum":100,"default":50},
+                    "cursor": {"type":"string","minLength":1,"maxLength":2048},
+                }),
+                json!(["household_id"]),
+                false,
+                true,
+            ),
+            Self::Transfer => (
+                "Record only a transfer that already happened: a shared deposit, settlement transfer, gift, loan, or repayment. Horse records it in the household ledger; it does not send money or schedule a payment. Show the household, participants, timestamp, and exact JPY amount to the user before recording. For a repayment, read current details with list_loan_balances and provide its loan_id. Reuse the same idempotency_key for the same real transfer.",
+                json!({
+                    "household_id": uuid,
+                    "kind":{"type":"string","enum":["shared_deposit","settlement_transfer","gift","personal_transfer","loan","repayment"],"description":"Use settlement_transfer for personal payments toward household settlement. personal_transfer is a compatibility alias. Use gift only for transfers that should not affect settlement."},
                     "from_member_id":node,
                     "to_member_id":node,
+                    "loan_id": {"type":"string","description":"Required only for a repayment. Use the ID from list_loan_balances or the recorded loan."},
+                    "payment_account_id": {"type":"string","description":"Optional sending account for a personal transfer. Omit when no account is specified."},
+                    "destination_account_id": {"type":"string","description":"Optional receiving account for a personal transfer. Omit when no account is specified."},
                     "amount_yen":{"type":"integer","minimum":1,"maximum":bookkeeping_domain::MAX_YEN},
                     "occurred_at":{"type":"string","format":"date-time","description":"Actual timestamp with an explicit timezone, not a planned date."},
                     "description":{"type":"string","maxLength":200,"description":"Optional note for a deposit or transfer."},
@@ -168,7 +185,7 @@ impl ManagementTool {
         Tool::new(self.name(), description, Arc::new(input_schema))
             .with_annotations(
                 ToolAnnotations::new()
-                    .read_only(false)
+                    .read_only(matches!(self, Self::LoanBalances))
                     .destructive(destructive)
                     .idempotent(idempotent)
                     .open_world(false),
@@ -257,6 +274,8 @@ enum TransferKind {
     #[serde(alias = "personal_transfer")]
     SettlementTransfer,
     Gift,
+    Loan,
+    Repayment,
 }
 
 #[derive(Deserialize)]
@@ -269,11 +288,22 @@ struct RenameHouseholdArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LoanBalanceArgs {
+    household_id: Uuid,
+    limit: Option<i32>,
+    cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TransferArgs {
     household_id: Uuid,
     kind: TransferKind,
     from_member_id: String,
     to_member_id: Option<String>,
+    loan_id: Option<String>,
+    payment_account_id: Option<String>,
+    destination_account_id: Option<String>,
     amount_yen: i64,
     occurred_at: DateTime<Utc>,
     description: Option<String>,
@@ -298,6 +328,9 @@ pub(super) async fn execute(
         }
         ManagementTool::RenameHousehold => {
             run_rename_household(pool, households, arguments(input)?).await?
+        }
+        ManagementTool::LoanBalances => {
+            run_loan_balances(schema, households, arguments(input)?).await?
         }
         ManagementTool::Transfer => run_transfer(schema, households, arguments(input)?).await?,
     };
@@ -503,8 +536,31 @@ const RECORD_DEPOSIT: &str = "mutation($input: RecordSharedDepositInput!) {
 }";
 const RECORD_TRANSFER: &str = "mutation($input: RecordTransferInput!) {
   result:recordTransfer(input:$input) {
-    __typename ... on RecordTransferSuccess { result { id } }
+    __typename ... on RecordTransferSuccess { result {
+      id
+      ... on LoanTransferLedgerEntry {
+        loan { id lenderMemberId borrowerMemberId principalYen repaidYen balanceYen createdAt }
+      }
+    } }
     ... on MutationError { code }
+  }
+}";
+const RECORD_REPAYMENT: &str = "mutation($input: RecordRepaymentInput!) {
+  result:recordRepayment(input:$input) {
+    __typename ... on RecordRepaymentSuccess { result {
+      id
+      ... on RepaymentTransferLedgerEntry {
+        loan { id lenderMemberId borrowerMemberId principalYen repaidYen balanceYen createdAt }
+      }
+    } }
+    ... on MutationError { code }
+  }
+}";
+const LOAN_BALANCES: &str = "query($household:ID!,$limit:Int!,$cursor:String) {
+  result:loanBalances(householdId:$household,first:$limit,after:$cursor) {
+    edges { node { id lenderMemberId borrowerMemberId principalYen repaidYen balanceYen createdAt } }
+    totalCount
+    pageInfo { hasNextPage endCursor }
   }
 }";
 
@@ -803,6 +859,63 @@ fn checked_allocations(allocations: Vec<Allocation>) -> Result<Vec<Value>, Error
     }).collect()
 }
 
+async fn run_loan_balances(
+    schema: &Schema,
+    households: &[HouseholdContext],
+    args: LoanBalanceArgs,
+) -> Result<Value, ErrorData> {
+    let household = find_household(households, args.household_id)?;
+    let limit = args.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit)
+        || args
+            .cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.is_empty() || cursor.len() > 2048)
+    {
+        return Err(invalid(
+            "Use a limit of 1 to 100 and the cursor returned with the previous page.",
+        ));
+    }
+    let result = run_graphql(
+        schema,
+        household,
+        LOAN_BALANCES,
+        json!({
+            "household": encode_household_id(args.household_id).as_str(),
+            "limit": limit,
+            "cursor": args.cursor,
+        }),
+        "result",
+    )
+    .await?;
+    let loans: Vec<_> = result["edges"]
+        .as_array()
+        .ok_or_else(mutation_failure)?
+        .iter()
+        .map(|edge| loan_payload(&edge["node"]))
+        .collect();
+    let more = result["pageInfo"]["hasNextPage"]
+        .as_bool()
+        .unwrap_or_default();
+    Ok(json!({
+        "loans": loans,
+        "total_count": result["totalCount"],
+        "next_cursor": if more { result["pageInfo"]["endCursor"].clone() } else { Value::Null },
+    }))
+}
+
+fn loan_payload(loan: &Value) -> Value {
+    json!({
+        "loan_id": loan["id"],
+        "lender_member_id": loan["lenderMemberId"],
+        "borrower_member_id": loan["borrowerMemberId"],
+        "principal_yen": loan["principalYen"],
+        "repaid_yen": loan["repaidYen"],
+        "balance_yen": loan["balanceYen"],
+        "created_at": loan["createdAt"],
+    })
+}
+
 async fn run_transfer(
     schema: &Schema,
     households: &[HouseholdContext],
@@ -821,7 +934,11 @@ async fn run_transfer(
         .await?,
     )?;
     let id = result.get("depositId").unwrap_or(&result["result"]["id"]);
-    Ok(json!({"record_id":id,"kind":args.kind,"recorded":true,"money_moved":false}))
+    let mut response = json!({"record_id":id,"kind":args.kind,"recorded":true,"money_moved":false});
+    if let Some(loan) = result["result"].get("loan") {
+        response["loan"] = loan_payload(loan);
+    }
+    Ok(response)
 }
 
 fn transfer_input(
@@ -849,10 +966,18 @@ fn transfer_input(
             "The description must be at most 200 characters without control characters.",
         ));
     }
+    if !matches!(args.kind, TransferKind::Repayment) && args.loan_id.is_some() {
+        return Err(invalid("Only a repayment takes a loan_id."));
+    }
     match args.kind {
         TransferKind::SharedDeposit => {
-            if args.to_member_id.is_some() {
-                return Err(invalid("A shared deposit has no receiving member."));
+            if args.to_member_id.is_some()
+                || args.payment_account_id.is_some()
+                || args.destination_account_id.is_some()
+            {
+                return Err(invalid(
+                    "A shared deposit has no receiving member or personal account.",
+                ));
             }
             Ok((
                 RECORD_DEPOSIT,
@@ -862,31 +987,76 @@ fn transfer_input(
                 }),
             ))
         }
-        TransferKind::SettlementTransfer | TransferKind::Gift => {
-            let to = member_id(args.to_member_id.as_deref().ok_or_else(|| {
-                invalid("A settlement transfer or gift needs a receiving member.")
-            })?)?;
+        kind => {
+            let to = member_id(
+                args.to_member_id
+                    .as_deref()
+                    .ok_or_else(|| invalid("Provide the receiving member."))?,
+            )?;
             if from == to {
                 return Err(invalid(
                     "The sending and receiving members must be different.",
                 ));
             }
-            let (kind, label) = match args.kind {
-                TransferKind::Gift => ("GIFT", "贈与"),
-                TransferKind::SettlementTransfer => ("ADVANCE", "精算"),
+            let account = |value: Option<&str>| {
+                value
+                    .map(|id| {
+                        checked_id(id, NodeKind::Account)
+                            .map(|id| encode(NodeKind::Account, id).to_string())
+                    })
+                    .transpose()
+            };
+            let mut input = json!({
+                "householdId": household_id,
+                "fromMemberId": from,
+                "toMemberId": to,
+                "amountYen": amount,
+                "occurredAt": at,
+                "idempotencyKey": key,
+            });
+            if let Some(account_id) = account(args.payment_account_id.as_deref())? {
+                input["paymentAccountId"] = json!(account_id);
+            }
+            if let Some(account_id) = account(args.destination_account_id.as_deref())? {
+                input["destinationAccountId"] = json!(account_id);
+            }
+            let (operation, default_description) = match kind {
+                TransferKind::Repayment => {
+                    let loan_id = args
+                        .loan_id
+                        .as_deref()
+                        .ok_or_else(|| invalid("Provide the loan_id from list_loan_balances."))?;
+                    let loan_id = checked_id(loan_id, NodeKind::LoanBalance)?;
+                    input["loanId"] = json!(encode(NodeKind::LoanBalance, loan_id).as_str());
+                    (RECORD_REPAYMENT, "貸付の返済")
+                }
+                TransferKind::Gift => {
+                    input["kind"] = json!("GIFT");
+                    (RECORD_TRANSFER, "贈与")
+                }
+                TransferKind::SettlementTransfer => {
+                    input["kind"] = json!("ADVANCE");
+                    (RECORD_TRANSFER, "精算")
+                }
+                TransferKind::Loan => {
+                    input["kind"] = json!("LOAN");
+                    (RECORD_TRANSFER, "貸付")
+                }
                 TransferKind::SharedDeposit => unreachable!(),
             };
-            Ok((
-                RECORD_TRANSFER,
-                json!({
-                    "householdId":household_id,"fromMemberId":from,"toMemberId":to,"amountYen":amount,
-                    "occurredAt":at,"idempotencyKey":key,"description":description.filter(|value| !value.is_empty()).unwrap_or(label),
-                    "kind":kind,
-                }),
-            ))
+            input["description"] = json!(
+                description
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or(default_description)
+            );
+            Ok((operation, input))
         }
     }
 }
+
+#[cfg(test)]
+#[path = "mcp_loan_db_test.rs"]
+mod loan_tests;
 
 #[cfg(test)]
 mod tests {
@@ -899,6 +1069,9 @@ mod tests {
             kind,
             from_member_id: Uuid::from_u128(2).to_string(),
             to_member_id: destination.map(str::to_owned),
+            loan_id: None,
+            payment_account_id: None,
+            destination_account_id: None,
             amount_yen: 2500,
             occurred_at,
             description: None,

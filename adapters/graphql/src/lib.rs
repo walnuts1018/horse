@@ -372,6 +372,7 @@ impl QueryRoot {
         kinds: Option<Vec<settlement_activity::SettlementActivityKind>>,
         member_id: Option<ID>,
         #[graphql(default = true)] include_cancelled: bool,
+        filter: Option<settlement_activity::SettlementActivityFilter>,
     ) -> Result<settlement_activity::SettlementActivityConnection> {
         settlement_activity::query(
             ctx,
@@ -381,6 +382,7 @@ impl QueryRoot {
             kinds,
             member_id,
             include_cancelled,
+            filter,
         )
         .await
     }

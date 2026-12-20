@@ -47,6 +47,11 @@ WITH activity (id, source, kind, occurred_at, amount_yen, from_member_id, to_mem
       AND ($3 IS NULL OR from_member_id = $3 OR to_member_id = $3)
       AND ($4 OR NOT cancelled)
       AND ($5 IS NULL OR (occurred_at, id, source) < ($5, $6, $7))
+      AND ($10 IS NULL OR from_member_id = $10)
+      AND ($11 IS NULL OR to_member_id = $11)
+      AND ($12 IS NULL OR occurred_at >= $12)
+      AND ($13 IS NULL OR occurred_at < $13)
+      AND ($14 IS NULL OR amount_yen = $14)
     ORDER BY occurred_at DESC, id DESC, source DESC
     LIMIT $9
 )
@@ -124,7 +129,17 @@ pub async fn load(
     pool: &PgPool,
     query: SettlementActivityQuery,
 ) -> Result<SettlementActivityPage, Failure> {
-    if !(1..=100).contains(&query.first) {
+    if !(1..=100).contains(&query.first)
+        || query
+            .filters
+            .from
+            .zip(query.filters.before)
+            .is_some_and(|(from, before)| from >= before)
+        || query
+            .filters
+            .amount_yen
+            .is_some_and(|amount| !(1..=bookkeeping_domain::MAX_YEN).contains(&amount))
+    {
         return Err(Failure::InvalidInput);
     }
     let mut pooled = pool
@@ -152,6 +167,11 @@ pub async fn load(
                 .bind::<Nullable<Text>, _>(query.after.map(|position| position.source.key()))
                 .bind::<Text, _>(bookkeeping_domain::review::ReviewStatus::Confirmed.as_str())
                 .bind::<BigInt, _>(i64::from(query.first) + 1)
+                .bind::<Nullable<SqlUuid>, _>(query.filters.from_member_id)
+                .bind::<Nullable<SqlUuid>, _>(query.filters.to_member_id)
+                .bind::<Nullable<Timestamptz>, _>(query.filters.from)
+                .bind::<Nullable<Timestamptz>, _>(query.filters.before)
+                .bind::<Nullable<BigInt>, _>(query.filters.amount_yen)
                 .load::<RawActivityRow>(conn)
                 .await?;
             Ok(Some(rows))

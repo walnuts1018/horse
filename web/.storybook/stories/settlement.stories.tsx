@@ -373,3 +373,21 @@ export const RepaymentRejected: Story = {
     await expect(await canvas.findByText("返済を記録しました")).toBeVisible();
   },
 };
+
+export const SearchActivity: Story = {
+  name: "日付と金額で入出金を探す",
+  globals: { viewport: { value: "narrow", isRotated: false } },
+  play: async ({ canvas, canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const history = within(await canvas.findByRole("region", { name: "入出金履歴" }));
+    await expect(await history.findByText("精算送金", { selector: "b" })).toBeVisible();
+    await userEvent.click(history.getByRole("button", { name: "絞り込み" }));
+    const filters = within(await page.findByRole("dialog", { name: "入出金の絞り込み" }));
+    await userEvent.type(filters.getByLabelText("開始日"), "2026-12-01");
+    await userEvent.type(filters.getByLabelText("終了日"), "2026-12-01");
+    await userEvent.type(filters.getByLabelText("金額(円)"), "2100");
+    await userEvent.click(filters.getByRole("button", { name: "適用" }));
+    await expect(await history.findByText("共用口座", { exact: true })).toBeVisible();
+    await expect(history.queryByText("精算送金", { selector: "b" })).not.toBeInTheDocument();
+  },
+};

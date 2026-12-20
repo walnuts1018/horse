@@ -10,8 +10,17 @@ const query = graphql`
     $first: Int
     $after: String
     $kinds: [SettlementActivityKind!]
+    $includeCancelled: Boolean!
+    $filter: SettlementActivityFilter
   ) {
-    settlementActivity(householdId: $householdId, first: $first, after: $after, kinds: $kinds) {
+    settlementActivity(
+      householdId: $householdId
+      first: $first
+      after: $after
+      kinds: $kinds
+      includeCancelled: $includeCancelled
+      filter: $filter
+    ) {
       edges {
         node {
           id
@@ -49,10 +58,54 @@ export type ActivityFilter =
   | "LOAN"
   | "REPAYMENT";
 
+export type ActivitySearch = {
+  fromMemberId: string;
+  toMemberId: string;
+  start: string;
+  end: string;
+  amountYen: number | null;
+  includeCancelled: boolean;
+};
+
+export const defaultActivitySearch: ActivitySearch = {
+  fromMemberId: "",
+  toMemberId: "",
+  start: "",
+  end: "",
+  amountYen: null,
+  includeCancelled: true,
+};
+
+export function activitySearchActive(search: ActivitySearch) {
+  return Boolean(
+    search.fromMemberId ||
+    search.toMemberId ||
+    search.start ||
+    search.end ||
+    search.amountYen !== null ||
+    !search.includeCancelled,
+  );
+}
+
+const tokyoMidnight = (day: string) => `${day}T00:00:00+09:00`;
+
+function searchVariables(search: ActivitySearch) {
+  return {
+    fromMemberId: search.fromMemberId || undefined,
+    toMemberId: search.toMemberId || undefined,
+    from: search.start ? tokyoMidnight(search.start) : undefined,
+    before: search.end
+      ? new Date(Date.parse(tokyoMidnight(search.end)) + 86_400_000).toISOString()
+      : undefined,
+    amountYen: search.amountYen ?? undefined,
+  };
+}
+
 function readActivity(
   householdId: string,
   after: string | null,
   filter: ActivityFilter,
+  activitySearch: ActivitySearch,
   signal: AbortSignal,
 ) {
   let abort: (() => void) | undefined;
@@ -61,7 +114,14 @@ function readActivity(
       const subscription = fetchQuery<SettlementActivityQuery>(
         getRelayEnvironment(),
         query,
-        { householdId, first: 40, after, kinds: filter ? [filter] : null },
+        {
+          householdId,
+          first: 40,
+          after,
+          kinds: filter ? [filter] : null,
+          includeCancelled: activitySearch.includeCancelled,
+          filter: activitySearchActive(activitySearch) ? searchVariables(activitySearch) : null,
+        },
         { fetchPolicy: "network-only" },
       ).subscribe({
         next: (result) => resolve(result.settlementActivity),
@@ -80,14 +140,19 @@ function readActivity(
   });
 }
 
-export function useSettlementActivity(householdId: string, filter: ActivityFilter) {
+export function useSettlementActivity(
+  householdId: string,
+  filter: ActivityFilter,
+  search: ActivitySearch,
+) {
   const client = useQueryClient();
   const refresh = useCallback(() => {
     void client.invalidateQueries({ queryKey: ["settlement-activity", householdId] });
   }, [client, householdId]);
   const result = useInfiniteQuery({
-    queryKey: ["settlement-activity", householdId, filter],
-    queryFn: ({ pageParam, signal }) => readActivity(householdId, pageParam, filter, signal),
+    queryKey: ["settlement-activity", householdId, filter, search],
+    queryFn: ({ pageParam, signal }) =>
+      readActivity(householdId, pageParam, filter, search, signal),
     initialPageParam: null as string | null,
     getNextPageParam: ({ pageInfo }): string | null =>
       pageInfo.hasNextPage ? (pageInfo.endCursor ?? null) : null,

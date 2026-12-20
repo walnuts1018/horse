@@ -2,11 +2,16 @@ import { Pencil, Undo2 } from "lucide-react";
 import { useState } from "react";
 
 import type { Household } from "../../../shared/api";
-import type { ActivityFilter, SettlementActivityEntry } from "../model/settlement-activity";
+import type {
+  ActivityFilter,
+  ActivitySearch,
+  SettlementActivityEntry,
+} from "../model/settlement-activity";
 
 import { formatTokyoDate } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { formatSettlementYen, settlementPeriodLabel } from "../model/settlement-view";
+import { SettlementActivityFilters } from "./settlement-activity-filters";
 import { SettlementTransferRevision } from "./settlement-transfer-revision";
 
 const activityLabels = {
@@ -28,6 +33,8 @@ export function SettlementLedger({
   household,
   filter,
   onFilter,
+  search,
+  onSearch,
   onRevised,
   entries,
   error,
@@ -41,6 +48,8 @@ export function SettlementLedger({
   household: Household;
   filter: ActivityFilter;
   onFilter: (filter: ActivityFilter) => void;
+  search: ActivitySearch;
+  onSearch: (search: ActivitySearch) => void;
   onRevised: (action: "update" | "cancel") => void;
   entries: SettlementActivityEntry[];
   error: boolean;
@@ -71,30 +80,33 @@ export function SettlementLedger({
     <section className="panel settlement-activity" aria-labelledby="settlement-activity-title">
       <div className="settlement-activity-heading">
         <h2 id="settlement-activity-title">入出金履歴</h2>
-        <select
-          aria-label="入出金の種類で絞り込む"
-          value={filter}
-          onChange={(event) => {
-            const kind = event.currentTarget.value;
-            switch (kind) {
-              case "":
-              case "SHARED_DEPOSIT":
-              case "SETTLEMENT_TRANSFER":
-              case "GIFT":
-              case "LOAN":
-              case "REPAYMENT":
-                onFilter(kind);
-                break;
-            }
-          }}
-        >
-          <option value="">すべての入出金</option>
-          <option value="SHARED_DEPOSIT">共用への入金</option>
-          <option value="SETTLEMENT_TRANSFER">精算送金</option>
-          <option value="GIFT">贈与</option>
-          <option value="LOAN">貸付</option>
-          <option value="REPAYMENT">返済</option>
-        </select>
+        <div className="settlement-activity-controls">
+          <select
+            aria-label="入出金の種類で絞り込む"
+            value={filter}
+            onChange={(event) => {
+              const kind = event.currentTarget.value;
+              switch (kind) {
+                case "":
+                case "SHARED_DEPOSIT":
+                case "SETTLEMENT_TRANSFER":
+                case "GIFT":
+                case "LOAN":
+                case "REPAYMENT":
+                  onFilter(kind);
+                  break;
+              }
+            }}
+          >
+            <option value="">すべての入出金</option>
+            <option value="SHARED_DEPOSIT">共用への入金</option>
+            <option value="SETTLEMENT_TRANSFER">精算送金</option>
+            <option value="GIFT">贈与</option>
+            <option value="LOAN">貸付</option>
+            <option value="REPAYMENT">返済</option>
+          </select>
+          <SettlementActivityFilters household={household} search={search} onSearch={onSearch} />
+        </div>
       </div>
       {loading && <output>読み込み中…</output>}
       {!loading && !error && !entries.length && <p>履歴がありません</p>}

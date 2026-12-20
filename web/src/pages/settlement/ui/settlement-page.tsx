@@ -7,7 +7,11 @@ import type { Household } from "../../../shared/api";
 import { InlineError } from "../../../shared/ui";
 
 import "./settlement-page.css";
-import { useSettlementActivity, type ActivityFilter } from "../model/settlement-activity";
+import {
+  defaultActivitySearch,
+  useSettlementActivity,
+  type ActivityFilter,
+} from "../model/settlement-activity";
 import { settlementDepositPlan, sharedDepositDestination } from "../model/settlement-deposit-plan";
 import { useSettlementFunding } from "../model/settlement-funding";
 import { useSettlementLoanState } from "../model/settlement-loan-state";
@@ -38,9 +42,11 @@ export function SettlementPage({
   const [success, setSuccess] = useState("");
   const [pending, setPending] = useState(false);
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("");
+  const [activitySearch, setActivitySearch] = useState(defaultActivitySearch);
   const { refresh: refreshActivity, ...activity } = useSettlementActivity(
     household.id,
     activityFilter,
+    activitySearch,
   );
   const { load, loadError, settlement } = useSettlementOverview(household.id, refreshActivity);
   const loanState = useSettlementLoanState({ setSuccess, reload: load });
@@ -243,6 +249,8 @@ export function SettlementPage({
         household={household}
         filter={activityFilter}
         onFilter={setActivityFilter}
+        search={activitySearch}
+        onSearch={setActivitySearch}
         onRevised={(action) => {
           setSuccess(
             action === "cancel" ? "入出金の記録を取り消しました。" : "入出金を変更しました。",

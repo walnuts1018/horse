@@ -26,6 +26,7 @@ async fn timeline_reads_latest_actual_rows_and_stably_paginates_tied_sources() {
         kinds: vec![],
         member_id: None,
         include_cancelled: true,
+        filters: Default::default(),
         after: None,
         first: 4,
     };
@@ -88,6 +89,25 @@ async fn timeline_reads_latest_actual_rows_and_stably_paginates_tied_sources() {
         .unwrap();
     assert_eq!(filtered.rows.len(), 1);
     assert_eq!(filtered.rows[0].position, deposit.position);
+
+    let searched = workflow
+        .activity(SettlementActivityQuery {
+            filters: cross_context_application::settlement_workflow::SettlementActivityFilters {
+                from_member_id: Some(Uuid::from_u128(0x11)),
+                to_member_id: Some(Uuid::from_u128(0x10)),
+                from: Some(transfer.position.occurred_at),
+                before: Some(transfer.position.occurred_at + chrono::TimeDelta::seconds(1)),
+                amount_yen: Some(1700),
+            },
+            include_cancelled: false,
+            first: 1,
+            ..query()
+        })
+        .await
+        .unwrap();
+    assert!(!searched.has_next_page);
+    assert_eq!(searched.rows.len(), 1);
+    assert_eq!(searched.rows[0].position, transfer.position);
 
     assert!(matches!(
         workflow

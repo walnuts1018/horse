@@ -169,7 +169,14 @@ export const householdGraphql = {
   HouseholdLedgerQuery: ledger,
   HouseholdLedgerPaginationQuery: ledger,
   LoanBalancesQuery: () => ({ loanBalances: pageConnection([storyLoan]) }),
-  SettlementActivityQuery: ({ after, kinds }: Record<string, unknown>) => {
+  SettlementActivityQuery: ({
+    after,
+    kinds,
+    filter,
+    includeCancelled,
+  }: Record<string, unknown>) => {
+    const criteria =
+      typeof filter === "object" && filter !== null ? (filter as Record<string, unknown>) : {};
     const fromMember = { fromMemberName: "太郎", toMemberName: null, toMemberId: null };
     const settlement = {
       id: "activity-settlement",
@@ -225,7 +232,18 @@ export const householdGraphql = {
     return {
       settlementActivity: {
         edges: records
-          .filter((record) => !Array.isArray(kinds) || kinds.includes(record.kind))
+          .filter((record) => {
+            const when = Date.parse(record.occurredAt);
+            return (
+              (!Array.isArray(kinds) || kinds.includes(record.kind)) &&
+              (includeCancelled !== false || record.state !== "CANCELLED") &&
+              (!criteria.fromMemberId || criteria.fromMemberId === record.fromMemberId) &&
+              (!criteria.toMemberId || criteria.toMemberId === record.toMemberId) &&
+              (!criteria.amountYen || criteria.amountYen === record.amountYen) &&
+              (typeof criteria.from !== "string" || when >= Date.parse(criteria.from)) &&
+              (typeof criteria.before !== "string" || when < Date.parse(criteria.before))
+            );
+          })
           .map((node) => ({ node, cursor: node.id })),
         pageInfo: { endCursor: records.at(-1)?.id ?? null, hasNextPage: !after },
       },

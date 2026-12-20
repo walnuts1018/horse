@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use async_graphql::{Context, Enum, ID, Result, SimpleObject};
+use async_graphql::{Context, Enum, ID, InputObject, Result, SimpleObject};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use cross_context_application::settlement_workflow::{
     ActivityKind, ActivityPosition, ActivitySource, SettlementActivityFailure,
-    SettlementActivityQuery, SettlementActivityRow, SettlementWorkflow,
+    SettlementActivityFilters as ActivityFilters, SettlementActivityQuery, SettlementActivityRow,
+    SettlementWorkflow,
 };
 use uuid::Uuid;
 
@@ -83,6 +84,30 @@ pub struct SettlementActivityConnection {
     page_info: PageInfo,
 }
 
+#[derive(Default, InputObject)]
+pub struct SettlementActivityFilter {
+    from_member_id: Option<ID>,
+    to_member_id: Option<ID>,
+    from: Option<DateTime>,
+    before: Option<DateTime>,
+    amount_yen: Option<Long>,
+}
+
+fn member(id: Option<ID>) -> Result<Option<Uuid>> {
+    id.map(|id| {
+        decode_member_id(id.as_str()).ok_or_else(|| async_graphql::Error::new("invalid member ID"))
+    })
+    .transpose()
+}
+
+fn timestamp(value: Option<DateTime>) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    value
+        .map(|value| value.parse_utc())
+        .transpose()
+        .map_err(|_| async_graphql::Error::new("invalid activity date range"))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn query(
     ctx: &Context<'_>,
     household_id: ID,
@@ -91,15 +116,19 @@ pub async fn query(
     kinds: Option<Vec<SettlementActivityKind>>,
     member_id: Option<ID>,
     include_cancelled: bool,
+    filter: Option<SettlementActivityFilter>,
 ) -> Result<SettlementActivityConnection> {
     let actor = crate::actor(ctx)?;
     let household_id = crate::decode_household_id(&household_id)?;
-    let member_id = member_id
-        .map(|id| {
-            decode_member_id(id.as_str())
-                .ok_or_else(|| async_graphql::Error::new("invalid member ID"))
-        })
-        .transpose()?;
+    let member_id = member(member_id)?;
+    let filter = filter.unwrap_or_default();
+    let filters = ActivityFilters {
+        from_member_id: member(filter.from_member_id)?,
+        to_member_id: member(filter.to_member_id)?,
+        from: timestamp(filter.from)?,
+        before: timestamp(filter.before)?,
+        amount_yen: filter.amount_yen.map(|amount| amount.0),
+    };
     let first = first.unwrap_or(30);
     let first = u16::try_from(first)
         .ok()
@@ -118,6 +147,7 @@ pub async fn query(
                 .collect(),
             member_id,
             include_cancelled,
+            filters,
             after,
             first,
         })

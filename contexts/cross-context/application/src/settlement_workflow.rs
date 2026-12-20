@@ -92,12 +92,22 @@ pub struct ActivityPosition {
     pub source: ActivitySource,
 }
 
+#[derive(Default)]
+pub struct SettlementActivityFilters {
+    pub from_member_id: Option<Uuid>,
+    pub to_member_id: Option<Uuid>,
+    pub from: Option<DateTime<Utc>>,
+    pub before: Option<DateTime<Utc>>,
+    pub amount_yen: Option<i64>,
+}
+
 pub struct SettlementActivityQuery {
     pub actor_id: Uuid,
     pub household_id: Uuid,
     pub kinds: Vec<ActivityKind>,
     pub member_id: Option<Uuid>,
     pub include_cancelled: bool,
+    pub filters: SettlementActivityFilters,
     pub after: Option<ActivityPosition>,
     pub first: u16,
 }
