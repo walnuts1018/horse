@@ -44,6 +44,16 @@ test("以前に訂正した会計では実効値を読み、過去の比率を�
   await expect(dialog.getByRole("spinbutton", { name: "花子", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "負担割合を指定する" }).click();
   await expect(dialog.getByRole("spinbutton", { name: "花子", exact: true })).toHaveValue("");
+  await dialog.getByRole("radio", { name: "時刻だけ" }).check();
+  await expect(dialog.getByLabel("訂正後の合計")).toHaveCount(0);
+  await expect(dialog.getByLabel("日付", { exact: true })).toHaveCount(0);
+  const time = dialog.getByLabel("時刻", { exact: true });
+  await expect(time).toHaveValue("");
+  await dialog.getByLabel("訂正理由").fill("領収書に合わせる");
+  const next = dialog.getByRole("button", { name: "確認", exact: true });
+  await expect(next).toBeDisabled();
+  await time.fill("12:45");
+  await expect(next).toBeEnabled();
 });
 
 test("明細の訂正は選んだ項目だけ編集し、試算を確かめてから適用する", async ({ page }) => {

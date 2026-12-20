@@ -13,7 +13,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    purchase_correction_approvals::{CorrectionBlock, eligible, replacement_block},
+    purchase_correction_approvals::{CorrectionBlock, eligible, replacement_block, selective_patch},
     schema::public::{categories, purchase_items, purchases},
 };
 
@@ -344,13 +344,42 @@ async fn record_one(
         return Err(conflict());
     }
     let blocked = |reason| TransactionError::Workflow(CorrectionProposalError::Blocked(reason));
-    if let Some(reason) = eligible(conn, input.household_id, input.purchase_id)
-        .await?
-        .block()
-    {
-        return Err(blocked(reason));
-    }
-    if input.proposed.get("webPatch").is_none() {
+    let eligibility = eligible(conn, input.household_id, input.purchase_id).await?;
+    if let Some(patch) = selective_patch(&input.proposed) {
+        let patch = patch.map_err(|_| invalid())?;
+        let preserves_adjustments = patch.preserves_recorded_adjustments(occurred_at);
+        if let Some(reason) = eligibility.block_for_selective(preserves_adjustments) {
+            return Err(blocked(reason));
+        }
+        if input.proposed.get("mcpTimePatch").is_some() {
+            if !preserves_adjustments {
+                return Err(blocked(CorrectionBlock::ReplacementDate));
+            }
+            use crate::selective_purchase_correction::{Error as PatchError, plan};
+            plan(
+                conn,
+                input.household_id,
+                input.purchase_id,
+                revision,
+                &patch,
+                Utc::now(),
+            )
+            .await
+            .map_err(|error| match error {
+                TransactionError::Workflow(PatchError::Persistence) => {
+                    TransactionError::Workflow(CorrectionProposalError::Persistence)
+                }
+                TransactionError::Workflow(PatchError::NotFound) => not_found(),
+                TransactionError::Workflow(PatchError::Conflict) => conflict(),
+                TransactionError::Workflow(_) => invalid(),
+                TransactionError::Database(error) => TransactionError::Database(error),
+                TransactionError::Pool(error) => TransactionError::Pool(error),
+            })?;
+        }
+    } else {
+        if let Some(reason) = eligibility.block() {
+            return Err(blocked(reason));
+        }
         let next = input
             .proposed
             .get("occurredAt")

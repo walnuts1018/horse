@@ -47,6 +47,7 @@ export function correctRecordedPurchase(input: CorrectRecordedPurchaseInput) {
 }
 
 const editableBaseline = z.object({
+  timeOnly: z.boolean().optional(),
   merchant: z.string(),
   occurredAt: z.string(),
   datePrecision: z.enum(["DATE_ONLY", "DATE_TIME"]),

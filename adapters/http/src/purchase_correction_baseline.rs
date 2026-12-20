@@ -40,21 +40,25 @@ pub(super) async fn read(
     };
     let editable =
         match selective::editable_purchase(&state.pool, principal.member_id, purchase_id).await {
-            Ok(Some(details)) if details.revision == row.revision => Some(json!({
-                "merchant": details.merchant,
-                "occurredAt": details.occurred_at,
-                "datePrecision": details.date_precision,
-                "items": details.items.into_iter().map(|item| json!({
-                    "id": encode_relay_uuid("PurchaseItem",item.id),
-                    "name":item.name,
-                    "categoryId":item.category_id.map(|id|encode_relay_uuid("Category",id)),
-                    "amountYen":item.amount_yen,
-                    "memberAllocations":item.member_allocations.into_iter().map(|share|json!({
-                        "memberId":encode_relay_uuid("Member",share.member_id),
-                        "weight":share.weight,"amountYen":share.amount_yen
-                    })).collect::<Vec<_>>()
-                })).collect::<Vec<_>>(),
-            })),
+            Ok(Some(editable)) if editable.record.revision == row.revision => {
+                let details = editable.record;
+                Some(json!({
+                    "timeOnly": editable.time_only,
+                    "merchant": details.merchant,
+                    "occurredAt": details.occurred_at,
+                    "datePrecision": details.date_precision,
+                    "items": details.items.into_iter().map(|item| json!({
+                        "id": encode_relay_uuid("PurchaseItem",item.id),
+                        "name":item.name,
+                        "categoryId":item.category_id.map(|id|encode_relay_uuid("Category",id)),
+                        "amountYen":item.amount_yen,
+                        "memberAllocations":item.member_allocations.into_iter().map(|share|json!({
+                            "memberId":encode_relay_uuid("Member",share.member_id),
+                            "weight":share.weight,"amountYen":share.amount_yen
+                        })).collect::<Vec<_>>()
+                    })).collect::<Vec<_>>(),
+                }))
+            }
             Ok(Some(_)) => return StatusCode::CONFLICT.into_response(),
             Ok(None) => None,
             Err(error) => return draft_error(error),

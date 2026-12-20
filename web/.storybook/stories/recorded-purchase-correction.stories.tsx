@@ -199,6 +199,13 @@ export const WithHistory: Story = {
                 { memberId: storyViewerId, amountYen: 47 },
                 { memberId: storyOtherMemberId, amountYen: 33 },
               ],
+              editable: {
+                timeOnly: true,
+                merchant: purchase.merchant,
+                occurredAt: purchase.occurredAt,
+                datePrecision: purchase.datePrecision,
+                items: [{ ...purchase.items[0], categoryId: null }],
+              },
             })
           : undefined,
     }),

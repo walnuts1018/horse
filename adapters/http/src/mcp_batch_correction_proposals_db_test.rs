@@ -124,6 +124,139 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     );
     input["corrections"][0]["reason"] = json!("Different replacement");
     assert!(send(&input).await.is_err());
+    let adjusted_purchase = Uuid::from_u128(5);
+    let other = Uuid::from_u128(3);
+    conn.batch_execute(
+        "INSERT INTO members (id, oidc_subject, display_name)
+         VALUES ('00000000-0000-0000-0000-000000000003', 'other', 'Other');
+         INSERT INTO household_members (household_id, member_id, role)
+         SELECT id, '00000000-0000-0000-0000-000000000003', 'MEMBER' FROM households;
+         INSERT INTO purchase_item_member_allocations
+             (household_id, purchase_id, item_id, member_id, weight, amount_yen)
+         SELECT household_id, purchase_id, id, '00000000-0000-0000-0000-000000000002', 1, amount_yen
+         FROM purchase_items WHERE purchase_id = '00000000-0000-0000-0000-000000000005';
+         INSERT INTO recorded_purchase_adjustments (
+             id, operation_id, household_id, purchase_id, occurred_at, payer_kind,
+             amount_delta_yen, reason, created_by)
+         SELECT adjustment::uuid, '00000000-0000-0000-0000-000000000062',
+                p.household_id, p.id, p.occurred_at, 'SHARED', delta, 'Correct burden', p.created_by
+         FROM purchases p CROSS JOIN
+             (VALUES ('00000000-0000-0000-0000-000000000060',-100),
+                     ('00000000-0000-0000-0000-000000000061',100)) AS a(adjustment, delta)
+         WHERE p.id = '00000000-0000-0000-0000-000000000005';
+         INSERT INTO recorded_purchase_adjustment_member_deltas
+             (household_id, adjustment_id, member_id, amount_delta_yen)
+         SELECT household_id, id,
+                CASE WHEN amount_delta_yen < 0 THEN created_by
+                     ELSE '00000000-0000-0000-0000-000000000003'::uuid END,
+                amount_delta_yen
+         FROM recorded_purchase_adjustments;",
+    )
+    .await
+    .unwrap();
+
+    use cross_context_postgres::{
+        recorded_purchase_adjustment::{correct_recorded_purchase, read_recorded_purchase_baseline},
+        selective_purchase_correction::editable_purchase,
+    };
+    let editable = editable_purchase(&pool, member_id, adjusted_purchase)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(editable.time_only);
+    let baseline = async || {
+        read_recorded_purchase_baseline(&pool, member_id, adjusted_purchase)
+            .await
+            .unwrap()
+    };
+    let before = baseline().await;
+    assert_eq!(before.member_amounts[&member_id], 800);
+    assert_eq!(before.member_amounts[&other], 100);
+
+    let mut time_input = json!({
+        "household_id":household_id,
+        "idempotency_key":"correct-time-only",
+        "corrections":[{
+            "purchase_id":adjusted_purchase,"expected_revision":1,
+            "time_only":true,"occurred_at":"2026-01-10T15:00:00Z",
+            "reason":"Receipt time"
+        }]
+    });
+    let error = send(&time_input).await.unwrap_err();
+    assert_eq!(error.data.unwrap()["code"], "recorded_adjustments");
+
+    // 前のUTC日でも、JSTの会計日が変わらなければ同じ日に計上される。
+    time_input["corrections"][0]["occurred_at"] = json!("2026-01-09T16:00:00Z");
+    let response = send(&time_input).await.unwrap().structured_content.unwrap();
+    let proposal = &response["proposals"][0]["proposal_id"];
+    assert!(proposal.is_string());
+    let invoke = async |name, input: Value| {
+        crate::purchase_correction_approvals::mcp(
+            &pool,
+            name,
+            input.as_object().cloned(),
+            |id| (id == household_id).then_some(member_id),
+        )
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap()
+    };
+    let mut approval = json!({"household_id":household_id,"proposal_ids":[proposal]});
+    let preview = invoke("preview_purchase_correction_proposals", approval.clone()).await;
+    assert!(preview["preview_id"].is_string(), "{preview}");
+    assert_eq!(preview["changes"][0]["before_yen"], 900);
+    assert_eq!(preview["changes"][0]["after_yen"], 900);
+    assert_eq!(preview["settlement_before"], preview["settlement_after"]);
+    approval["preview_id"] = preview["preview_id"].clone();
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", approval).await,
+        preview
+    );
+    assert_eq!(
+        send(&time_input).await.unwrap().structured_content.unwrap(),
+        response
+    );
+    let actual_time = purchases::table
+        .find(adjusted_purchase)
+        .select(purchases::occurred_at)
+        .first::<chrono::DateTime<chrono::Utc>>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(actual_time.to_rfc3339(), "2026-01-09T16:00:00+00:00");
+    let after = baseline().await;
+    assert_eq!(after.revision, before.revision + 1);
+    assert_eq!(after.member_amounts, before.member_amounts);
+
+    correct_recorded_purchase(
+        &pool,
+        bookkeeping_application::simple_purchase::CorrectRecordedPurchase {
+            actor_id: member_id,
+            household_id,
+            purchase_id: adjusted_purchase,
+            expected_revision: after.revision,
+            idempotency_key: "same-total-burden".into(),
+            request_fingerprint: [1; 32],
+            replacement_total_yen: after.total_yen,
+            payer: None,
+            member_weights: vec![(other, 1)],
+            reason: "Correct total burden".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let corrected = baseline().await;
+    assert_eq!(corrected.total_yen, 900);
+    assert_eq!(
+        corrected.member_amounts,
+        std::collections::BTreeMap::from([(other, 900)])
+    );
+    let history = sql_query("SELECT count(*) AS count FROM recorded_purchase_adjustments")
+        .get_result::<Count>(&mut *conn)
+        .await
+        .unwrap()
+        .count;
+    assert_eq!(history, 4);
     drop(conn);
     postgres.terminate().await.unwrap();
 }

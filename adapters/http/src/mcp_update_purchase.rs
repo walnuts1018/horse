@@ -80,10 +80,12 @@ struct Input {
     occurred_on: Option<String>,
     occurred_at: Option<String>,
     merchant: Option<String>,
-    payer: Payer,
+    payer: Option<Payer>,
+    #[serde(default)]
+    time_only: bool,
     #[serde(default)]
     member_allocations: Vec<MemberWeight>,
-    items: Vec<Item>,
+    items: Option<Vec<Item>>,
     reason: Option<String>,
     idempotency_key: String,
 }
@@ -95,7 +97,8 @@ fn update_schema() -> Value {
     }});
     json!({
         "type":"object","additionalProperties":false,
-        "required":["household_id","purchase_id","expected_revision","intent","payer","items","idempotency_key"],
+        "required":["household_id","purchase_id","expected_revision","intent","idempotency_key"],
+        "allOf":[time_only_schema(true)],
         "not":{"required":["occurred_on","occurred_at"]},
         "properties":{
             "household_id":{"type":"string","format":"uuid"},
@@ -105,6 +108,7 @@ fn update_schema() -> Value {
             "occurred_on":{"type":"string","format":"date","description":"Local date in Japan. If it matches the recorded date, preserves the recorded time."},
             "occurred_at":{"type":"string","format":"date-time","description":"Exact new transaction time with its UTC offset."},
             "merchant":{"type":"string","maxLength":240,"description":"Omit to preserve the recorded merchant. Use an empty string to clear it."},
+            "time_only":{"type":"boolean","description":"For a confirmed purchase, propose changing only the timestamp on the same Tokyo date. Omit payer and items."},
             "payer":{"oneOf":[
                 {"type":"object","required":["kind","member_id"],"additionalProperties":false,
                  "properties":{"kind":{"const":"member"},"member_id":{"type":"string"}}},
@@ -125,9 +129,30 @@ fn update_schema() -> Value {
     })
 }
 
+fn time_only_schema(single: bool) -> Value {
+    let timestamp = json!({
+        "required":["occurred_at","reason"],
+        "not":{"anyOf":[{"required":["occurred_on"]},{"required":["merchant"]},
+                          {"required":["payer"]},{"required":["items"]},
+                          {"required":["member_allocations"]}]}
+    });
+    let timestamp = if single {
+        let mut fields = timestamp;
+        fields["properties"] = json!({"intent":{"const":"propose_correction"}});
+        fields
+    } else {
+        timestamp
+    };
+    json!({
+        "if":{"required":["time_only"],"properties":{"time_only":{"const":true}}},
+        "then":timestamp,
+        "else":{"required":["payer","items"]}
+    })
+}
+
 pub(super) fn tool() -> Tool {
     let schema = update_schema();
-    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. Preserve item IDs for existing lines and supply all items.",
+    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a timestamp-only correction, set time_only to true, supply occurred_at and reason, and omit payer and items.",
         Arc::new(schema.as_object().expect("schema is an object").clone()))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(true).idempotent(true).open_world(false))
         .with_meta(MetaObject(Map::from_iter([("securitySchemes".into(), json!([{ "type": "oauth2", "scopes": [] }]))])))
@@ -172,19 +197,44 @@ fn weights(rows: &[MemberWeight], members: &mut BTreeSet<Uuid>) -> Result<Vec<Va
 }
 
 fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated, ErrorData> {
+    if input.time_only {
+        if !matches!(input.intent, Intent::ProposeCorrection)
+            || input.occurred_on.is_some()
+            || input.merchant.is_some()
+            || input.payer.is_some()
+            || input.items.is_some()
+            || !input.member_allocations.is_empty()
+            || !text(&input.idempotency_key, 1, 200)
+            || !(1..i32::MAX).contains(&input.expected_revision)
+        {
+            return Err(bad_input());
+        }
+        let (time, _) = purchase_time(None, input.occurred_at.as_deref()).ok_or_else(bad_input)?;
+        let time = time.to_rfc3339();
+        return Ok(Validated {
+            fields: json!({
+                "occurredAt":time,"datePrecision":"DATE_TIME",
+                "mcpTimePatch":{"occurredAt":time}
+            }),
+            members: BTreeSet::new(),
+            categories: BTreeSet::new(),
+            items: BTreeSet::new(),
+        });
+    }
+    let input_items = input.items.as_ref().ok_or_else(bad_input)?;
     if input
         .merchant
         .as_deref()
         .is_some_and(|merchant| !text(merchant, 0, 240))
         || !text(&input.idempotency_key, 1, 200)
         || !(1..i32::MAX).contains(&input.expected_revision)
-        || !(1..=100).contains(&input.items.len())
+        || !(1..=100).contains(&input_items.len())
     {
         return Err(bad_input());
     }
 
     let mut members = BTreeSet::new();
-    let payer = match &input.payer {
+    let payer = match input.payer.as_ref().ok_or_else(bad_input)? {
         Payer::Member { member_id } => {
             let id = canonical(member_id, NodeKind::Member)?;
             members.insert(id);
@@ -202,8 +252,7 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
         .iter()
         .map(|line| (line.id, line))
         .collect::<std::collections::BTreeMap<_, _>>();
-    let lines = input
-        .items
+    let lines = input_items
         .iter()
         .map(|row| {
             if !text(&row.name, 1, 240) {
@@ -407,13 +456,8 @@ pub(super) fn batch_tool() -> Tool {
     for key in ["household_id", "intent", "idempotency_key"] {
         entry_properties.remove(key);
     }
-    entry["required"] = json!([
-        "purchase_id",
-        "expected_revision",
-        "payer",
-        "items",
-        "reason"
-    ]);
+    entry["required"] = json!(["purchase_id", "expected_revision", "reason"]);
+    entry["allOf"] = json!([time_only_schema(false)]);
     Tool::new(
         BATCH_NAME,
         "Create up to 100 proposals for distinct confirmed purchases in one household. Each correction uses the same replacement fields as update_purchase with propose_correction, but household and idempotency key are shared by the batch. If any purchase, revision, or reference is invalid nothing is created. This never edits or approves purchases, including zero-net changes.",

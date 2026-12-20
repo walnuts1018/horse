@@ -429,7 +429,7 @@ impl CorrectionBlock {
     pub fn japanese(self) -> &'static str {
         match self {
             Self::RecordedAdjustments => {
-                "調整履歴がある会計は置換できません。帳簿の「会計の訂正」で差額の訂正を確認してください。"
+                "調整履歴がある会計は置換できません。同じ日の時刻は訂正できます。会計全体の負担を直すには、帳簿の「会計を訂正」で負担割合を指定してください。"
             }
             Self::LegacyAccounting => {
                 "旧形式で計上した会計は置換できません。帳簿の「会計の訂正」で利用できる変更を確認してください。"
@@ -444,7 +444,7 @@ impl CorrectionBlock {
     pub fn english(self) -> &'static str {
         match self {
             Self::RecordedAdjustments => {
-                "This purchase has recorded adjustments, even when they net to zero. Do not replace it. Open the purchase correction form in the ledger to check whether a difference adjustment is available."
+                "This purchase has recorded adjustments. To correct its time on the same Tokyo date, use update_purchase with time_only. To change the effective burden, open the purchase correction form in the ledger and enter the corrected allocation."
             }
             Self::LegacyAccounting => {
                 "This purchase has legacy accounting records and cannot be replaced. Check the available changes in the purchase correction form in the ledger."
@@ -480,6 +480,8 @@ pub(crate) fn replacement_block(
 pub(crate) struct SupportedPurchase {
     #[diesel(sql_type = BigInt)]
     pub(crate) total_yen: i64,
+    #[diesel(sql_type = BigInt)]
+    adjustment_yen: i64,
     #[diesel(sql_type = Bool)]
     legacy_accounting: bool,
     #[diesel(sql_type = Bool)]
@@ -490,7 +492,14 @@ pub(crate) struct SupportedPurchase {
 
 impl SupportedPurchase {
     pub(crate) fn block(&self) -> Option<CorrectionBlock> {
-        if self.recorded_adjustments {
+        self.block_for_selective(false)
+    }
+
+    pub(crate) fn block_for_selective(
+        &self,
+        preserves_adjustments: bool,
+    ) -> Option<CorrectionBlock> {
+        if self.recorded_adjustments && !preserves_adjustments {
             Some(CorrectionBlock::RecordedAdjustments)
         } else if self.legacy_accounting {
             Some(CorrectionBlock::LegacyAccounting)
@@ -515,13 +524,25 @@ pub(crate) async fn eligible(
                 OR EXISTS(SELECT 1 FROM purchase_payments WHERE household_id = $1 AND purchase_id = $2)
                 OR EXISTS(SELECT 1 FROM purchase_allocations WHERE household_id = $1 AND purchase_id = $2)
                ) AS legacy_accounting,
-               EXISTS(SELECT 1 FROM recorded_purchase_adjustments WHERE household_id = $1 AND purchase_id = $2) AS recorded_adjustments,
+               count(*) > 0 AS recorded_adjustments,
+               COALESCE(sum(amount_delta_yen)::bigint, 0) AS adjustment_yen,
                EXISTS(SELECT 1 FROM purchase_payers WHERE household_id = $1
                       AND purchase_id = $2 AND kind IN ('MEMBER', 'SHARED')) AS known_payer
+        FROM recorded_purchase_adjustments
+        WHERE household_id = $1 AND purchase_id = $2
     ")
     .bind::<SqlUuid, _>(household)
     .bind::<SqlUuid, _>(purchase)
     .get_result::<SupportedPurchase>(conn).await
+}
+
+pub(crate) fn selective_patch(
+    proposed: &Value,
+) -> Option<Result<crate::selective_purchase_correction::CorrectionPatch, serde_json::Error>> {
+    proposed
+        .get("webPatch")
+        .or_else(|| proposed.get("mcpTimePatch"))
+        .map(|patch| serde_json::from_value(patch.clone()))
 }
 
 fn conflict(row: &Proposal, reason: &str) -> ProposalConflict {
@@ -608,15 +629,16 @@ async fn evaluate(
             continue;
         }
         let eligibility = eligible(conn, actor.household_id, row.purchase_id).await?;
-        if let Some(reason) = eligibility.block() {
-            summary.conflicts.push(conflict(&row, reason.code()));
-            continue;
-        }
-        if let Some(web_patch) = row.proposed.get("webPatch") {
-            let Ok(patch) = serde_json::from_value(web_patch.clone()) else {
+        if let Some(patch) = selective_patch(&row.proposed) {
+            let Ok(patch) = patch else {
                 summary.conflicts.push(conflict(&row, "invalid_proposal"));
                 continue;
             };
+            let preserves_adjustments = patch.preserves_recorded_adjustments(row.occurred_at);
+            if let Some(reason) = eligibility.block_for_selective(preserves_adjustments) {
+                summary.conflicts.push(conflict(&row, reason.code()));
+                continue;
+            }
             let planned = match crate::selective_purchase_correction::plan(
                 conn,
                 actor.household_id,
@@ -639,14 +661,24 @@ async fn evaluate(
                 proposal_ids: vec![row.id],
                 purchase_id: row.purchase_id,
                 merchant: row.merchant.clone(),
-                before_yen: eligibility.total_yen,
-                after_yen: planned.total,
+                before_yen: eligibility
+                    .total_yen
+                    .checked_add(eligibility.adjustment_yen)
+                    .ok_or_else(|| fail(Error::Persistence))?,
+                after_yen: planned
+                    .total
+                    .checked_add(eligibility.adjustment_yen)
+                    .ok_or_else(|| fail(Error::Persistence))?,
                 before_occurred_at: row.occurred_at,
                 after_occurred_at: planned.occurred_at,
                 previous: row.previous.clone(),
                 proposed: planned.display.clone(),
             });
             commands.push((row, PreparedCorrection::Fields(Box::new(planned))));
+            continue;
+        }
+        if let Some(reason) = eligibility.block() {
+            summary.conflicts.push(conflict(&row, reason.code()));
             continue;
         }
         let Some(command) = build(

@@ -18,7 +18,11 @@ import {
   type CorrectRecordedPurchaseInput,
   type CorrectionDetailPatch,
 } from "../api/correct-recorded-purchase";
-import { correctionDetailChanges, type DetailDraft } from "../model/detail-correction";
+import {
+  correctionDetailChanges,
+  type DetailDraft,
+  recordedDateFields,
+} from "../model/detail-correction";
 import {
   correctionChanges,
   correctionWeightMax,
@@ -72,6 +76,7 @@ export function CorrectRecordedPurchaseForm({
   const [detailConfirmation, setDetailConfirmation] = useState<DetailConfirmation | null>(null);
   const [discard, setDiscard] = useState(false);
   const [showWeights, setShowWeights] = useState(false);
+  const [editTime, setEditTime] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const attempt = useRef<{ payload: string; key: string }>(null);
@@ -89,7 +94,9 @@ export function CorrectRecordedPurchaseForm({
     gcTime: 0,
     retry: false,
   });
-  const detailBaseline = currentCorrection.data?.editable ?? null;
+  const editable = currentCorrection.data?.editable;
+  const timeOnly = editable?.timeOnly === true;
+  const detailBaseline = timeOnly && !editTime ? null : (editable ?? null);
   const initialBaseline = initialCorrectionBaseline(initialPurchase, household.members);
   const baseline: CorrectionBaseline | undefined = currentCorrection.data
     ? {
@@ -274,6 +281,7 @@ export function CorrectRecordedPurchaseForm({
         setDetailConfirmation(null);
         detailAttempt.current = null;
         setShowWeights(false);
+        setEditTime(false);
         setConfirmation(null);
         setDiscard(false);
         setError("");
@@ -300,6 +308,35 @@ export function CorrectRecordedPurchaseForm({
               </Dialog.Close>
             )}
           </header>
+          {timeOnly && !discard && !confirmation && !detailConfirmation && (
+            <fieldset className={styles.allocations} disabled={pending || stale}>
+              <legend>訂正する内容</legend>
+              <label>
+                <input
+                  type="radio"
+                  name={hintId}
+                  checked={!editTime}
+                  onChange={() => {
+                    setError("");
+                    setEditTime(false);
+                  }}
+                />
+                合計・支払元・負担割合
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name={hintId}
+                  checked={editTime}
+                  onChange={() => {
+                    setError("");
+                    setEditTime(true);
+                  }}
+                />
+                時刻だけ
+              </label>
+            </fieldset>
+          )}
           {discard ? (
             <div className={styles.actions}>
               <button
@@ -355,19 +392,36 @@ export function CorrectRecordedPurchaseForm({
                 void prepareDetails();
               }}
             >
-              <RecordedCorrectionFields
-                baseline={detailBaseline}
-                payer={baseline.payer}
-                household={household}
-                draft={detail}
-                onChange={(update) => {
-                  onDirty();
-                  setError("");
-                  setDetail((current) => ({ ...current, ...update }));
-                }}
-                memberName={memberName}
-                disabled={pending || stale}
-              />
+              {timeOnly ? (
+                <label>
+                  時刻
+                  <input
+                    type="time"
+                    step={1}
+                    value={detail.time ?? recordedDateFields(detailBaseline).time}
+                    disabled={pending || stale}
+                    onChange={(event) => {
+                      onDirty();
+                      setError("");
+                      setDetail({ time: event.currentTarget.value });
+                    }}
+                  />
+                </label>
+              ) : (
+                <RecordedCorrectionFields
+                  baseline={detailBaseline}
+                  payer={baseline.payer}
+                  household={household}
+                  draft={detail}
+                  onChange={(update) => {
+                    onDirty();
+                    setError("");
+                    setDetail((current) => ({ ...current, ...update }));
+                  }}
+                  memberName={memberName}
+                  disabled={pending || stale}
+                />
+              )}
               <label>
                 訂正理由
                 <textarea

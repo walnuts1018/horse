@@ -137,6 +137,22 @@ impl From<Weight> for MemberAllocationWeight {
 }
 
 impl CorrectionPatch {
+    pub(crate) fn preserves_recorded_adjustments(&self, previous: DateTime<Utc>) -> bool {
+        let day = previous.with_timezone(&TOKYO_OFFSET).date_naive();
+        let same_day = match (self.occurred_on, self.occurred_at) {
+            (Some(date), None) => date == day,
+            (None, Some(time)) => pg_timestamp(time)
+                .is_some_and(|time| time.with_timezone(&TOKYO_OFFSET).date_naive() == day),
+            _ => false,
+        };
+        same_day
+            && self.merchant.is_none()
+            && self.cancel.is_none()
+            && self.payer.is_none()
+            && self.items.is_empty()
+            && self.all_member_allocations.is_none()
+    }
+
     pub fn member_ids(&self) -> Vec<Uuid> {
         self.all_member_allocations
             .iter()
@@ -251,11 +267,16 @@ async fn authorize_purchase(
     Ok(household)
 }
 
+pub struct EditablePurchase {
+    pub record: PurchaseCommandResult,
+    pub time_only: bool,
+}
+
 pub async fn editable_purchase(
     pool: &PgPool,
     actor: Uuid,
     purchase: Uuid,
-) -> Result<Option<PurchaseCommandResult>, Error> {
+) -> Result<Option<EditablePurchase>, Error> {
     with_transaction(pool, move |conn| {
         Box::pin(async move {
             let household = authorize_purchase(conn, actor, purchase).await?;
@@ -263,8 +284,11 @@ pub async fn editable_purchase(
             let eligibility = eligible(conn, household, purchase).await?;
             Ok((record.status == "POSTED"
                 && record.review_status == ReviewStatus::Confirmed
-                && eligibility.block().is_none())
-            .then_some(record))
+                && eligibility.block_for_selective(true).is_none())
+            .then_some(EditablePurchase {
+                time_only: eligibility.block().is_some(),
+                record,
+            }))
         })
     })
     .await
@@ -281,7 +305,15 @@ pub async fn inspect(
     with_transaction(pool, move |conn| {
         Box::pin(async move {
             let household = authorize_purchase(conn, actor, purchase).await?;
-            if let Some(reason) = eligible(conn, household, purchase).await?.block() {
+            let occurred_at = purchases::table
+                .find(purchase)
+                .select(purchases::occurred_at)
+                .first::<DateTime<Utc>>(conn)
+                .await?;
+            if let Some(reason) = eligible(conn, household, purchase)
+                .await?
+                .block_for_selective(patch.preserves_recorded_adjustments(occurred_at))
+            {
                 return Err(reject(if patch.cancel == Some(true) {
                     Error::CancellationUnavailable
                 } else {
@@ -294,6 +326,10 @@ pub async fn inspect(
     })
     .await
     .map_err(public_error)
+}
+
+fn pg_timestamp(time: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    DateTime::from_timestamp_micros(time.timestamp_micros())
 }
 
 fn clean_text(value: &str, maximum: usize, allow_empty: bool) -> bool {
@@ -426,9 +462,8 @@ pub(crate) async fn plan(
         (None, Some(time)) => (time, "DATE_TIME".into()),
         _ => return Err(invalid()),
     };
-    let occurred_at =
-        DateTime::from_timestamp_micros(occurred_at.timestamp_micros()).ok_or_else(invalid)?;
-    if occurred_at > now || current.occurred_at > now {
+    let occurred_at = pg_timestamp(occurred_at).ok_or_else(invalid)?;
+    if occurred_at >= now || current.occurred_at >= now {
         return Err(invalid());
     }
     for date in [current.occurred_at, occurred_at] {
