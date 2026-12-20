@@ -50,7 +50,7 @@ export function SettlementLedger({
   onFilter: (filter: ActivityFilter) => void;
   search: ActivitySearch;
   onSearch: (search: ActivitySearch) => void;
-  onRevised: (action: "update" | "cancel") => void;
+  onRevised: (action: "update" | "cancel", entry: SettlementActivityEntry) => void;
   entries: SettlementActivityEntry[];
   error: boolean;
   moreError: boolean;
@@ -144,16 +144,18 @@ export function SettlementLedger({
                   </strong>
                   {entry.editable && entry.state === "ACTIVE" && (
                     <div className="settlement-activity-actions">
-                      <button
-                        className="icon-button"
-                        type="button"
-                        aria-label={`${activityLabels[entry.kind]}を編集`}
-                        onClick={(event) =>
-                          setRevision({ entry, action: "update", trigger: event.currentTarget })
-                        }
-                      >
-                        <Pencil size={16} aria-hidden="true" />
-                      </button>
+                      {entry.kind !== "REPAYMENT" && (
+                        <button
+                          className="icon-button"
+                          type="button"
+                          aria-label={`${activityLabels[entry.kind]}を編集`}
+                          onClick={(event) =>
+                            setRevision({ entry, action: "update", trigger: event.currentTarget })
+                          }
+                        >
+                          <Pencil size={16} aria-hidden="true" />
+                        </button>
+                      )}
                       <button
                         className="icon-button"
                         type="button"
@@ -179,7 +181,7 @@ export function SettlementLedger({
           action={revision.action}
           trigger={revision.trigger}
           onClose={() => setRevision(null)}
-          onSaved={onRevised}
+          onSaved={(action) => onRevised(action, revision.entry)}
         />
       )}
       {error && (

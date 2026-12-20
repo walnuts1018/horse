@@ -18,18 +18,31 @@ use crate::{PgPool, schema::public};
 const OPENING_BALANCE_SOURCE_KIND: &str =
     bookkeeping_domain::JournalSourceKind::AccountOpeningBalance.as_str();
 
-/// 口座残高分析の並び順。同一時刻では通常仕訳を期首残高より先に置く。
-/// ソートとカーソル絞り込みで同じキーを使わないと、ページ境界で行の欠落や重複が起きる。
+const PURCHASE_REJECTION_SOURCE_KIND: &str = JournalSourceKind::PurchaseReviewRejection.as_str();
+const REPAYMENT_CANCELLATION_SOURCE_KIND: &str = JournalSourceKind::RepaymentCancellation.as_str();
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum JournalChangeOrder {
+    Opening,
+    Posted,
+    Reversal,
+}
+
+// 取消仕訳は元の期に反映するため、UUIDの順序では元仕訳より先に残高へ加算されることがある。
+// 同一時刻の残高計算とページ境界に同じ種別順位を使い、通常仕訳の後に取消を反映する。
 fn change_sort_key(
     occurred_at: DateTime<Utc>,
     source_kind: &str,
     journal_id: Uuid,
-) -> (DateTime<Utc>, bool, Uuid) {
-    (
-        occurred_at,
-        source_kind != OPENING_BALANCE_SOURCE_KIND,
-        journal_id,
-    )
+) -> (DateTime<Utc>, JournalChangeOrder, Uuid) {
+    let order = match source_kind {
+        OPENING_BALANCE_SOURCE_KIND => JournalChangeOrder::Opening,
+        PURCHASE_REJECTION_SOURCE_KIND | REPAYMENT_CANCELLATION_SOURCE_KIND => {
+            JournalChangeOrder::Reversal
+        }
+        _ => JournalChangeOrder::Posted,
+    };
+    (occurred_at, order, journal_id)
 }
 
 #[derive(Debug)]
@@ -298,6 +311,7 @@ fn source_description(source_kind: &str) -> String {
         Ok(JournalSourceKind::AccountOpeningBalance) => "初期残高",
         Ok(JournalSourceKind::Purchase) => "購入",
         Ok(JournalSourceKind::PurchaseReviewRejection) => "購入の取消",
+        Ok(JournalSourceKind::RepaymentCancellation) => "返済の取消",
         Ok(JournalSourceKind::Correction) => "訂正",
         Ok(JournalSourceKind::Funding) => "資金拠出",
         Ok(JournalSourceKind::Transfer) => "送金",

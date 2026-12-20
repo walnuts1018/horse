@@ -25,5 +25,6 @@ extend type Query {
     before: String
     first: Int
     last: Int
+    excludeCancelledRepayments: Boolean! = false
   ): LedgerConnection!
 }

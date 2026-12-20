@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f11772c8b71c9dcd9da0d46ef0f5da52>>
+ * @generated SignedSource<<750476688f108083b285f722513b79c3>>
  * @lightSyntaxTransform
  */
 
@@ -106,6 +106,11 @@ v6 = [
         "kind": "Variable",
         "name": "after",
         "variableName": "after"
+      },
+      {
+        "kind": "Literal",
+        "name": "excludeCancelledRepayments",
+        "value": true
       },
       {
         "kind": "Variable",
@@ -241,16 +246,16 @@ return {
     "selections": (v6/*:: as any*/)
   },
   "params": {
-    "cacheID": "1f5bcca560c1d12bf264bfc72a0b3013",
+    "cacheID": "8752687cad8f8c7d2f5e001402d41ee4",
     "id": null,
     "metadata": {},
     "name": "StatementTransferCandidatesQuery",
     "operationKind": "query",
-    "text": "query StatementTransferCandidatesQuery(\n  $householdId: ID!\n  $first: Int\n  $after: String\n) {\n  ledger(householdId: $householdId, first: $first, after: $after) {\n    edges {\n      node {\n        __typename\n        id\n        occurredAt\n        description\n        amountYen\n        ... on LoanTransferLedgerEntry {\n          fromMember {\n            id\n            displayName\n          }\n          toMember {\n            id\n            displayName\n          }\n        }\n        ... on RepaymentTransferLedgerEntry {\n          fromMember {\n            id\n            displayName\n          }\n          toMember {\n            id\n            displayName\n          }\n        }\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n"
+    "text": "query StatementTransferCandidatesQuery(\n  $householdId: ID!\n  $first: Int\n  $after: String\n) {\n  ledger(householdId: $householdId, first: $first, after: $after, excludeCancelledRepayments: true) {\n    edges {\n      node {\n        __typename\n        id\n        occurredAt\n        description\n        amountYen\n        ... on LoanTransferLedgerEntry {\n          fromMember {\n            id\n            displayName\n          }\n          toMember {\n            id\n            displayName\n          }\n        }\n        ... on RepaymentTransferLedgerEntry {\n          fromMember {\n            id\n            displayName\n          }\n          toMember {\n            id\n            displayName\n          }\n        }\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "ad996816e7e2b9e1997a86d3c968815b";
+(node as any).hash = "1b7c443ec46c21d7ec95a8a53afeb331";
 
 export default node;

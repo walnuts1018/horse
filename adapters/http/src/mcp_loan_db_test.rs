@@ -9,7 +9,11 @@ use cross_context_postgres::{
     node_financial_batch::PostgresNodeFinancialBatchQuery,
     settlement_workflow::PostgresSettlementWorkflow,
 };
-use diesel_async::SimpleAsyncConnection;
+use diesel::{
+    QueryableByName, sql_query,
+    sql_types::{BigInt, Uuid as SqlUuid},
+};
+use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_graphql_api::{MutationError, MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
 
 use super::*;
@@ -117,5 +121,109 @@ async fn loan_and_repayment_tools_share_the_web_ledger_and_recheck_outstanding_a
     assert_eq!(after["loans"][0]["principal_yen"], 1000);
     assert_eq!(after["loans"][0]["repaid_yen"], 850);
     assert_eq!(after["loans"][0]["balance_yen"], 150);
+
+    let context = [HouseholdContext {
+        household_id,
+        actor_id: borrower,
+        name: "Test".into(),
+    }];
+    let transfer_tool = async |tool, args: Value| {
+        super::super::transfer_revisions::execute(&pool, &context, tool, args.as_object().cloned())
+            .await
+            .unwrap()
+    };
+    let find = || {
+        transfer_tool(
+            "search_transfers",
+            json!({"household_id": household_id, "kind": "repayment", "amount_yen": 550}),
+        )
+    };
+    let found = find().await.structured_content.unwrap();
+    let original = &found["transfers"][0];
+    assert_eq!(original["editable"], false);
+    assert_eq!(original["cancellable"], true);
+    assert_eq!(original["revision"], 1);
+    let repayment = Uuid::parse_str(original["transfer_id"].as_str().unwrap()).unwrap();
+    #[derive(QueryableByName)]
+    struct Counts {
+        #[diesel(sql_type = BigInt)]
+        original: i64,
+        #[diesel(sql_type = BigInt)]
+        effective: i64,
+    }
+    let settlement_adjustment_counts = async || {
+        let mut conn = pool.get().await.unwrap();
+        let counts = sql_query(
+            "SELECT (SELECT count(*) FROM settlement_adjustments
+                     WHERE household_id = $1 AND source_kind = 'REPAYMENT' AND source_id = $2)
+                    AS original,
+                    (SELECT count(*) FROM current_settlement_adjustments
+                     WHERE household_id = $1 AND source_kind = 'REPAYMENT' AND source_id = $2)
+                    AS effective",
+        )
+        .bind::<SqlUuid, _>(household_id)
+        .bind::<SqlUuid, _>(repayment)
+        .get_result::<Counts>(&mut *conn)
+        .await
+        .unwrap();
+        (counts.original, counts.effective)
+    };
+    assert_eq!(settlement_adjustment_counts().await, (2, 2));
+    let to_cancel = json!({
+        "household_id": household_id,
+        "kind": "repayment",
+        "transfer_id": original["transfer_id"],
+        "expected_revision": 1,
+        "idempotency_key": "wrong-repayment-cancel",
+        "reason": "Registered the wrong repayment",
+    });
+    let recovery = repay(451, "replacement-repayment");
+    let (cancelled, raced) = tokio::join!(
+        transfer_tool("cancel_transfer", to_cancel.clone()),
+        call(borrower, write, recovery.clone()),
+    );
+    let cancelled = cancelled.structured_content.unwrap();
+    assert_eq!(cancelled["transfer"]["state"], "cancelled");
+    assert_eq!(cancelled["transfer"]["amount_yen"], 550);
+    assert_eq!(cancelled["transfer"]["revision"], 2);
+    assert_eq!(cancelled["replayed"], false);
+    assert!(
+        find().await.structured_content.unwrap()["transfers"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    if raced.is_err() {
+        call(borrower, write, recovery.clone()).await.unwrap();
+    }
+    call(borrower, write, recovery).await.unwrap();
+    assert_eq!(balances().await.unwrap()["loans"][0]["balance_yen"], 249);
+    let replay = transfer_tool("cancel_transfer", to_cancel.clone())
+        .await
+        .structured_content
+        .unwrap();
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["transfer"], cancelled["transfer"]);
+    let mut changed_key = to_cancel;
+    changed_key["idempotency_key"] = json!("second-cancellation");
+    assert_eq!(
+        transfer_tool("cancel_transfer", changed_key).await.is_error,
+        Some(true)
+    );
+    assert_eq!(balances().await.unwrap()["loans"][0]["repaid_yen"], 751);
+    assert_eq!(settlement_adjustment_counts().await, (2, 0));
+
+    let search = transfer_tool(
+        "search_transfers",
+        json!({
+            "household_id": household_id, "kind": "repayment",
+            "amount_yen": 550, "include_cancelled": true
+        }),
+    )
+    .await
+    .structured_content
+    .unwrap();
+    assert_eq!(search["transfers"][0]["state"], "cancelled");
+    assert_eq!(search["transfers"][0]["cancellable"], false);
     postgres.terminate().await.unwrap();
 }

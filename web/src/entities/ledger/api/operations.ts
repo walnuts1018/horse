@@ -82,7 +82,12 @@ export const loanBalancesQuery = graphql`
 
 export const statementTransferCandidatesQuery = graphql`
   query StatementTransferCandidatesQuery($householdId: ID!, $first: Int, $after: String) {
-    ledger(householdId: $householdId, first: $first, after: $after) {
+    ledger(
+      householdId: $householdId
+      first: $first
+      after: $after
+      excludeCancelledRepayments: true
+    ) {
       edges {
         node {
           __typename

@@ -227,5 +227,193 @@ async fn existing_refund_and_transfer_links_use_current_observation_and_preserve
         assert_eq!(row.count, expected, "{table}");
     }
     drop(conn);
+
+    let transfer_tool = async |name, args: Value| {
+        super::super::transfer_revisions::execute(&pool, &scopes, name, args.as_object().cloned())
+            .await
+            .unwrap()
+    };
+    let repayment_id = Uuid::from_u128(0x32);
+    let cancel = json!({
+        "household_id":household_id, "kind":"repayment", "transfer_id":repayment_id,
+        "expected_revision":1, "reason":"Wrong repayment record",
+        "idempotency_key":"bank-repayment-cancellation"
+    });
+    assert_eq!(
+        transfer_tool("cancel_transfer", cancel.clone())
+            .await
+            .is_error,
+        Some(true)
+    );
+
+    let account_page = async |account, cursor, limit| {
+        bookkeeping_postgres::account_balance_analysis::account_balance_analysis_for_period(
+            &pool,
+            household_id,
+            Uuid::from_u128(account),
+            "2026-10-01T00:00:00Z".parse().unwrap(),
+            "2026-11-01T00:00:00Z".parse().unwrap(),
+            cursor,
+            limit,
+        )
+        .await
+        .unwrap()
+    };
+    let account_history = async |account| account_page(account, None, 10).await;
+    let loan_balance = async || {
+        let rows = bookkeeping_postgres::loan_balance_query::list(&pool, household_id)
+            .await
+            .unwrap();
+        let [row] = rows.as_slice() else {
+            panic!("expected one loan")
+        };
+        row.balance_yen
+    };
+    assert_eq!(loan_balance().await, 400);
+    assert_eq!(account_history(0x41).await.closing_balance_yen, -400);
+    assert_eq!(account_history(0x42).await.closing_balance_yen, 400);
+
+    let linked = here(
+        "list_unmatched_observations",
+        json!({"household_id":household_id, "state":"linked", "limit":25}),
+    )
+    .await
+    .unwrap()
+    .structured_content
+    .unwrap();
+    let unlink = json!({
+        "household_id":household_id,
+        "observation_id":Uuid::from_u128(0x174),
+        "expected_version":listed_version(&linked, 0x174),
+        "transfer_id":repayment_id,
+    });
+    let mut wrong_target = unlink.clone();
+    wrong_target["transfer_id"] = json!(Uuid::from_u128(0x31));
+    assert!(here("unlink_observation", wrong_target).await.is_err());
+    let released = here("unlink_observation", unlink)
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(released["linked_entity_id"], Value::Null);
+    assert_eq!(loan_balance().await, 400);
+    assert_eq!(account_history(0x42).await.closing_balance_yen, 400);
+
+    let candidate_page = async |cursor: Option<String>| {
+        targets(
+            &schema,
+            &pool,
+            &actor,
+            &scopes,
+            json!({
+                "household_id":household_id,"observation_id":Uuid::from_u128(0x174),
+                "expected_version":released["version"],"target_kind":"loan_or_repayment",
+                "limit":1,"cursor":cursor,
+            })
+            .as_object()
+            .cloned(),
+        )
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap()
+    };
+    let before_cancellation = candidate_page(None).await;
+    assert_eq!(
+        before_cancellation["targets"][0]["ledger_entry_id"],
+        repayment.as_str()
+    );
+    let old_cursor = before_cancellation["page_info"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let cancelled = transfer_tool("cancel_transfer", cancel.clone())
+        .await
+        .structured_content
+        .unwrap();
+    assert_eq!(cancelled["transfer"]["state"], "cancelled");
+    assert_eq!(loan_balance().await, 700);
+    let source = account_history(0x41).await;
+    let destination = account_history(0x42).await;
+    assert_eq!(source.closing_balance_yen, -700);
+    assert_eq!(destination.closing_balance_yen, 700);
+    for (account, original_balance, expected) in [(source, -400, -300), (destination, 400, 300)] {
+        let mut reversals = account
+            .changes
+            .iter()
+            .filter(|change| change.source_kind == "REPAYMENT_CANCELLATION");
+        let reversal = reversals.next().unwrap();
+        assert_eq!(reversal.amount_yen, expected);
+        assert_eq!(reversal.source_id, repayment_id);
+        assert_eq!(reversal.description, "返済の取消");
+        let original = account
+            .changes
+            .iter()
+            .find(|change| change.source_kind == "TRANSFER" && change.source_id == repayment_id)
+            .unwrap();
+        assert_eq!(original.occurred_at, reversal.occurred_at);
+        assert!(original.journal_id > reversal.journal_id);
+        assert_eq!(original.balance_yen, original_balance);
+        assert_eq!(reversal.balance_yen, original_balance + expected);
+        let paged = account_page(account.account_id.as_u128(), Some(reversal.journal_id), 1).await;
+        assert_eq!(paged.changes[0].journal_id, original.journal_id);
+        assert!(reversals.next().is_none());
+    }
+    assert_eq!(
+        transfer_tool("cancel_transfer", cancel)
+            .await
+            .structured_content
+            .unwrap()["replayed"],
+        true,
+    );
+    assert_eq!(account_history(0x42).await.closing_balance_yen, 700);
+
+    let rows = unmatched().await;
+    let relink = link(&rows, 0x174, transfer_target(repayment.as_str(), 0x41));
+    assert!(here("link_observation", relink).await.is_err());
+    let mut conn = pool.get().await.unwrap();
+    let history = sql_query(
+        "SELECT count(*) AS count FROM source_observation_actions
+         WHERE transfer_id = '00000000-0000-0000-0000-000000000032' AND action = 'unlink'",
+    )
+    .get_result::<Count>(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(history.count, 1);
+    let reversals = sql_query(
+        "SELECT count(*) AS count FROM journals WHERE source_kind = 'REPAYMENT_CANCELLATION'",
+    )
+    .get_result::<Count>(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(reversals.count, 1);
+
+    conn.batch_execute(
+        "INSERT INTO journals (id, household_id, source_kind, source_id, occurred_at, created_by, idempotency_key)
+         VALUES ('00000000-0000-0000-0000-000000000024','00000000-0000-0000-0000-000000000001',
+                 'TRANSFER','00000000-0000-0000-0000-000000000033','2026-10-17T04:00:00Z',
+                 '00000000-0000-0000-0000-000000000002','candidate-page-non-loan');
+         INSERT INTO transfers (id,household_id,journal_id,from_member_id,to_member_id,kind,amount_yen,description,created_by,review_status)
+         SELECT source_id,household_id,id,created_by,'00000000-0000-0000-0000-000000000003',
+                'GIFT',42,'Unrelated gift',created_by,'confirmed' FROM journals WHERE id='00000000-0000-0000-0000-000000000024';
+         INSERT INTO ledger_entries (id,household_id,journal_id,source_kind,source_id,occurred_at,description,amount_yen,from_member_id)
+         SELECT '00000000-0000-0000-0000-000000000053',household_id,id,source_kind,source_id,occurred_at,
+                'Unrelated gift',42,created_by FROM journals WHERE id='00000000-0000-0000-0000-000000000024';",
+    ).await.unwrap();
+    drop(conn);
+    let first = candidate_page(None).await;
+    assert!(first["targets"].as_array().unwrap().is_empty());
+    assert_eq!(first["page_info"]["has_next_page"], true);
+    assert_eq!(candidate_page(Some(old_cursor)).await, first);
+    let next = candidate_page(Some(
+        first["page_info"]["next_cursor"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    ))
+    .await;
+    assert_eq!(next["targets"][0]["ledger_entry_id"], loan.as_str());
+    assert_eq!(next["page_info"]["has_next_page"], false);
     postgres.terminate().await.unwrap();
 }

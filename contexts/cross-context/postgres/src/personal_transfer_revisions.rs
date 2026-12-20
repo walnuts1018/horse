@@ -19,6 +19,8 @@ pub enum Error {
     Conflict,
     ClosedPeriod,
     Unsupported,
+    Matched,
+    InvalidJournal,
     Database(diesel::result::Error),
     Pool(String),
 }
@@ -33,6 +35,7 @@ impl From<diesel::result::Error> for Error {
 pub enum Kind {
     Gift,
     Settlement,
+    Repayment,
 }
 
 impl Kind {
@@ -40,6 +43,7 @@ impl Kind {
         match self {
             Self::Gift => "GIFT",
             Self::Settlement => "ADVANCE",
+            Self::Repayment => "REPAYMENT",
         }
     }
 }
@@ -68,6 +72,12 @@ pub struct PersonalTransfer {
     pub description: String,
     #[diesel(sql_type = Bool)]
     pub editable: bool,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    pub loan_id: Option<Uuid>,
+    #[diesel(sql_type = Bool)]
+    pub matched: bool,
+    #[diesel(sql_type = Bool)]
+    pub account_backed: bool,
 }
 
 pub struct Search {
@@ -84,7 +94,7 @@ pub struct Search {
     pub limit: i64,
 }
 
-const FIELDS: &str = "id, original_kind, kind, revision, state, from_member_id, to_member_id, amount_yen, occurred_at, description, editable";
+const FIELDS: &str = "id, original_kind, kind, revision, state, from_member_id, to_member_id, amount_yen, occurred_at, description, editable, loan_id, matched, account_backed";
 
 pub async fn search(pool: &PgPool, query: Search) -> Result<Vec<PersonalTransfer>, Error> {
     if !(1..=101).contains(&query.limit)
@@ -112,7 +122,7 @@ pub async fn search(pool: &PgPool, query: Search) -> Result<Vec<PersonalTransfer
             authorize(role.as_deref(), Operation::FinancialData).map_err(|_| Error::NotFound)?;
             let (before_at, before_id) = query.before.unzip();
             Ok(sql_query(format!(
-                "SELECT {FIELDS} FROM current_personal_transfers
+                "SELECT {FIELDS} FROM current_financial_transfers
              WHERE household_id = $1 AND original_kind = $2 AND ($3 OR state = 'active')
                AND ($4 IS NULL OR from_member_id = $4)
                AND ($5 IS NULL OR to_member_id = $5)
@@ -191,7 +201,8 @@ pub async fn revise(pool: &PgPool, mut command: Revise) -> Result<RevisionResult
     }
     if let Change::Update(update) = &mut command.change {
         update.description = update.description.trim().to_owned();
-        if !(1..=bookkeeping_domain::MAX_YEN).contains(&update.amount_yen)
+        if matches!(update.kind, Kind::Repayment)
+            || !(1..=bookkeeping_domain::MAX_YEN).contains(&update.amount_yen)
             || !valid_text(&update.description)
             || update.from_member_id == update.to_member_id
             || update.occurred_at > Utc::now()
@@ -240,7 +251,8 @@ async fn revise_in_transaction(
     let prior = sql_query(
         "SELECT r.transfer_id AS id, t.kind AS original_kind, r.kind, r.revision, r.state,
                 r.from_member_id, r.to_member_id, r.amount_yen, r.occurred_at, r.description,
-                true AS editable, r.recorded_by_member_id, r.reason
+                true AS editable, t.loan_id, false AS matched, false AS account_backed,
+                r.recorded_by_member_id, r.reason
          FROM personal_transfer_revisions r JOIN transfers t ON t.household_id = r.household_id AND t.id = r.transfer_id
          WHERE r.household_id = $1 AND r.idempotency_key = $2",
     )
@@ -273,10 +285,19 @@ async fn revise_in_transaction(
     if current.revision != command.expected_revision || current.state != "active" {
         return Err(Error::Conflict);
     }
+    if current.original_kind == "REPAYMENT" && !matches!(command.change, Change::Cancel) {
+        return Err(Error::Unsupported);
+    }
+    if current.matched {
+        return Err(Error::Matched);
+    }
     if !current.editable {
         return Err(Error::Unsupported);
     }
     ensure_open_date(conn, command.household_id, current.occurred_at).await?;
+    if current.original_kind == "REPAYMENT" && current.account_backed {
+        reverse_repayment_journal(conn, &command, current.occurred_at).await?;
+    }
     let (kind, from_member_id, to_member_id, amount_yen, occurred_at, description, event_type) =
         match command.change {
             Change::Update(update) => {
@@ -348,13 +369,43 @@ async fn revise_in_transaction(
     })
 }
 
+async fn reverse_repayment_journal(
+    conn: &mut AsyncPgConnection,
+    command: &Revise,
+    occurred_at: DateTime<Utc>,
+) -> Result<(), Error> {
+    use crate::journal_reversal::{self, Reversal};
+    use bookkeeping_domain::JournalSourceKind;
+
+    journal_reversal::reverse(
+        conn,
+        Reversal {
+            household_id: command.household_id,
+            source_id: command.transfer_id,
+            actor_id: command.actor_id,
+            occurred_at,
+            now: Utc::now(),
+            original_kind: JournalSourceKind::Transfer,
+            reversal_kind: JournalSourceKind::RepaymentCancellation,
+        },
+    )
+    .await
+    .map_err(|error| match error {
+        journal_reversal::Error::Database(error) => Error::Database(error),
+        journal_reversal::Error::InvalidOriginal | journal_reversal::Error::Unbalanced => {
+            Error::InvalidJournal
+        }
+    })?;
+    Ok(())
+}
+
 async fn load_current(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
     transfer_id: Uuid,
 ) -> Result<PersonalTransfer, Error> {
     sql_query(format!(
-        "SELECT {FIELDS} FROM current_personal_transfers WHERE household_id = $1 AND id = $2",
+        "SELECT {FIELDS} FROM current_financial_transfers WHERE household_id = $1 AND id = $2",
     ))
     .bind::<SqlUuid, _>(household_id)
     .bind::<SqlUuid, _>(transfer_id)

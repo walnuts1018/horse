@@ -12,11 +12,12 @@ pub enum JournalSourceKind {
     Funding,
     Purchase,
     PurchaseReviewRejection,
+    RepaymentCancellation,
     Transfer,
 }
 
 impl JournalSourceKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AccountIncome,
         Self::AccountMovement,
         Self::AccountOpeningBalance,
@@ -24,6 +25,7 @@ impl JournalSourceKind {
         Self::Funding,
         Self::Purchase,
         Self::PurchaseReviewRejection,
+        Self::RepaymentCancellation,
         Self::Transfer,
     ];
 
@@ -36,6 +38,7 @@ impl JournalSourceKind {
             Self::Funding => "FUNDING",
             Self::Purchase => "PURCHASE",
             Self::PurchaseReviewRejection => "PURCHASE_REVIEW_REJECTION",
+            Self::RepaymentCancellation => "REPAYMENT_CANCELLATION",
             Self::Transfer => "TRANSFER",
         }
     }

@@ -1965,6 +1965,7 @@ dependencies = [
  "evidence-domain",
  "horse-household-change",
  "horse-postgres-common",
+ "household-postgres",
  "serde_json",
  "uuid",
 ]

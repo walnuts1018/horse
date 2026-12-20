@@ -17,6 +17,7 @@ pub struct LedgerQuery {
     pub before: Option<LedgerCursor>,
     pub first: Option<i32>,
     pub last: Option<i32>,
+    pub exclude_cancelled_repayments: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -34,11 +34,16 @@ fn tool(name: &'static str) -> Tool {
     let member = json!({"type":"string","minLength":1,"maxLength":100,"description":"Household member UUID or Member ID."});
     let timestamp = json!({"type":"string","format":"date-time","description":"Actual date and time with an explicit timezone."});
     let amount = json!({"type":"integer","minimum":1,"maximum":bookkeeping_domain::MAX_YEN});
+    let kinds: &[&str] = if name == UPDATE {
+        &["shared_deposit", "gift", "settlement_transfer"]
+    } else {
+        &["shared_deposit", "gift", "settlement_transfer", "repayment"]
+    };
     let mut properties = Map::from_iter([
         ("household_id".into(), uuid.clone()),
         (
             "kind".into(),
-            json!({"type":"string","enum":["shared_deposit","gift","settlement_transfer"],"description":"Original record kind; use the kind returned by search_transfers. Older personal_transfer records may appear as gift."}),
+            json!({"type":"string","enum":kinds,"description":"Original record kind; use the kind returned by search_transfers. Older personal_transfer records may appear as gift."}),
         ),
     ]);
     let mut required = vec!["household_id", "kind"];
@@ -54,7 +59,7 @@ fn tool(name: &'static str) -> Tool {
                 ("limit".into(), json!({"type":"integer","minimum":1,"maximum":100,"default":50})),
                 ("cursor".into(), json!({"type":"object","required":["occurred_at","transfer_id"],"properties":{"occurred_at":{"type":"string","format":"date-time"},"transfer_id":uuid},"additionalProperties":false})),
             ]);
-            "Find recorded direct shared deposits, gifts, or settlement transfers in one household. The original kind identifies the record; effective_kind is its current settlement treatment. No prior gift is inferred to be a settlement transfer. Dates use an inclusive from and exclusive before. Pass next_cursor unchanged with the same filters to continue."
+            "Find recorded direct shared deposits, gifts, settlement transfers, or loan repayments in one household. The original kind identifies the record; effective_kind is its current settlement treatment. No prior gift is inferred to be a settlement transfer. Dates use an inclusive from and exclusive before. Pass next_cursor unchanged with the same filters to continue."
         }
         UPDATE | CANCEL => {
             properties.extend([
@@ -81,7 +86,7 @@ fn tool(name: &'static str) -> Tool {
                 required.extend(["from_member_id", "amount_yen", "occurred_at"]);
                 "Correct a recorded transfer, including changing an old gift to a settlement transfer. For gifts and settlements provide to_member_id and new_kind. Locate the exact record and revision with search_transfers and confirm the full replacement with the user. Does not change the original journal or move money."
             } else {
-                "Cancel an erroneous recorded transfer without erasing its history or original journal. Locate the exact record and revision with search_transfers and confirm with the user. Does not refund or move money."
+                "Cancel an erroneous recorded transfer or loan repayment without erasing the original journal. Unlink any matched statement line first. A cancelled repayment restores the outstanding loan balance and reverses any linked account entries. Locate the exact record and revision with search_transfers and confirm with the user. Does not refund or move money."
             }
         }
         _ => unreachable!(),
@@ -112,6 +117,7 @@ enum Kind {
     SharedDeposit,
     Gift,
     SettlementTransfer,
+    Repayment,
 }
 
 impl Kind {
@@ -120,6 +126,7 @@ impl Kind {
             Self::SharedDeposit => None,
             Self::Gift => Some(personal::Kind::Gift),
             Self::SettlementTransfer => Some(personal::Kind::Settlement),
+            Self::Repayment => Some(personal::Kind::Repayment),
         }
     }
 }
@@ -411,6 +418,7 @@ fn personal_transfer(value: &personal::PersonalTransfer) -> Value {
     let name = |kind: &str| match kind {
         "GIFT" => "gift",
         "ADVANCE" => "settlement_transfer",
+        "REPAYMENT" => "repayment",
         _ => "unknown",
     };
     json!({
@@ -419,7 +427,10 @@ fn personal_transfer(value: &personal::PersonalTransfer) -> Value {
         "transfer_id":value.id,
         "revision":value.revision,
         "state":value.state,
-        "editable":value.editable && value.state == "active",
+        "editable":value.editable && value.state == "active" && value.original_kind != "REPAYMENT",
+        "cancellable":value.editable && value.state == "active",
+        "matched":value.matched,
+        "loan_id":value.loan_id,
         "from_member_id":value.from_member_id,
         "to_member_id":value.to_member_id,
         "amount_yen":value.amount_yen,
@@ -436,6 +447,16 @@ fn personal_failure(error: personal::Error) -> CallToolResult {
         personal::Error::ClosedPeriod => Error::ClosedPeriod,
         personal::Error::Database(error) => Error::Database(error),
         personal::Error::Pool(error) => Error::Pool(error),
+        personal::Error::Matched => {
+            return CallToolResult::error(vec![ContentBlock::text(
+                "matched: Unlink the reconciled statement line before trying to cancel the repayment.",
+            )]);
+        }
+        personal::Error::InvalidJournal => {
+            return CallToolResult::error(vec![ContentBlock::text(
+                "invalid_journal: The original repayment journal is missing or unbalanced and cannot be reversed.",
+            )]);
+        }
         personal::Error::Unsupported => {
             return CallToolResult::error(vec![ContentBlock::text(
                 "unsupported: This transfer is linked to an account or pool, or is not a normally confirmed transfer. Its journal cannot be revised here.",

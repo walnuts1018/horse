@@ -64,7 +64,9 @@ export function ReviewedObservations({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           observation_id: target.observation_id,
-          purchase_id: target.linked_entity_id,
+          ...(target.linked_entity_kind === "transfer"
+            ? { transfer_id: target.linked_entity_id }
+            : { purchase_id: target.linked_entity_id }),
           expected_version: target.version,
         }),
       });
@@ -116,18 +118,19 @@ export function ReviewedObservations({
           </div>
           <div className="purchase-meta">
             {entry.amount_yen !== null && <b>{formatYen(entry.amount_yen)}</b>}
-            {entry.linked_entity_kind === "purchase" && entry.linked_entity_id && (
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => {
-                  setSaveError("");
-                  setTarget(entry);
-                }}
-              >
-                未照合に戻す
-              </button>
-            )}
+            {(entry.linked_entity_kind === "purchase" || entry.linked_entity_kind === "transfer") &&
+              entry.linked_entity_id && (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    setSaveError("");
+                    setTarget(entry);
+                  }}
+                >
+                  未照合に戻す
+                </button>
+              )}
           </div>
         </div>
       ))}
@@ -147,7 +150,11 @@ export function ReviewedObservations({
           if (!open && !saving) setTarget(null);
         }}
         title="この明細を未照合に戻しますか？"
-        description="会計と添付ファイルは削除されません。この明細と会計の関連だけを解除します。"
+        description={
+          target?.linked_entity_kind === "transfer"
+            ? "入出金の記録は残ります。"
+            : "会計と添付ファイルは削除されません。"
+        }
         confirmLabel="未照合に戻す"
         confirmDisabled={saving}
         cancelDisabled={saving}

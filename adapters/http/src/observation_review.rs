@@ -33,7 +33,8 @@ pub(super) struct Page {
 #[serde(deny_unknown_fields)]
 pub(super) struct Unlink {
     observation_id: Uuid,
-    purchase_id: Uuid,
+    purchase_id: Option<Uuid>,
+    transfer_id: Option<Uuid>,
     expected_version: String,
 }
 
@@ -72,6 +73,11 @@ pub(super) async fn unlink(
         member_id: principal.member_id,
         subject: &principal.subject,
     };
+    let action = match (form.purchase_id, form.transfer_id) {
+        (Some(purchase), None) => Action::Unlink(purchase),
+        (None, Some(transfer)) => Action::UnlinkTransfer(transfer),
+        _ => return with_no_store(StatusCode::BAD_REQUEST.into_response()),
+    };
     respond(
         storage::change_observation(
             &state.pool,
@@ -80,7 +86,7 @@ pub(super) async fn unlink(
                 observation_id: form.observation_id,
                 expected_version: form.expected_version,
                 agent_name: None,
-                action: Action::Unlink(form.purchase_id),
+                action,
             },
         )
         .await,

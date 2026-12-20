@@ -705,6 +705,7 @@ pub async fn list_by_state(
 pub enum Action {
     Link(Uuid),
     Unlink(Uuid),
+    UnlinkTransfer(Uuid),
     Ignore(String),
 }
 
@@ -728,14 +729,20 @@ pub async fn change_observation(
 ) -> Result<Value, Error> {
     let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
     conn.transaction::<_, Error, _>(async move |conn| {
-        authorize(conn, &principal).await?;
         let household = principal.household_id;
+        if matches!(&change.action, Action::UnlinkTransfer(_))
+            && !household_postgres::household_access::lock_household_for_update(conn, household)
+                .await?
+        {
+            return Err(Error::NotFound);
+        }
+        authorize(conn, &principal).await?;
         let id = change.observation_id;
         let purchase_revision = match &change.action {
             Action::Link(purchase) | Action::Unlink(purchase) => {
                 Some(lock_purchase(conn, household, *purchase).await?)
             }
-            Action::Ignore(_) => None,
+            Action::UnlinkTransfer(_) | Action::Ignore(_) => None,
         };
         // Webの紐付けとファイル削除が先に取るロックと順番を揃え、証憑削除や再紐付けの途中で明細を変更しない。
         let parent = sql_query(
@@ -760,7 +767,7 @@ pub async fn change_observation(
         }
         let mut previous_links = json!([]);
         let action_id = Uuid::now_v7();
-        let (action, purchase, reason) = match change.action {
+        let (action, purchase, transfer, reason) = match change.action {
             Action::Link(purchase) => {
                 if current.confirmation_id.is_some() {
                     if current.linked_entity_kind.as_deref() == Some("purchase")
@@ -812,27 +819,12 @@ pub async fn change_observation(
                     "evidence.group_linked",
                 )
                 .await?;
-                ("link", Some(purchase), None)
+                ("link", Some(purchase), None, None)
             }
             Action::Unlink(purchase) => {
-                let confirmation = current.confirmation_id.filter(|_| {
-                    current.linked_entity_kind.as_deref() == Some("purchase")
-                        && current.linked_entity_id == Some(purchase)
-                });
-                let confirmation = confirmation.ok_or(Error::Conflict)?;
+                let confirmation = current_confirmation(&current, "purchase", purchase)?;
                 let purchase_revision = purchase_revision.ok_or(Error::Conflict)?;
-                let changed = sql_query(
-                    "UPDATE source_confirmations
-                     SET status = 'revoked'
-                     WHERE household_id = $1 AND id = $2 AND status = 'confirmed'",
-                )
-                .bind::<SqlUuid, _>(household)
-                .bind::<SqlUuid, _>(confirmation)
-                .execute(conn)
-                .await?;
-                if changed != 1 {
-                    return Err(Error::Conflict);
-                }
+                revoke_confirmation(conn, household, confirmation).await?;
                 previous_links = sql_query(
                     "WITH removed AS (
                          DELETE FROM evidence_links e
@@ -857,20 +849,35 @@ pub async fn change_observation(
                     "evidence.group_unlinked",
                 )
                 .await?;
-                ("unlink", Some(purchase), None)
+                ("unlink", Some(purchase), None, None)
+            }
+            Action::UnlinkTransfer(transfer) => {
+                let confirmation = current_confirmation(&current, "transfer", transfer)?;
+                sql_query(
+                    "SELECT id FROM transfers
+                     WHERE household_id = $1 AND id = $2 AND kind IN ('LOAN', 'REPAYMENT')
+                     FOR UPDATE",
+                )
+                .bind::<SqlUuid, _>(household)
+                .bind::<SqlUuid, _>(transfer)
+                .get_result::<IdRow>(conn)
+                .await?;
+                revoke_confirmation(conn, household, confirmation).await?;
+                previous_links = json!([{"confirmation_id":confirmation}]);
+                ("unlink", None, Some(transfer), None)
             }
             Action::Ignore(reason) => {
                 if current.confirmation_id.is_some() {
                     return Err(Error::Conflict);
                 }
-                ("ignore", None, Some(reason))
+                ("ignore", None, None, Some(reason))
             }
         };
         sql_query(
             "INSERT INTO source_observation_actions
                (id, household_id, document_id, observation_id, actor_id, action, purchase_id,
-                reason, agent_name, previous_links)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                transfer_id, reason, agent_name, previous_links)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind::<SqlUuid, _>(action_id)
         .bind::<SqlUuid, _>(household)
@@ -879,6 +886,7 @@ pub async fn change_observation(
         .bind::<SqlUuid, _>(principal.member_id)
         .bind::<Text, _>(action)
         .bind::<Nullable<SqlUuid>, _>(purchase)
+        .bind::<Nullable<SqlUuid>, _>(transfer)
         .bind::<Nullable<Text>, _>(reason)
         .bind::<Nullable<Text>, _>(change.agent_name)
         .bind::<Jsonb, _>(previous_links)
@@ -887,6 +895,35 @@ pub async fn change_observation(
         Ok(observation(conn, household, id).await?.value())
     })
     .await
+}
+
+fn current_confirmation(current: &Observation, kind: &str, id: Uuid) -> Result<Uuid, Error> {
+    current
+        .confirmation_id
+        .filter(|_| {
+            current.linked_entity_kind.as_deref() == Some(kind)
+                && current.linked_entity_id == Some(id)
+        })
+        .ok_or(Error::Conflict)
+}
+
+async fn revoke_confirmation(
+    conn: &mut AsyncPgConnection,
+    household: Uuid,
+    confirmation: Uuid,
+) -> Result<(), Error> {
+    let changed = sql_query(
+        "UPDATE source_confirmations SET status = 'revoked'
+         WHERE household_id = $1 AND id = $2 AND status = 'confirmed'",
+    )
+    .bind::<SqlUuid, _>(household)
+    .bind::<SqlUuid, _>(confirmation)
+    .execute(conn)
+    .await?;
+    if changed != 1 {
+        return Err(Error::Conflict);
+    }
+    Ok(())
 }
 
 #[derive(QueryableByName)]

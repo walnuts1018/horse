@@ -136,6 +136,27 @@ pub async fn link_statement_transfer_in_transaction(
         .await
         .optional()?
         .ok_or(StatementTransferPersistenceError::TransferNotFound)?;
+    if transfer.2 == "REPAYMENT" {
+        #[derive(diesel::QueryableByName)]
+        struct RepaymentState {
+            #[diesel(sql_type = diesel::sql_types::Bool)]
+            active: bool,
+        }
+
+        let state = diesel::sql_query(
+            "SELECT EXISTS (
+                 SELECT 1 FROM current_financial_transfers
+                 WHERE household_id = $1 AND id = $2 AND state = 'active'
+             ) AS active",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(household_id)
+        .bind::<diesel::sql_types::Uuid, _>(transfer.0)
+        .get_result::<RepaymentState>(conn)
+        .await?;
+        if !state.active {
+            return Err(StatementTransferPersistenceError::TransferNotFound);
+        }
+    }
     if transfer.1 != ledger.2 || transfer.3 != ledger.4 {
         return Err(StatementTransferPersistenceError::StatementDoesNotMatchTransfer);
     }

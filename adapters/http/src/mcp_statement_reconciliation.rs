@@ -64,7 +64,7 @@ const REFUND_CANDIDATES: &str = "query($household:ID!,$document:ID!,$line:String
 }";
 
 const LOAN_CANDIDATES: &str = "query($household:ID!,$first:Int!,$after:String) {
-    page:ledger(householdId:$household,first:$first,after:$after) {
+    page:ledger(householdId:$household,first:$first,after:$after,excludeCancelledRepayments:true) {
         edges { node {
             __typename ledger_entry_id:id occurred_at:occurredAt amount_yen:amountYen description
             ... on LoanTransferLedgerEntry { from_member:fromMember { id display_name:displayName } to_member:toMember { id display_name:displayName } }

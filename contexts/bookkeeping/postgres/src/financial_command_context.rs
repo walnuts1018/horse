@@ -161,15 +161,10 @@ pub async fn load_repayment_command_context_with_conn(
         .optional()?
         .ok_or(FinancialCommandContextError::LoanNotFound)?;
     let (lender_id, borrower_id, principal) = loan_row;
-    let repayments = public::transfers::table
-        .filter(public::transfers::household_id.eq(household_id))
-        .filter(public::transfers::loan_id.eq(Some(loan_id)))
-        .filter(public::transfers::kind.eq("REPAYMENT"))
-        .select(public::transfers::amount_yen)
-        .load::<i64>(&mut *conn)
-        .await?;
-    let repaid = repayments.into_iter().try_fold(0_i64, |sum, amount| {
-        sum.checked_add(amount)
+    let repayments =
+        crate::loan_balance_query::active_repayments(conn, household_id, &[loan_id]).await?;
+    let repaid = repayments.into_iter().try_fold(0_i64, |sum, repayment| {
+        sum.checked_add(repayment.amount_yen)
             .ok_or(FinancialCommandContextError::InvalidLoan)
     })?;
     let principal =

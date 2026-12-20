@@ -251,7 +251,8 @@ export function SettlementPage({
         onFilter={setActivityFilter}
         search={activitySearch}
         onSearch={setActivitySearch}
-        onRevised={(action) => {
+        onRevised={(action, entry) => {
+          if (entry.kind === "REPAYMENT") loanState.onTransferRecorded();
           setSuccess(
             action === "cancel" ? "入出金の記録を取り消しました。" : "入出金を変更しました。",
           );

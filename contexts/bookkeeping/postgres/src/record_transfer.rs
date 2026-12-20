@@ -1030,15 +1030,10 @@ async fn validate_repayment(
     if expected_borrower != borrower_id || expected_lender != lender_id {
         return Err(RecordTransferPersistenceError::LoanDirectionMismatch);
     }
-    let repayments = transfers::transfers
-        .filter(transfers::household_id.eq(household_id))
-        .filter(transfers::loan_id.eq(Some(loan_id)))
-        .filter(transfers::kind.eq(TransferKind::Repayment.as_str()))
-        .select(transfers::amount_yen)
-        .load::<i64>(conn)
-        .await?;
-    let repaid = repayments.into_iter().try_fold(0_i64, |sum, value| {
-        sum.checked_add(value)
+    let repayments =
+        crate::loan_balance_query::active_repayments(conn, household_id, &[loan_id]).await?;
+    let repaid = repayments.into_iter().try_fold(0_i64, |sum, repayment| {
+        sum.checked_add(repayment.amount_yen)
             .ok_or(RecordTransferPersistenceError::RepaymentExceedsOutstanding)
     })?;
     if repaid > principal || amount > principal - repaid {

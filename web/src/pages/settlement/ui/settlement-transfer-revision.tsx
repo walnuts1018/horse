@@ -191,9 +191,11 @@ export function SettlementTransferRevision({
             {!cancelling && <p>{next}</p>}
             {cancelling ? (
               <p>
-                {entry.affectsSettlement
-                  ? "この記録を精算から除きます。"
-                  : "この記録を取り消します。"}{" "}
+                {entry.kind === "REPAYMENT"
+                  ? "取り消した金額を貸付残高に戻します。"
+                  : entry.affectsSettlement
+                    ? "この記録を精算から除きます。"
+                    : "この記録を取り消します。"}{" "}
                 実際の入出金は行われません。
               </p>
             ) : settlementChanged && (entry.affectsSettlement || kind === "settlement_transfer") ? (

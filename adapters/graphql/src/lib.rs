@@ -686,6 +686,7 @@ impl QueryRoot {
         purchases_query::graphql_purchases(ctx, filter, after, before, first, last).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn ledger(
         &self,
         ctx: &Context<'_>,
@@ -694,8 +695,18 @@ impl QueryRoot {
         before: Option<String>,
         first: Option<i32>,
         last: Option<i32>,
+        #[graphql(default)] exclude_cancelled_repayments: bool,
     ) -> Result<ledger_query::LedgerConnection> {
-        ledger_query::graphql_ledger(ctx, household_id, after, before, first, last).await
+        ledger_query::graphql_ledger(
+            ctx,
+            household_id,
+            after,
+            before,
+            first,
+            last,
+            exclude_cancelled_repayments,
+        )
+        .await
     }
 
     async fn statement_refund_corrections(

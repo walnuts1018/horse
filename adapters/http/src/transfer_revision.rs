@@ -41,6 +41,18 @@ enum Action {
     Cancel,
 }
 
+enum RevisionFailure {
+    Transfer(deposits::Error),
+    Matched,
+    InvalidJournal,
+}
+
+impl From<deposits::Error> for RevisionFailure {
+    fn from(error: deposits::Error) -> Self {
+        Self::Transfer(error)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Input {
@@ -81,7 +93,7 @@ pub(super) async fn apply(
                 Some(update) => {
                     if !matches!(update.kind, Kind::SharedDeposit) || update.to_member_id.is_some()
                     {
-                        return Err(deposits::Error::InvalidInput);
+                        return Err(deposits::Error::InvalidInput.into());
                     }
                     deposits::Change::Update(deposits::Replacement {
                         member_id: member(&update.from_member_id)?,
@@ -112,7 +124,7 @@ pub(super) async fn apply(
                     kind: match update.kind {
                         Kind::Gift => personal::Kind::Gift,
                         Kind::SettlementTransfer => personal::Kind::Settlement,
-                        Kind::SharedDeposit => return Err(deposits::Error::InvalidInput),
+                        Kind::SharedDeposit => return Err(deposits::Error::InvalidInput.into()),
                     },
                     from_member_id: member(&update.from_member_id)?,
                     to_member_id: update
@@ -141,14 +153,16 @@ pub(super) async fn apply(
             )
             .await
             .map_err(|error| match error {
-                personal::Error::InvalidInput => deposits::Error::InvalidInput,
-                personal::Error::NotFound => deposits::Error::NotFound,
+                personal::Error::Matched => RevisionFailure::Matched,
+                personal::Error::InvalidJournal => RevisionFailure::InvalidJournal,
+                personal::Error::InvalidInput => deposits::Error::InvalidInput.into(),
+                personal::Error::NotFound => deposits::Error::NotFound.into(),
                 personal::Error::Conflict | personal::Error::Unsupported => {
-                    deposits::Error::Conflict
+                    deposits::Error::Conflict.into()
                 }
-                personal::Error::ClosedPeriod => deposits::Error::ClosedPeriod,
-                personal::Error::Database(error) => deposits::Error::Database(error),
-                personal::Error::Pool(error) => deposits::Error::Pool(error),
+                personal::Error::ClosedPeriod => deposits::Error::ClosedPeriod.into(),
+                personal::Error::Database(error) => deposits::Error::Database(error).into(),
+                personal::Error::Pool(error) => deposits::Error::Pool(error).into(),
             })?;
             Ok(result.transfer.revision)
         }
@@ -160,7 +174,15 @@ pub(super) async fn apply(
             Json(json!({"revision": revision})),
         )
             .into_response(),
-        Err(error) => failure(error),
+        Err(RevisionFailure::Transfer(error)) => failure(error),
+        Err(RevisionFailure::Matched) => revision_error(
+            StatusCode::CONFLICT,
+            "確認画面で対応する明細を未照合に戻してから、返済を取り消してください。",
+        ),
+        Err(RevisionFailure::InvalidJournal) => revision_error(
+            StatusCode::CONFLICT,
+            "元の口座仕訳を確認できないため、返済を取り消せません。",
+        ),
     }
 }
 
@@ -188,6 +210,10 @@ fn failure(error: deposits::Error) -> Response {
             )
         }
     };
+    revision_error(status, message)
+}
+
+fn revision_error(status: StatusCode, message: &str) -> Response {
     (
         status,
         [(header::CACHE_CONTROL, "no-store")],

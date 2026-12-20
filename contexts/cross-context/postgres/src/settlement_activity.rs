@@ -32,7 +32,7 @@ WITH activity (id, source, kind, occurred_at, amount_yen, from_member_id, to_mem
            occurred_at, amount_yen, from_member_id, to_member_id, description, state = 'cancelled',
            revision, editable AND state = 'active',
            state = 'active' AND kind = 'ADVANCE' AND settlement_treatment = 'normal'
-    FROM current_personal_transfers
+    FROM current_financial_transfers
     WHERE household_id = $1 AND review_status = $8
     UNION ALL
     SELECT transfer.id, 'transfer', transfer.kind, journal.occurred_at, transfer.amount_yen,
@@ -40,7 +40,7 @@ WITH activity (id, source, kind, occurred_at, amount_yen, from_member_id, to_mem
     FROM transfers transfer
     JOIN journals journal ON journal.household_id = transfer.household_id AND journal.id = transfer.journal_id
     WHERE transfer.household_id = $1 AND transfer.review_status = $8
-      AND transfer.kind IN ('LOAN', 'REPAYMENT')
+      AND transfer.kind = 'LOAN'
 ), page AS (
     SELECT * FROM activity
     WHERE (cardinality($2) = 0 OR kind = ANY($2))

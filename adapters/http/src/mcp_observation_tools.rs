@@ -74,13 +74,13 @@ impl Operation {
                 "Register statement lines from one stable source namespace. An original document is optional; without one, Horse records the declared source. The same external line ID and data returns its existing association. This does not create or confirm a purchase."
             }
             Self::List => {
-                "List statement lines not linked or ignored. Set limit to obtain observation IDs and versions for changing associations. first selects the existing purchase-search pagination format."
+                "List unmatched statement lines by default. Use state:linked to find current matches and their linked entity IDs and versions. Use limit to obtain IDs and versions, or first for the legacy unmatched pagination."
             }
             Self::Link => {
                 "Link an observed line to an existing purchase, refund correction, loan, or repayment in the same household. Supply its current version. Discover refund or loan/repayment targets with list_observation_link_targets. A loan or repayment needs the selected bank account. The tool only records an association; it does not create or confirm a purchase, change an amount, or move money."
             }
             Self::Unlink => {
-                "Remove the matching observation association, without rejecting or deleting the purchase. Supply the displayed version and linked purchase ID."
+                "Remove a purchase or loan/repayment match without deleting or changing the financial record. Supply the current observation version and matching purchase_id or transfer_id from list_unmatched_observations with state:linked."
             }
             Self::Ignore => {
                 "Move an unmatched line out of the review list, with a reason. The line remains stored."
@@ -164,6 +164,10 @@ impl Operation {
                 required.extend(["source_kind", "external_source", "rows"]);
             }
             Self::List => {
+                properties.insert("state".into(), json!({
+                    "type":"string","enum":["unmatched","linked"],
+                    "description":"Use linked to read current reconciliations. Do not combine with first."
+                }));
                 properties.insert(
                     "after".into(),
                     json!({"type": "string", "maxLength": 2048, "description":"Cursor returned by the prior response."}),
@@ -188,7 +192,7 @@ impl Operation {
                 } else {
                     properties.insert("purchase_id".into(), bounded_text(100));
                     if matches!(self, Self::Unlink) {
-                        required.push("purchase_id");
+                        properties.insert("transfer_id".into(), uuid_schema());
                     } else {
                         properties.insert("target".into(), statement_target_schema());
                     }
@@ -200,6 +204,11 @@ impl Operation {
             schema.insert(
                 "oneOf".into(),
                 json!([{"required":["purchase_id"]},{"required":["target"],"not":{"required":["agent_name"]}}]),
+            );
+        } else if matches!(self, Self::Unlink) {
+            schema.insert(
+                "oneOf".into(),
+                json!([{"required":["purchase_id"]},{"required":["transfer_id"]}]),
             );
         }
         schema
@@ -603,6 +612,14 @@ struct ListArgs {
     household_id: Uuid,
     after: Option<Uuid>,
     limit: Option<i64>,
+    state: Option<ObservationState>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ObservationState {
+    Unmatched,
+    Linked,
 }
 
 #[derive(Deserialize)]
@@ -612,6 +629,7 @@ struct LinkArgs {
     observation_id: Uuid,
     purchase_id: Option<String>,
     target: Option<StatementTargetArgs>,
+    transfer_id: Option<Uuid>,
     expected_version: String,
     agent_name: Option<String>,
 }
@@ -683,6 +701,7 @@ pub(super) fn uses_legacy_pagination(name: &str, arguments: Option<&Map<String, 
     }
     arguments.is_none_or(|args| {
         !args.contains_key("limit")
+            && !args.contains_key("state")
             && args
                 .get("after")
                 .and_then(Value::as_str)
@@ -779,15 +798,31 @@ pub(super) async fn execute(
             if !(1..=100).contains(&limit) {
                 return Err(invalid("limit must be between 1 and 100."));
             }
-            storage::list_unmatched(pool, principal, args.after, limit)
-                .await
-                .map_err(storage_error)?
+            match args.state {
+                Some(ObservationState::Linked) => {
+                    storage::list_by_state(
+                        pool,
+                        principal,
+                        storage::ObservationListState::Linked,
+                        args.after,
+                        limit,
+                    )
+                    .await
+                }
+                None | Some(ObservationState::Unmatched) => {
+                    storage::list_unmatched(pool, principal, args.after, limit).await
+                }
+            }
+            .map_err(storage_error)?
         }
         Operation::Link | Operation::Unlink => {
             let args: LinkArgs = decode(args)?;
             let principal = principal(caller, households, args.household_id)?;
             if let Some(target) = args.target {
-                if !matches!(operation, Operation::Link) || args.purchase_id.is_some() {
+                if !matches!(operation, Operation::Link)
+                    || args.purchase_id.is_some()
+                    || args.transfer_id.is_some()
+                {
                     return Err(invalid("Supply only one compatible reconciliation target."));
                 }
                 if args.agent_name.is_some() {
@@ -824,15 +859,21 @@ pub(super) async fn execute(
                     "observation_id":args.observation_id, "state":"linked", "target":target,
                 })));
             }
-            let purchase_id = parse_purchase_id(
-                args.purchase_id
-                    .as_deref()
-                    .ok_or_else(|| invalid("Supply purchase_id or a supported link target."))?,
-            )?;
-            let action = if matches!(operation, Operation::Link) {
-                Action::Link(purchase_id)
-            } else {
-                Action::Unlink(purchase_id)
+            let action = match (operation, args.purchase_id.as_deref(), args.transfer_id) {
+                (Operation::Link, Some(purchase), None) => {
+                    Action::Link(parse_purchase_id(purchase)?)
+                }
+                (Operation::Unlink, Some(purchase), None) => {
+                    Action::Unlink(parse_purchase_id(purchase)?)
+                }
+                (Operation::Unlink, None, Some(transfer)) if !transfer.is_nil() => {
+                    Action::UnlinkTransfer(transfer)
+                }
+                _ => {
+                    return Err(invalid(
+                        "Supply exactly one compatible purchase or transfer ID.",
+                    ));
+                }
             };
             storage::change_observation(
                 pool,

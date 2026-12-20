@@ -27,6 +27,7 @@ pub async fn graphql_ledger(
     before: Option<String>,
     first: Option<i32>,
     last: Option<i32>,
+    exclude_cancelled_repayments: bool,
 ) -> Result<LedgerConnection> {
     let actor = crate::actor(ctx)?;
     let household_id = crate::decode_household_id(&household_id)?;
@@ -41,6 +42,7 @@ pub async fn graphql_ledger(
             before: before_cursor,
             first,
             last,
+            exclude_cancelled_repayments,
         })
         .await
         .map_err(map_query_error)?;

@@ -37,6 +37,7 @@ impl LedgerQueryHandler for PostgresLedgerQueryHandler {
                     .map(|cursor| crate::ledger_query::LedgerCursor { id: cursor.id }),
                 first: query.first,
                 last: query.last,
+                exclude_cancelled_repayments: query.exclude_cancelled_repayments,
             },
         )
         .await

@@ -21,6 +21,7 @@ pub struct LedgerQuery {
     pub before: Option<LedgerCursor>,
     pub first: Option<i32>,
     pub last: Option<i32>,
+    pub exclude_cancelled_repayments: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -83,6 +84,7 @@ pub async fn ledger(pool: &PgPool, query: LedgerQuery) -> Result<LedgerPage, Led
         before,
         first,
         last,
+        exclude_cancelled_repayments,
     } = query;
     if !crate::household_access::is_active_member(pool, household_id, actor_id)
         .await
@@ -113,6 +115,7 @@ pub async fn ledger(pool: &PgPool, query: LedgerQuery) -> Result<LedgerPage, Led
     };
     let total_count = ledger::table
         .filter(ledger::household_id.eq(household_id))
+        .filter(visible_sources(exclude_cancelled_repayments))
         .select(count_star())
         .first::<i64>(&mut *conn)
         .await?;
@@ -120,6 +123,7 @@ pub async fn ledger(pool: &PgPool, query: LedgerQuery) -> Result<LedgerPage, Led
     if let Some(cursor_time) = after_time {
         after_has_previous_page = ledger::table
             .filter(ledger::household_id.eq(household_id))
+            .filter(visible_sources(exclude_cancelled_repayments))
             .filter(
                 ledger::occurred_at.gt(cursor_time).or(ledger::occurred_at
                     .eq(cursor_time)
@@ -135,6 +139,7 @@ pub async fn ledger(pool: &PgPool, query: LedgerQuery) -> Result<LedgerPage, Led
     if let Some(cursor_time) = before_time {
         before_has_next_page = ledger::table
             .filter(ledger::household_id.eq(household_id))
+            .filter(visible_sources(exclude_cancelled_repayments))
             .filter(
                 ledger::occurred_at.lt(cursor_time).or(ledger::occurred_at
                     .eq(cursor_time)
@@ -153,6 +158,7 @@ pub async fn ledger(pool: &PgPool, query: LedgerQuery) -> Result<LedgerPage, Led
                 .and(public::purchase_corrections::household_id.eq(ledger::household_id))),
         )
         .filter(ledger::household_id.eq(household_id))
+        .filter(visible_sources(exclude_cancelled_repayments))
         .into_boxed();
     if let (Some(cursor), Some(cursor_time)) = (after, after_time) {
         query = query.filter(
@@ -233,6 +239,21 @@ pub async fn ledger(pool: &PgPool, query: LedgerQuery) -> Result<LedgerPage, Led
         backward,
         after_has_previous_page,
         before_has_next_page,
+    })
+}
+
+fn visible_sources(
+    exclude_cancelled_repayments: bool,
+) -> diesel::expression::SqlLiteral<diesel::sql_types::Bool> {
+    diesel::dsl::sql(if exclude_cancelled_repayments {
+        "(ledger_entries.source_kind <> 'TRANSFER' OR NOT EXISTS (
+            SELECT 1 FROM current_financial_transfers transfer
+            WHERE transfer.household_id = ledger_entries.household_id
+              AND transfer.id = ledger_entries.source_id
+              AND transfer.original_kind = 'REPAYMENT' AND transfer.state <> 'active'
+        ))"
+    } else {
+        "TRUE"
     })
 }
 

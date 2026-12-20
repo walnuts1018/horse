@@ -1,9 +1,39 @@
 use chrono::{DateTime, Utc};
-use diesel::{BoolExpressionMethods, ExpressionMethods, JoinOnDsl, QueryDsl};
+use diesel::{
+    BoolExpressionMethods, ExpressionMethods, JoinOnDsl, QueryDsl, QueryableByName, sql_query,
+    sql_types::{Array, BigInt, Uuid as SqlUuid},
+};
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
 
 use crate::{PgPool, schema::public};
+
+#[derive(QueryableByName)]
+pub(crate) struct ActiveRepayment {
+    #[diesel(sql_type = SqlUuid)]
+    pub loan_id: Uuid,
+    #[diesel(sql_type = BigInt)]
+    pub amount_yen: i64,
+}
+
+pub(crate) async fn active_repayments(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household: Uuid,
+    loan_ids: &[Uuid],
+) -> Result<Vec<ActiveRepayment>, diesel::result::Error> {
+    if loan_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sql_query(
+        "SELECT loan_id, amount_yen FROM current_financial_transfers
+         WHERE household_id = $1 AND loan_id = ANY($2)
+           AND original_kind = 'REPAYMENT' AND state = 'active'",
+    )
+    .bind::<SqlUuid, _>(household)
+    .bind::<Array<SqlUuid>, _>(loan_ids)
+    .load(conn)
+    .await
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoanBalanceRow {
@@ -64,26 +94,12 @@ pub async fn list(
                 .load::<(Uuid, Uuid, Uuid, i64, DateTime<Utc>)>(&mut *conn)
                 .await?;
             let ids = loans.iter().map(|loan| loan.0).collect::<Vec<_>>();
-            let repayments = if ids.is_empty() {
-                Vec::new()
-            } else {
-                let loan_ids = ids.iter().copied().map(Some).collect::<Vec<_>>();
-                transfers::table
-                    .filter(transfers::household_id.eq(household_id))
-                    .filter(transfers::kind.eq("REPAYMENT"))
-                    .filter(transfers::loan_id.eq_any(&loan_ids))
-                    .select((transfers::loan_id, transfers::amount_yen))
-                    .load::<(Option<Uuid>, i64)>(&mut *conn)
-                    .await?
-            };
+            let repayments = active_repayments(conn, household_id, &ids).await?;
             let mut repaid_by_loan = std::collections::BTreeMap::<Uuid, i64>::new();
-            for (loan_id, amount) in repayments {
-                let Some(loan_id) = loan_id else {
-                    return Err(LoanBalanceQueryError::InvalidBalance);
-                };
-                let total = repaid_by_loan.entry(loan_id).or_default();
+            for repayment in repayments {
+                let total = repaid_by_loan.entry(repayment.loan_id).or_default();
                 *total = total
-                    .checked_add(amount)
+                    .checked_add(repayment.amount_yen)
                     .ok_or(LoanBalanceQueryError::InvalidBalance)?;
             }
             loans
