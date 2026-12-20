@@ -77,7 +77,8 @@ export function IgnoreObservationDialog({
   async function ignore(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!row || target.isFetching || target.isError || saving.current) return;
-    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    const value = new FormData(event.currentTarget).get("reason");
+    const reason = typeof value === "string" ? value.trim() : "";
     if (!reason) {
       setError("除外する理由を入力してください。");
       return;
