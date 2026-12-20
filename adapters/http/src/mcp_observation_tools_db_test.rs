@@ -276,17 +276,64 @@ async fn exercise(pool: &PgPool) {
     .await
     .unwrap();
     assert_eq!(unlinked["state"], "unmatched");
-    let ignored = call(
-        "ignore_observation",
-        json!({
-            "household_id": household, "observation_id": id,
-            "expected_version": unlinked["version"], "reason": "購入対象外",
-        }),
+    let ignore_preview = || {
+        serde_json::from_value(json!({
+            "action": "preview",
+            "document_id": document,
+            "source_reference": row["source_reference"]
+        }))
+        .unwrap()
+    };
+    let denied = crate::observation_review::ignore_web(
+        pool,
+        Principal {
+            household_id: household,
+            member_id: outsider,
+            subject: "observations-outsider",
+        },
+        ignore_preview(),
     )
-    .await
-    .unwrap();
-    assert_eq!(ignored["state"], "ignored");
-    assert_eq!(ignored["ignore_reason"], "購入対象外");
+    .await;
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+    let previewed =
+        crate::observation_review::ignore_web(pool, principal(), ignore_preview()).await;
+    assert_eq!(previewed.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(previewed.into_body(), 4096)
+        .await
+        .unwrap();
+    let previewed: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(previewed["observation_id"], *id);
+    assert_eq!(previewed["version"], unlinked["version"]);
+    let approve = |version: &Value, reason| {
+        serde_json::from_value(json!({
+            "action": "apply",
+            "observation_id": id,
+            "expected_version": version,
+            "reason": reason,
+        }))
+        .unwrap()
+    };
+    let stale = crate::observation_review::ignore_web(
+        pool,
+        principal(),
+        approve(&made_link["version"], "購入対象外"),
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let missing_reason = crate::observation_review::ignore_web(
+        pool,
+        principal(),
+        approve(&previewed["version"], ""),
+    )
+    .await;
+    assert_eq!(missing_reason.status(), StatusCode::BAD_REQUEST);
+    let ignored = crate::observation_review::ignore_web(
+        pool,
+        principal(),
+        approve(&previewed["version"], "購入対象外"),
+    )
+    .await;
+    assert_eq!(ignored.status(), StatusCode::OK);
     let ignored_rows = storage::list_by_state(
         pool,
         principal(),
@@ -408,6 +455,77 @@ async fn exercise(pool: &PgPool) {
         )
         .await
         .is_err()
+    );
+
+    let web_batch = |preview, text: &str| {
+        serde_json::from_value(json!({
+            "preview": preview,
+            "sourceKind": "bank",
+            "externalSource": "wallet-test",
+            "input": {"kind": "delimited", "text": text}
+        }))
+        .unwrap()
+    };
+    let text = concat!(
+        "明細ID\t種類\t日付\t金額\t対象期間の開始\t対象期間の終了\n",
+        "wallet-2\t支払い\t2026/12/7\t500\t2026-12-01\t2026-12-31\n",
+        "wallet-3\t返金\t2026-12-08\t-40\t\t\n",
+    );
+    let preview =
+        crate::observation_import::register(pool, principal(), web_batch(true, text)).await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let response = axum::body::to_bytes(preview.into_body(), 4096)
+        .await
+        .unwrap();
+    let response: Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(response["rows"][0]["occurredOn"], "2026-12-07");
+    assert_eq!(response["rows"][0]["occurredAt"], Value::Null);
+    let committed =
+        crate::observation_import::register(pool, principal(), web_batch(false, text)).await;
+    assert_eq!(committed.status(), StatusCode::OK);
+    let response = axum::body::to_bytes(committed.into_body(), 4096)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response).unwrap(),
+        json!({"created": 1, "existing": 1})
+    );
+    let replay = call(
+        "register_observations",
+        json!({
+            "household_id": household,
+            "source_kind": "bank",
+            "external_source": "wallet-test",
+            "rows": [
+                {"external_line_id": "wallet-3", "transaction_kind": "REFUND",
+                 "occurred_on": "2026-12-08", "amount_yen": -40}
+            ]
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay["observations"][0]["created"], false);
+    assert_eq!(replay["observations"][0]["evidence_reference_only"], true);
+    let conflict = concat!(
+        "明細ID,種類,金額\n",
+        "wallet-0,返金,-20\n",
+        "wallet-2,支払い,1000\n",
+    );
+    let rejected =
+        crate::observation_import::register(pool, principal(), web_batch(false, conflict)).await;
+    assert_eq!(rejected.status(), StatusCode::CONFLICT);
+    let entries = call(
+        "list_unmatched_observations",
+        json!({"household_id": household, "limit": 20}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        entries["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| { entry["external_line_id"] != "wallet-0" })
     );
 
     let mut conn = pool.get().await.unwrap();

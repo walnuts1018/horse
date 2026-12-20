@@ -1,8 +1,10 @@
 mod category_colors;
+mod document_reads;
 mod household_export;
 mod mcp;
 mod member_allocation_schedule;
 mod merchant_aliases;
+mod observation_import;
 mod observation_review;
 mod purchase_audit;
 mod purchase_correction_approvals;
@@ -162,9 +164,21 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             get(merchant_aliases::spending),
         )
         .route(
+            "/purchases/observation-import/{household}",
+            post(observation_import::handle)
+                .layer::<_, Infallible>(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
+        )
+        .route(
             "/purchases/observation-review/{household}",
             get(observation_review::list)
                 .merge(post(observation_review::unlink).route_layer(same_origin.clone())),
+        )
+        .route(
+            "/purchases/observation-review/{household}/ignore",
+            post(observation_review::ignore)
+                .layer::<_, Infallible>(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024)),
         )
         .route("/events", get(events))
         .route(
@@ -567,6 +581,8 @@ async fn require_household_member(
     }
 }
 
+const DOCUMENT_SOURCE_KINDS: [&str; 5] = ["receipt", "order", "email", "card", "bank"];
+
 async fn upload_document(
     State(state): State<ApiState>,
     SessionPrincipal(principal): SessionPrincipal,
@@ -620,8 +636,8 @@ async fn upload_document(
         Ok(id) => id,
         Err((status, message)) => return (status, message).into_response(),
     };
-    let source_kind = match source_kind.as_deref() {
-        Some("receipt" | "order" | "email" | "card" | "bank") => source_kind.unwrap_or_default(),
+    let source_kind = match source_kind {
+        Some(kind) if DOCUMENT_SOURCE_KINDS.contains(&kind.as_str()) => kind,
         _ => return (StatusCode::BAD_REQUEST, "invalid source kind").into_response(),
     };
     let Some(data) = data else {
@@ -727,574 +743,50 @@ async fn list_documents(
     SessionPrincipal(principal): SessionPrincipal,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
+    use document_reads::{DocumentMetadata, ListFilter, PAGE_DEFAULT};
+
     let household_id = match parse_household_id(query.get("householdId").map(String::as_str)) {
         Ok(id) => id,
         Err(response) => return response.into_response(),
     };
-    let first = match query.get("first") {
-        None => 50,
-        Some(value) if value.is_empty() => 50,
-        Some(value) => match value.parse::<i64>() {
-            Ok(value) if (1..=100).contains(&value) => value,
-            _ => {
-                return (StatusCode::BAD_REQUEST, "first must be between 1 and 100")
-                    .into_response();
-            }
-        },
+    let value = |key| {
+        query
+            .get(key)
+            .map(String::as_str)
+            .filter(|value| !value.is_empty())
     };
-    let source_kind = query.get("sourceKind").filter(|value| !value.is_empty());
-    if source_kind.is_some_and(|value| {
-        !matches!(
-            value.as_str(),
-            "receipt" | "order" | "email" | "card" | "bank"
-        )
-    }) {
-        return (StatusCode::BAD_REQUEST, "invalid source kind").into_response();
-    }
-    let from = match parse_document_date(query.get("from"), false) {
-        Ok(value) => value,
-        Err(_) => return (StatusCode::BAD_REQUEST, "invalid from date").into_response(),
+    let first = match value("first").map(str::parse::<i64>).transpose() {
+        Ok(value) => value.unwrap_or(PAGE_DEFAULT),
+        Err(_) => {
+            return (StatusCode::BAD_REQUEST, "first must be between 1 and 100").into_response();
+        }
     };
-    let to = match parse_document_date(query.get("to"), true) {
-        Ok(value) => value,
-        Err(_) => return (StatusCode::BAD_REQUEST, "invalid to date").into_response(),
-    };
-    if from.zip(to).is_some_and(|(from, to)| from >= to) {
-        return (StatusCode::BAD_REQUEST, "invalid date range").into_response();
-    }
-    let confirmed = match query
-        .get("confirmed")
-        .filter(|value| !value.is_empty())
-        .map(String::as_str)
-    {
+    let confirmed = match value("confirmed") {
         Some("true") => Some(true),
         Some("false") => Some(false),
         Some(_) => return (StatusCode::BAD_REQUEST, "invalid confirmation filter").into_response(),
         None => None,
     };
-    let store_filter = query
-        .get("store")
-        .map(|value| value.trim())
-        .unwrap_or_default()
-        .to_owned();
-    let filter_identity = document_filter_identity(
-        household_id,
-        &store_filter,
-        source_kind.map(String::as_str).unwrap_or_default(),
-        from,
-        to,
+    let filters = ListFilter {
+        first,
+        after: value("after"),
+        source_kind: value("sourceKind"),
+        from: value("from"),
+        to: value("to"),
         confirmed,
-    );
-    let cursor = match query.get("after").filter(|value| !value.is_empty()) {
-        Some(value) => match decode_document_cursor(value, &filter_identity) {
-            Some(cursor) => Some(cursor),
-            None => return (StatusCode::BAD_REQUEST, "invalid cursor").into_response(),
-        },
-        None => None,
+        file_name: value("store").unwrap_or_default(),
     };
-    use horse_postgres_common::schema::public::source_documents;
-    let mut pooled = match state.pool.get().await {
-        Ok(pooled) => pooled,
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    };
-    if let Err(response) =
-        require_household_member(&mut pooled, household_id, principal.member_id).await
-    {
-        return response;
-    }
-    let mut documents_query = source_documents::table
-        .filter(source_documents::household_id.eq(household_id))
-        .into_boxed();
-    if let Some(source_kind) = source_kind {
-        documents_query = documents_query.filter(source_documents::source_kind.eq(source_kind));
-    }
-    if let Some(from) = from {
-        documents_query = documents_query.filter(source_documents::created_at.ge(from));
-    }
-    if let Some(to) = to {
-        documents_query = documents_query.filter(source_documents::created_at.lt(to));
-    }
-    if !store_filter.is_empty() {
-        use diesel::PgTextExpressionMethods;
-        let escaped = store_filter
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
-        documents_query = documents_query
-            .filter(source_documents::original_filename.ilike(format!("%{escaped}%")));
-    }
-    if let Some((cursor_created_at, cursor_id)) = cursor {
-        documents_query = documents_query.filter(
-            source_documents::created_at
-                .lt(cursor_created_at)
-                .or(source_documents::created_at
-                    .eq(cursor_created_at)
-                    .and(source_documents::id.lt(cursor_id))),
-        );
-    }
-    if let Some(confirmed) = confirmed {
-        use horse_postgres_common::schema::public::source_confirmations;
-        let later_confirmation = diesel::alias!(source_confirmations as later_confirmation);
-        let has_confirmation = diesel::dsl::exists(
-            source_confirmations::table
-                .filter(source_confirmations::household_id.eq(household_id))
-                .filter(source_confirmations::source_document_id.eq(source_documents::id))
-                .filter(source_confirmations::status.eq("confirmed"))
-                .filter(diesel::dsl::not(diesel::dsl::exists(
-                    later_confirmation
-                        .filter(
-                            later_confirmation
-                                .field(source_confirmations::household_id)
-                                .eq(source_confirmations::household_id),
-                        )
-                        .filter(
-                            later_confirmation
-                                .field(source_confirmations::source_document_id)
-                                .eq(source_confirmations::source_document_id),
-                        )
-                        .filter(
-                            later_confirmation
-                                .field(source_confirmations::source_reference)
-                                .eq(source_confirmations::source_reference),
-                        )
-                        .filter(
-                            later_confirmation
-                                .field(source_confirmations::changed_at)
-                                .gt(source_confirmations::changed_at)
-                                .or(later_confirmation
-                                    .field(source_confirmations::changed_at)
-                                    .eq(source_confirmations::changed_at)
-                                    .and(
-                                        later_confirmation
-                                            .field(source_confirmations::id)
-                                            .gt(source_confirmations::id),
-                                    )),
-                        )
-                        .select(later_confirmation.field(source_confirmations::id)),
-                ))),
-        );
-        documents_query = if confirmed {
-            documents_query.filter(has_confirmation)
-        } else {
-            documents_query.filter(diesel::dsl::not(has_confirmation))
-        };
-    }
-    let documents = documents_query
-        .order_by(source_documents::created_at.desc())
-        .then_order_by(source_documents::id.desc())
-        .limit(first + 1)
-        .select((
-            source_documents::id,
-            source_documents::sha256,
-            source_documents::mime_type,
-            source_documents::source_kind,
-            source_documents::original_filename,
-            source_documents::created_at,
-        ))
-        .load::<(
-            uuid::Uuid,
-            String,
-            String,
-            String,
-            String,
-            chrono::DateTime<chrono::Utc>,
-        )>(&mut *pooled)
-        .await;
-    let mut documents = match documents {
-        Ok(documents) => documents,
-        Err(error) => {
-            tracing::error!(error = ?error, "Document list lookup failed");
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    match document_reads::list(&state.pool, principal.member_id, household_id, filters).await {
+        Ok(page) => {
+            let documents: Vec<_> = page
+                .documents
+                .into_iter()
+                .map(DocumentMetadata::web_json)
+                .collect();
+            Json(json!({"documents": documents, "nextCursor": page.next_cursor})).into_response()
         }
-    };
-    let has_more = documents.len() > first as usize;
-    if has_more {
-        documents.truncate(first as usize);
+        Err(error) => error.into_response(),
     }
-    let doc_ids: Vec<uuid::Uuid> = documents.iter().map(|row| row.0).collect();
-    let batch = match load_document_list_batch(&mut pooled, household_id, &doc_ids).await {
-        Ok(batch) => batch,
-        Err(error) => {
-            tracing::error!(error = ?error, "Document list batch lookup failed");
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
-    };
-    let results: Vec<Value> = documents
-        .into_iter()
-        .map(|(id, sha256, mime_type, source_kind, name, created_at)| {
-            let has_evidence = batch.evidence_doc_ids.contains(&id);
-            let confirmations = batch
-                .confirmations_by_doc
-                .get(&id)
-                .cloned()
-                .unwrap_or_default();
-            let attachments = batch
-                .attachments_by_doc
-                .get(&id)
-                .cloned()
-                .unwrap_or_default();
-            let attachment_parent = batch.parent_by_doc.get(&id).cloned();
-            json!({
-                "id": id,
-                "householdId": household_id,
-                "name": name,
-                "sha256": sha256,
-                "mimeType": mime_type,
-                "sourceKind": source_kind,
-                "createdAt": created_at,
-                "confirmations": confirmations,
-                "hasEvidence": has_evidence,
-                "attachments": attachments,
-                "attachmentParent": attachment_parent
-            })
-        })
-        .collect();
-    let next_cursor = if has_more {
-        results.last().and_then(|last| {
-            let id = last
-                .get("id")?
-                .as_str()
-                .and_then(|value| uuid::Uuid::parse_str(value).ok())?;
-            let created_at = last
-                .get("createdAt")?
-                .as_str()
-                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())?
-                .with_timezone(&chrono::Utc);
-            Some(encode_document_cursor(id, created_at, &filter_identity))
-        })
-    } else {
-        None
-    };
-    Json(json!({"documents": results, "nextCursor": next_cursor})).into_response()
-}
-
-struct DocumentListBatch {
-    evidence_doc_ids: std::collections::HashSet<uuid::Uuid>,
-    confirmations_by_doc: std::collections::HashMap<uuid::Uuid, Vec<Value>>,
-    attachments_by_doc: std::collections::HashMap<uuid::Uuid, Vec<Value>>,
-    parent_by_doc: std::collections::HashMap<uuid::Uuid, Value>,
-}
-
-struct SourceConfirmationRow {
-    document_id: uuid::Uuid,
-    source_reference: String,
-    purchase_id: Option<uuid::Uuid>,
-    correction_id: Option<uuid::Uuid>,
-    account_movement_id: Option<uuid::Uuid>,
-    account_income_id: Option<uuid::Uuid>,
-    transfer_id: Option<uuid::Uuid>,
-}
-
-type SourceConfirmationTuple = (
-    uuid::Uuid,
-    String,
-    Option<uuid::Uuid>,
-    Option<uuid::Uuid>,
-    Option<uuid::Uuid>,
-    Option<uuid::Uuid>,
-    Option<uuid::Uuid>,
-    String,
-    chrono::DateTime<chrono::Utc>,
-    uuid::Uuid,
-);
-
-/// 文書・参照ごとに最新の確認行だけを残し、確定済みのものだけを返す。
-/// 同じ参照は取り消しなどで後から上書きされるため、古い確定行をそのまま返すと無効な紐付けが残る。
-async fn load_latest_confirmed_sources(
-    connection: &mut diesel_async::AsyncPgConnection,
-    household_id: uuid::Uuid,
-    doc_ids: &[uuid::Uuid],
-) -> Result<Vec<SourceConfirmationRow>, diesel::result::Error> {
-    use horse_postgres_common::schema::public::source_confirmations;
-    if doc_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let rows = source_confirmations::table
-        .filter(source_confirmations::household_id.eq(household_id))
-        .filter(source_confirmations::source_document_id.eq_any(doc_ids))
-        .select((
-            source_confirmations::source_document_id,
-            source_confirmations::source_reference,
-            source_confirmations::purchase_id,
-            source_confirmations::correction_id,
-            source_confirmations::account_movement_id,
-            source_confirmations::account_income_id,
-            source_confirmations::transfer_id,
-            source_confirmations::status,
-            source_confirmations::changed_at,
-            source_confirmations::id,
-        ))
-        .load::<SourceConfirmationTuple>(connection)
-        .await?;
-    let mut latest =
-        std::collections::HashMap::<(uuid::Uuid, String), SourceConfirmationTuple>::new();
-    for row in rows {
-        let key = (row.0, row.1.clone());
-        let replaces = latest
-            .get(&key)
-            .is_none_or(|current| (row.8, row.9) > (current.8, current.9));
-        if replaces {
-            latest.insert(key, row);
-        }
-    }
-    let mut rows = latest
-        .into_values()
-        .filter(|row| row.7 == "confirmed")
-        .map(
-            |(
-                document_id,
-                source_reference,
-                purchase_id,
-                correction_id,
-                account_movement_id,
-                account_income_id,
-                transfer_id,
-                _,
-                _,
-                _,
-            )| SourceConfirmationRow {
-                document_id,
-                source_reference,
-                purchase_id,
-                correction_id,
-                account_movement_id,
-                account_income_id,
-                transfer_id,
-            },
-        )
-        .collect::<Vec<_>>();
-    rows.sort_by(|left, right| {
-        (left.document_id, &left.source_reference)
-            .cmp(&(right.document_id, &right.source_reference))
-    });
-    Ok(rows)
-}
-
-async fn load_document_list_batch(
-    connection: &mut diesel_async::AsyncPgConnection,
-    household_id: uuid::Uuid,
-    doc_ids: &[uuid::Uuid],
-) -> Result<DocumentListBatch, diesel::result::Error> {
-    use horse_postgres_common::schema::public::{
-        evidence_links, purchase_corrections, source_document_attachments, source_documents,
-    };
-    use std::collections::{HashMap, HashSet};
-
-    if doc_ids.is_empty() {
-        return Ok(DocumentListBatch {
-            evidence_doc_ids: HashSet::new(),
-            confirmations_by_doc: HashMap::new(),
-            attachments_by_doc: HashMap::new(),
-            parent_by_doc: HashMap::new(),
-        });
-    }
-
-    let evidence_doc_ids: HashSet<uuid::Uuid> = evidence_links::table
-        .filter(evidence_links::household_id.eq(household_id))
-        .filter(evidence_links::source_document_id.eq_any(doc_ids))
-        .select(evidence_links::source_document_id)
-        .distinct()
-        .load::<uuid::Uuid>(connection)
-        .await?
-        .into_iter()
-        .collect();
-
-    let confirmation_rows =
-        load_latest_confirmed_sources(connection, household_id, doc_ids).await?;
-
-    let correction_ids: Vec<uuid::Uuid> = confirmation_rows
-        .iter()
-        .filter_map(|row| row.correction_id)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let corrections_by_id: HashMap<uuid::Uuid, uuid::Uuid> = if correction_ids.is_empty() {
-        HashMap::new()
-    } else {
-        purchase_corrections::table
-            .filter(purchase_corrections::household_id.eq(household_id))
-            .filter(purchase_corrections::id.eq_any(&correction_ids))
-            .select((purchase_corrections::id, purchase_corrections::purchase_id))
-            .load::<(uuid::Uuid, uuid::Uuid)>(connection)
-            .await?
-            .into_iter()
-            .collect()
-    };
-
-    let mut confirmations_by_doc: HashMap<uuid::Uuid, Vec<Value>> = HashMap::new();
-    for source in confirmation_rows {
-        let resolved_purchase = source.purchase_id.or_else(|| {
-            source
-                .correction_id
-                .and_then(|id| corrections_by_id.get(&id).copied())
-        });
-        let mut confirmation = json!({
-            "sourceReference": source.source_reference,
-            "purchaseId": resolved_purchase.map(|id| id.to_string()).unwrap_or_default(),
-        });
-        if let Some(id) = source.correction_id {
-            confirmation["correctionId"] = json!(id);
-        }
-        if let Some(id) = source.account_movement_id {
-            confirmation["accountMovementId"] = json!(id);
-        }
-        if let Some(id) = source.account_income_id {
-            confirmation["accountIncomeId"] = json!(id);
-        }
-        if let Some(id) = source.transfer_id {
-            confirmation["transferId"] = json!(id);
-        }
-        confirmations_by_doc
-            .entry(source.document_id)
-            .or_default()
-            .push(confirmation);
-    }
-
-    let attachment_rows = source_document_attachments::table
-        .filter(source_document_attachments::household_id.eq(household_id))
-        .filter(
-            source_document_attachments::parent_document_id
-                .eq_any(doc_ids)
-                .or(source_document_attachments::child_document_id.eq_any(doc_ids)),
-        )
-        .order_by((
-            source_document_attachments::parent_document_id.asc(),
-            source_document_attachments::attachment_index.asc(),
-        ))
-        .select((
-            source_document_attachments::parent_document_id,
-            source_document_attachments::child_document_id,
-            source_document_attachments::filename,
-            source_document_attachments::mime_type,
-            source_document_attachments::attachment_index,
-        ))
-        .load::<(uuid::Uuid, uuid::Uuid, String, String, i32)>(connection)
-        .await?;
-
-    let mut related_doc_ids = HashSet::new();
-    for (parent_id, child_id, _, _, _) in &attachment_rows {
-        related_doc_ids.insert(*parent_id);
-        related_doc_ids.insert(*child_id);
-    }
-    let related_doc_ids: Vec<uuid::Uuid> = related_doc_ids.into_iter().collect();
-    let doc_names: HashMap<uuid::Uuid, String> = if related_doc_ids.is_empty() {
-        HashMap::new()
-    } else {
-        source_documents::table
-            .filter(source_documents::household_id.eq(household_id))
-            .filter(source_documents::id.eq_any(&related_doc_ids))
-            .select((source_documents::id, source_documents::original_filename))
-            .load::<(uuid::Uuid, String)>(connection)
-            .await?
-            .into_iter()
-            .collect()
-    };
-
-    let doc_id_set: HashSet<uuid::Uuid> = doc_ids.iter().copied().collect();
-    let mut attachments_by_doc: HashMap<uuid::Uuid, Vec<Value>> = HashMap::new();
-    let mut parent_by_doc: HashMap<uuid::Uuid, Value> = HashMap::new();
-    for (parent_id, child_id, filename, mime_type, index) in attachment_rows {
-        if doc_id_set.contains(&parent_id)
-            && let Some(child_name) = doc_names.get(&child_id)
-        {
-            attachments_by_doc
-                .entry(parent_id)
-                .or_default()
-                .push(json!({
-                    "id": child_id,
-                    "name": child_name,
-                    "filename": filename,
-                    "mimeType": mime_type
-                }));
-        }
-        if doc_id_set.contains(&child_id)
-            && !parent_by_doc.contains_key(&child_id)
-            && let Some(parent_name) = doc_names.get(&parent_id)
-        {
-            parent_by_doc.insert(
-                child_id,
-                json!({
-                    "id": parent_id,
-                    "name": parent_name,
-                    "filename": filename,
-                    "index": index
-                }),
-            );
-        }
-    }
-
-    Ok(DocumentListBatch {
-        evidence_doc_ids,
-        confirmations_by_doc,
-        attachments_by_doc,
-        parent_by_doc,
-    })
-}
-
-fn parse_document_date(
-    value: Option<&String>,
-    exclusive_end: bool,
-) -> Result<Option<chrono::DateTime<chrono::Utc>>, ()> {
-    let Some(value) = value.filter(|value| !value.is_empty()) else {
-        return Ok(None);
-    };
-    let date = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| ())?;
-    let date = if exclusive_end {
-        date.succ_opt().ok_or(())?
-    } else {
-        date
-    };
-    Ok(Some(
-        date.and_hms_opt(0, 0, 0).ok_or(())?.and_utc() - chrono::Duration::hours(9),
-    ))
-}
-
-fn document_filter_identity(
-    household_id: uuid::Uuid,
-    store: &str,
-    source_kind: &str,
-    from: Option<chrono::DateTime<chrono::Utc>>,
-    to: Option<chrono::DateTime<chrono::Utc>>,
-    confirmed: Option<bool>,
-) -> String {
-    use sha2::{Digest, Sha256};
-    let parts = [
-        household_id.to_string(),
-        store.to_owned(),
-        source_kind.to_owned(),
-        from.map(|date| date.to_rfc3339()).unwrap_or_default(),
-        to.map(|date| date.to_rfc3339()).unwrap_or_default(),
-        confirmed.map(|value| value.to_string()).unwrap_or_default(),
-    ];
-    let hash = Sha256::digest(parts.join("\0").as_bytes());
-    hex::encode(hash)
-}
-
-fn encode_document_cursor(
-    id: uuid::Uuid,
-    created_at: chrono::DateTime<chrono::Utc>,
-    filter_hash: &str,
-) -> String {
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    URL_SAFE_NO_PAD.encode(format!("{id}|{}|{filter_hash}", created_at.to_rfc3339()))
-}
-
-fn decode_document_cursor(
-    value: &str,
-    expected_filter_hash: &str,
-) -> Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)> {
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    let decoded = URL_SAFE_NO_PAD.decode(value).ok()?;
-    let text = std::str::from_utf8(&decoded).ok()?;
-    let mut parts = text.split('|');
-    let id = uuid::Uuid::parse_str(parts.next()?).ok()?;
-    let created_at = chrono::DateTime::parse_from_rfc3339(parts.next()?)
-        .ok()?
-        .with_timezone(&chrono::Utc);
-    if parts.next()? != expected_filter_hash || parts.next().is_some() {
-        return None;
-    }
-    Some((created_at, id))
 }
 
 async fn read_document(
@@ -1314,97 +806,16 @@ async fn document_representation(
     document_id: uuid::Uuid,
     duplicate: bool,
 ) -> Response {
-    let mut pooled = match pool.get().await {
-        Ok(pooled) => pooled,
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    };
-    let document = load_document_header(&mut pooled, member_id, document_id).await;
-    let (household_id, sha256, mime_type, source_kind, name, created_at) = match document {
-        Ok(Some(document)) => document,
-        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    };
-    // 一覧と単一取得でJSONの形がずれないよう、関連情報は一覧と同じバッチ処理から取り出す。
-    let batch = match load_document_list_batch(&mut pooled, household_id, &[document_id]).await {
-        Ok(batch) => batch,
-        Err(error) => {
-            tracing::error!(error = ?error, "Document relationships lookup failed");
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    match document_reads::one(pool, member_id, document_id, None).await {
+        Ok(metadata) => {
+            let mut document = metadata.web_json();
+            if duplicate {
+                document["duplicate"] = json!(true);
+            }
+            Json(document).into_response()
         }
-    };
-    let has_evidence = batch.evidence_doc_ids.contains(&document_id);
-    let confirmations = batch
-        .confirmations_by_doc
-        .get(&document_id)
-        .cloned()
-        .unwrap_or_default();
-    let attachments = batch
-        .attachments_by_doc
-        .get(&document_id)
-        .cloned()
-        .unwrap_or_default();
-    let attachment_parent = batch.parent_by_doc.get(&document_id).cloned();
-    let mut document = json!({
-        "id": document_id,
-        "householdId": household_id,
-        "name": name,
-        "sha256": sha256,
-        "mimeType": mime_type,
-        "sourceKind": source_kind,
-        "createdAt": created_at,
-        "confirmations": confirmations,
-        "hasEvidence": has_evidence,
-        "attachments": attachments,
-        "attachmentParent": attachment_parent
-    });
-    if duplicate {
-        document["duplicate"] = json!(true);
+        Err(error) => error.into_response(),
     }
-    Json(document).into_response()
-}
-
-async fn load_document_header(
-    conn: &mut diesel_async::AsyncPgConnection,
-    member_id: uuid::Uuid,
-    document_id: uuid::Uuid,
-) -> Result<
-    Option<(
-        uuid::Uuid,
-        String,
-        String,
-        String,
-        String,
-        chrono::DateTime<chrono::Utc>,
-    )>,
-    diesel::result::Error,
-> {
-    use horse_postgres_common::schema::public::{household_members, source_documents};
-    source_documents::table
-        .inner_join(
-            household_members::table
-                .on(household_members::household_id.eq(source_documents::household_id)),
-        )
-        .filter(source_documents::id.eq(document_id))
-        .filter(household_members::member_id.eq(member_id))
-        .filter(household_members::left_at.is_null())
-        .select((
-            source_documents::household_id,
-            source_documents::sha256,
-            source_documents::mime_type,
-            source_documents::source_kind,
-            source_documents::original_filename,
-            source_documents::created_at,
-        ))
-        .first::<(
-            uuid::Uuid,
-            String,
-            String,
-            String,
-            String,
-            chrono::DateTime<chrono::Utc>,
-        )>(conn)
-        .await
-        .optional()
 }
 
 async fn delete_document(

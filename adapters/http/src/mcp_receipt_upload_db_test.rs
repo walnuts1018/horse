@@ -8,7 +8,7 @@ use horse_graphql_api::{MutationRoot, QueryRoot, subscriptions::SubscriptionRoot
 use tower::ServiceExt;
 
 use super::*;
-use crate::mcp::{observation_tools, pending_purchase_tool};
+use crate::mcp::{document_tools::DocumentTool, observation_tools, pending_purchase_tool};
 
 #[tokio::test]
 async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
@@ -121,6 +121,7 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
     assert_eq!(grant.member_id, member_id);
     assert_eq!(grant.byte_length, 12);
     assert_eq!(grant.media_type, "image/png");
+    assert_eq!(grant.source_kind, "receipt");
 
     let document =
         receipt_uploads::register(&pool, grant, "test/receipt.png".into(), "ab".repeat(32))
@@ -275,6 +276,143 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
     assert_eq!(evidence["filename"], "receipt.png");
     assert_eq!(evidence["observation"]["rationale"], "Original reasoning");
 
+    type UploadFixture<'a> = (&'a str, &'a str, &'a str, &'a [u8], &'a [u8]);
+    let examples: [UploadFixture<'_>; 3] = [
+        (
+            "invoice.pdf",
+            "application/pdf",
+            "order",
+            b"%PDF-1.7\n",
+            b"%CDF-1.7\n",
+        ),
+        ("card.csv", "text/csv", "card", b"a,b\n", b"a,\0\n"),
+        (
+            "receipt.eml",
+            "message/rfc822",
+            "email",
+            b"Subject: X\r\n",
+            b"Subject: \0\r\n",
+        ),
+    ];
+    for (index, (name, media_type, source_kind, bytes, invalid_bytes)) in
+        examples.into_iter().enumerate()
+    {
+        let prepared = prepare(
+            &pool,
+            &origin,
+            &actor,
+            &households,
+            json!({
+                "household_id": household_id,
+                "file_name": name,
+                "content_type": media_type,
+                "source_kind": source_kind,
+                "byte_length": bytes.len(),
+            })
+            .as_object()
+            .cloned(),
+        )
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+        let digest = token_digest(
+            prepared["headers"]["Authorization"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("HorseUpload ")
+                .unwrap(),
+        );
+        let spec = receipt_uploads::lookup(&pool, &digest).await.unwrap();
+        let request = |body| HttpRequest::put(PATH).body(Body::from(body)).unwrap();
+        assert_eq!(
+            read_document_body(request(invalid_bytes), &spec)
+                .await
+                .unwrap_err()
+                .status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        );
+        assert_eq!(
+            read_document_body(request(bytes), &spec)
+                .await
+                .unwrap()
+                .as_ref(),
+            bytes,
+        );
+        let grant = receipt_uploads::claim(&pool, &digest).await.unwrap();
+        let doc = receipt_uploads::register(
+            &pool,
+            grant,
+            format!("test/{name}"),
+            format!("{:064x}", index + 1),
+        )
+        .await
+        .unwrap();
+        let mut conn = pool.get().await.unwrap();
+        let saved = sql_query(
+            "SELECT jsonb_build_array(original_filename, mime_type, source_kind) AS value
+             FROM source_documents WHERE id = $1",
+        )
+        .bind::<SqlUuid, _>(doc.document_id)
+        .get_result::<Snapshot>(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(saved.value, json!([name, media_type, source_kind]));
+    }
+
+    let both = [
+        households[0].clone(),
+        HouseholdContext {
+            household_id: Uuid::from_u128(2),
+            name: "Other".into(),
+            actor_id: member_id,
+        },
+    ];
+    let call = async |tool: DocumentTool, input: Value| {
+        tool.call(&pool, &both, input.as_object().cloned())
+            .await
+            .map(|result| result.structured_content.unwrap())
+    };
+    let page = call(
+        DocumentTool::List,
+        json!({"household_id": household_id, "first": 1}),
+    )
+    .await
+    .unwrap();
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let doc_id = &page["documents"][0]["document_id"];
+    let next = call(
+        DocumentTool::List,
+        json!({"household_id": household_id, "first": 1, "after": cursor}),
+    )
+    .await
+    .unwrap();
+    assert_ne!(&next["documents"][0]["document_id"], doc_id);
+    assert!(
+        call(
+            DocumentTool::List,
+            json!({"household_id": household_id, "after": cursor, "source_kind": "order"}),
+        )
+        .await
+        .is_err()
+    );
+    let invoice = call(
+        DocumentTool::List,
+        json!({"household_id": household_id, "file_name": "INVOICE", "source_kind": "order"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(invoice["documents"][0]["mime_type"], "application/pdf");
+    assert_eq!(invoice["documents"].as_array().unwrap().len(), 1);
+    let query = |scope| json!({"household_id": scope, "document_id": doc_id});
+    let detail = call(DocumentTool::Get, query(household_id)).await.unwrap();
+    assert_eq!(detail, page["documents"][0]);
+    assert!(
+        call(DocumentTool::Get, query(Uuid::from_u128(2)))
+            .await
+            .is_err()
+    );
+
     let expired = "11".repeat(32);
     let ready = "22".repeat(32);
     for digest in [&expired, &ready] {
@@ -287,6 +425,7 @@ async fn receipt_upload_grant_is_scoped_and_returns_a_reusable_document_id() {
             ReceiptSpecification {
                 file_name: "receipt.png",
                 media_type: "image/png",
+                source_kind: "receipt",
                 byte_length: 12,
             },
         )

@@ -1,13 +1,6 @@
-const documentSourceLabels = new Map([
-  ["receipt", "レシート"],
-  ["order", "注文履歴"],
-  ["email", "メール"],
-  ["card", "カード明細"],
-  ["bank", "銀行明細"],
-]);
+import { documentSourceKinds } from "../../../shared/lib/document-source";
 
-export const documentSourceKinds = [...documentSourceLabels.keys()];
-export const sourceKindLabel = (kind: string) => documentSourceLabels.get(kind) ?? "証憑";
+export { documentSourceKinds, sourceKindLabel } from "../../../shared/lib/document-source";
 
 export function defaultUploadSourceKind(file: File): "card" | "email" | "receipt" {
   if (file.type === "text/csv" || /\.csv$/i.test(file.name)) return "card";
@@ -30,7 +23,7 @@ export function parseDocumentFilters(search: Record<string, unknown>): DocumentF
     store: typeof search.store === "string" ? search.store : "",
     from: typeof search.from === "string" ? search.from : "",
     to: typeof search.to === "string" ? search.to : "",
-    sourceKind: documentSourceLabels.has(sourceKind) ? sourceKind : "",
+    sourceKind: documentSourceKinds.includes(sourceKind) ? sourceKind : "",
     confirmed: confirmed === "true" || confirmed === "false" ? confirmed : "",
   };
 }

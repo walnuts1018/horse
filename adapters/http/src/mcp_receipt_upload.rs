@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     Json,
-    body::to_bytes,
+    body::{Bytes, to_bytes},
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
@@ -21,20 +21,27 @@ use url::Url;
 use uuid::Uuid;
 
 use super::{HouseholdContext, VerifiedMcpActor};
-use crate::{ApiState, delete_unreferenced_object, document_mime};
+use crate::{ApiState, DOCUMENT_SOURCE_KINDS, delete_unreferenced_object, document_mime};
 
 pub(super) const NAME: &str = "prepare_receipt_upload";
 pub(crate) const PATH: &str = "/uploads/mcp-receipt";
 const SCHEME: &str = "HorseUpload";
 const MAX_BYTES: i32 = 20 << 20;
-const MEDIA_TYPES: [&str; 3] = ["image/jpeg", "image/png", "image/webp"];
-// バイナリを検査してから保存するため、同時に保持する画像数を制限する。
+const MEDIA_TYPES: [&str; 6] = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "application/pdf",
+    "text/csv",
+    "message/rfc822",
+];
+// ファイル全体をメモリに保持して内容を検証するため、同時に処理できるアップロード数を制限する。
 static UPLOADS: Semaphore = Semaphore::const_new(4);
 
 pub(super) fn tool() -> Tool {
     Tool::new(
         NAME,
-        "Request a one-time receipt upload. Send raw image bytes with the returned PUT URL and headers. A successful PUT returns JSON with document_id. Pass that ID to attach_purchase_evidence for an existing purchase or to create_purchase or register_evidence. Requires an HTTP-capable client. Do not include the upload credential in chat.",
+        "Request a one-time upload for a receipt image, PDF, CSV, or EML document. Send the raw file bytes with the returned PUT URL and headers. The source_kind defaults to receipt. A successful PUT returns JSON with document_id. Pass that ID to attach_purchase_evidence for an existing purchase or to create_purchase or register_evidence. Requires an HTTP-capable client. Do not include the upload credential in chat.",
         Arc::new(Map::from_iter([
             ("type".into(), json!("object")),
             ("required".into(), json!(["household_id", "file_name", "content_type", "byte_length"])),
@@ -43,6 +50,7 @@ pub(super) fn tool() -> Tool {
                 "household_id": {"type":"string", "format":"uuid"},
                 "file_name": {"type":"string", "minLength":1, "maxLength":255},
                 "content_type": {"type":"string", "enum":MEDIA_TYPES},
+                "source_kind": {"type":"string", "enum":DOCUMENT_SOURCE_KINDS, "default":"receipt"},
                 "byte_length": {"type":"integer", "minimum":1, "maximum":MAX_BYTES}
             })),
         ])),
@@ -66,6 +74,7 @@ struct Input {
     household_id: Uuid,
     file_name: String,
     content_type: String,
+    source_kind: Option<String>,
     byte_length: i32,
 }
 
@@ -77,18 +86,20 @@ pub(super) async fn prepare(
     args: Option<Map<String, Value>>,
 ) -> Result<CallToolResult, ErrorData> {
     let input: Input = serde_json::from_value(Value::Object(args.unwrap_or_default()))
-        .map_err(|_| ErrorData::invalid_params("Provide valid receipt upload metadata.", None))?;
+        .map_err(|_| ErrorData::invalid_params("Provide valid document upload metadata.", None))?;
     let name = input.file_name.trim();
+    let source_kind = input.source_kind.as_deref().unwrap_or("receipt");
     if name.is_empty()
         || name.chars().count() > 255
         || name
             .chars()
             .any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
         || !MEDIA_TYPES.contains(&input.content_type.as_str())
+        || !DOCUMENT_SOURCE_KINDS.contains(&source_kind)
         || !(1..=MAX_BYTES).contains(&input.byte_length)
     {
         return Err(ErrorData::invalid_params(
-            "Supply a file name and a JPEG, PNG, or WebP receipt of at most 20 MiB.",
+            "Supply a file name, a supported content type (JPEG, PNG, WebP, PDF, CSV, or EML), a valid source_kind, and a size of at most 20 MiB.",
             None,
         ));
     }
@@ -107,6 +118,7 @@ pub(super) async fn prepare(
         ReceiptSpecification {
             file_name: name,
             media_type: &input.content_type,
+            source_kind,
             byte_length: input.byte_length,
         },
     )
@@ -191,16 +203,10 @@ async fn receive(state: &ApiState, request: Request) -> Response {
     let Ok(_permit) = UPLOADS.try_acquire() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
-    let size = spec.byte_length as usize;
-    let Ok(data) = to_bytes(request.into_body(), size).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    let data = match read_document_body(request, &spec).await {
+        Ok(data) => data,
+        Err(response) => return response,
     };
-    if data.len() != size {
-        return (StatusCode::BAD_REQUEST, "unexpected receipt size").into_response();
-    }
-    if document_mime("", &spec.media_type, &data) != Some(spec.media_type.as_str()) {
-        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
-    }
     let grant = match receipt_uploads::claim(&state.pool, &digest).await {
         Ok(grant) => grant,
         Err(error) => return http_error(error),
@@ -235,6 +241,23 @@ async fn receive(state: &ApiState, request: Request) -> Response {
             http_error(error)
         }
     }
+}
+
+async fn read_document_body(
+    request: Request,
+    spec: &receipt_uploads::ReceiptUpload,
+) -> Result<Bytes, Response> {
+    let size = spec.byte_length as usize;
+    let data = to_bytes(request.into_body(), size)
+        .await
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE.into_response())?;
+    if data.len() != size {
+        return Err((StatusCode::BAD_REQUEST, "unexpected document size").into_response());
+    }
+    if document_mime(&spec.file_name, &spec.media_type, &data) != Some(spec.media_type.as_str()) {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
+    }
+    Ok(data)
 }
 
 fn http_error(error: Error) -> Response {

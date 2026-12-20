@@ -533,6 +533,38 @@ async fn observation(
         .map_err(Into::into)
 }
 
+pub async fn preview_ignore(
+    pool: &PgPool,
+    principal: Principal<'_>,
+    document_id: Uuid,
+    source_reference: &str,
+) -> Result<Value, Error> {
+    let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
+    conn.transaction::<_, Error, _>(async move |conn| {
+        authorize(conn, &principal).await?;
+        let row = sql_query(format!(
+            "{OBSERVATION_QUERY} AND o.source_document_id = $2 AND o.source_reference = $3"
+        ))
+        .bind::<SqlUuid, _>(principal.household_id)
+        .bind::<SqlUuid, _>(document_id)
+        .bind::<Text, _>(source_reference)
+        .get_result::<Observation>(conn)
+        .await?;
+        if row.confirmation_id.is_some() || row.ignore_reason.is_some() {
+            return Err(Error::Conflict);
+        }
+        Ok(json!({
+            "observation_id": row.id,
+            "version": row.version(),
+            "merchant": row.merchant,
+            "amount_yen": row.amount_yen,
+            "occurred_at": row.occurred_at,
+            "occurred_on": row.occurred_on,
+        }))
+    })
+    .await
+}
+
 pub async fn list_unmatched(
     pool: &PgPool,
     principal: Principal<'_>,

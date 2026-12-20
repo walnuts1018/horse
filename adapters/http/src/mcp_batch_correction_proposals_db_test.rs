@@ -378,6 +378,70 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
         .unwrap();
     assert_eq!(corrected_time.to_rfc3339(), "2026-01-10T05:32:19+00:00");
     assert_eq!(baseline().await.member_amounts, corrected.member_amounts);
+
+    let updated = baseline().await;
+    let request = |id, expected_revision, occurred_at: &str| {
+        serde_json::from_value(json!({
+            "householdId": encode(NodeKind::Household, household_id).as_str(),
+            "idempotencyKey": Uuid::from_u128(id),
+            "reason": "Check receipt",
+            "corrections": [{
+                "purchaseId": adjusted_id.as_str(),
+                "expectedRevision": expected_revision,
+                "occurredAt": occurred_at,
+            }]
+        }))
+        .unwrap()
+    };
+    let wrong_day = web_times(
+        &pool,
+        actor,
+        request(0x72, updated.revision, "2026-01-11T05:32:19Z"),
+    )
+    .await;
+    assert_eq!(wrong_day.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(wrong_day.into_body(), 4096)
+        .await
+        .unwrap();
+    let error: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(error["code"], "replacement_date");
+    assert_eq!(error["correctionIndex"], 0);
+
+    let stale = web_times(
+        &pool,
+        actor,
+        request(0x73, corrected.revision, "2026-01-10T06:32:19Z"),
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(stale.into_body(), 4096).await.unwrap();
+    let error: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(error["code"], "correction_conflict");
+
+    sql_query(
+        "INSERT INTO accounting_periods (household_id, period_start, status, closed_by, closed_at)
+         VALUES ($1, '2026-01-01', 'CLOSED', $2, NOW())
+         ON CONFLICT (household_id, period_start) DO UPDATE
+         SET status = EXCLUDED.status, closed_by = EXCLUDED.closed_by, closed_at = EXCLUDED.closed_at",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(household_id)
+    .bind::<diesel::sql_types::Uuid, _>(member_id)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let closed = web_times(
+        &pool,
+        actor,
+        request(0x74, updated.revision, "2026-01-10T06:32:19Z"),
+    )
+    .await;
+    assert_eq!(closed.status(), StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(closed.into_body(), 4096)
+        .await
+        .unwrap();
+    let error: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(error["code"], "closed_period");
+    assert_eq!(baseline().await.revision, updated.revision);
     drop(conn);
     postgres.terminate().await.unwrap();
 }

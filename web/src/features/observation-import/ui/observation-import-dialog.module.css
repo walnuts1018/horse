@@ -1,0 +1,94 @@
+.form,
+.fields,
+.fields label {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.fields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fields[hidden] {
+  display: none;
+}
+
+.fields label {
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.fields :is(input, select, textarea) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.fields textarea {
+  font: inherit;
+}
+
+.fields details[open] > .columns {
+  margin-block: 0.5rem;
+}
+
+.fields details > summary {
+  cursor: pointer;
+}
+
+.origin {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+}
+
+.fields .batch {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 44px;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.preview {
+  display: grid;
+  gap: 0.65rem;
+  max-block-size: min(44dvh, 24rem);
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.preview li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.preview li > :last-child {
+  text-align: end;
+}
+
+.preview small {
+  display: block;
+  color: var(--muted);
+}

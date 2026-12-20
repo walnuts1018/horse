@@ -36,6 +36,7 @@ enum Operation {
 }
 
 pub(super) const LIST_NAME: &str = "list_unmatched_observations";
+pub(crate) const MAX_BATCH_ROWS: usize = 100;
 
 const OPERATIONS: [Operation; 7] = [
     Operation::RegisterEvidence,
@@ -126,7 +127,7 @@ impl Operation {
                 properties.insert(
                     "rows".into(),
                     json!({
-                        "type": "array", "minItems": 1, "maxItems": 100,
+                        "type": "array", "minItems": 1, "maxItems": MAX_BATCH_ROWS,
                         "items": {
                             "type": "object", "additionalProperties": false,
                             "required": ["external_line_id", "transaction_kind"],
@@ -239,7 +240,7 @@ fn evidence_variant(kind: &str, fields: &[&str], properties: Value) -> Value {
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum SourceKind {
+pub(crate) enum SourceKind {
     #[default]
     Receipt,
     Order,
@@ -461,46 +462,48 @@ struct AttachPurchaseEvidenceArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BatchArgs {
-    household_id: Uuid,
-    document_id: Option<Uuid>,
-    source_kind: SourceKind,
-    external_source: String,
-    agent_name: Option<String>,
-    rows: Vec<RowArgs>,
+pub(crate) struct BatchArgs {
+    pub(crate) household_id: Uuid,
+    pub(crate) document_id: Option<Uuid>,
+    pub(crate) source_kind: SourceKind,
+    pub(crate) external_source: String,
+    pub(crate) agent_name: Option<String>,
+    pub(crate) rows: Vec<RowArgs>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SourcePeriod {
-    start: NaiveDate,
-    end: NaiveDate,
+pub(crate) struct SourcePeriod {
+    pub(crate) start: NaiveDate,
+    pub(crate) end: NaiveDate,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RowArgs {
-    external_line_id: String,
-    transaction_kind: String,
+pub(crate) struct RowArgs {
+    pub(crate) external_line_id: String,
+    pub(crate) transaction_kind: String,
     #[serde(default)]
-    merchant: String,
-    occurred_at: Option<DateTime<Utc>>,
+    pub(crate) merchant: String,
+    pub(crate) occurred_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    occurred_on: Option<NaiveDate>,
+    pub(crate) occurred_on: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    source_period: Option<SourcePeriod>,
-    amount_yen: Option<i64>,
-    external_order_id: Option<String>,
-    external_transaction_id: Option<String>,
-    card_last4: Option<String>,
-    description: Option<String>,
+    pub(crate) source_period: Option<SourcePeriod>,
+    pub(crate) amount_yen: Option<i64>,
+    pub(crate) external_order_id: Option<String>,
+    pub(crate) external_transaction_id: Option<String>,
+    pub(crate) card_last4: Option<String>,
+    pub(crate) description: Option<String>,
 }
 
 impl BatchArgs {
-    fn storage(self) -> Result<ObservationBatch, ErrorData> {
+    pub(crate) fn storage(self) -> Result<ObservationBatch, ErrorData> {
         text_field(&self.external_source, 120)?;
         optional_text(self.agent_name.as_deref(), 120)?;
-        if self.document_id.is_some_and(|id| id.is_nil()) || !(1..=100).contains(&self.rows.len()) {
+        if self.document_id.is_some_and(|id| id.is_nil())
+            || !(1..=MAX_BATCH_ROWS).contains(&self.rows.len())
+        {
             return Err(invalid(
                 "Supply one to 100 lines and, if available, a valid document ID.",
             ));
@@ -745,7 +748,6 @@ pub(super) async fn execute(
         Operation::Ignore => {
             let args: IgnoreArgs = decode(args)?;
             let principal = principal(caller, households, args.household_id)?;
-            text_field(&args.reason, 1_000)?;
             storage::change_observation(
                 pool,
                 principal,
@@ -775,12 +777,15 @@ fn parse_purchase_id(id: &str) -> Result<Uuid, ErrorData> {
         .ok_or_else(|| invalid("Use a purchase ID returned by Horse."))
 }
 
-fn observation_change(
+pub(crate) fn observation_change(
     observation_id: Uuid,
     expected_version: String,
     agent_name: Option<String>,
     action: Action,
 ) -> Result<ObservationChange, ErrorData> {
+    if let Action::Ignore(reason) = &action {
+        text_field(reason, 1_000)?;
+    }
     optional_text(agent_name.as_deref(), 120)?;
     let valid_version = expected_version.split_once(':').is_some_and(|(a, b)| {
         [a, b]

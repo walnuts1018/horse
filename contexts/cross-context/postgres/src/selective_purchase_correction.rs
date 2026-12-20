@@ -464,7 +464,7 @@ pub(crate) async fn plan(
     };
     let occurred_at = pg_timestamp(occurred_at).ok_or_else(invalid)?;
     if occurred_at >= now || current.occurred_at >= now {
-        return Err(invalid());
+        return Err(reject(Error::Blocked(CorrectionBlock::FutureTime)));
     }
     for date in [current.occurred_at, occurred_at] {
         let month = date
@@ -473,7 +473,7 @@ pub(crate) async fn plan(
             .with_day(1)
             .ok_or_else(invalid)?;
         if bookkeeping_postgres::period_lock::is_period_frozen(conn, household, month).await? {
-            return Err(reject(Error::Conflict));
+            return Err(reject(Error::Blocked(CorrectionBlock::ClosedPeriod)));
         }
     }
     let categories = patch.category_ids();

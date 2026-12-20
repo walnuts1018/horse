@@ -9,12 +9,13 @@ use axum::{
 };
 use cross_context_postgres::{
     mcp_purchase_correction_proposals::{
-        BatchProposal, CorrectionProposalError, CorrectionProposalInput, MAX_BATCH_PROPOSALS,
-        ProposalActor, find_batch, record, record_batch,
+        BatchProposal, BatchProposalError, CorrectionProposalError, CorrectionProposalInput,
+        MAX_BATCH_PROPOSALS, ProposalActor, find_batch, record, record_batch,
     },
     purchase_command_result::{
         PurchaseCommandResult, PurchaseCommandResultError, load_purchase_command_result,
     },
+    purchase_correction_approvals::CorrectionBlock,
 };
 use horse_graphql_api::{
     Actor, Schema, encode_household_id,
@@ -592,7 +593,14 @@ pub(super) async fn propose_batch(
         batch,
         BatchScope::Shared,
     )
-    .await?;
+    .await
+    .map_err(|failure| match failure {
+        BatchProposalError {
+            index: None,
+            error: CorrectionProposalError::InvalidReference,
+        } => bad_input(),
+        BatchProposalError { index, error } => proposal_tool_error(error, index),
+    })?;
     Ok(CallToolResult::structured(batch_json(proposals)))
 }
 
@@ -667,22 +675,43 @@ async fn web_times(pool: &PgPool, actor: ProposalActor, input: WebTimeBatch) -> 
     };
     match record_proposals(pool, actor, batch, BatchScope::PrivateWebTime).await {
         Ok(proposals) => Json(batch_json(proposals)).into_response(),
-        Err(error) => {
-            let data = error.data.unwrap_or(Value::Null);
-            let (status, message) = match data["code"].as_str() {
-                Some("UNAVAILABLE") => (StatusCode::NOT_FOUND, "会計が見つかりません。"),
-                Some("CORRECTION_CONFLICT") => (
-                    StatusCode::CONFLICT,
-                    "会計が更新されました。帳簿を開き直してから再試行してください。",
+        Err(BatchProposalError { index, error }) => {
+            let (status, code, message) = match error {
+                CorrectionProposalError::NotFound => (
+                    StatusCode::NOT_FOUND,
+                    "unavailable",
+                    "会計が見つかりません。",
                 ),
-                _ => (
+                CorrectionProposalError::Conflict => (
+                    StatusCode::CONFLICT,
+                    "correction_conflict",
+                    "会計が更新されたか確定済みではなくなりました。帳簿を開き直してください。",
+                ),
+                CorrectionProposalError::InvalidReference => (
                     StatusCode::BAD_REQUEST,
-                    "確定済みの会計を選び、元の会計日と同じ日の過去の時刻を指定してください。",
+                    "invalid_correction",
+                    "会計の選択、時刻、訂正の理由を確認してください。",
+                ),
+                CorrectionProposalError::Blocked(CorrectionBlock::ReplacementDate) => (
+                    StatusCode::BAD_REQUEST,
+                    CorrectionBlock::ReplacementDate.code(),
+                    "会計日と同じ日の時刻を指定してください。",
+                ),
+                CorrectionProposalError::Blocked(reason @ CorrectionBlock::FutureTime) => {
+                    (StatusCode::BAD_REQUEST, reason.code(), reason.japanese())
+                }
+                CorrectionProposalError::Blocked(reason) => {
+                    (StatusCode::CONFLICT, reason.code(), reason.japanese())
+                }
+                CorrectionProposalError::Persistence => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "unavailable",
+                    "訂正を保存できませんでした。時間をおいてもう一度お試しください。",
                 ),
             };
             (
                 status,
-                Json(json!({"message": message, "correctionIndex": data["correction_index"]})),
+                Json(json!({"code": code, "message": message, "correctionIndex": index})),
             )
                 .into_response()
         }
@@ -700,11 +729,12 @@ async fn record_proposals(
     actor: ProposalActor,
     batch: BatchInput,
     scope: BatchScope,
-) -> Result<Vec<BatchProposal>, ErrorData> {
+) -> Result<Vec<BatchProposal>, BatchProposalError> {
+    let batch_error = |error| BatchProposalError { index: None, error };
     if !text(&batch.idempotency_key, 1, 200)
         || !(1..=MAX_BATCH_PROPOSALS).contains(&batch.corrections.len())
     {
-        return Err(bad_input());
+        return Err(batch_error(CorrectionProposalError::InvalidReference));
     }
     let ProposalActor {
         household_id,
@@ -724,32 +754,32 @@ async fn record_proposals(
     };
     let fingerprint: [u8; 32] = Sha256::digest(
         serde_json::to_vec(&ordered_json(key_scope))
-            .map_err(|_| proposal_tool_error(CorrectionProposalError::Persistence, None))?,
+            .map_err(|_| batch_error(CorrectionProposalError::Persistence))?,
     )
     .into();
     if let Some(previous) = find_batch(pool, actor, batch.idempotency_key.clone(), fingerprint)
         .await
-        .map_err(|error| proposal_tool_error(error, None))?
+        .map_err(batch_error)?
     {
         return Ok(previous);
     }
     let mut requests = Vec::with_capacity(batch.corrections.len());
     let mut purchase_ids = BTreeSet::new();
     for (index, mut values) in batch.corrections.into_iter().enumerate() {
+        let at_row = |error| BatchProposalError {
+            index: Some(index),
+            error,
+        };
+        let invalid = || at_row(CorrectionProposalError::InvalidReference);
         for (key, value) in [
             ("household_id", json!(household_id)),
             ("intent", json!("propose_correction")),
             ("idempotency_key", json!(&batch.idempotency_key)),
         ] {
             if values.insert(key.into(), value).is_some() {
-                return Err(proposal_tool_error(
-                    CorrectionProposalError::InvalidReference,
-                    Some(index),
-                ));
+                return Err(invalid());
             }
         }
-        let invalid =
-            || proposal_tool_error(CorrectionProposalError::InvalidReference, Some(index));
         let input: Input = serde_json::from_value(Value::Object(values)).map_err(|_| invalid())?;
         let purchase_id =
             canonical(&input.purchase_id, NodeKind::Purchase).map_err(|_| invalid())?;
@@ -759,21 +789,15 @@ async fn record_proposals(
         let previous = load_purchase_command_result(pool, household_id, purchase_id)
             .await
             .map_err(|error| {
-                proposal_tool_error(
-                    match error {
-                        PurchaseCommandResultError::PurchaseNotFound => {
-                            CorrectionProposalError::NotFound
-                        }
-                        _ => CorrectionProposalError::Persistence,
-                    },
-                    Some(index),
-                )
+                at_row(match error {
+                    PurchaseCommandResultError::PurchaseNotFound => {
+                        CorrectionProposalError::NotFound
+                    }
+                    _ => CorrectionProposalError::Persistence,
+                })
             })?;
         if previous.revision != i64::from(input.expected_revision) {
-            return Err(proposal_tool_error(
-                CorrectionProposalError::Conflict,
-                Some(index),
-            ));
+            return Err(at_row(CorrectionProposalError::Conflict));
         }
         let mut validated = validate(&input, &previous).map_err(|_| invalid())?;
         if matches!(scope, BatchScope::PrivateWebTime) {
@@ -803,11 +827,11 @@ async fn record_proposals(
                 && matches!(&error.error, CorrectionProposalError::Conflict)
                 && let Some(saved) = find_batch(pool, actor, batch.idempotency_key, fingerprint)
                     .await
-                    .map_err(|error| proposal_tool_error(error, None))?
+                    .map_err(batch_error)?
             {
                 return Ok(saved);
             }
-            Err(proposal_tool_error(error.error, error.index))
+            Err(error)
         }
     }
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { Household } from "../../../shared/api";
 
+import { ObservationImportDialog } from "../../../features/observation-import";
 import { useUnmatchedObservations } from "../api/observation/use-unmatched-observations";
 import { ObservationLedger } from "./observation-ledger";
 import { ReviewedObservations } from "./reviewed-observations";
@@ -17,8 +18,10 @@ const views = [
 export function ObservationReviewQueue({
   household,
   onUnsavedChanges,
+  fetchFresh = false,
 }: {
   household: Household;
+  fetchFresh?: boolean;
   onUnsavedChanges: (unsaved: boolean) => void;
 }) {
   const [view, setView] = useState<(typeof views)[number]["id"]>("unmatched");
@@ -43,7 +46,7 @@ export function ObservationReviewQueue({
       {view === "unmatched" ? (
         <UnmatchedQueue
           household={household}
-          reload={changed}
+          reload={changed || fetchFresh}
           onUnsavedChanges={(unsaved) => {
             setDirty(unsaved);
             onUnsavedChanges(unsaved);
@@ -70,15 +73,28 @@ function UnmatchedQueue({
   reload: boolean;
   onUnsavedChanges: (unsaved: boolean) => void;
 }) {
+  const [notice, setNotice] = useState("");
   const unmatched = useUnmatchedObservations(household.id, {
     state: "UNMATCHED",
     fetchPolicy: reload ? "network-only" : "store-or-network",
   });
   return (
-    <ObservationLedger
-      household={household}
-      unmatched={unmatched}
-      onUnsavedChanges={onUnsavedChanges}
-    />
+    <>
+      <div className="ledger-purchase-actions">
+        <ObservationImportDialog
+          householdId={household.id}
+          onRegistered={(notice) => {
+            setNotice(notice);
+            unmatched.refresh();
+          }}
+        />
+        {notice && <output aria-live="polite">{notice}</output>}
+      </div>
+      <ObservationLedger
+        household={household}
+        unmatched={unmatched}
+        onUnsavedChanges={onUnsavedChanges}
+      />
+    </>
   );
 }

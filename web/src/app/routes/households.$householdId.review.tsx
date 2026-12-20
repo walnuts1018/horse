@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Suspense, useCallback } from "react";
+import { Suspense, useCallback, useState } from "react";
 
 import {
   EvidenceLibrary,
@@ -44,6 +44,7 @@ function HouseholdReview() {
   const search = Route.useSearch();
   const { householdId } = Route.useParams();
   const navigate = Route.useNavigate();
+  const [observationsChanged, setObservationsChanged] = useState(false);
   const { household, viewerId, reportUnsavedChanges } = useHouseholdRouteContext();
   const handleCapture = useCallback(() => {
     void navigate({
@@ -79,6 +80,7 @@ function HouseholdReview() {
               documentFilters={parseDocumentFilters(search)}
               captureRequested={search.capture === "1"}
               onCaptureHandled={handleCapture}
+              onObservationRegistered={() => setObservationsChanged(true)}
               onApplyDocumentFilters={(filters) =>
                 void navigate({
                   search: { ...serializeDocumentFilters(filters), tab: "documents" },
@@ -90,6 +92,7 @@ function HouseholdReview() {
             <ObservationReviewQueue
               key={household.id}
               household={household}
+              fetchFresh={observationsChanged}
               onUnsavedChanges={reportUnsavedChanges}
             />
           ) : search.tab === "corrections" ? (

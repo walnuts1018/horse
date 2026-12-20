@@ -36,6 +36,7 @@ struct Membership {
 pub struct ReceiptSpecification<'a> {
     pub file_name: &'a str,
     pub media_type: &'a str,
+    pub source_kind: &'a str,
     pub byte_length: i32,
 }
 
@@ -57,6 +58,8 @@ pub struct ReceiptUpload {
     pub file_name: String,
     #[diesel(sql_type = Text)]
     pub media_type: String,
+    #[diesel(sql_type = Text)]
+    pub source_kind: String,
     #[diesel(sql_type = Integer)]
     pub byte_length: i32,
 }
@@ -97,8 +100,8 @@ pub async fn issue(
         sql_query(
             "INSERT INTO mcp_receipt_uploads
                 (token_digest, household_id, member_id, membership_joined_at, file_name,
-                 media_type, byte_length, expires_at)
-             SELECT $1, $2, $3, $4, $5, $6, $7, clock_timestamp() + INTERVAL '5 minutes'
+                 media_type, source_kind, byte_length, expires_at)
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp() + INTERVAL '5 minutes'
              WHERE (SELECT count(*) FROM mcp_receipt_uploads WHERE household_id = $2
                   AND member_id = $3 AND expires_at > clock_timestamp()) < 16
              RETURNING expires_at",
@@ -109,6 +112,7 @@ pub async fn issue(
         .bind::<Timestamptz, _>(membership.joined_at)
         .bind::<Text, _>(receipt.file_name)
         .bind::<Text, _>(receipt.media_type)
+        .bind::<Text, _>(receipt.source_kind)
         .bind::<Integer, _>(receipt.byte_length)
         .get_result::<Expiry>(conn)
         .await
@@ -123,7 +127,7 @@ pub async fn lookup(pool: &PgPool, token_digest: &str) -> Result<ReceiptUpload, 
     let mut conn = pool.get().await.map_err(|_| Error::Unavailable)?;
     sql_query(
         "SELECT u.household_id, u.member_id, u.membership_joined_at, u.file_name, u.media_type,
-                u.byte_length
+                u.source_kind, u.byte_length
          FROM mcp_receipt_uploads u
          JOIN household_members hm ON hm.household_id = u.household_id AND hm.member_id = u.member_id
          WHERE u.token_digest = $1 AND u.expires_at > clock_timestamp() AND hm.left_at IS NULL
@@ -144,7 +148,7 @@ pub async fn claim(pool: &PgPool, token_digest: &str) -> Result<ReceiptUpload, E
            AND hm.household_id = u.household_id AND hm.member_id = u.member_id
            AND hm.left_at IS NULL AND hm.joined_at = u.membership_joined_at
          RETURNING u.household_id, u.member_id, u.membership_joined_at, u.file_name, u.media_type,
-                   u.byte_length",
+                   u.source_kind, u.byte_length",
     )
     .bind::<Text, _>(token_digest)
     .get_result::<ReceiptUpload>(&mut *conn)
@@ -167,7 +171,7 @@ pub async fn register(
             RegisterDocumentCommand {
                 household_id: upload.household_id,
                 created_by: upload.member_id,
-                source_kind: "receipt".into(),
+                source_kind: upload.source_kind,
                 original_filename: upload.file_name,
                 mime_type: upload.media_type,
                 sha256,

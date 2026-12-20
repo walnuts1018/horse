@@ -1,11 +1,13 @@
 import { BookOpen } from "lucide-react";
+import { useState } from "react";
 
-import type { Household } from "../../../shared/api";
+import type { Household, UnmatchedObservation } from "../../../shared/api";
 import type { useUnmatchedObservations } from "../api/observation/use-unmatched-observations";
 
 import { formatYen } from "../../../shared/lib";
 import { EmptyState, InlineError } from "../../../shared/ui";
 import { useObservationDirtyState } from "../model/observation-dirty";
+import { IgnoreObservationDialog } from "./ignore-observation-dialog";
 import { ObservationLinker } from "./observation-linker";
 
 import styles from "./ledger-search.module.css";
@@ -19,10 +21,13 @@ export function ObservationLedger({
   unmatched: ReturnType<typeof useUnmatchedObservations>;
   onUnsavedChanges: (unsaved: boolean) => void;
 }) {
+  const [notice, setNotice] = useState("");
+  const [ignoreTarget, setIgnoreTarget] = useState<UnmatchedObservation | null>(null);
   const reportObservationDirty = useObservationDirtyState(onUnsavedChanges);
 
   return (
     <section className="panel ledger-list">
+      {notice && <output aria-live="polite">{notice}</output>}
       {unmatched.loading && unmatched.observations.length === 0 ? (
         <div className="skeleton-list">
           <i />
@@ -85,12 +90,22 @@ export function ObservationLedger({
                   ファイルを開く
                 </a>
                 {observation.__typename === "UnmatchedObservation" && (
-                  <ObservationLinker
-                    household={household}
-                    observation={observation}
-                    onConfirmed={unmatched.refresh}
-                    onDirtyChange={reportObservationDirty}
-                  />
+                  <div className="observation-row-actions">
+                    <ObservationLinker
+                      household={household}
+                      observation={observation}
+                      onConfirmed={unmatched.refresh}
+                      onDirtyChange={reportObservationDirty}
+                    />
+                    <button
+                      type="button"
+                      className="text-button"
+                      aria-label={`「${observation.merchant || "店名なし"}」の明細を照合から除外`}
+                      onClick={() => setIgnoreTarget(observation)}
+                    >
+                      除外
+                    </button>
+                  </div>
                 )}
               </div>
             ))
@@ -109,6 +124,22 @@ export function ObservationLedger({
             {unmatched.loadingMore ? "読み込み中" : "さらに読み込む"}
           </button>
         </div>
+      )}
+      {ignoreTarget && (
+        <IgnoreObservationDialog
+          householdId={household.id}
+          observation={ignoreTarget}
+          onClose={() => setIgnoreTarget(null)}
+          onIgnored={() => {
+            setIgnoreTarget(null);
+            setNotice("明細を除外しました。");
+            unmatched.refresh();
+          }}
+          onStateChanged={() => {
+            setIgnoreTarget(null);
+            unmatched.refresh();
+          }}
+        />
       )}
     </section>
   );

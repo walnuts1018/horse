@@ -421,6 +421,8 @@ pub enum CorrectionBlock {
     LegacyAccounting,
     UnknownPayer,
     ReplacementDate,
+    FutureTime,
+    ClosedPeriod,
     EffectiveBurden,
     CancellationUnavailable,
 }
@@ -432,6 +434,8 @@ impl CorrectionBlock {
             Self::LegacyAccounting => "legacy_accounting",
             Self::UnknownPayer => "unknown_payer",
             Self::ReplacementDate => "replacement_date",
+            Self::FutureTime => "future_time",
+            Self::ClosedPeriod => "closed_period",
             Self::EffectiveBurden => "effective_burden",
             Self::CancellationUnavailable => "cancellation_unavailable",
         }
@@ -446,6 +450,8 @@ impl CorrectionBlock {
                 "旧形式で計上した会計は置換できません。帳簿の「会計の訂正」で利用できる変更を確認してください。"
             }
             Self::UnknownPayer => "支払元を確定してから訂正してください。",
+            Self::FutureTime => "未来の時刻には訂正できません。過去の時刻を指定してください。",
+            Self::ClosedPeriod => "締め済みの期間にある会計は訂正できません。",
             Self::CancellationUnavailable => "締め済みまたは統合後の会計は取り消せません。",
             Self::EffectiveBurden => {
                 "負担割合を変更できません。会計の合計が0円でないこと、負担額が変わること、家計簿の現メンバーを指定していることを確認してください。"
@@ -465,6 +471,8 @@ impl CorrectionBlock {
                 "This purchase has legacy accounting records and cannot be replaced. Check the available changes in the purchase correction form in the ledger."
             }
             Self::UnknownPayer => "Choose a known payer before proposing a replacement.",
+            Self::FutureTime => "Specify a transaction time in the past.",
+            Self::ClosedPeriod => "Purchases in a closed period cannot be corrected.",
             Self::CancellationUnavailable => {
                 "You cannot cancel a confirmed purchase in a closed period or one that contains merged purchases."
             }

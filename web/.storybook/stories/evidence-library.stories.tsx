@@ -68,6 +68,40 @@ function setupEvidence(state: "populated" | "empty" | "failure") {
           return Response.json({ id: "story-evidence-link", duplicate });
         });
       }
+      if (
+        request.method === "POST" &&
+        pathname === `/purchases/observation-import/${storyHousehold.id}`
+      ) {
+        return request.json().then((payload: unknown) => {
+          if (
+            !isRecord(payload) ||
+            payload.documentId !== "story-evidence-receipt" ||
+            payload.sourceKind !== "receipt" ||
+            payload.externalSource !== "青果店" ||
+            !isRecord(payload.input) ||
+            payload.input.kind !== "delimited" ||
+            payload.input.text !== "明細ID,種類,店名,金額\nrecord-1,レシート購入,青果店,780"
+          ) {
+            return Response.json({}, { status: 400 });
+          }
+          return Response.json(
+            payload.preview
+              ? {
+                  rows: [
+                    {
+                      externalLineId: "record-1",
+                      transactionKind: "RECEIPT_PURCHASE",
+                      merchant: "青果店",
+                      occurredAt: null,
+                      occurredOn: null,
+                      amountYen: 780,
+                    },
+                  ],
+                }
+              : { created: 1, existing: 0 },
+          );
+        });
+      }
       if (!pathname.startsWith("/documents")) return undefined;
       if (pathname === "/documents/inline" && request.method === "POST") {
         return request.json().then((payload: unknown) => {
@@ -170,6 +204,19 @@ export const Preview: Story = {
       "href",
       "/documents/story-evidence-receipt/content",
     );
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "明細を登録" }));
+    const dialog = within(await page.findByRole("dialog", { name: "明細を登録" }));
+    await userEvent.type(dialog.getByLabelText("明細の発行元"), "青果店");
+    await userEvent.click(dialog.getByLabelText("CSVで一括入力"));
+    await userEvent.type(
+      dialog.getByLabelText("明細データ"),
+      "明細ID,種類,店名,金額\nrecord-1,レシート購入,青果店,780",
+    );
+    await userEvent.click(dialog.getByRole("button", { name: "登録内容を確認" }));
+    await expect(await dialog.findByText("青果店", { exact: true })).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "1件を登録" }));
+    await expect(await canvas.findByText("1件登録しました")).toBeVisible();
   },
 };
 export const Empty: Story = {

@@ -11,7 +11,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{ApiState, SessionPrincipal, decode_relay_uuid, with_no_store};
+use crate::{
+    ApiState, SessionPrincipal, decode_relay_uuid, mcp::observation_tools::observation_change,
+    with_no_store,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -82,6 +85,70 @@ pub(super) async fn unlink(
         )
         .await,
     )
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum IgnoreRequest {
+    Preview {
+        document_id: Uuid,
+        source_reference: String,
+    },
+    Apply {
+        observation_id: Uuid,
+        expected_version: String,
+        reason: String,
+    },
+}
+
+pub(super) async fn ignore(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    SessionPrincipal(principal): SessionPrincipal,
+    Json(request): Json<IgnoreRequest>,
+) -> Response {
+    let Some(household_id) = decode_relay_uuid(&id, "Household") else {
+        return with_no_store(StatusCode::NOT_FOUND.into_response());
+    };
+    ignore_web(
+        &state.pool,
+        Principal {
+            household_id,
+            member_id: principal.member_id,
+            subject: &principal.subject,
+        },
+        request,
+    )
+    .await
+}
+
+pub(super) async fn ignore_web(
+    pool: &horse_postgres_common::PgPool,
+    principal: Principal<'_>,
+    request: IgnoreRequest,
+) -> Response {
+    let result = match request {
+        IgnoreRequest::Preview {
+            document_id,
+            source_reference,
+        } => storage::preview_ignore(pool, principal, document_id, &source_reference).await,
+        IgnoreRequest::Apply {
+            observation_id,
+            expected_version,
+            reason,
+        } => {
+            let Ok(change) = observation_change(
+                observation_id,
+                expected_version,
+                None,
+                Action::Ignore(reason),
+            ) else {
+                return with_no_store(StatusCode::BAD_REQUEST.into_response());
+            };
+            storage::change_observation(pool, principal, change).await
+        }
+    };
+    respond(result)
 }
 
 fn respond(result: Result<Value, Error>) -> Response {

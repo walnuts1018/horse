@@ -23,6 +23,8 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
+#[path = "mcp_document_tools.rs"]
+mod document_tools;
 #[path = "mcp_evidence_memos.rs"]
 mod evidence_memos;
 #[path = "mcp_gateway.rs"]
@@ -155,6 +157,15 @@ impl ServerHandler for Horse {
             )
             .await?
             .into());
+        }
+        if let Some(tool) = document_tools::DocumentTool::ALL
+            .into_iter()
+            .find(|tool| tool.name() == request.name)
+        {
+            return Ok(tool
+                .call(&self.pool, &households.0, request.arguments)
+                .await?
+                .into());
         }
         if request.name == receipt_upload::NAME {
             let actor = parts
@@ -309,6 +320,11 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .map(mcp_tool)
         .chain(pending_purchase_tool::tools())
         .chain(evidence_memos::tools())
+        .chain(
+            document_tools::DocumentTool::ALL
+                .into_iter()
+                .map(document_tools::DocumentTool::tool),
+        )
         .chain(std::iter::once(crate::purchase_memo::mcp_tool()))
         .chain(std::iter::once(receipt_upload::tool()))
         .chain(review_tools::tools())

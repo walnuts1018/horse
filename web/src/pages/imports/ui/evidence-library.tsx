@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { Camera, ChevronDown, FileText, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 
+import { ObservationImportDialog } from "../../../features/observation-import";
 import { errorMessage } from "../../../shared/lib/errors";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
@@ -30,6 +31,7 @@ export function EvidenceLibrary({
   captureRequested,
   onCaptureHandled,
   onApplyDocumentFilters,
+  onObservationRegistered,
   embedded = false,
 }: {
   householdId: string;
@@ -37,6 +39,7 @@ export function EvidenceLibrary({
   captureRequested: boolean;
   onCaptureHandled: () => void;
   onApplyDocumentFilters: (filters: DocumentFilters) => void;
+  onObservationRegistered?: () => void;
   embedded?: boolean;
 }) {
   const files = useRef<HTMLInputElement>(null);
@@ -400,6 +403,16 @@ export function EvidenceLibrary({
                     await client.invalidateQueries({
                       queryKey: ["stored-document", householdId, active.id],
                     });
+                  }}
+                />
+                <ObservationImportDialog
+                  key={`observations-${active.id}`}
+                  householdId={householdId}
+                  document={active}
+                  disabled={pending}
+                  onRegistered={(notice) => {
+                    setNotice(notice);
+                    onObservationRegistered?.();
                   }}
                 />
                 <a

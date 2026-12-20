@@ -384,16 +384,16 @@ async fn record_one(
     } else if let Some(patch) = selective_patch(&input.proposed) {
         let patch = patch.map_err(|_| invalid())?;
         let preserves_adjustments = patch.preserves_recorded_adjustments(occurred_at);
+        let time_only = input.proposed.get("mcpTimePatch").is_some()
+            || input.proposed.get("webTimeOnly").and_then(Value::as_bool) == Some(true);
+        if time_only && !preserves_adjustments {
+            return Err(blocked(CorrectionBlock::ReplacementDate));
+        }
         if let Some(reason) = eligibility.block_for_selective(preserves_adjustments) {
             return Err(blocked(reason));
         }
-        let time_only = input.proposed.get("mcpTimePatch").is_some()
-            || input.proposed.get("webTimeOnly").and_then(Value::as_bool) == Some(true);
         let cancellation = input.proposed.get("mcpCancelPatch");
         if time_only || cancellation.is_some() {
-            if time_only && !preserves_adjustments {
-                return Err(blocked(CorrectionBlock::ReplacementDate));
-            }
             if cancellation.is_some_and(|value| value != &serde_json::json!({"cancel":true})) {
                 return Err(invalid());
             }
@@ -413,6 +413,7 @@ async fn record_one(
                 }
                 TransactionError::Workflow(PatchError::NotFound) => not_found(),
                 TransactionError::Workflow(PatchError::Conflict) => conflict(),
+                TransactionError::Workflow(PatchError::Blocked(reason)) => blocked(reason),
                 TransactionError::Workflow(PatchError::CancellationUnavailable) => {
                     blocked(CorrectionBlock::CancellationUnavailable)
                 }
