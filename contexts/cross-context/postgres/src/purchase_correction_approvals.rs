@@ -564,7 +564,7 @@ impl CorrectionBlock {
                 "調整を記録できません。変更額、支払い元、家計簿の現メンバー、調整を記録する期間を確認してください。"
             }
             Self::ReplacementDate => {
-                "会計全体の置換では日付を変更できません。帳簿の「会計の訂正」で日付を指定してください。"
+                "この訂正では会計日を変更できません。調整履歴のある会計の時刻は同じ日付内で訂正してください。"
             }
         }
     }
@@ -590,7 +590,7 @@ impl CorrectionBlock {
                 "Check that the adjustment changes the effective total, payer or burden, uses active members, and is recorded in an open period."
             }
             Self::ReplacementDate => {
-                "Full replacement proposals cannot change the Tokyo accounting date or use future times. Change an eligible date separately with update_purchase and time_only."
+                "This correction cannot change the Tokyo accounting date. To correct the time of an adjusted purchase, keep its existing Tokyo date. An eligible unadjusted purchase can change its date with time_only."
             }
         }
     }
@@ -632,6 +632,22 @@ pub(crate) struct SupportedPurchase {
 impl SupportedPurchase {
     pub(crate) fn block(&self) -> Option<CorrectionBlock> {
         self.block_for_selective(false)
+    }
+
+    pub(crate) fn block_for_proposed_patch(
+        &self,
+        proposed: &Value,
+        patch: &crate::selective_purchase_correction::CorrectionPatch,
+        occurred_at: DateTime<Utc>,
+    ) -> Option<CorrectionBlock> {
+        let preserves_adjustments = patch.preserves_recorded_adjustments(occurred_at);
+        let web_time_only = proposed.get("webTimeOnly").and_then(Value::as_bool) == Some(true);
+        let adjusted_mcp_time = self.recorded_adjustments && proposed.get("mcpTimePatch").is_some();
+        if !preserves_adjustments && (web_time_only || adjusted_mcp_time) {
+            Some(CorrectionBlock::ReplacementDate)
+        } else {
+            self.block_for_selective(preserves_adjustments)
+        }
     }
 
     pub(crate) fn block_for_selective(
@@ -834,8 +850,9 @@ async fn evaluate(
                 summary.conflicts.push(conflict(&row, "invalid_proposal"));
                 continue;
             };
-            let preserves_adjustments = patch.preserves_recorded_adjustments(row.occurred_at);
-            if let Some(reason) = eligibility.block_for_selective(preserves_adjustments) {
+            if let Some(reason) =
+                eligibility.block_for_proposed_patch(&row.proposed, &patch, row.occurred_at)
+            {
                 summary.conflicts.push(conflict(&row, reason.code()));
                 continue;
             }

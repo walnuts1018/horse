@@ -10,7 +10,7 @@ use cross_context_postgres::{
     settlement_workflow::PostgresSettlementWorkflow,
 };
 use diesel_async::SimpleAsyncConnection;
-use horse_graphql_api::{MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
+use horse_graphql_api::{MutationError, MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
 
 use super::*;
 
@@ -38,6 +38,7 @@ async fn loan_and_repayment_tools_share_the_web_ledger_and_recheck_outstanding_a
     }
     let schema =
         Schema::build(QueryRoot, MutationRoot, SubscriptionRoot)
+            .register_output_type::<MutationError>()
             .data(Arc::new(PostgresFinancialMutations::new(pool.clone()))
                 as Arc<dyn FinancialMutationsHandler>)
             .data(Arc::new(PostgresNodeFinancialBatchQuery::new(pool.clone()))

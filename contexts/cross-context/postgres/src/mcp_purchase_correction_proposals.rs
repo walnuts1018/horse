@@ -387,16 +387,13 @@ async fn record_one(
         })?;
     } else if let Some(patch) = selective_patch(&input.proposed) {
         let patch = patch.map_err(|_| invalid())?;
-        let preserves_adjustments = patch.preserves_recorded_adjustments(occurred_at);
-        let web_time_only =
-            input.proposed.get("webTimeOnly").and_then(Value::as_bool) == Some(true);
-        if web_time_only && !preserves_adjustments {
-            return Err(blocked(CorrectionBlock::ReplacementDate));
-        }
-        let time_only = input.proposed.get("mcpTimePatch").is_some() || web_time_only;
-        if let Some(reason) = eligibility.block_for_selective(preserves_adjustments) {
+        if let Some(reason) =
+            eligibility.block_for_proposed_patch(&input.proposed, &patch, occurred_at)
+        {
             return Err(blocked(reason));
         }
+        let time_only = input.proposed.get("mcpTimePatch").is_some()
+            || input.proposed.get("webTimeOnly").and_then(Value::as_bool) == Some(true);
         let cancellation = input.proposed.get("mcpCancelPatch");
         let web_field_batch =
             input.proposed.get("webFieldBatch").and_then(Value::as_bool) == Some(true);

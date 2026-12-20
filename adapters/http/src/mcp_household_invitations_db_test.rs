@@ -3,7 +3,7 @@ use diesel::{
     sql_types::{Text, Uuid as SqlUuid},
 };
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
-use horse_graphql_api::{MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
+use horse_graphql_api::{MutationError, MutationRoot, QueryRoot, subscriptions::SubscriptionRoot};
 use household_application::invitation::HouseholdInvitationHandler;
 use household_postgres::household_invitation::PostgresHouseholdInvitationHandler;
 
@@ -42,6 +42,7 @@ async fn invitation_tools_preserve_owner_household_and_link_lifetime_contract() 
         .unwrap();
     }
     let schema = Schema::build(QueryRoot, MutationRoot, SubscriptionRoot)
+        .register_output_type::<MutationError>()
         .data(
             Arc::new(PostgresHouseholdInvitationHandler::new(pool.clone()))
                 as Arc<dyn HouseholdInvitationHandler>,
@@ -70,11 +71,10 @@ async fn invitation_tools_preserve_owner_household_and_link_lifetime_contract() 
             .map(|result| result.structured_content.unwrap())
     };
     let create = |days| json!({"household_id": first, "expires_in_days": days});
-    assert!(
-        run(member, InvitationTool::Create, create(1))
-            .await
-            .is_err()
-    );
+    let forbidden = run(member, InvitationTool::Create, create(1))
+        .await
+        .unwrap_err();
+    assert_eq!(forbidden.data.unwrap()["code"], "NOT_FOUND");
     assert!(run(owner, InvitationTool::Create, create(0)).await.is_err());
     let first_link = run(owner, InvitationTool::Create, create(1)).await.unwrap();
     let new_link = run(owner, InvitationTool::Create, create(7)).await.unwrap();
