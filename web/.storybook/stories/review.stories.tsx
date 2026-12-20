@@ -375,7 +375,7 @@ export const ExcludeStatementLine: Story = {
         UnmatchedObservationsQuery: observation,
         UnmatchedObservationsPaginationQuery: observation,
       },
-      http: async (request) => {
+      http: (request) => {
         const { pathname, searchParams } = new URL(request.url);
         if (pathname === endpoint && searchParams.get("state") === "ignored") {
           return Response.json({
@@ -394,25 +394,26 @@ export const ExcludeStatementLine: Story = {
           });
         }
         if (pathname !== endpoint + "/ignore" || request.method !== "POST") return undefined;
-        const input: unknown = await request.json();
-        if (!isRecord(input) || ignored) return new Response(null, { status: 409 });
-        if (
-          input.action === "preview" &&
-          input.document_id === documentId &&
-          input.source_reference === "line-1"
-        ) {
-          return Response.json(stored);
-        }
-        if (
-          input.action === "apply" &&
-          input.observation_id === id &&
-          input.expected_version === version &&
-          input.reason === "購入対象外"
-        ) {
-          ignored = true;
-          return Response.json(stored);
-        }
-        return new Response(null, { status: 400 });
+        return request.json().then((input: unknown) => {
+          if (!isRecord(input) || ignored) return new Response(null, { status: 409 });
+          if (
+            input.action === "preview" &&
+            input.document_id === documentId &&
+            input.source_reference === "line-1"
+          ) {
+            return Response.json(stored);
+          }
+          if (
+            input.action === "apply" &&
+            input.observation_id === id &&
+            input.expected_version === version &&
+            input.reason === "購入対象外"
+          ) {
+            ignored = true;
+            return Response.json(stored);
+          }
+          return new Response(null, { status: 400 });
+        });
       },
     });
   },
