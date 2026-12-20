@@ -67,6 +67,7 @@ function ReviewStory({
   firstPageOnly = false,
   withFormerBurden = false,
   withMeasures = false,
+  withExternalReopen = false,
 }: {
   empty?: boolean;
   initiallyDeleted?: boolean;
@@ -75,6 +76,7 @@ function ReviewStory({
   firstPageOnly?: boolean;
   withFormerBurden?: boolean;
   withMeasures?: boolean;
+  withExternalReopen?: boolean;
 }) {
   const [records, setRecords] = useState<Purchase[]>(() => {
     if (empty) return [];
@@ -107,6 +109,20 @@ function ReviewStory({
     : storyHousehold;
   return (
     <StorySurface>
+      {withExternalReopen && (
+        <button
+          type="button"
+          onClick={() =>
+            setRecords((current) =>
+              current.map((row) =>
+                row.id === "large" ? { ...row, merchant: "再確認する中央市場", revision: 3 } : row,
+              ),
+            )
+          }
+        >
+          別の端末で未確認に戻す
+        </button>
+      )}
       <ReviewPage
         tabs={
           <>
@@ -128,6 +144,7 @@ function ReviewStory({
           review={async ({ purchaseId, decision, expectedRevision }) => {
             const selected = records.find(({ id }) => id === purchaseId);
             if (selected?.revision !== expectedRevision) throw new Error("取引が更新されました。");
+            if (withExternalReopen && decision === "CONFIRM") return;
             const statuses = {
               CONFIRM: "CONFIRMED",
               REJECT: "REJECTED",
@@ -238,6 +255,8 @@ type Story = StoryObj<typeof meta>;
 export const Mobile: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },
 };
+
+export const ExternalReopen: Story = { args: { withExternalReopen: true } };
 
 export const Estimate: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },

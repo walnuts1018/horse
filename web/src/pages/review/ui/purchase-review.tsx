@@ -19,7 +19,11 @@ import {
 } from "../../../shared/api";
 import { errorMessage, formatYen } from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
-import { canConfirmPurchase, pendingPurchasesByAmount } from "../model/review-queue";
+import {
+  canConfirmPurchase,
+  isLocallyHandled,
+  pendingPurchasesByAmount,
+} from "../model/review-queue";
 import { ReviewBatch } from "./review-batch";
 import { ReviewEvidence } from "./review-evidence";
 import { ReviewImpactDialog } from "./review-impact-dialog";
@@ -176,7 +180,7 @@ export function PurchaseReviewQueueView({
   deletedError?: string;
 }) {
   const transactionTitleId = useId();
-  const [handled, setHandled] = useState<ReadonlySet<string>>(new Set());
+  const [handled, setHandled] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [notice, setNotice] = useState("");
   const [undo, setUndo] = useState<UndoReceipt[]>([]);
   const [restored, setRestored] = useState<ReadonlySet<string>>(new Set());
@@ -189,7 +193,7 @@ export function PurchaseReviewQueueView({
   const [focusRequest, setFocusRequest] = useState(0);
   const pending = pendingPurchasesByAmount(purchases, handled);
   const locallyHandled = purchases.filter(
-    ({ id, reviewStatus }) => reviewStatus === "PENDING" && handled.has(id),
+    (purchase) => purchase.reviewStatus === "PENDING" && isLocallyHandled(purchase, handled),
   ).length;
   const remaining = Math.max(
     pending.length,
@@ -200,6 +204,11 @@ export function PurchaseReviewQueueView({
       queueMicrotask(onLoadMore);
     }
   }, [hasMore, loading, onLoadMore, pending.length, refreshError]);
+  const pendingRevisions = new Map(pending.map(({ id, revision }) => [id, revision]));
+  const visibleUndo = undo.filter(({ purchase, expectedRevision }) => {
+    const pendingRevision = pendingRevisions.get(purchase.id);
+    return pendingRevision === undefined || pendingRevision < expectedRevision;
+  });
   const next = pending.at(0);
   const [reviewed, setReviewed] = useState<Purchase>();
   const selected = reviewed && pending.find(({ id }) => id === reviewed.id);
@@ -221,7 +230,13 @@ export function PurchaseReviewQueueView({
 
   const markHandled = (rows: Purchase[], message: string, decision: Decision = "CONFIRM") => {
     setNotice(message);
-    setHandled((current) => new Set([...current, ...rows.map(({ id }) => id)]));
+    setHandled((current) => {
+      const revisions = new Map(current);
+      for (const { id, revision } of rows) {
+        revisions.set(id, Math.max(revisions.get(id) ?? revision, revision));
+      }
+      return revisions;
+    });
     if (decision !== "DELETE") {
       setUndo((current) => [
         ...rows
@@ -253,7 +268,6 @@ export function PurchaseReviewQueueView({
       setUndo((current) => current.filter((entry) => entry !== receipt));
       setRestored((current) => new Set([...current, key]));
       restorationKeys.current.delete(key);
-      setHandled((current) => new Set([...current].filter((id) => id !== receipt.purchase.id)));
       setNotice("未確認に戻しました");
       refresh();
     } catch (error) {
@@ -290,7 +304,7 @@ export function PurchaseReviewQueueView({
       {notice && <output aria-live="polite">{notice}</output>}
       <ReviewRecovery
         title="確認を取り消す"
-        entries={undo}
+        entries={visibleUndo}
         disabled={undoBusy || queueBusy || dirty}
         onRestore={reopen}
       />

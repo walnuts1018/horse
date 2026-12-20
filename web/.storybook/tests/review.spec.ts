@@ -14,6 +14,22 @@ test("金額順に確定し、次の取引へ進んだあと元に戻せる", as
   await expect(first).toBeVisible();
 });
 
+test("別の端末で未確認に戻した取引が件数と一覧に戻る", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" + encodeURIComponent("画面-確認--external-reopen") + "&viewMode=story",
+  );
+  await expect(page.getByRole("heading", { name: "中央市場", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "確定", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "駅前店" })).toBeFocused();
+  await expect(page.getByText("未確認 1件", { exact: true })).toBeVisible();
+  await expect(page.getByText("確認を取り消す (1件)", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "別の端末で未確認に戻す" }).click();
+  await expect(page.getByRole("heading", { name: "再確認する中央市場" })).toBeVisible();
+  await expect(page.getByText("未確認 2件", { exact: true })).toBeVisible();
+  await expect(page.getByText("確認を取り消す (1件)", { exact: true })).toHaveCount(0);
+});
+
 test("一括確定の前に件数・合計・未精算額を表示する", async ({ page }) => {
   await page.goto(
     "/iframe.html?id=" + encodeURIComponent("画面-確認--estimate") + "&viewMode=story",
