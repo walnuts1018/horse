@@ -116,7 +116,7 @@ pub async fn persist_link_statement_transfer(
                     .await
                     .optional()?
                     .ok_or(StatementTransferPersistenceError::LedgerEntryNotFound)?;
-                if ledger.0 != "transfer" {
+                if ledger.0 != bookkeeping_domain::JournalSourceKind::Transfer.as_str() {
                     return Err(StatementTransferPersistenceError::TransferNotFound);
                 }
                 let transfer = public::transfers::table
