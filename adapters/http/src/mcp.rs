@@ -66,6 +66,8 @@ mod read_tools;
 pub(crate) mod receipt_upload;
 #[path = "mcp_purchase_review_tools.rs"]
 mod review_tools;
+#[path = "mcp_statement_reconciliation.rs"]
+mod statement_reconciliation;
 #[path = "mcp_timestamp_corrections.rs"]
 mod timestamp_corrections;
 #[path = "mcp_transfer_revisions.rs"]
@@ -127,6 +129,21 @@ impl ServerHandler for Horse {
             .extensions
             .get::<AuthorizedHouseholds>()
             .ok_or_else(|| ErrorData::internal_error("Household context unavailable", None))?;
+        if request.name == statement_reconciliation::NAME {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(statement_reconciliation::targets(
+                &self.schema,
+                &self.pool,
+                actor,
+                &households.0,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
         if observation_tools::contains(&request.name)
             && !observation_tools::uses_legacy_pagination(&request.name, request.arguments.as_ref())
         {
@@ -471,6 +488,7 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .chain(std::iter::once(update_purchase_tool::tool()))
         .chain(std::iter::once(update_purchase_tool::batch_tool()))
         .chain(observation_tools::tools())
+        .chain(std::iter::once(statement_reconciliation::tool()))
         .chain(transfer_revisions::tools())
         .chain(std::iter::once(timestamp_corrections::tool()))
         .chain(

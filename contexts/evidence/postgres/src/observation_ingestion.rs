@@ -542,6 +542,70 @@ async fn observation(
         .map_err(Into::into)
 }
 
+pub struct UnmatchedSource {
+    pub document_id: Uuid,
+    pub source_reference: String,
+}
+
+fn require_unmatched_version(
+    row: Observation,
+    expected_version: &str,
+) -> Result<UnmatchedSource, Error> {
+    if row.version() != expected_version
+        || row.confirmation_id.is_some()
+        || row.ignore_reason.is_some()
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(UnmatchedSource {
+        document_id: row.document_id,
+        source_reference: row.source_reference,
+    })
+}
+
+pub async fn read_reconciliation_source(
+    pool: &PgPool,
+    principal: Principal<'_>,
+    id: Uuid,
+    expected_version: &str,
+) -> Result<UnmatchedSource, Error> {
+    let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
+    conn.transaction::<_, Error, _>(async |conn| {
+        authorize(conn, &principal).await?;
+        require_unmatched_version(
+            observation(conn, principal.household_id, id).await?,
+            expected_version,
+        )
+    })
+    .await
+}
+
+pub async fn lock_reconciliation_source(
+    conn: &mut AsyncPgConnection,
+    principal: &Principal<'_>,
+    id: Uuid,
+    expected_version: &str,
+) -> Result<UnmatchedSource, Error> {
+    authorize(conn, principal).await?;
+    let household = principal.household_id;
+    // 既存の返金・送金照合は資料を更新ロックするため、後から資料ロックを昇格せず明細より先に取得する。
+    sql_query(
+        "SELECT d.id FROM source_observations o JOIN source_documents d
+                ON d.household_id = o.household_id AND d.id = o.source_document_id
+               WHERE o.household_id = $1 AND o.id = $2 FOR UPDATE OF d",
+    )
+    .bind::<SqlUuid, _>(household)
+    .bind::<SqlUuid, _>(id)
+    .get_result::<IdRow>(conn)
+    .await?;
+    sql_query("SELECT id FROM source_observations WHERE household_id = $1 AND id = $2 FOR UPDATE")
+        .bind::<SqlUuid, _>(household)
+        .bind::<SqlUuid, _>(id)
+        .get_result::<IdRow>(conn)
+        .await?;
+    require_unmatched_version(observation(conn, household, id).await?, expected_version)
+}
+
 pub async fn preview_ignore(
     pool: &PgPool,
     principal: Principal<'_>,

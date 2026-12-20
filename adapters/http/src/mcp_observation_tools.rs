@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, NaiveDate, Utc};
+use cross_context_postgres::statement_reconciliation::{self, LinkedTarget, Target};
 use evidence_postgres::observation_ingestion::{
     self as storage, Action, Error, EvidenceLinkOrigin, ExternalObservation, ObservationBatch,
     ObservationChange, Principal, RegisterEvidence,
@@ -76,7 +77,7 @@ impl Operation {
                 "List statement lines not linked or ignored. Set limit to obtain observation IDs and versions for changing associations. first selects the existing purchase-search pagination format."
             }
             Self::Link => {
-                "Link an observed line to an existing purchase, without confirming the purchase. Supply the displayed observation version."
+                "Link an observed line to an existing purchase, refund correction, loan, or repayment in the same household. Supply its current version. Discover refund or loan/repayment targets with list_observation_link_targets. A loan or repayment needs the selected bank account. The tool only records an association; it does not create or confirm a purchase, change an amount, or move money."
             }
             Self::Unlink => {
                 "Remove the matching observation association, without rejecting or deleting the purchase. Supply the displayed version and linked purchase ID."
@@ -186,11 +187,22 @@ impl Operation {
                     required.push("reason");
                 } else {
                     properties.insert("purchase_id".into(), bounded_text(100));
-                    required.push("purchase_id");
+                    if matches!(self, Self::Unlink) {
+                        required.push("purchase_id");
+                    } else {
+                        properties.insert("target".into(), statement_target_schema());
+                    }
                 }
             }
         }
-        schema_object(properties, &required)
+        let mut schema = schema_object(properties, &required);
+        if matches!(self, Self::Link) {
+            schema.insert(
+                "oneOf".into(),
+                json!([{"required":["purchase_id"]},{"required":["target"],"not":{"required":["agent_name"]}}]),
+            );
+        }
+        schema
     }
 
     fn tool(self) -> Tool {
@@ -598,9 +610,57 @@ struct ListArgs {
 struct LinkArgs {
     household_id: Uuid,
     observation_id: Uuid,
-    purchase_id: String,
+    purchase_id: Option<String>,
+    target: Option<StatementTargetArgs>,
     expected_version: String,
     agent_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum StatementTargetArgs {
+    RefundCorrection {
+        correction_id: String,
+    },
+    LoanOrRepayment {
+        ledger_entry_id: String,
+        source_account_id: String,
+    },
+}
+
+fn statement_target_schema() -> Value {
+    json!({"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["kind","correction_id"],
+         "properties":{"kind":{"const":"refund_correction"},"correction_id":bounded_text(100)}},
+        {"type":"object","additionalProperties":false,"required":["kind","ledger_entry_id","source_account_id"],
+         "properties":{"kind":{"const":"loan_or_repayment"},"ledger_entry_id":bounded_text(100),"source_account_id":bounded_text(100)}}
+    ]})
+}
+
+impl StatementTargetArgs {
+    fn target(self) -> Result<Target, ErrorData> {
+        use horse_graphql_api::node_id::NodeKind;
+        let id = |raw: &str, kind| {
+            text_field(raw, 100)?;
+            horse_graphql_api::node_id::decode(raw, kind)
+                .ok()
+                .or_else(|| Uuid::parse_str(raw).ok())
+                .filter(|value| !value.is_nil())
+                .ok_or_else(|| invalid("Use the target and account IDs returned by Horse."))
+        };
+        Ok(match self {
+            Self::RefundCorrection { correction_id } => {
+                Target::RefundCorrection(id(&correction_id, NodeKind::PurchaseCorrection)?)
+            }
+            Self::LoanOrRepayment {
+                ledger_entry_id,
+                source_account_id,
+            } => Target::LoanOrRepayment {
+                ledger_entry_id: id(&ledger_entry_id, NodeKind::LedgerEntry)?,
+                source_account_id: id(&source_account_id, NodeKind::Account)?,
+            },
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -640,7 +700,7 @@ fn find(name: &str) -> Option<Operation> {
         .find(|operation| operation.name() == name)
 }
 
-fn principal<'a>(
+pub(super) fn principal<'a>(
     caller: &'a VerifiedMcpActor,
     households: &[HouseholdContext],
     household_id: Uuid,
@@ -726,7 +786,49 @@ pub(super) async fn execute(
         Operation::Link | Operation::Unlink => {
             let args: LinkArgs = decode(args)?;
             let principal = principal(caller, households, args.household_id)?;
-            let purchase_id = parse_purchase_id(&args.purchase_id)?;
+            if let Some(target) = args.target {
+                if !matches!(operation, Operation::Link) || args.purchase_id.is_some() {
+                    return Err(invalid("Supply only one compatible reconciliation target."));
+                }
+                if args.agent_name.is_some() {
+                    return Err(invalid(
+                        "agent_name is supported only when linking to a purchase.",
+                    ));
+                }
+                validate_observation_version(args.observation_id, &args.expected_version)?;
+                use horse_graphql_api::node_id::{NodeKind, encode};
+                let linked = statement_reconciliation::reconcile(
+                    pool,
+                    principal,
+                    args.observation_id,
+                    &args.expected_version,
+                    target.target()?,
+                )
+                .await
+                .map_err(reconciliation_error)?;
+                let target = match linked {
+                    LinkedTarget::RefundCorrection {
+                        correction_id,
+                        purchase_id,
+                    } => json!({
+                        "kind":"refund_correction",
+                        "correction_id":encode(NodeKind::PurchaseCorrection, correction_id).as_str(),
+                        "purchase_id":encode(NodeKind::Purchase, purchase_id).as_str(),
+                    }),
+                    LinkedTarget::LoanOrRepayment { ledger_entry_id } => json!({
+                        "kind":"loan_or_repayment",
+                        "ledger_entry_id":encode(NodeKind::LedgerEntry, ledger_entry_id).as_str(),
+                    }),
+                };
+                return Ok(CallToolResult::structured(json!({
+                    "observation_id":args.observation_id, "state":"linked", "target":target,
+                })));
+            }
+            let purchase_id = parse_purchase_id(
+                args.purchase_id
+                    .as_deref()
+                    .ok_or_else(|| invalid("Supply purchase_id or a supported link target."))?,
+            )?;
             let action = if matches!(operation, Operation::Link) {
                 Action::Link(purchase_id)
             } else {
@@ -787,6 +889,19 @@ pub(crate) fn observation_change(
         text_field(reason, 1_000)?;
     }
     optional_text(agent_name.as_deref(), 120)?;
+    validate_observation_version(observation_id, &expected_version)?;
+    Ok(ObservationChange {
+        observation_id,
+        expected_version,
+        agent_name,
+        action,
+    })
+}
+
+pub(super) fn validate_observation_version(
+    observation_id: Uuid,
+    expected_version: &str,
+) -> Result<(), ErrorData> {
     let valid_version = expected_version.split_once(':').is_some_and(|(a, b)| {
         [a, b]
             .iter()
@@ -797,12 +912,22 @@ pub(crate) fn observation_change(
             "An observation ID and its returned version are required.",
         ));
     }
-    Ok(ObservationChange {
-        observation_id,
-        expected_version,
-        agent_name,
-        action,
-    })
+    Ok(())
+}
+
+fn reconciliation_error(error: statement_reconciliation::Error) -> ErrorData {
+    match error {
+        statement_reconciliation::Error::NotFound => unavailable(),
+        statement_reconciliation::Error::Conflict => invalid(
+            "The observation changed, is no longer current for this statement reference, or is already linked. Reload the statement lines before trying again.",
+        ),
+        statement_reconciliation::Error::InvalidTarget => invalid(
+            "This statement does not match the selected refund or the existing transfer's type, amount, time, and bank account.",
+        ),
+        statement_reconciliation::Error::Persistence => {
+            ErrorData::internal_error("The statement link could not be recorded.", None)
+        }
+    }
 }
 
 fn decode<T: DeserializeOwned>(args: Value) -> Result<T, ErrorData> {
@@ -869,7 +994,7 @@ fn unavailable() -> ErrorData {
     invalid("Household or record unavailable.")
 }
 
-fn storage_error(error: Error) -> ErrorData {
+pub(super) fn storage_error(error: Error) -> ErrorData {
     match error {
         Error::NotFound => unavailable(),
         Error::Conflict => invalid(

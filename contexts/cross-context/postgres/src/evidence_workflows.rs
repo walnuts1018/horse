@@ -334,29 +334,36 @@ pub async fn link_statement_refund_correction(
 > {
     correct_purchase::link_statement_refund_correction(pool, input, &EvidencePostgresOperations)
         .await
-        .map_err(|error| match error {
-            correct_purchase::CorrectPurchasePersistenceError::StatementAlreadyConfirmed
-            | correct_purchase::CorrectPurchasePersistenceError::AccountingPeriodClosed
-            | correct_purchase::CorrectPurchasePersistenceError::IdempotencyConflict => {
-                WorkflowFailure::Conflict
-            }
-            correct_purchase::CorrectPurchasePersistenceError::HouseholdMismatch
-            | correct_purchase::CorrectPurchasePersistenceError::MemberNotFound
-            | correct_purchase::CorrectPurchasePersistenceError::CorrectionNotFound
-            | correct_purchase::CorrectPurchasePersistenceError::PurchaseNotFound
-            | correct_purchase::CorrectPurchasePersistenceError::SourceDocumentNotFound => {
-                WorkflowFailure::NotFound
-            }
-            correct_purchase::CorrectPurchasePersistenceError::InvalidUuid(_)
-            | correct_purchase::CorrectPurchasePersistenceError::InvalidDecision
-            | correct_purchase::CorrectPurchasePersistenceError::StatementNotRefundable
-            | correct_purchase::CorrectPurchasePersistenceError::StatementExtractionUnavailable
-            | correct_purchase::CorrectPurchasePersistenceError::StatementReferenceNotFound
-            | correct_purchase::CorrectPurchasePersistenceError::RefundDoesNotMatchCorrection => {
-                WorkflowFailure::Decision(WorkflowRejection::InvalidInput)
-            }
-            error => WorkflowFailure::Infrastructure(error),
-        })
+        .map_err(map_statement_refund_link_error)
+}
+
+pub(crate) fn map_statement_refund_link_error(
+    error: correct_purchase::CorrectPurchasePersistenceError,
+) -> WorkflowFailure<WorkflowRejection, correct_purchase::CorrectPurchasePersistenceError> {
+    match error {
+        correct_purchase::CorrectPurchasePersistenceError::StatementAlreadyConfirmed
+        | correct_purchase::CorrectPurchasePersistenceError::StatementObservationSuperseded
+        | correct_purchase::CorrectPurchasePersistenceError::AccountingPeriodClosed
+        | correct_purchase::CorrectPurchasePersistenceError::IdempotencyConflict => {
+            WorkflowFailure::Conflict
+        }
+        correct_purchase::CorrectPurchasePersistenceError::HouseholdMismatch
+        | correct_purchase::CorrectPurchasePersistenceError::MemberNotFound
+        | correct_purchase::CorrectPurchasePersistenceError::CorrectionNotFound
+        | correct_purchase::CorrectPurchasePersistenceError::PurchaseNotFound
+        | correct_purchase::CorrectPurchasePersistenceError::SourceDocumentNotFound => {
+            WorkflowFailure::NotFound
+        }
+        correct_purchase::CorrectPurchasePersistenceError::InvalidUuid(_)
+        | correct_purchase::CorrectPurchasePersistenceError::InvalidDecision
+        | correct_purchase::CorrectPurchasePersistenceError::StatementNotRefundable
+        | correct_purchase::CorrectPurchasePersistenceError::StatementExtractionUnavailable
+        | correct_purchase::CorrectPurchasePersistenceError::StatementReferenceNotFound
+        | correct_purchase::CorrectPurchasePersistenceError::RefundDoesNotMatchCorrection => {
+            WorkflowFailure::Decision(WorkflowRejection::InvalidInput)
+        }
+        error => WorkflowFailure::Infrastructure(error),
+    }
 }
 
 pub async fn persist_link_statement_transfer(
@@ -368,25 +375,38 @@ pub async fn persist_link_statement_transfer(
 > {
     statement_transfer::persist_link_statement_transfer(pool, input, &EvidencePostgresOperations)
         .await
-        .map_err(|error| match error {
-            statement_transfer::StatementTransferPersistenceError::StatementAlreadyConfirmed => WorkflowFailure::Conflict,
-            statement_transfer::StatementTransferPersistenceError::HouseholdNotFound
-            | statement_transfer::StatementTransferPersistenceError::MemberNotFound
-            | statement_transfer::StatementTransferPersistenceError::LedgerEntryNotFound
-            | statement_transfer::StatementTransferPersistenceError::TransferNotFound
-            | statement_transfer::StatementTransferPersistenceError::SourceDocumentNotFound
-            | statement_transfer::StatementTransferPersistenceError::StatementReferenceNotFound
-            | statement_transfer::StatementTransferPersistenceError::AccountNotFound => WorkflowFailure::NotFound,
-            statement_transfer::StatementTransferPersistenceError::InvalidUuid(_)
-            | statement_transfer::StatementTransferPersistenceError::InvalidSource
-            | statement_transfer::StatementTransferPersistenceError::InvalidDecision
-            | statement_transfer::StatementTransferPersistenceError::SourceIsNotBankStatement
-            | statement_transfer::StatementTransferPersistenceError::StatementExtractionUnavailable
-            | statement_transfer::StatementTransferPersistenceError::StatementDoesNotMatchTransfer
-            | statement_transfer::StatementTransferPersistenceError::AccountIsNotBank
-            | statement_transfer::StatementTransferPersistenceError::JournalEntryMismatch => WorkflowFailure::Decision(WorkflowRejection::InvalidInput),
-            error => WorkflowFailure::Infrastructure(error),
-        })
+        .map_err(map_statement_transfer_link_error)
+}
+
+pub(crate) fn map_statement_transfer_link_error(
+    error: statement_transfer::StatementTransferPersistenceError,
+) -> WorkflowFailure<WorkflowRejection, statement_transfer::StatementTransferPersistenceError> {
+    match error {
+        statement_transfer::StatementTransferPersistenceError::StatementAlreadyConfirmed
+        | statement_transfer::StatementTransferPersistenceError::StatementObservationSuperseded => {
+            WorkflowFailure::Conflict
+        }
+        statement_transfer::StatementTransferPersistenceError::HouseholdNotFound
+        | statement_transfer::StatementTransferPersistenceError::MemberNotFound
+        | statement_transfer::StatementTransferPersistenceError::LedgerEntryNotFound
+        | statement_transfer::StatementTransferPersistenceError::TransferNotFound
+        | statement_transfer::StatementTransferPersistenceError::SourceDocumentNotFound
+        | statement_transfer::StatementTransferPersistenceError::StatementReferenceNotFound
+        | statement_transfer::StatementTransferPersistenceError::AccountNotFound => {
+            WorkflowFailure::NotFound
+        }
+        statement_transfer::StatementTransferPersistenceError::InvalidUuid(_)
+        | statement_transfer::StatementTransferPersistenceError::InvalidSource
+        | statement_transfer::StatementTransferPersistenceError::InvalidDecision
+        | statement_transfer::StatementTransferPersistenceError::SourceIsNotBankStatement
+        | statement_transfer::StatementTransferPersistenceError::StatementExtractionUnavailable
+        | statement_transfer::StatementTransferPersistenceError::StatementDoesNotMatchTransfer
+        | statement_transfer::StatementTransferPersistenceError::AccountIsNotBank
+        | statement_transfer::StatementTransferPersistenceError::JournalEntryMismatch => {
+            WorkflowFailure::Decision(WorkflowRejection::InvalidInput)
+        }
+        error => WorkflowFailure::Infrastructure(error),
+    }
 }
 
 #[derive(Debug)]

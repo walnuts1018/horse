@@ -46,6 +46,7 @@ mod settlement_activity;
 pub mod settlement_workflow;
 pub mod simple_purchase;
 pub mod statement_link_mutations;
+pub mod statement_reconciliation;
 pub mod statement_refund_correction_query;
 pub mod subscriptions;
 pub mod unmatched_observations_query;

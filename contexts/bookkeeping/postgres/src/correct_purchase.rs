@@ -98,6 +98,7 @@ pub enum CorrectPurchasePersistenceError {
     InvalidFundingSnapshot,
     SourceDocumentNotFound,
     StatementAlreadyConfirmed,
+    StatementObservationSuperseded,
     StatementExtractionUnavailable,
     StatementReferenceNotFound,
     StatementNotRefundable,
@@ -463,6 +464,7 @@ impl<E: EvidenceOperations, P: super::settlement_preview::PolicySettlementData>
                 household_id,
                 document_id,
                 reference,
+                None,
             )
             .await?;
             if statement.observation.kind != "REFUND" || statement.observation.amount_yen >= 0 {
@@ -645,6 +647,23 @@ pub async fn link_statement_refund_correction(
     input: LinkStatementRefundCorrection,
     evidence: &impl EvidenceOperations,
 ) -> Result<String, CorrectPurchasePersistenceError> {
+    let mut pooled = pool
+        .get()
+        .await
+        .map_err(|error| CorrectPurchasePersistenceError::Pool(error.to_string()))?;
+    (*pooled)
+        .transaction(async |conn| {
+            link_statement_refund_correction_in_transaction(conn, input, evidence, None).await
+        })
+        .await
+}
+
+pub async fn link_statement_refund_correction_in_transaction(
+    conn: &mut diesel_async::AsyncPgConnection,
+    input: LinkStatementRefundCorrection,
+    evidence: &impl EvidenceOperations,
+    expected_observation_id: Option<Uuid>,
+) -> Result<String, CorrectPurchasePersistenceError> {
     let household_id = parse_uuid(&input.household_id, "household_id")?;
     let actor_id = parse_uuid(&input.actor_id, "actor_id")?;
     let correction_id = parse_uuid(&input.correction_id, "correction_id")?;
@@ -652,138 +671,120 @@ pub async fn link_statement_refund_correction(
     if input.source_reference.is_empty() || input.source_reference.len() > 256 {
         return Err(CorrectPurchasePersistenceError::InvalidDecision);
     }
-    let mut pooled = pool
-        .get()
-        .await
-        .map_err(|error| CorrectPurchasePersistenceError::Pool(error.to_string()))?;
+    use public::purchase_corrections::dsl as corrections;
 
-    (*pooled)
-        .transaction::<String, CorrectPurchasePersistenceError, _>(async |conn| {
-            use public::purchase_corrections::dsl as corrections;
-
-            let role = household_postgres::household_access::active_member_role(
-                &mut *conn,
-                household_id,
-                actor_id,
-            )
+    let role =
+        household_postgres::household_access::active_member_role(conn, household_id, actor_id)
             .await?
             .ok_or(CorrectPurchasePersistenceError::MemberNotFound)?;
-            horse_authorization::authorize(
-                Some(&role),
-                horse_authorization::Operation::FinancialData,
-            )
-            .map_err(|_| CorrectPurchasePersistenceError::MemberNotFound)?;
+    horse_authorization::authorize(Some(&role), horse_authorization::Operation::FinancialData)
+        .map_err(|_| CorrectPurchasePersistenceError::MemberNotFound)?;
 
-            let current_statement = load_statement_refund_entry(
-                evidence,
-                &mut *conn,
-                household_id,
-                source_document_id,
-                &input.source_reference,
-            )
-            .await?
-            .observation;
-            let correction = corrections::purchase_corrections
-                .filter(corrections::household_id.eq(household_id))
-                .filter(corrections::id.eq(correction_id))
-                .for_update()
-                .select((corrections::purchase_id, corrections::amount_delta_yen))
-                .first::<(Uuid, i64)>(&mut *conn)
-                .await
-                .optional()?
-                .ok_or(CorrectPurchasePersistenceError::CorrectionNotFound)?;
-            let linked = evidence
-                .evidence_link(
-                    &mut *conn,
-                    crate::evidence_port::EvidenceLinkQuery {
-                        household_id,
-                        entity_kind: "purchase_correction",
-                        entity_id: correction_id,
-                        lock: true,
-                    },
-                )
-                .await?
-                .ok_or(CorrectPurchasePersistenceError::RefundDoesNotMatchCorrection)?;
-            let linked_document_exists = evidence
-                .source_document_metadata(
-                    &mut *conn,
-                    crate::evidence_port::SourceDocumentQuery {
-                        household_id,
-                        document_id: linked.source_document_id,
-                        lock: false,
-                    },
-                )
-                .await?
-                .is_some();
-            if !linked_document_exists {
-                return Err(CorrectPurchasePersistenceError::RefundDoesNotMatchCorrection);
-            }
-            let linked_confirmation = evidence
-                .latest_confirmation(
-                    &mut *conn,
-                    crate::evidence_port::SourceReferenceQuery {
-                        household_id,
-                        document_id: linked.source_document_id,
-                        source_reference: &linked.source_reference,
-                    },
-                )
-                .await?;
-            if !linked_confirmation.is_some_and(|confirmation| {
-                confirmation.entity_id == correction_id && confirmation.status == "confirmed"
-            }) {
-                return Err(CorrectPurchasePersistenceError::RefundDoesNotMatchCorrection);
-            }
-            let linked_statement =
-                parse_linked_refund_observation(&linked.observation, &linked.source_reference)?;
-            let decision =
-                decide_link_statement_refund_correction(LinkStatementRefundCorrectionCommand {
-                    source_document_id: source_document_id.to_string(),
-                    source_reference: input.source_reference.clone(),
-                    current_statement,
-                    correction_id: correction_id.to_string(),
-                    correction_amount_delta_yen: correction.1,
-                    linked_source_document_id: linked.source_document_id.to_string(),
-                    linked_source_reference: linked.source_reference,
-                    linked_statement,
-                })
-                .map_err(map_link_refund_error)?;
-
-            let already_confirmed = evidence
-                .has_confirmation_status(
-                    &mut *conn,
-                    crate::evidence_port::SourceReferenceQuery {
-                        household_id,
-                        document_id: source_document_id,
-                        source_reference: &decision.source_reference,
-                    },
-                    "confirmed",
-                )
-                .await?;
-            if already_confirmed {
-                return Err(CorrectPurchasePersistenceError::StatementAlreadyConfirmed);
-            }
-            evidence
-                .insert_confirmation(
-                    &mut *conn,
-                    crate::evidence_port::InsertConfirmation {
-                        household_id,
-                        document_id: source_document_id,
-                        source_reference: decision.source_reference.clone(),
-                        entity_kind: "purchase_correction".to_owned(),
-                        entity_id: correction_id,
-                        changed_by: actor_id,
-                        idempotency_key: format!(
-                            "purchase-correction-confirmation:{}",
-                            Uuid::now_v7()
-                        ),
-                        changed_at: None,
-                    },
-                )
-                .await
-                .map_err(map_confirmation_insert_error)?;
-            Ok(correction.0.to_string())
-        })
+    let current_statement = load_statement_refund_entry(
+        evidence,
+        conn,
+        household_id,
+        source_document_id,
+        &input.source_reference,
+        expected_observation_id,
+    )
+    .await?
+    .observation;
+    let correction = corrections::purchase_corrections
+        .filter(corrections::household_id.eq(household_id))
+        .filter(corrections::id.eq(correction_id))
+        .for_update()
+        .select((corrections::purchase_id, corrections::amount_delta_yen))
+        .first::<(Uuid, i64)>(conn)
         .await
+        .optional()?
+        .ok_or(CorrectPurchasePersistenceError::CorrectionNotFound)?;
+    let linked = evidence
+        .evidence_link(
+            conn,
+            crate::evidence_port::EvidenceLinkQuery {
+                household_id,
+                entity_kind: "purchase_correction",
+                entity_id: correction_id,
+                lock: true,
+            },
+        )
+        .await?
+        .ok_or(CorrectPurchasePersistenceError::RefundDoesNotMatchCorrection)?;
+    let linked_document_exists = evidence
+        .source_document_metadata(
+            conn,
+            crate::evidence_port::SourceDocumentQuery {
+                household_id,
+                document_id: linked.source_document_id,
+                lock: false,
+            },
+        )
+        .await?
+        .is_some();
+    if !linked_document_exists {
+        return Err(CorrectPurchasePersistenceError::RefundDoesNotMatchCorrection);
+    }
+    let linked_confirmation = evidence
+        .latest_confirmation(
+            conn,
+            crate::evidence_port::SourceReferenceQuery {
+                household_id,
+                document_id: linked.source_document_id,
+                source_reference: &linked.source_reference,
+            },
+        )
+        .await?;
+    if !linked_confirmation.is_some_and(|confirmation| {
+        confirmation.entity_id == correction_id && confirmation.status == "confirmed"
+    }) {
+        return Err(CorrectPurchasePersistenceError::RefundDoesNotMatchCorrection);
+    }
+    let linked_statement =
+        parse_linked_refund_observation(&linked.observation, &linked.source_reference)?;
+    let decision = decide_link_statement_refund_correction(LinkStatementRefundCorrectionCommand {
+        source_document_id: source_document_id.to_string(),
+        source_reference: input.source_reference.clone(),
+        current_statement,
+        correction_id: correction_id.to_string(),
+        correction_amount_delta_yen: correction.1,
+        linked_source_document_id: linked.source_document_id.to_string(),
+        linked_source_reference: linked.source_reference,
+        linked_statement,
+    })
+    .map_err(map_link_refund_error)?;
+
+    let already_confirmed = evidence
+        .has_confirmation_status(
+            conn,
+            crate::evidence_port::SourceReferenceQuery {
+                household_id,
+                document_id: source_document_id,
+                source_reference: &decision.source_reference,
+            },
+            "confirmed",
+        )
+        .await?;
+    if already_confirmed {
+        return Err(CorrectPurchasePersistenceError::StatementAlreadyConfirmed);
+    }
+    evidence
+        .insert_confirmation(
+            conn,
+            crate::evidence_port::InsertConfirmation {
+                household_id,
+                document_id: source_document_id,
+                source_reference: decision.source_reference.clone(),
+                entity_kind: "purchase_correction".to_owned(),
+                entity_id: correction_id,
+                changed_by: actor_id,
+                idempotency_key: format!("purchase-correction-confirmation:{}", Uuid::now_v7()),
+                changed_at: None,
+            },
+        )
+        .await
+        .map_err(map_confirmation_insert_error)?;
+    Ok(correction.0.to_string())
 }
 
 async fn find_correct_purchase_replay(
@@ -1228,6 +1229,7 @@ async fn load_statement_refund_entry<E: EvidenceOperations + ?Sized>(
     household_id: Uuid,
     document_id: Uuid,
     source_reference: &str,
+    expected_observation_id: Option<Uuid>,
 ) -> Result<LoadedStatementRefund, CorrectPurchasePersistenceError> {
     let source_kind = evidence
         .source_document_metadata(
@@ -1268,6 +1270,10 @@ async fn load_statement_refund_entry<E: EvidenceOperations + ?Sized>(
         )
         .await?
         .ok_or(CorrectPurchasePersistenceError::StatementReferenceNotFound)?;
+    // 同じ資料と参照番号に複数の明細があると最新の明細が選ばれるため、指定IDがある場合は資料のロックを保持したまま一致を確認する。
+    if expected_observation_id.is_some_and(|expected| expected != observation_id) {
+        return Err(CorrectPurchasePersistenceError::StatementObservationSuperseded);
+    }
     if statement
         .get("region")
         .is_none_or(serde_json::Value::is_null)
