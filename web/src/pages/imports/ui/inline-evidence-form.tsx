@@ -31,7 +31,10 @@ export function InlineEvidenceForm({
     event.preventDefault();
     if (saving.current) return;
     const fields = new FormData(event.currentTarget);
-    const value = (field: string) => String(fields.get(field) ?? "").trim();
+    const value = (field: string) => {
+      const data = fields.get(field);
+      return typeof data === "string" ? data.trim() : "";
+    };
     const evidence: InlineEvidence =
       kind === "url"
         ? { kind, url: value("url") }
