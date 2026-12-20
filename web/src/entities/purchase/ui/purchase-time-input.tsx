@@ -14,12 +14,11 @@ export function PurchaseTimeInput({
   showLabel?: boolean;
 }) {
   const id = useId();
-  const group = useRef<HTMLDivElement>(null);
+  const group = useRef<HTMLFieldSetElement>(null);
   return (
-    <div
+    <fieldset
       ref={group}
-      className="field-group"
-      role="group"
+      className={`field-group ${styles.group}`}
       aria-label={`${label}の入力`}
       tabIndex={-1}
       data-edit-focus={value === "" ? "" : undefined}
@@ -45,6 +44,6 @@ export function PurchaseTimeInput({
           時刻を消す
         </button>
       )}
-    </div>
+    </fieldset>
   );
 }
