@@ -47,6 +47,7 @@ export {
   draftTimeCorrections,
   listCorrectionProposals,
   previewCorrectionProposals,
+  withdrawCorrectionProposal,
 } from "./api/correction-proposals";
 export type {
   CorrectionPreview,

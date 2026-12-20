@@ -41,6 +41,19 @@ test("競合中は適用せず、選び直した訂正の金額と精算への�
   await preview.getByRole("button", { name: "適用する" }).click();
   await expect(page.getByText("1件の訂正を適用しました。")).toBeVisible();
   await expect(page.getByText("適用済み", { exact: false })).toBeVisible();
+
+  const stale = page.getByRole("listitem").filter({ hasText: "会計が更新済み" });
+  const withdraw = stale.getByRole("button", { name: "駅前の店の訂正提案を取り下げる" });
+  const confirmation = page.getByRole("alertdialog", { name: "訂正提案を取り下げる" });
+  await withdraw.click();
+  await expect(confirmation.getByText("駅前の店")).toBeVisible();
+  await confirmation.getByRole("button", { name: "戻る" }).click();
+  await expect(stale).toBeVisible();
+  await withdraw.click();
+  await confirmation.getByRole("button", { name: "取り下げる" }).click();
+  await expect(page.getByText("訂正提案を取り下げました。")).toBeVisible();
+  await expect(stale).toHaveCount(0);
+  await expect(page.getByText("適用済み", { exact: false })).toBeVisible();
 });
 
 test("会計合計と未精算額が変わらなくても支払元と負担の変更を確認できる", async ({ page }) => {

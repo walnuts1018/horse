@@ -156,6 +156,152 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
         .is_err()
     );
 
+    let withdrawal = |proposal, base_revision, current_revision, confirmed| {
+        json!({
+            "household_id":actor.household_id,"proposal_id":proposal,
+            "expected_base_revision":base_revision,"expected_current_revision":current_revision,
+            "confirmed":confirmed,
+        })
+    };
+    let mut foreign = withdrawal(second, 1, 2, true);
+    foreign["household_id"] = json!(Uuid::from_u128(9));
+    let other_household = mcp(&pool, WITHDRAW, foreign.as_object().cloned(), |id| {
+        (id == Uuid::from_u128(9)).then_some(actor.member_id)
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(other_household.data.unwrap()["code"], "UNAVAILABLE");
+    assert!(
+        run_mcp(WITHDRAW, withdrawal(first, 1, 2, true))
+            .await
+            .is_err()
+    );
+    assert!(
+        run_mcp(WITHDRAW, withdrawal(previous, 1, 2, true))
+            .await
+            .is_err()
+    );
+    assert!(
+        run_mcp(WITHDRAW, withdrawal(second, 1, 2, false))
+            .await
+            .is_err()
+    );
+    let stale = run_mcp(WITHDRAW, withdrawal(second, 1, 1, true))
+        .await
+        .unwrap_err();
+    assert_eq!(stale.data.unwrap()["code"], "WITHDRAW_CONFLICT");
+
+    conn.batch_execute(
+        "INSERT INTO recorded_purchase_adjustments
+          (id, operation_id, household_id, purchase_id, occurred_at, payer_kind,
+           amount_delta_yen, reason, created_by)
+         SELECT a.id::uuid, '00000000-0000-0000-0000-000000000060', p.household_id, p.id,
+           p.occurred_at, 'SHARED', a.amount, 'Keep adjustment history', p.created_by
+         FROM purchases p CROSS JOIN
+           (VALUES ('00000000-0000-0000-0000-000000000061', -100),
+                   ('00000000-0000-0000-0000-000000000062', 100)) a(id, amount)
+         WHERE p.id = '00000000-0000-0000-0000-000000000005';
+         INSERT INTO recorded_purchase_adjustment_member_deltas
+           (household_id, adjustment_id, member_id, amount_delta_yen)
+         SELECT household_id, id, '00000000-0000-0000-0000-000000000003', amount_delta_yen
+         FROM recorded_purchase_adjustments;",
+    )
+    .await
+    .unwrap();
+    let as_of = chrono::Utc::now();
+    use cross_context_postgres::settlement_query::live_outstanding;
+    let before = live_outstanding(&mut conn, actor.household_id, as_of)
+        .await
+        .unwrap();
+    let stale_withdrawal = withdrawal(second, 1, 2, true);
+    let withdrawn = run_mcp(WITHDRAW, stale_withdrawal.clone()).await.unwrap();
+    assert_eq!(withdrawn["status"], "withdrawn");
+    assert_eq!(withdrawn["proposal_id"], json!(second));
+    assert_eq!(
+        run_mcp(WITHDRAW, stale_withdrawal).await.unwrap(),
+        withdrawn
+    );
+
+    let current = cross_context_postgres::mcp_purchase_correction_proposals::record(
+        &pool,
+        cross_context_postgres::mcp_purchase_correction_proposals::CorrectionProposalInput {
+            household_id: actor.household_id,
+            actor_id: actor.member_id,
+            purchase_id: purchase_b,
+            expected_revision: 2,
+            idempotency_key: "withdraw-previewed-time".to_owned(),
+            reason: "Check the receipt".to_owned(),
+            proposed: json!({"mcpTimePatch":{"occurredAt":"2026-01-01T02:20:00Z"}}),
+            member_ids: vec![],
+            category_ids: vec![],
+            item_ids: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let mut approval = json!({"household_id":actor.household_id,"proposal_ids":[current]});
+    let preview = run_mcp(PREVIEW, approval.clone()).await.unwrap();
+    assert!(preview["preview_id"].is_string(), "{preview}");
+    approval["preview_id"] = preview["preview_id"].clone();
+    let response = run_mcp(WITHDRAW, withdrawal(current, 2, 2, true))
+        .await
+        .unwrap();
+    assert_eq!(response["status"], "withdrawn");
+    assert!(run_mcp(APPLY, approval).await.is_err());
+    let obsolete = run_mcp(
+        PREVIEW,
+        json!({"household_id":actor.household_id,"proposal_ids":[current]}),
+    )
+    .await
+    .unwrap();
+    assert!(obsolete["preview_id"].is_null());
+    assert_eq!(obsolete["conflicts"][0]["reason"], "withdrawn");
+    let remaining = run_mcp(LIST, json!({"household_id":actor.household_id}))
+        .await
+        .unwrap();
+    assert!(
+        remaining["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != json!(second) && row["id"] != json!(current))
+    );
+    #[derive(diesel::QueryableByName)]
+    struct Audit {
+        #[diesel(sql_type = diesel::sql_types::Jsonb)]
+        records: Value,
+    }
+    let audit = diesel::sql_query(
+        "SELECT jsonb_build_object(
+             'withdrawn_by', q.withdrawn_by, 'base_revision', q.base_revision,
+             'withdrawn_revision', q.withdrawn_purchase_revision, 'reason', q.reason,
+             'superseded', q.superseded_by IS NOT NULL, 'applied', q.approval IS NOT NULL,
+             'purchase_revision', p.revision, 'purchase_time', p.occurred_at,
+             'adjustments', (SELECT count(*) FROM recorded_purchase_adjustments a WHERE a.purchase_id=p.id)
+         ) AS records
+         FROM mcp_purchase_correction_proposals q JOIN purchases p ON p.id=q.purchase_id
+         WHERE q.id=$1",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(second)
+    .get_result::<Audit>(&mut *conn)
+    .await
+    .unwrap()
+    .records;
+    assert_eq!(
+        audit,
+        json!({
+            "withdrawn_by":actor.member_id,"base_revision":1,"withdrawn_revision":2,
+            "reason":"Correct the receipt amount","superseded":false,"applied":false,
+            "purchase_revision":2,"purchase_time":"2026-01-01T00:00:00+00:00","adjustments":2,
+        })
+    );
+    assert_eq!(
+        live_outstanding(&mut conn, actor.household_id, as_of)
+            .await
+            .unwrap(),
+        before
+    );
+
     // 別品目を含む会計で、指定した店名・品目だけを変更する。
     conn.batch_execute(
         "INSERT INTO purchase_items (id,household_id,purchase_id,name,amount_yen)
@@ -224,6 +370,11 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
         )
         .await
         .is_err()
+    );
+    assert!(
+        run_mcp(WITHDRAW, withdrawal(patch, 2, 2, true))
+            .await
+            .is_err()
     );
     let apply_patch = async |proposal| {
         let mut request = json!({"household_id":actor.household_id,"proposal_ids":[proposal]});

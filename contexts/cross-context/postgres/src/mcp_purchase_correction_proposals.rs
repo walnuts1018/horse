@@ -536,7 +536,8 @@ async fn record_one(
             "UPDATE mcp_purchase_correction_proposals
              SET superseded_by = $3
              WHERE household_id = $1 AND purchase_id = $2 AND id <> $3
-               AND approval IS NULL AND superseded_by IS NULL AND NOT (proposed ? 'webPatch')",
+               AND approval IS NULL AND superseded_by IS NULL AND withdrawn_at IS NULL
+               AND NOT (proposed ? 'webPatch')",
         )
         .bind::<SqlUuid, _>(input.household_id)
         .bind::<SqlUuid, _>(input.purchase_id)

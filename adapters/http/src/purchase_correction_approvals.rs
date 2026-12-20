@@ -30,8 +30,9 @@ use crate::{ApiState, SessionPrincipal};
 const LIST: &str = "list_purchase_correction_proposals";
 const PREVIEW: &str = "preview_purchase_correction_proposals";
 const APPLY: &str = "apply_purchase_correction_proposals";
+const WITHDRAW: &str = "withdraw_purchase_correction_proposal";
 
-pub(crate) const NAMES: [&str; 3] = [LIST, PREVIEW, APPLY];
+pub(crate) const NAMES: [&str; 4] = [LIST, PREVIEW, APPLY, WITHDRAW];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +55,36 @@ pub(crate) struct ApplyInput {
     household_id: String,
     preview_id: Uuid,
     proposal_ids: Vec<Uuid>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WithdrawInput {
+    household_id: String,
+    proposal_id: Uuid,
+    expected_base_revision: i64,
+    expected_current_revision: i64,
+    confirmed: bool,
+}
+
+async fn withdraw(pool: &PgPool, actor: Actor, input: WithdrawInput) -> Result<Value, Error> {
+    if !input.confirmed {
+        return Err(Error::InvalidInput);
+    }
+    let result = core::withdraw(
+        pool,
+        actor,
+        input.proposal_id,
+        input.expected_base_revision,
+        input.expected_current_revision,
+    )
+    .await?;
+    Ok(json!({
+        "proposal_id":input.proposal_id,
+        "purchase_id":node_id::encode(NodeKind::Purchase, result.purchase_id).as_str(),
+        "withdrawn_at":result.withdrawn_at,
+        "status":"withdrawn",
+    }))
 }
 
 fn decode_household(id: &str) -> Result<Uuid, Error> {
@@ -107,6 +138,14 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
                 properties.insert("after".into(), json!({"type":"string","format":"uuid"}));
                 "List unapplied correction proposals for recorded purchases, excluding those made obsolete by a purchase merge. No changes are made."
             }
+            WITHDRAW => {
+                properties.insert("proposal_id".into(), json!({"type":"string","format":"uuid"}));
+                properties.insert("expected_base_revision".into(), json!({"type":"integer","minimum":1}));
+                properties.insert("expected_current_revision".into(), json!({"type":"integer","minimum":1}));
+                properties.insert("confirmed".into(), json!({"const":true,"description":"Set true only after the user confirms the specific proposal in the MCP client."}));
+                required.extend(["proposal_id","expected_base_revision","expected_current_revision","confirmed"]);
+                "Withdraw one unapplied shared correction proposal, including a stale one. Pass its ID, base_revision, and current_revision from list_purchase_correction_proposals and obtain explicit approval in the MCP client. Does not change a purchase, its adjustments, or settlement, and cannot undo an applied proposal."
+            }
             PREVIEW | APPLY => {
                 properties.insert("proposal_ids".into(), json!({
                     "type":"array","minItems":1,"maxItems":MAX_PROPOSALS,"uniqueItems":true,
@@ -130,8 +169,8 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
             ("properties".into(), Value::Object(properties)),
         ])))
         .with_annotations(ToolAnnotations::new()
-            .read_only(name != APPLY)
-            .destructive(name == APPLY)
+            .read_only(!matches!(name, APPLY | WITHDRAW))
+            .destructive(matches!(name, APPLY | WITHDRAW))
             .idempotent(name != PREVIEW)
             .open_world(false))
         .with_meta(MetaObject(Map::from_iter([(
@@ -161,7 +200,13 @@ pub(crate) async fn mcp(
     run(pool, actor, name, input)
         .await
         .map(CallToolResult::structured)
-        .map_err(mcp_error)
+        .map_err(|error| match (name, error) {
+            (WITHDRAW, Error::Conflict) => ErrorData::invalid_params(
+                "The purchase or proposal changed. Reload the correction proposals before retrying.",
+                Some(json!({"code":"WITHDRAW_CONFLICT"})),
+            ),
+            (_, error) => mcp_error(error),
+        })
 }
 
 async fn run(pool: &PgPool, actor: Actor, name: &str, input: Value) -> Result<Value, Error> {
@@ -184,6 +229,11 @@ async fn run(pool: &PgPool, actor: Actor, name: &str, input: Value) -> Result<Va
             result_json(
                 core::apply(pool, actor, form.preview_id, form.proposal_ids, replacement).await?,
             )
+        }
+        WITHDRAW => {
+            let form =
+                serde_json::from_value::<WithdrawInput>(input).map_err(|_| Error::InvalidInput)?;
+            withdraw(pool, actor, form).await
         }
         _ => Err(Error::InvalidInput),
     }
@@ -289,6 +339,23 @@ pub(crate) async fn apply_web(
                 )
                 .await?,
             )
+        }
+        .await,
+    )
+}
+
+pub(crate) async fn withdraw_web(
+    State(state): State<ApiState>,
+    SessionPrincipal(principal): SessionPrincipal,
+    Json(input): Json<WithdrawInput>,
+) -> Response {
+    web_response(
+        async {
+            let actor = Actor {
+                household_id: decode_household(&input.household_id)?,
+                member_id: principal.member_id,
+            };
+            withdraw(&state.pool, actor, input).await
         }
         .await,
     )

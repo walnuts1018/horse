@@ -8,6 +8,7 @@ import { formatYen } from "../../../shared/lib";
 const conflictLabels: Record<string, string> = {
   stale: "会計が更新されたため、最新の内容で提案し直してください。",
   already_applied: "すでに適用されています。",
+  withdrawn: "この提案は取り下げられました。",
   superseded: "新しい提案に差し替えられました。新しい提案を選んでください。",
   multiple_proposals: "変更が重なる提案です。同じ会計から1件だけ選んでください。",
   unsupported_purchase: "この会計は訂正提案から変更できません。",

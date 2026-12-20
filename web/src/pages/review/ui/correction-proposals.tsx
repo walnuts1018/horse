@@ -10,6 +10,7 @@ import {
   CORRECTION_BATCH_LIMIT,
   listCorrectionProposals,
   previewCorrectionProposals,
+  withdrawCorrectionProposal,
   type CorrectionPreview,
   type CorrectionProposal,
 } from "../api/correction-proposals";
@@ -39,6 +40,9 @@ export function CorrectionProposalQueue({ household }: { household: Household })
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [attempt, setAttempt] = useState<Attempt>();
   const [notice, setNotice] = useState("");
+  const [withdrawTarget, setWithdrawTarget] = useState<CorrectionProposal>();
+  const proposalHeading = useRef<HTMLHeadingElement>(null);
+  const withdrawalTrigger = useRef<HTMLButtonElement>(null);
   const previewButton = useRef<HTMLButtonElement>(null);
   const rows = list.data?.pages.flatMap((page) => page.proposals) ?? [];
   const pending = rows.filter(({ status }) => status === "pending");
@@ -76,7 +80,17 @@ export function CorrectionProposalQueue({ household }: { household: Household })
       void client.invalidateQueries({ queryKey });
     },
   });
-  const busy = request.isPending || apply.isPending;
+  const withdraw = useMutation({
+    mutationFn: (snapshot: CorrectionProposal) => withdrawCorrectionProposal(householdId, snapshot),
+    onSuccess: async (_, { id }) => {
+      setSelected((current) => new Set([...current].filter((selectedId) => selectedId !== id)));
+      await client.invalidateQueries({ queryKey });
+      setWithdrawTarget(undefined);
+      setNotice("訂正提案を取り下げました。");
+    },
+    onError: () => void client.invalidateQueries({ queryKey }),
+  });
+  const busy = request.isPending || apply.isPending || withdraw.isPending;
   const ready = Boolean(attempt?.impact.preview_id) && !attempt?.impact.conflicts.length;
 
   function setOne(id: string, checked: boolean) {
@@ -103,7 +117,9 @@ export function CorrectionProposalQueue({ household }: { household: Household })
   return (
     <section className="correction-proposals" aria-label="訂正提案" aria-busy={list.isPending}>
       <div className="correction-proposal-heading">
-        <h2>訂正提案</h2>
+        <h2 ref={proposalHeading} tabIndex={-1}>
+          訂正提案
+        </h2>
         {pending.length > 0 && (
           <button
             type="button"
@@ -161,24 +177,42 @@ export function CorrectionProposalQueue({ household }: { household: Household })
         <ul className="correction-proposal-list">
           {rows.map((row) => (
             <li key={row.id} className="correction-proposal-row">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={row.status === "pending" && selected.has(row.id)}
-                  disabled={
-                    busy ||
-                    row.status !== "pending" ||
-                    (!selected.has(row.id) && selection.length >= CORRECTION_BATCH_LIMIT)
-                  }
-                  onChange={(event) => setOne(row.id, event.target.checked)}
-                />
-                <span>
-                  <strong>{row.merchant || "店舗名なし"}</strong>
-                  <small>
-                    {formatWhen(row.created_at)} · {statusLabels[row.status]}
-                  </small>
-                </span>
-              </label>
+              <div className="correction-proposal-row-heading">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={row.status === "pending" && selected.has(row.id)}
+                    disabled={
+                      busy ||
+                      row.status !== "pending" ||
+                      (!selected.has(row.id) && selection.length >= CORRECTION_BATCH_LIMIT)
+                    }
+                    onChange={(event) => setOne(row.id, event.target.checked)}
+                  />
+                  <span>
+                    <strong>{row.merchant || "店舗名なし"}</strong>
+                    <small>
+                      {formatWhen(row.created_at)} · {statusLabels[row.status]}
+                    </small>
+                  </span>
+                </label>
+                {(row.status === "pending" || row.status === "stale") && (
+                  <button
+                    type="button"
+                    className="button button-soft"
+                    aria-label={`${row.merchant || "店舗名なし"}の訂正提案を取り下げる`}
+                    disabled={busy}
+                    onClick={(event) => {
+                      withdrawalTrigger.current = event.currentTarget;
+                      resetNotice();
+                      withdraw.reset();
+                      setWithdrawTarget(row);
+                    }}
+                  >
+                    取り下げる
+                  </button>
+                )}
+              </div>
               <ProposalVersions
                 merchant={row.merchant}
                 reason={row.reason}
@@ -237,6 +271,33 @@ export function CorrectionProposalQueue({ household }: { household: Household })
             }
           />
         )}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={Boolean(withdrawTarget)}
+        onOpenChange={(open) => {
+          if (!open && !withdraw.isPending) setWithdrawTarget(undefined);
+        }}
+        title="訂正提案を取り下げる"
+        description={
+          withdrawTarget
+            ? `${withdrawTarget.merchant || "店舗名なし"} · ${formatWhen(withdrawTarget.created_at)} · ${withdrawTarget.reason}`
+            : ""
+        }
+        confirmLabel={withdraw.isPending ? "取り下げ中…" : "取り下げる"}
+        cancelLabel="戻る"
+        tone="danger"
+        confirmDisabled={withdraw.isPending}
+        cancelDisabled={withdraw.isPending}
+        finalFocus={() =>
+          withdrawalTrigger.current?.isConnected
+            ? withdrawalTrigger.current
+            : proposalHeading.current
+        }
+        onConfirm={() => {
+          if (withdrawTarget && !withdraw.isPending) withdraw.mutate(withdrawTarget);
+        }}
+      >
+        {withdraw.isError && <InlineError message={errorMessage(withdraw.error)} />}
       </ConfirmDialog>
     </section>
   );

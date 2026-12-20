@@ -135,6 +135,7 @@ export const Corrections: Story = {
           const [approved] = selection.proposalIds;
           proposals = proposals.map((row) => ({
             ...row,
+            current_revision: row.current_revision + 1,
             status: row.id === approved ? "applied" : "stale",
           }));
           return Response.json({
@@ -145,6 +146,29 @@ export const Corrections: Story = {
             settlement_before: [],
             settlement_after: [],
           });
+        }
+        case "withdraw": {
+          const input: unknown = await new Request(resource, options).json();
+          if (
+            typeof input !== "object" ||
+            input === null ||
+            !("proposal_id" in input) ||
+            !("expected_base_revision" in input) ||
+            !("expected_current_revision" in input) ||
+            !("confirmed" in input) ||
+            input.confirmed !== true
+          )
+            return new Response(null, { status: 400 });
+          const row = proposals.find(({ id }) => id === input.proposal_id);
+          if (
+            !row ||
+            (row.status !== "pending" && row.status !== "stale") ||
+            row.base_revision !== input.expected_base_revision ||
+            row.current_revision !== input.expected_current_revision
+          )
+            return new Response(null, { status: 409 });
+          proposals = proposals.filter(({ id }) => id !== row.id);
+          return Response.json({ proposal_id: row.id, status: "withdrawn" });
         }
         default:
           return new Response(null, { status: 404 });

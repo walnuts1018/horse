@@ -59,7 +59,7 @@ export type CorrectionPreview = z.infer<typeof preview>;
 export const CORRECTION_BATCH_LIMIT = 100;
 
 async function request(
-  path: "list" | "preview" | "apply" | "draft-times",
+  path: "list" | "preview" | "apply" | "withdraw" | "draft-times",
   payload: unknown,
   signal?: AbortSignal,
 ) {
@@ -81,6 +81,13 @@ async function request(
         throw new Error(prefix + issue.data.message);
       }
       throw new Error("時刻の訂正を準備できませんでした。");
+    }
+    if (path === "withdraw") {
+      throw new Error(
+        response.status === 409
+          ? "会計か提案が変わりました。一覧から選び直してください。"
+          : "提案を取り下げられませんでした。",
+      );
     }
     if (response.status === 409) {
       throw new Error(
@@ -133,6 +140,23 @@ export async function applyCorrectionProposals(
       preview_id: previewId,
     }),
   );
+}
+
+export async function withdrawCorrectionProposal(
+  householdId: string,
+  proposal: Pick<CorrectionProposal, "id" | "base_revision" | "current_revision">,
+) {
+  const withdrawn = z.object({ proposal_id: z.string(), status: z.literal("withdrawn") }).parse(
+    await request("withdraw", {
+      household_id: householdId,
+      proposal_id: proposal.id,
+      expected_base_revision: proposal.base_revision,
+      expected_current_revision: proposal.current_revision,
+      confirmed: true,
+    }),
+  );
+  if (withdrawn.proposal_id !== proposal.id)
+    throw new Error("取り下げた提案を確認できませんでした。");
 }
 
 export type DraftTimeCorrection = {

@@ -49,7 +49,17 @@
   border-block-start: 1px solid var(--line);
 }
 
-.correction-proposal-row > label {
+.correction-proposal-row-heading {
+  display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+}
+
+.correction-proposal-row-heading > label {
+  flex: 1 1 10rem;
   display: grid;
   min-block-size: 2.75rem;
   min-inline-size: 0;
@@ -60,7 +70,7 @@
   cursor: pointer;
 }
 
-.correction-proposal-row > label > span,
+.correction-proposal-row-heading > label > span,
 .correction-proposal-changes li,
 .correction-proposal-conflicts li {
   display: grid;

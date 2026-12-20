@@ -93,6 +93,8 @@ struct Proposal {
     applied: bool,
     #[diesel(sql_type = Nullable<SqlUuid>)]
     superseded_by: Option<Uuid>,
+    #[diesel(sql_type = Nullable<Timestamptz>)]
+    withdrawn_at: Option<DateTime<Utc>>,
     #[diesel(sql_type = Bool)]
     confirmed: bool,
     #[diesel(sql_type = Timestamptz)]
@@ -104,6 +106,8 @@ fn proposal_status(row: &Proposal) -> &'static str {
         "applied"
     } else if row.superseded_by.is_some() {
         "superseded"
+    } else if row.withdrawn_at.is_some() {
+        "withdrawn"
     } else if row.base_revision != row.current_revision || !row.confirmed {
         "stale"
     } else {
@@ -114,7 +118,7 @@ fn proposal_status(row: &Proposal) -> &'static str {
 const SELECT_PROPOSALS: &str = "
 SELECT q.id, q.proposed_by, q.purchase_id, q.base_revision, p.revision AS current_revision,
        p.merchant, p.occurred_at, q.reason, q.previous, q.proposed, q.created_at,
-       (q.approval IS NOT NULL) AS applied, q.superseded_by,
+       (q.approval IS NOT NULL) AS applied, q.superseded_by, q.withdrawn_at,
        (p.status = 'POSTED' AND p.review_status = 'confirmed') AS confirmed
 FROM mcp_purchase_correction_proposals q
 JOIN purchases p ON p.household_id = q.household_id AND p.id = q.purchase_id
@@ -258,7 +262,7 @@ pub async fn list(
             authorize_actor(conn, actor).await?;
             let mut rows = sql_query(format!(
                 "{SELECT_PROPOSALS}
-             AND {UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE}
+             AND {UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE} AND q.withdrawn_at IS NULL
              AND ($2::uuid IS NULL OR q.id > $2)
              ORDER BY q.id LIMIT $3"
             ))
@@ -294,6 +298,104 @@ pub async fn list(
                     })
                     .collect(),
                 next_cursor,
+            })
+        })
+    })
+    .await
+    .map_err(finish)
+}
+
+#[derive(QueryableByName)]
+struct WithdrawalTarget {
+    #[diesel(sql_type = SqlUuid)]
+    purchase_id: Uuid,
+    #[diesel(sql_type = BigInt)]
+    base_revision: i64,
+    #[diesel(sql_type = BigInt)]
+    current_revision: i64,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    superseded_by: Option<Uuid>,
+    #[diesel(sql_type = Nullable<Timestamptz>)]
+    withdrawn_at: Option<DateTime<Utc>>,
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    withdrawn_by: Option<Uuid>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    withdrawn_purchase_revision: Option<i64>,
+}
+
+pub struct Withdrawal {
+    pub purchase_id: Uuid,
+    pub withdrawn_at: DateTime<Utc>,
+}
+
+#[derive(QueryableByName)]
+struct WithdrawnAt {
+    #[diesel(sql_type = Timestamptz)]
+    withdrawn_at: DateTime<Utc>,
+}
+
+pub async fn withdraw(
+    pool: &PgPool,
+    actor: Actor,
+    proposal_id: Uuid,
+    expected_base_revision: i64,
+    expected_current_revision: i64,
+) -> Result<Withdrawal, Error> {
+    if proposal_id.is_nil() || expected_base_revision < 1 || expected_current_revision < 1 {
+        return Err(Error::InvalidInput);
+    }
+    with_serializable_transaction(pool, move |conn| {
+        Box::pin(async move {
+            authorize_actor(conn, actor).await?;
+            // 取り下げと適用が同時に実行されると片方の結果が先に確定するため、適用時と同じ会計・提案行をロックして状態を確認する。
+            let target = sql_query(format!(
+                "SELECT q.purchase_id, q.base_revision, p.revision AS current_revision,
+                        q.superseded_by, q.withdrawn_at, q.withdrawn_by, q.withdrawn_purchase_revision
+                 FROM mcp_purchase_correction_proposals q
+                 JOIN purchases p ON p.household_id = q.household_id AND p.id = q.purchase_id
+                 WHERE q.household_id = $1 AND q.id = $2
+                   AND {UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE}
+                 FOR UPDATE OF p, q"
+            ))
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<SqlUuid, _>(proposal_id)
+            .get_result::<WithdrawalTarget>(conn)
+            .await
+            .optional()?
+            .ok_or_else(|| fail(Error::Forbidden))?;
+            if target.base_revision != expected_base_revision || target.superseded_by.is_some() {
+                return Err(fail(Error::Conflict));
+            }
+            if let Some(withdrawn_at) = target.withdrawn_at {
+                if target.withdrawn_by == Some(actor.member_id)
+                    && target.withdrawn_purchase_revision == Some(expected_current_revision)
+                {
+                    return Ok(Withdrawal {
+                        purchase_id: target.purchase_id,
+                        withdrawn_at,
+                    });
+                }
+                return Err(fail(Error::Conflict));
+            }
+            if target.current_revision != expected_current_revision {
+                return Err(fail(Error::Conflict));
+            }
+            let result = sql_query(
+                "UPDATE mcp_purchase_correction_proposals
+                 SET withdrawn_at = clock_timestamp(), withdrawn_by = $3,
+                     withdrawn_purchase_revision = $4
+                 WHERE household_id = $1 AND id = $2
+                 RETURNING withdrawn_at",
+            )
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<SqlUuid, _>(proposal_id)
+            .bind::<SqlUuid, _>(actor.member_id)
+            .bind::<BigInt, _>(expected_current_revision)
+            .get_result::<WithdrawnAt>(conn)
+            .await?;
+            Ok(Withdrawal {
+                purchase_id: target.purchase_id,
+                withdrawn_at: result.withdrawn_at,
             })
         })
     })
@@ -667,6 +769,7 @@ async fn evaluate(
         let unavailable = match proposal_status(&row) {
             "applied" => Some("already_applied"),
             "superseded" => Some("superseded"),
+            "withdrawn" => Some("withdrawn"),
             "stale" => Some("stale"),
             _ => None,
         };

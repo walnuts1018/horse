@@ -512,7 +512,7 @@ async fn load_preview(
     let affected_proposal_ids = sql_query(format!(
         "SELECT q.id FROM mcp_purchase_correction_proposals q
          WHERE q.household_id = $1 AND q.purchase_id = ANY($2)
-           AND {UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE}
+           AND {UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE} AND q.withdrawn_at IS NULL
          ORDER BY q.id LIMIT 1001"
     ))
     .bind::<SqlUuid, _>(household)

@@ -165,6 +165,10 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             post(purchase_correction_approvals::apply_web).layer(same_origin.clone()),
         )
         .route(
+            "/purchases/correction-proposals/withdraw",
+            post(purchase_correction_approvals::withdraw_web).layer(same_origin.clone()),
+        )
+        .route(
             "/purchases/category-colors/{household}",
             get(category_colors::list)
                 .merge(post(category_colors::change).route_layer(same_origin.clone())),
