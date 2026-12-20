@@ -312,7 +312,7 @@ export const Swipeable: Story = {
 export const FirstPageOnly: Story = { args: { firstPageOnly: true } };
 
 export const ExcludeStatementLine: Story = {
-  name: "未照合の明細を除外",
+  name: "明細の除外と照合解除",
   globals: { viewport: { value: "mobile", isRotated: false } },
   render: () => (
     <StorySurface>
@@ -329,37 +329,44 @@ export const ExcludeStatementLine: Story = {
   ),
   beforeEach: () => {
     let ignored = false;
+    let linked = true;
     const documentId = "00000000-0000-0000-0000-000000000081";
     const id = "00000000-0000-0000-0000-000000000082";
     const version = `${documentId}:${id}`;
     const merchant = "駅前書店";
     const occurredAt = "2026-12-12T05:00:00Z";
-    const observation = () => ({
-      unmatchedObservations: {
-        totalCount: ignored ? 0 : 1,
-        pageInfo: { endCursor: ignored ? null : "observation-cursor", hasNextPage: false },
-        edges: ignored
-          ? []
-          : [
-              {
-                cursor: "observation-cursor",
-                node: {
-                  __typename: "UnmatchedObservation",
-                  id,
-                  documentId,
-                  sourceReference: "line-1",
-                  sourceKind: "CARD",
-                  merchant,
-                  occurredAt,
-                  amountYen: 980,
-                  orderId: "",
-                  transactionId: "",
-                  ignored: false,
-                },
-              },
-            ],
-      },
-    });
+    const linkedId = "00000000-0000-0000-0000-000000000083";
+    const purchaseId = "00000000-0000-0000-0000-000000000084";
+    const linkedVersion = `${linkedId}:${purchaseId}`;
+    const linkedMerchant = "中央薬局";
+    const observation = () => {
+      const entries = [
+        ...(!ignored ? [{ id, merchant, reference: "line-1" }] : []),
+        ...(!linked ? [{ id: linkedId, merchant: linkedMerchant, reference: "line-2" }] : []),
+      ];
+      return {
+        unmatchedObservations: {
+          totalCount: entries.length,
+          pageInfo: { endCursor: entries.at(-1)?.id ?? null, hasNextPage: false },
+          edges: entries.map((entry) => ({
+            cursor: entry.id,
+            node: {
+              __typename: "UnmatchedObservation",
+              id: entry.id,
+              documentId,
+              sourceReference: entry.reference,
+              sourceKind: "CARD",
+              merchant: entry.merchant,
+              occurredAt,
+              amountYen: 980,
+              orderId: "",
+              transactionId: "",
+              ignored: false,
+            },
+          })),
+        },
+      };
+    };
     const stored = {
       observation_id: id,
       version,
@@ -391,6 +398,40 @@ export const ExcludeStatementLine: Story = {
                 ]
               : [],
             next_cursor: null,
+          });
+        }
+        if (pathname === endpoint && searchParams.get("state") === "linked") {
+          return Response.json({
+            observations: linked
+              ? [
+                  {
+                    ...stored,
+                    observation_id: linkedId,
+                    version: linkedVersion,
+                    merchant: linkedMerchant,
+                    linked_entity_kind: "purchase",
+                    linked_entity_id: purchaseId,
+                    linked_purchase_merchant: "会計の中央薬局",
+                    ignore_reason: null,
+                  },
+                ]
+              : [],
+            next_cursor: null,
+          });
+        }
+        if (pathname === endpoint && request.method === "POST") {
+          return request.json().then((input: unknown) => {
+            if (
+              !isRecord(input) ||
+              !linked ||
+              input.observation_id !== linkedId ||
+              input.purchase_id !== purchaseId ||
+              input.expected_version !== linkedVersion
+            ) {
+              return new Response(null, { status: 409 });
+            }
+            linked = false;
+            return Response.json({ observation_id: linkedId, state: "unmatched" });
           });
         }
         if (pathname !== endpoint + "/ignore" || request.method !== "POST") return undefined;
@@ -431,6 +472,21 @@ export const ExcludeStatementLine: Story = {
     await expect(canvas.getByText("購入対象外")).toBeVisible();
     await expect(canvas.queryByRole("button", exclude)).not.toBeInTheDocument();
     await expect(canvas.queryByRole("button", { name: "照合・紐付け" })).not.toBeInTheDocument();
+
+    await userEvent.click(canvas.getByRole("button", { name: "照合済み" }));
+    const matched = within(await canvas.findByRole("region", { name: "照合済み" }));
+    await expect(await matched.findByText("照合先: 会計の中央薬局")).toBeVisible();
+    await userEvent.click(matched.getByRole("button", { name: "未照合に戻す" }));
+    const unlink = within(
+      await page.findByRole("alertdialog", { name: "この明細を未照合に戻しますか？" }),
+    );
+    await userEvent.click(unlink.getByRole("button", { name: "未照合に戻す" }));
+    await expect(await matched.findByText("該当する明細がありません。")).toBeVisible();
+    await expect(matched.queryByText("中央薬局", { exact: true })).not.toBeInTheDocument();
+
+    await userEvent.click(canvas.getByRole("button", { name: "未照合", exact: true }));
+    await expect(await canvas.findByText("中央薬局", { exact: true })).toBeVisible();
+    await expect(canvas.queryByText("駅前書店", { exact: true })).not.toBeInTheDocument();
   },
 };
 

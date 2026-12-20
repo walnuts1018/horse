@@ -281,3 +281,17 @@ test("次のページを待たずに取引を確認でき、一括確定の対�
   await expect(page.getByRole("button", { name: "2件を一括確定" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "確定", exact: true })).toBeEnabled();
 });
+
+test("照合を解除した明細は照合済みから消えて未照合に戻る", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" +
+      encodeURIComponent("画面-確認--exclude-statement-line") +
+      "&viewMode=story",
+  );
+  await expect(page.getByRole("button", { name: "未照合", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByText("中央薬局", { exact: true })).toBeVisible();
+  await expect(page.getByText("駅前書店", { exact: true })).toHaveCount(0);
+});
