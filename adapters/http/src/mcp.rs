@@ -126,6 +126,21 @@ impl ServerHandler for Horse {
             .await?
             .into());
         }
+        if request.name == crate::purchase_memo::MCP_UPDATE {
+            return Ok(crate::purchase_memo::mcp_update(
+                &self.pool,
+                request.arguments,
+                |household_id| {
+                    households
+                        .0
+                        .iter()
+                        .find(|household| household.household_id == household_id)
+                        .map(|household| household.actor_id)
+                },
+            )
+            .await?
+            .into());
+        }
         if evidence_memos::contains(&request.name) {
             let actor = parts
                 .extensions
@@ -294,6 +309,7 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .map(mcp_tool)
         .chain(pending_purchase_tool::tools())
         .chain(evidence_memos::tools())
+        .chain(std::iter::once(crate::purchase_memo::mcp_tool()))
         .chain(std::iter::once(receipt_upload::tool()))
         .chain(review_tools::tools())
         .chain(purchase_merge_tools::tools())

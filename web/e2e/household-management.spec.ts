@@ -361,7 +361,11 @@ test("旧分析と証憑のリンクから期間や証憑条件を失わず移�
   await expect(page).toHaveURL((url) => url.searchParams.get("store") === "invoice");
 });
 
-test("設定から所有している家計簿のCSVとJSONを書き出せる", async ({ page, request, baseURL }) => {
+test("設定から家計簿を書き出し、分析から指定期間の集計を書き出せる", async ({
+  page,
+  request,
+  baseURL,
+}) => {
   const name = `書き出し ${crypto.randomUUID().slice(0, 6)}`;
   const id = await seedHousehold(page, request, baseURL!, name);
   await page.goto(`/households/${id}/settings?tab=data`);
@@ -377,6 +381,28 @@ test("設定から所有している家計簿のCSVとJSONを書き出せる", a
   const csv = page.waitForEvent("download");
   await page.getByRole("link", { name: "CSVを書き出す" }).click();
   expect((await csv).suggestedFilename()).toBe("horse.csv");
+
+  await page.goto(`/households/${id}/analysis?month=2026-11`);
+  await page.getByRole("button", { name: "集計を書き出す" }).click();
+  const audit = page.getByRole("dialog", { name: "集計を書き出す" });
+  await expect(audit.getByLabel("開始日")).toHaveValue("2026-11-01");
+  await expect(audit.getByLabel("終了日")).toHaveValue("2026-11-30");
+  await audit.getByLabel("開始日").fill("2026-10-15");
+  await audit.getByLabel("未確認の会計を含む").check();
+  const auditDownload = page.waitForEvent("download");
+  const auditResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.startsWith("/exports/purchase-audit/"),
+  );
+  await audit.getByRole("button", { name: "JSONを書き出す" }).click();
+  expect((await auditDownload).suggestedFilename()).toContain("2026-10-15_2026-11-30.json");
+  const report = await auditResponse;
+  expect(report.headers()["cache-control"]).toBe("no-store");
+  expect(await report.json()).toMatchObject({
+    from: "2026-10-15",
+    through: "2026-11-30",
+    include_pending: true,
+    totals: { amount_yen: 0, purchase_count: 0, item_count: 0, adjustment_yen: 0 },
+  });
 });
 
 test("有効期間の変更は新しく発行する招待にだけ適用される", async ({ page, request, baseURL }) => {

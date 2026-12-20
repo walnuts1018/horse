@@ -17,8 +17,7 @@ use super::{
     read_contract::{ResponseFormat, arguments, check_fields, input_error, use_alias},
 };
 
-#[path = "mcp_purchase_audit.rs"]
-mod purchase_audit;
+use crate::purchase_audit::{self, AuditError};
 #[path = "mcp_read_store.rs"]
 mod store;
 
@@ -59,7 +58,7 @@ pub(super) const READ_TOOLS: [ReadTool; 9] = [
     },
     ReadTool {
         name: "get_purchase",
-        description: "Recommended: set response_format to snake_case to read a purchase by purchase_id. You can also recover the ID of your own MCP purchase by the original idempotency_key after an ambiguous failure. A not_found registration does not prove the original request is no longer in progress.",
+        description: "Recommended: set response_format to snake_case to read a purchase by purchase_id. Set include_memo:true to read its own memo and revision, not evidence memos. You can also recover the ID of your own MCP purchase by the original idempotency_key after an ambiguous failure. A not_found registration does not prove the original request is no longer in progress.",
         parameters: ReadParameters::Purchase,
     },
     ReadTool {
@@ -124,6 +123,7 @@ impl ReadParameters {
                     "household_id": household,
                     "response_format": response_format,
                     "purchase_id": { "type": "string", "maxLength": 100, "description": "Purchase ID returned by create_purchase or search_purchases. Do not supply idempotency_key as well." },
+                    "include_memo": {"type":"boolean","default":false,"description":"Include the purchase's own memo and revision. Requires purchase_id."},
                     "idempotency_key": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Exact idempotency_key originally supplied to create_purchase, when its resulting purchase_id is unknown." },
                 }),
                 json!(["household_id"]),
@@ -287,6 +287,8 @@ struct PurchaseArguments {
     household_id: Uuid,
     purchase_id: Option<String>,
     idempotency_key: Option<String>,
+    #[serde(default)]
+    include_memo: bool,
     #[serde(default)]
     response_format: ResponseFormat,
 }
@@ -571,6 +573,13 @@ pub(super) async fn execute(
         ReadParameters::Purchase => {
             let args: PurchaseArguments = arguments(input, &input_schema)?;
             let entry = household(args.household_id)?;
+            if args.include_memo && args.purchase_id.is_none() {
+                return Err(input_error(
+                    "include_memo",
+                    "requires_purchase_id",
+                    "Provide purchase_id to read the purchase memo.",
+                ));
+            }
             let input_ids = (args.purchase_id.as_deref(), args.idempotency_key.as_deref());
             let requested_purchase_id = match input_ids {
                 (Some(id), None) if !id.is_empty() && id.len() <= 100 => id,
@@ -636,6 +645,15 @@ pub(super) async fn execute(
                 attach_purchase_context(&mut result, &context[id.to_string()]);
             }
             let mut response = args.response_format.purchase(result)?;
+            if args.include_memo {
+                response["purchase_memo"] = crate::purchase_memo::mcp_read(
+                    pool,
+                    visible_id,
+                    entry.actor_id,
+                    entry.household_id,
+                )
+                .await?;
+            }
             if let Some(destination) = merged_into {
                 response["merged_from"] = json!(encode(NodeKind::Purchase, canonical_id).as_str());
                 response["merged_into"] = json!(encode(NodeKind::Purchase, destination).as_str());
@@ -727,7 +745,23 @@ pub(super) async fn execute(
         }
         ReadParameters::PurchaseAudit => {
             let args: purchase_audit::Input = arguments(input, &input_schema)?;
-            purchase_audit::execute(pool, household(args.household_id)?, args).await?
+            purchase_audit::execute(pool, household(args.household_id)?.actor_id, args)
+                .await
+                .map_err(|error| match error {
+                    AuditError::Invalid {
+                        field,
+                        code,
+                        message,
+                    } => input_error(field, code, message),
+                    AuditError::HouseholdUnavailable => ErrorData::invalid_params(
+                        "Household is not available to this user.",
+                        Some(json!({"code": "HOUSEHOLD_UNAVAILABLE"})),
+                    ),
+                    AuditError::Internal => ErrorData::internal_error(
+                        "Unable to calculate purchase audit totals.",
+                        None,
+                    ),
+                })?
         }
         ReadParameters::Settlement => {
             let args: SettlementArguments = arguments(input, &input_schema)?;

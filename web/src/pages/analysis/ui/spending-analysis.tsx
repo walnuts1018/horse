@@ -38,8 +38,9 @@ export function SpendingAnalysis({
   month,
   includePending,
   onSelection,
+  headerAction,
   children,
-}: Controls & { children: ReactNode }) {
+}: Controls & { headerAction?: ReactNode; children: ReactNode }) {
   const previous = shiftSpendingMonth(month, -1);
   const following = shiftSpendingMonth(month, 1);
   const changeMonth = (next: string) => onSelection({ month: next, includePending });
@@ -47,7 +48,10 @@ export function SpendingAnalysis({
   return (
     <div className="spending-analysis">
       <header className="spending-heading">
-        <h1>分析</h1>
+        <div className="spending-heading-title">
+          <h1>分析</h1>
+          {headerAction}
+        </div>
         <div className="spending-controls">
           <div className="spending-month" aria-label="表示する月">
             <button

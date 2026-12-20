@@ -402,3 +402,31 @@
     max-inline-size: 6.5rem;
   }
 }
+
+.spending-heading-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.spending-audit-form,
+.spending-audit-form > label:not(.spending-audit-scope) {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.spending-audit-form > label:not(.spending-audit-scope) {
+  gap: 0.35rem;
+  min-inline-size: 0;
+}
+
+.spending-audit-form input[type="date"] {
+  min-inline-size: 0;
+}
+
+.spending-audit-scope {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}

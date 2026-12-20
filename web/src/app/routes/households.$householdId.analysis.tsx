@@ -8,6 +8,7 @@ import {
   useSpendingAnalysis,
   MerchantSpending,
   SpendingAnalysis,
+  SpendingAuditExport,
   SpendingCharts,
   spendingMonth,
   spendingMonths,
@@ -93,7 +94,19 @@ function HouseholdAnalysis() {
     });
   };
   return (
-    <SpendingAnalysis month={month} includePending={includePending} onSelection={changeSelection}>
+    <SpendingAnalysis
+      month={month}
+      includePending={includePending}
+      onSelection={changeSelection}
+      headerAction={
+        <SpendingAuditExport
+          key={household.id}
+          householdId={household.id}
+          month={month}
+          includePending={includePending}
+        />
+      }
+    >
       <Suspense fallback={<output className="spending-loading">支出を集計しています…</output>}>
         <HouseholdSpending
           householdId={household.id}

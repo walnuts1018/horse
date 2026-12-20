@@ -7,3 +7,4 @@ export { SpendingAnalysis, SpendingCharts } from "./ui/spending-analysis";
 export { useSpendingAnalysis } from "./api/spending-analysis";
 export { spendingMonth, spendingMonths } from "./model/spending-analysis";
 export { MerchantSpending } from "./ui/merchant-spending";
+export { SpendingAuditExport } from "./ui/spending-audit-export";

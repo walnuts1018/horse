@@ -4,6 +4,7 @@ mod mcp;
 mod member_allocation_schedule;
 mod merchant_aliases;
 mod observation_review;
+mod purchase_audit;
 mod purchase_correction_approvals;
 mod purchase_correction_baseline;
 mod purchase_memo;
@@ -160,6 +161,10 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
                 .merge(post(observation_review::unlink).route_layer(same_origin.clone())),
         )
         .route("/events", get(events))
+        .route(
+            "/exports/purchase-audit/{household}",
+            get(purchase_audit::download),
+        )
         .route(
             "/exports/households/{household}",
             get(household_export::download),
