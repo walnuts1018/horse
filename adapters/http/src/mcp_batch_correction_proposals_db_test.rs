@@ -156,7 +156,9 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     .unwrap();
 
     use cross_context_postgres::{
-        recorded_purchase_adjustment::{correct_recorded_purchase, read_recorded_purchase_baseline},
+        recorded_purchase_adjustment::{
+            correct_recorded_purchase, read_recorded_purchase_baseline,
+        },
         selective_purchase_correction::editable_purchase,
     };
     let editable = editable_purchase(&pool, member_id, adjusted_purchase)
@@ -186,7 +188,6 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
             .unwrap_err();
     assert!(redirected.message.contains("time_only"));
 
-
     let mut time_input = json!({
         "household_id":household_id,
         "idempotency_key":"correct-time-only",
@@ -205,12 +206,9 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     let proposal = &response["proposals"][0]["proposal_id"];
     assert!(proposal.is_string());
     let invoke = async |name, input: Value| {
-        crate::purchase_correction_approvals::mcp(
-            &pool,
-            name,
-            input.as_object().cloned(),
-            |id| (id == household_id).then_some(member_id),
-        )
+        crate::purchase_correction_approvals::mcp(&pool, name, input.as_object().cloned(), |id| {
+            (id == household_id).then_some(member_id)
+        })
         .await
         .unwrap()
         .structured_content

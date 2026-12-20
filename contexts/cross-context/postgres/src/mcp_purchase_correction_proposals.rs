@@ -13,7 +13,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    purchase_correction_approvals::{CorrectionBlock, eligible, replacement_block, selective_patch},
+    purchase_correction_approvals::{
+        CorrectionBlock, eligible, replacement_block, selective_patch,
+    },
     schema::public::{categories, purchase_items, purchases},
 };
 
