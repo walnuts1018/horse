@@ -12,13 +12,13 @@ use horse_test_infra::{TestPostgres, apply_migrations};
 use household_application::{
     create_household::CreateHouseholdCommand,
     invitation::{
-        AcceptInvitationRequest, HouseholdInvitationHandler, InvitationError,
-        InvitationHandlerError, MemberId, RevokeInvitationCommand,
+        AcceptInvitationRequest, HouseholdInvitationHandler, InvitationHandlerError, MemberId,
+        RevokeInvitationCommand,
     },
 };
 use household_postgres::household_invitation::{
     HouseholdInvitationError, McpInvitationError, PostgresHouseholdInvitationHandler,
-    accept_mcp_invitation,
+    accept_mcp_invitation, preview_mcp_invitation,
 };
 use uuid::Uuid;
 
@@ -172,6 +172,13 @@ async fn another_household_owner_cannot_access_invitation_without_its_token() {
     assert!(other_household_membership.is_err());
     assert_ne!(invited_household_id, other_household_id);
 
+    let subject = "invitation-boundary-other-owner";
+    let preview = preview_mcp_invitation(&pool, subject, valid_token_hash)
+        .await
+        .unwrap();
+    assert_eq!(preview.household_id, invited_household_id);
+    assert!(!preview.already_member);
+
     let mut holder = pool.get().await.unwrap();
     let accepting = holder
         .transaction::<_, DieselError, _>(async |conn| {
@@ -230,26 +237,33 @@ async fn another_household_owner_cannot_access_invitation_without_its_token() {
         matches!(result, Err(InvitationHandlerError::Conflict)),
         "{result:?}"
     );
-    assert!(matches!(
-        accept_mcp_invitation(
-            &pool,
-            "invitation-boundary-other-owner",
-            valid_token_hash,
-            invited_household_id,
-            "Invited household",
-        )
-        .await,
-        Err(McpInvitationError::Invitation(
-            HouseholdInvitationError::Workflow(InvitationError::Expired)
-        ))
-    ));
-    let consumed = household_invitations::table
+    let result = accept_mcp_invitation(
+        &pool,
+        subject,
+        valid_token_hash,
+        preview.household_id,
+        &preview.household_name,
+    )
+    .await;
+    assert!(
+        matches!(
+            result,
+            Err(McpInvitationError::Invitation(
+                HouseholdInvitationError::Conflict
+            ))
+        ),
+        "{result:?}"
+    );
+    let expired_and_unconsumed = household_invitations::table
         .find(invitation_id)
-        .select(household_invitations::accepted_at)
-        .first::<Option<chrono::DateTime<Utc>>>(&mut *holder)
+        .select(sql::<Bool>(
+            "expires_at <= clock_timestamp() AND accepted_by IS NULL
+             AND accepted_at IS NULL AND revoked_at IS NULL",
+        ))
+        .first::<bool>(&mut *holder)
         .await
         .unwrap();
-    assert!(consumed.is_none());
+    assert!(expired_and_unconsumed);
     let joined = diesel::select(diesel::dsl::exists(
         household_members::table
             .filter(household_members::household_id.eq(invited_household_id))
