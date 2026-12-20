@@ -344,10 +344,8 @@ a {
   color: var(--ink);
 }
 
-.auth-copy {
-  font-size: 14px;
-  color: var(--muted);
-  margin: 0 0 28px;
+.auth-card h1 + .button {
+  margin-block-start: 16px;
 }
 
 .auth-card .button {
@@ -1380,7 +1378,7 @@ a {
     display: none;
   }
 
-  html {
+  html:not(:has(.auth-screen)) {
     background: var(--surface-subtle);
   }
 

@@ -8,7 +8,7 @@
   "scope": "/",
   "display": "standalone",
   "background_color": "#f5f6f7",
-  "theme_color": "#f0f2f4",
+  "theme_color": "#f5f6f7",
   "icons": [
     {
       "src": "/icons/horse-192.png",

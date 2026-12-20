@@ -22,7 +22,6 @@ export function HorseSignIn({
           h
         </div>
         <h1>Horse</h1>
-        <p className="auth-copy">共有する家計簿</p>
         <a className="button button-primary button-wide" href={loginHref}>
           ログイン <ChevronRight size={18} aria-hidden="true" />
         </a>
