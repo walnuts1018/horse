@@ -104,10 +104,10 @@ struct Proposal {
 fn proposal_status(row: &Proposal) -> &'static str {
     if row.applied {
         "applied"
-    } else if row.superseded_by.is_some() {
-        "superseded"
     } else if row.withdrawn_at.is_some() {
         "withdrawn"
+    } else if row.superseded_by.is_some() {
+        "superseded"
     } else if row.base_revision != row.current_revision || !row.confirmed {
         "stale"
     } else {
@@ -322,8 +322,6 @@ struct WithdrawalTarget {
     base_revision: i64,
     #[diesel(sql_type = BigInt)]
     current_revision: i64,
-    #[diesel(sql_type = Nullable<SqlUuid>)]
-    superseded_by: Option<Uuid>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
     withdrawn_at: Option<DateTime<Utc>>,
     #[diesel(sql_type = Nullable<SqlUuid>)]
@@ -359,7 +357,7 @@ pub async fn withdraw(
             // 取り下げと適用が同時に実行されると片方の結果が先に確定するため、適用時と同じ会計・提案行をロックして状態を確認する。
             let target = sql_query(format!(
                 "SELECT q.purchase_id, q.base_revision, p.revision AS current_revision,
-                        q.superseded_by, q.withdrawn_at, q.withdrawn_by, q.withdrawn_purchase_revision
+                        q.withdrawn_at, q.withdrawn_by, q.withdrawn_purchase_revision
                  FROM mcp_purchase_correction_proposals q
                  JOIN purchases p ON p.household_id = q.household_id AND p.id = q.purchase_id
                  WHERE q.household_id = $1 AND q.id = $2
@@ -372,7 +370,7 @@ pub async fn withdraw(
             .await
             .optional()?
             .ok_or_else(|| fail(Error::Forbidden))?;
-            if target.base_revision != expected_base_revision || target.superseded_by.is_some() {
+            if target.base_revision != expected_base_revision {
                 return Err(fail(Error::Conflict));
             }
             if let Some(withdrawn_at) = target.withdrawn_at {

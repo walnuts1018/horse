@@ -106,6 +106,56 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
     assert_eq!(conflict["conflicts"][0]["proposal_id"], json!(previous));
     assert_eq!(conflict["conflicts"][0]["reason"], "superseded");
 
+    let withdrawal = |proposal, base_revision, current_revision, confirmed| {
+        json!({
+            "household_id":actor.household_id,"proposal_id":proposal,
+            "expected_base_revision":base_revision,"expected_current_revision":current_revision,
+            "confirmed":confirmed,
+        })
+    };
+    let mut conn = pool.get().await.unwrap();
+    let as_of = chrono::Utc::now();
+    use cross_context_postgres::settlement_query::live_outstanding;
+    let settlement_before_withdrawal = live_outstanding(&mut conn, actor.household_id, as_of)
+        .await
+        .unwrap();
+    let stale = run_mcp(WITHDRAW, withdrawal(previous, 1, 2, true))
+        .await
+        .unwrap_err();
+    assert_eq!(stale.data.unwrap()["code"], "WITHDRAW_CONFLICT");
+    let request = withdrawal(previous, 1, 1, true);
+    let withdrawn = run_mcp(WITHDRAW, request.clone()).await.unwrap();
+    assert_eq!(withdrawn["status"], "withdrawn");
+    assert_eq!(withdrawn["proposal_id"], json!(previous));
+    assert_eq!(run_mcp(WITHDRAW, request).await.unwrap(), withdrawn);
+
+    let remaining = run_mcp(LIST, json!({"household_id":actor.household_id}))
+        .await
+        .unwrap();
+    let active = remaining["proposals"].as_array().unwrap();
+    assert_eq!(active.len(), 2);
+    let replacement_row = active
+        .iter()
+        .find(|row| row["id"] == json!(first))
+        .unwrap();
+    assert_eq!(replacement_row["status"], "pending");
+    assert_eq!(replacement_row["current_revision"], 1);
+    assert_eq!(
+        live_outstanding(&mut conn, actor.household_id, as_of)
+            .await
+            .unwrap(),
+        settlement_before_withdrawal
+    );
+
+    let obsolete = run_mcp(
+        PREVIEW,
+        json!({"household_id":actor.household_id,"proposal_ids":[previous]}),
+    )
+    .await
+    .unwrap();
+    assert!(obsolete["preview_id"].is_null());
+    assert_eq!(obsolete["conflicts"][0]["reason"], "withdrawn");
+
     let request = json!({"household_id":actor.household_id,"proposal_ids":[second, first]});
     let preview = run_mcp(PREVIEW, request.clone()).await.unwrap();
     assert!(preview["preview_id"].is_string(), "{preview}");
@@ -114,7 +164,6 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
     assert_ne!(preview["settlement_before"], preview["settlement_after"]);
     let mut spec = request;
     spec["preview_id"] = preview["preview_id"].clone();
-    let mut conn = pool.get().await.unwrap();
     let amount = async |purchase| {
         let mut conn = pool.get().await.unwrap();
         purchase_items::table
@@ -156,13 +205,6 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
         .is_err()
     );
 
-    let withdrawal = |proposal, base_revision, current_revision, confirmed| {
-        json!({
-            "household_id":actor.household_id,"proposal_id":proposal,
-            "expected_base_revision":base_revision,"expected_current_revision":current_revision,
-            "confirmed":confirmed,
-        })
-    };
     let mut foreign = withdrawal(second, 1, 2, true);
     foreign["household_id"] = json!(Uuid::from_u128(9));
     let other_household = mcp(&pool, WITHDRAW, foreign.as_object().cloned(), |id| {
@@ -173,11 +215,6 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
     assert_eq!(other_household.data.unwrap()["code"], "UNAVAILABLE");
     assert!(
         run_mcp(WITHDRAW, withdrawal(first, 1, 2, true))
-            .await
-            .is_err()
-    );
-    assert!(
-        run_mcp(WITHDRAW, withdrawal(previous, 1, 2, true))
             .await
             .is_err()
     );
@@ -208,8 +245,6 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
     )
     .await
     .unwrap();
-    let as_of = chrono::Utc::now();
-    use cross_context_postgres::settlement_query::live_outstanding;
     let before = live_outstanding(&mut conn, actor.household_id, as_of)
         .await
         .unwrap();
@@ -271,6 +306,27 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
         #[diesel(sql_type = diesel::sql_types::Jsonb)]
         records: Value,
     }
+    let superseded_audit = diesel::sql_query(
+        "SELECT jsonb_build_object(
+            'superseded_by', superseded_by, 'withdrawn_by', withdrawn_by,
+            'withdrawn_revision', withdrawn_purchase_revision, 'applied', approval IS NOT NULL
+         ) AS records
+         FROM mcp_purchase_correction_proposals WHERE id = $1",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(previous)
+    .get_result::<Audit>(&mut *conn)
+    .await
+    .unwrap()
+    .records;
+    assert_eq!(
+        superseded_audit,
+        json!({
+            "superseded_by": first,
+            "withdrawn_by": actor.member_id,
+            "withdrawn_revision": 1,
+            "applied": false,
+        })
+    );
     let audit = diesel::sql_query(
         "SELECT jsonb_build_object(
              'withdrawn_by', q.withdrawn_by, 'base_revision', q.base_revision,

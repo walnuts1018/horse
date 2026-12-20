@@ -200,7 +200,7 @@ export function CorrectionProposalQueue({ household }: { household: Household })
                     </small>
                   </span>
                 </label>
-                {(row.status === "pending" || row.status === "stale") && (
+                {row.status !== "applied" && (
                   <button
                     type="button"
                     className="button button-soft"

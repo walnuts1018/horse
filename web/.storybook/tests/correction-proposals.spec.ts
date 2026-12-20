@@ -4,6 +4,13 @@ test("競合中は適用せず、選び直した訂正の金額と精算への�
   await page.goto(
     "/iframe.html?id=" + encodeURIComponent("画面-訂正提案--corrections") + "&viewMode=story",
   );
+  const replaced = page.getByRole("listitem").filter({ hasText: "新しい提案に差し替え済み" });
+  await expect(replaced.getByRole("checkbox")).toBeDisabled();
+  await replaced.getByRole("button", { name: "駅の売店の訂正提案を取り下げる" }).click();
+  const withdrawal = page.getByRole("alertdialog", { name: "訂正提案を取り下げる" });
+  await withdrawal.getByRole("button", { name: "取り下げる" }).click();
+  await expect(replaced).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: /駅前の店/ })).toHaveCount(2);
   const versions = page.getByText("提案の内訳", { exact: true });
   await versions.first().click();
   const proposed = page.getByRole("heading", { name: "提案", exact: true }).locator("..");

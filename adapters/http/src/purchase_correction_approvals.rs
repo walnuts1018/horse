@@ -144,7 +144,7 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
                 properties.insert("expected_current_revision".into(), json!({"type":"integer","minimum":1}));
                 properties.insert("confirmed".into(), json!({"const":true,"description":"Set true only after the user confirms the specific proposal in the MCP client."}));
                 required.extend(["proposal_id","expected_base_revision","expected_current_revision","confirmed"]);
-                "Withdraw one unapplied shared correction proposal, including a stale one. Pass its ID, base_revision, and current_revision from list_purchase_correction_proposals and obtain explicit approval in the MCP client. Does not change a purchase, its adjustments, or settlement, and cannot undo an applied proposal."
+                "Withdraw one unapplied shared correction proposal, including stale or superseded proposals. Pass its ID, base_revision, and current_revision from list_purchase_correction_proposals and obtain explicit approval in the MCP client. Does not change a purchase, its adjustments, or settlement, and cannot undo an applied proposal."
             }
             PREVIEW | APPLY => {
                 properties.insert("proposal_ids".into(), json!({

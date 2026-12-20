@@ -91,6 +91,13 @@ export const Corrections: Story = {
           items: [{ value: { name: "低脂肪乳", amountYen: 0 } }],
         },
       },
+      {
+        ...first,
+        id: "proposal-superseded",
+        merchant: "駅の売店",
+        status: "superseded",
+        base_revision: 2,
+      },
     ];
     const originalFetch = globalThis.fetch;
     const mock: typeof fetch = async (resource, options) => {
@@ -167,7 +174,7 @@ export const Corrections: Story = {
           const row = proposals.find(({ id }) => id === input.proposal_id);
           if (
             !row ||
-            (row.status !== "pending" && row.status !== "stale") ||
+            row.status === "applied" ||
             row.base_revision !== input.expected_base_revision ||
             row.current_revision !== input.expected_current_revision
           )
