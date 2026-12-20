@@ -27,10 +27,11 @@ export function SpendingAuditExport({
     event.preventDefault();
     if (busy.current) return;
     const values = new FormData(event.currentTarget);
-    const dates = {
-      from: String(values.get("from") ?? ""),
-      through: String(values.get("through") ?? ""),
+    const readDate = (field: "from" | "through") => {
+      const value = values.get(field);
+      return typeof value === "string" ? value : "";
     };
+    const dates = { from: readDate("from"), through: readDate("through") };
     if (dates.from > dates.through) {
       setError("終了日は開始日以降にしてください。");
       return;
