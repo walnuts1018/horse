@@ -1,6 +1,8 @@
 import { graphql } from "react-relay";
 import { z } from "zod";
 
+import type { PurchaseItemMetadataEdit } from "../../../entities/purchase";
+
 import {
   commitGraphQLMutation,
   MutationUserError,
@@ -132,7 +134,10 @@ export type RecordedItemReplacement = {
   items: ItemReplacement[];
 };
 
+export type ItemMetadataDraft = PurchaseItemMetadataEdit;
+
 export type CorrectionDetailPatch = {
+  itemMetadata?: ItemMetadataDraft[];
   cancelItemId?: string;
   itemReplacement?: RecordedItemReplacement;
   merchant?: string;

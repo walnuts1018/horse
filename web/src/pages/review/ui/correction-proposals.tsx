@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 
 import type { Household } from "../../../shared/api";
 
+import { previewedItemMetadata } from "../../../entities/purchase";
 import { errorMessage, formatYen } from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
@@ -91,7 +92,10 @@ export function CorrectionProposalQueue({ household }: { household: Household })
     onError: () => void client.invalidateQueries({ queryKey }),
   });
   const busy = request.isPending || apply.isPending || withdraw.isPending;
-  const ready = Boolean(attempt?.impact.preview_id) && !attempt?.impact.conflicts.length;
+  const itemMetadata = previewedItemMetadata(attempt?.impact, attempt?.rows ?? []);
+  const incompleteMetadata = [...itemMetadata.values()].some((changes) => changes === null);
+  const ready =
+    Boolean(attempt?.impact.preview_id) && !attempt?.impact.conflicts.length && !incompleteMetadata;
 
   function setOne(id: string, checked: boolean) {
     resetNotice();
@@ -219,6 +223,7 @@ export function CorrectionProposalQueue({ household }: { household: Household })
                 previous={row.previous}
                 proposed={row.proposed}
                 members={household.members}
+                categories={household.categories}
               />
             </li>
           ))}
@@ -243,7 +248,9 @@ export function CorrectionProposalQueue({ household }: { household: Household })
         description={
           ready && totals
             ? `会計合計 ${formatYen(totals.before)} → ${formatYen(totals.after)}`
-            : "適用された提案はありません。"
+            : incompleteMetadata && !attempt?.impact.conflicts.length
+              ? "品目の変更内容を取得できませんでした。提案を選び直してください。"
+              : "適用された提案はありません。"
         }
         confirmLabel={apply.isPending ? "適用中…" : "適用する"}
         cancelLabel="戻る"
@@ -259,6 +266,8 @@ export function CorrectionProposalQueue({ household }: { household: Household })
             impact={attempt.impact}
             rows={attempt.rows}
             members={household.members}
+            categories={household.categories}
+            itemMetadata={itemMetadata}
             onExcludeConflicts={
               canExcludeConflicts
                 ? () => {

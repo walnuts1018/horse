@@ -2,7 +2,13 @@ import { z } from "zod";
 
 import type { CorrectionPreview, CorrectionProposal } from "../api/correction-proposals";
 
-import { correctionEffectiveBurden } from "../../../entities/purchase";
+import { categoryOptions } from "../../../entities/household";
+import {
+  correctionEffectiveBurden,
+  ItemMetadataDetails,
+  listedItemMetadata,
+  type previewedItemMetadata,
+} from "../../../entities/purchase";
 import { householdMemberId, type Household } from "../../../shared/api";
 import { formatYen } from "../../../shared/lib";
 
@@ -21,6 +27,8 @@ const conflictLabels: Record<string, string> = {
   replacement_date: "会計日は一括置換できません。帳簿の「会計の訂正」で日付を確認してください。",
   invalid_proposal: "提案された変更の内容を確認してください。",
   cancellation_unavailable: "締め済みまたは統合後の会計は取り消せません。",
+  item_metadata_category_unavailable: "会計全体の調整があるため、カテゴリは変更できません。",
+  item_metadata_cancelled: "取消済みの品目は編集できません。",
   item_cancellation_unavailable:
     "品目の取消可否が変わりました。帳簿で最新の状態を確認してください。",
 };
@@ -134,13 +142,25 @@ export function ProposalVersions({
   previous,
   proposed,
   members,
+  categories,
 }: {
   merchant: string;
   reason?: string;
   previous: unknown;
   proposed: unknown;
   members: Household["members"];
+  categories: Household["categories"];
 }) {
+  const metadata = listedItemMetadata(previous, proposed);
+  if (metadata !== undefined) {
+    return (
+      <details className="correction-proposal-versions">
+        <summary>提案の内訳</summary>
+        {reason && <p>{reason}</p>}
+        <ItemMetadataDetails changes={metadata} categories={categoryOptions(categories)} />
+      </details>
+    );
+  }
   const before = details(previous, members);
   const after = details(proposed, members);
   return (
@@ -201,11 +221,15 @@ export function PreviewDetails({
   impact,
   rows,
   members,
+  categories,
+  itemMetadata,
   onExcludeConflicts,
 }: {
   impact: CorrectionPreview;
   rows: readonly CorrectionProposal[];
   members: Household["members"];
+  categories: Household["categories"];
+  itemMetadata: ReturnType<typeof previewedItemMetadata>;
   onExcludeConflicts?: () => void;
 }) {
   const before = new Map(impact.settlement_before.map((row) => [row.member_id, row]));
@@ -245,13 +269,15 @@ export function PreviewDetails({
     const source = rows.find(({ id }) => change.proposal_ids.includes(id));
     const previous = change.previous ?? source?.previous;
     const proposed = change.proposed ?? source?.proposed;
+    const metadata = source ? itemMetadata.get(source.id) : undefined;
     return {
       change,
       source,
       previous,
       proposed,
-      old: details(previous, members),
-      next: details(proposed, members),
+      metadata,
+      old: metadata === undefined ? details(previous, members) : null,
+      next: metadata === undefined ? details(proposed, members) : null,
     };
   });
   const cancellations = impact.changes.filter(
@@ -326,10 +352,10 @@ export function PreviewDetails({
               <p>未精算額は変わりません。</p>
             )}
           </section>
-          <details open={hasEffectiveChanges || undefined}>
+          <details open={hasEffectiveChanges || itemMetadata.size > 0 || undefined}>
             <summary>会計ごとの変更</summary>
             <ul className="correction-proposal-changes">
-              {reviews.map(({ change, source, previous, proposed, old, next }) => {
+              {reviews.map(({ change, source, previous, proposed, metadata, old, next }) => {
                 const payerChange =
                   next?.effectivePayer ??
                   (old?.payerLabel && next?.payerLabel && old.payerLabel !== next.payerLabel
@@ -375,13 +401,21 @@ export function PreviewDetails({
                         品目: {old.lines.length}件 → {next.lines.length}件
                       </span>
                     )}
-                    <ProposalVersions
-                      merchant={change.merchant}
-                      reason={change.proposal_ids.length === 1 ? source?.reason : undefined}
-                      previous={previous}
-                      proposed={proposed}
-                      members={members}
-                    />
+                    {metadata === undefined ? (
+                      <ProposalVersions
+                        merchant={change.merchant}
+                        reason={change.proposal_ids.length === 1 ? source?.reason : undefined}
+                        previous={previous}
+                        proposed={proposed}
+                        members={members}
+                        categories={categories}
+                      />
+                    ) : (
+                      <ItemMetadataDetails
+                        changes={metadata}
+                        categories={categoryOptions(categories)}
+                      />
+                    )}
                   </li>
                 );
               })}

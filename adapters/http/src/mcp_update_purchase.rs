@@ -17,6 +17,7 @@ use cross_context_postgres::{
         PurchaseCommandResult, PurchaseCommandResultError, load_purchase_command_result,
     },
     purchase_correction_approvals::CorrectionBlock,
+    selective_purchase_correction::ItemMetadataPatch,
 };
 use horse_graphql_api::{
     Actor, Schema, encode_household_id,
@@ -52,6 +53,7 @@ enum Intent {
     ProposeCorrection,
     ProposeCancellation,
     ProposeItemCancellation,
+    ProposeItemMetadata,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +100,7 @@ struct Input {
     expected_revision: i32,
     intent: Intent,
     cancel_item_id: Option<String>,
+    item_metadata: Option<Vec<ItemMetadata>>,
     occurred_on: Option<String>,
     occurred_at: Option<String>,
     merchant: Option<String>,
@@ -122,6 +125,16 @@ fn present_value<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemMetadata {
+    item_id: String,
+    name: Option<String>,
+    #[serde(default, deserialize_with = "optional_value")]
+    category_id: Option<Option<String>>,
+}
+
 fn update_schema() -> Value {
     let weights = json!({"type":"array","maxItems":100,"items":{
         "type":"object","additionalProperties":false,"required":["member_id","weight"],
@@ -144,7 +157,13 @@ fn update_schema() -> Value {
             "household_id":{"type":"string","format":"uuid"},
             "purchase_id":{"type":"string"},
             "expected_revision":{"type":"integer","minimum":1,"maximum":2147483646},
-            "intent":{"enum":["edit_pending","propose_correction","propose_cancellation","propose_item_cancellation"]},
+            "intent":{"enum":["edit_pending","propose_correction","propose_cancellation","propose_item_cancellation","propose_item_metadata"]},
+            "item_metadata":{"type":"array","minItems":1,"maxItems":100,
+                "description":"For propose_item_metadata, change item names or categories without changing amounts or allocations. Use null to clear a category.",
+                "items":{"type":"object","additionalProperties":false,"required":["item_id"],
+                    "anyOf":[{"required":["name"]},{"required":["category_id"]}],
+                    "properties":{"item_id":{"type":"string"},"name":{"type":"string","minLength":1,"maxLength":240},
+                        "category_id":{"type":["string","null"]}}}},
             "cancel_item_id":{"type":"string","description":"The confirmed purchase item ID to cancel. Only for propose_item_cancellation."},
             "occurred_on":{"type":"string","format":"date","description":"Local date in Japan. With time_only, records a date without a time. Otherwise, the recorded time is kept when the date is unchanged."},
             "occurred_at":{"type":"string","format":"date-time","description":"Exact new transaction time with its UTC offset."},
@@ -220,6 +239,20 @@ fn correction_constraints(single: bool) -> Value {
             json!({"required":["intent"],"properties":{"intent":{"const":"propose_cancellation"}}});
         let item_cancellation =
             json!({"properties":{"intent":{"const":"propose_item_cancellation"}}});
+        let item_metadata = json!({"properties":{"intent":{"const":"propose_item_metadata"}}});
+        special_modes.push(item_metadata.clone());
+        constraints.push(json!({
+            "if":item_metadata,
+            "then":{
+                "required":["reason","item_metadata"],
+                "properties":{"reason":{"maxLength":500}},
+                "not":{"anyOf":[{"required":["occurred_on"]},{"required":["occurred_at"]},
+                    {"required":["merchant"]},{"required":["payer"]},{"required":["items"]},
+                    {"required":["member_allocations"]},{"required":["time_only"]},
+                    {"required":["burden_only"]},{"required":["effective_adjustment"]}]}
+            },
+            "else":{"not":{"required":["item_metadata"]}}
+        }));
         special_modes.push(item_cancellation.clone());
         constraints.push(json!({
             "if":item_cancellation,
@@ -254,7 +287,7 @@ fn correction_constraints(single: bool) -> Value {
 
 pub(super) fn tool() -> Tool {
     let schema = update_schema();
-    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a date or timestamp correction, set time_only to true and supply a reason and exactly one of occurred_on or occurred_at. Omit payer and items. Both dates must be in open accounting periods. Adjusted purchases can change time only on their current Tokyo date. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved. Set effective_adjustment to true to propose a new amount, known payer, or burden using the same adjustment logic as the Web ledger. Omit dates, merchant and items; this does not change the original purchase or delete earlier adjustments. For confirmed purchase cancellation, use intent propose_cancellation with reason and the current purchase revision; omit all edit fields. Use propose_item_cancellation with cancel_item_id, reason and the current purchase revision to remove one item from totals, keeping the original receipt and line in history. Cancelling a negative item increases the total. Items already cancelled and purchases with a whole-purchase adjustment are ineligible. Preview and explicitly approve the cancellation using the correction proposal tools.",
+    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a date or timestamp correction, set time_only to true and supply a reason and exactly one of occurred_on or occurred_at. Omit payer and items. Both dates must be in open accounting periods. Adjusted purchases can change time only on their current Tokyo date. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved. Set effective_adjustment to true to propose a new amount, known payer, or burden using the same adjustment logic as the Web ledger. Omit dates, merchant and items; this does not change the original purchase or delete earlier adjustments. For confirmed purchase cancellation, use intent propose_cancellation with reason and the current purchase revision; omit all edit fields. Use propose_item_cancellation with cancel_item_id, reason and the current purchase revision to remove one item from totals, keeping the original receipt and line in history. Cancelling a negative item increases the total. Items already cancelled and purchases with a whole-purchase adjustment are ineligible. Use propose_item_metadata to correct names or categories on active items, even after other items have been cancelled. After a whole-purchase adjustment only names can be corrected. Preview and explicitly approve the cancellation using the correction proposal tools.",
         Arc::new(schema.as_object().expect("schema is an object").clone()))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(true).idempotent(true).open_world(false))
         .with_meta(MetaObject(Map::from_iter([("securitySchemes".into(), json!([{ "type": "oauth2", "scopes": [] }]))])))
@@ -358,6 +391,9 @@ fn validate_adjustment(input: &Input) -> Result<Validated, ErrorData> {
 
 fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated, ErrorData> {
     let member_allocations = input.member_allocations.as_deref().unwrap_or_default();
+    if input.item_metadata.is_some() != matches!(input.intent, Intent::ProposeItemMetadata) {
+        return Err(bad_input());
+    }
     if input.cancel_item_id.is_some() != matches!(input.intent, Intent::ProposeItemCancellation) {
         return Err(bad_input());
     }
@@ -401,6 +437,47 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
             members: BTreeSet::new(),
             categories: BTreeSet::new(),
             items: item.into_iter().collect(),
+        });
+    }
+    if let Some(metadata) = &input.item_metadata {
+        if input.time_only
+            || input.burden_only
+            || input.occurred_on.is_some()
+            || input.occurred_at.is_some()
+            || input.merchant.is_some()
+            || input.payer.is_some()
+            || input.items.is_some()
+            || !member_allocations.is_empty()
+            || !text(&input.idempotency_key, 1, 200)
+            || !(1..i32::MAX).contains(&input.expected_revision)
+            || !(1..=100).contains(&metadata.len())
+        {
+            return Err(bad_input());
+        }
+        let mut rows = Vec::with_capacity(metadata.len());
+        for item in metadata {
+            let id = canonical(&item.item_id, NodeKind::PurchaseItem)?;
+            let mut row = json!({"id":id});
+            if let Some(name) = &item.name {
+                row["name"] = json!(name);
+            }
+            if let Some(category) = &item.category_id {
+                row["categoryId"] = json!(
+                    category
+                        .as_deref()
+                        .map(|id| canonical(id, NodeKind::Category))
+                        .transpose()?
+                );
+            }
+            rows.push(row);
+        }
+        let patch: ItemMetadataPatch =
+            serde_json::from_value(json!({"items":rows})).map_err(|_| bad_input())?;
+        return Ok(Validated {
+            members: BTreeSet::new(),
+            categories: patch.category_ids().into_iter().collect(),
+            items: patch.item_ids().into_iter().collect(),
+            fields: json!({"itemMetadataPatch":patch}),
         });
     }
     if input.burden_only {
@@ -667,7 +744,8 @@ pub(super) async fn run(
         }
         Intent::ProposeCorrection
         | Intent::ProposeCancellation
-        | Intent::ProposeItemCancellation => {
+        | Intent::ProposeItemCancellation
+        | Intent::ProposeItemMetadata => {
             let id = record(
                 pool,
                 proposal(input, actor.actor_id, purchase_id, validated)?,
@@ -703,7 +781,10 @@ fn proposal(
                 1,
                 if input.burden_only
                     || input.effective_adjustment
-                    || matches!(input.intent, Intent::ProposeItemCancellation)
+                    || matches!(
+                        input.intent,
+                        Intent::ProposeItemCancellation | Intent::ProposeItemMetadata
+                    )
                 {
                     500
                 } else {
@@ -751,6 +832,7 @@ pub(crate) fn prepare_web_item_replacement(
             .map_err(|_| CorrectionProposalError::InvalidReference)?,
         intent: Intent::ProposeCorrection,
         cancel_item_id: None,
+        item_metadata: None,
         occurred_on: replacement.occurred_on,
         occurred_at: replacement.occurred_at,
         merchant: replacement.merchant,

@@ -204,7 +204,7 @@ export const Detailed: Story = {
                     },
                     {
                       name: "追加した品目",
-                      category_id: null,
+                      category_id: storyDailyCategoryId,
                       amount_yen: 30,
                       member_allocations: [],
                     },
@@ -282,10 +282,57 @@ export const Detailed: Story = {
 
 export const WithHistory: Story = {
   args: { withHistory: true },
-  beforeEach: () =>
-    mockStoryApi({
-      http: (request) =>
-        new URL(request.url).pathname.endsWith("/correction-baseline")
+  beforeEach: () => {
+    let previewed = false;
+    return mockStoryApi({
+      http: (request) => {
+        const path = new URL(request.url).pathname;
+        if (path.endsWith("/correction-draft")) {
+          return request.json().then((body: unknown) => {
+            const patch =
+              typeof body === "object" && body !== null && "patch" in body ? body.patch : undefined;
+            return JSON.stringify(patch) ===
+              JSON.stringify({
+                itemMetadata: [{ id: "example-item", name: "訂正した品目" }],
+              })
+              ? Response.json({ proposalId: "fixture-item-metadata" })
+              : new Response(null, { status: 422 });
+          });
+        }
+        if (
+          path.endsWith("/correction-proposals/preview") ||
+          path.endsWith("/correction-proposals/apply")
+        ) {
+          const showChanges = previewed;
+          previewed = true;
+          return Response.json({
+            preview_id: "fixture-metadata-preview",
+            expires_at: "2099-01-01T00:00:00Z",
+            conflicts: [],
+            changes: [
+              {
+                proposal_ids: ["fixture-item-metadata"],
+                purchase_id: purchase.id,
+                merchant: purchase.merchant,
+                before_yen: 80,
+                after_yen: 80,
+                before_occurred_at: purchase.occurredAt,
+                after_occurred_at: purchase.occurredAt,
+                previous: {
+                  items: [{ item_id: "example-item", name: "合成品目", category_id: null }],
+                },
+                proposed: {
+                  items: showChanges
+                    ? [{ id: "example-item", value: { name: "訂正した品目", categoryId: null } }]
+                    : [],
+                },
+              },
+            ],
+            settlement_before: [],
+            settlement_after: [],
+          });
+        }
+        return path.endsWith("/correction-baseline")
           ? Response.json({
               revision: 2,
               payer: { kind: "SHARED" },
@@ -302,6 +349,8 @@ export const WithHistory: Story = {
                 items: [{ ...purchase.items[0], categoryId: null }],
               },
             })
-          : undefined,
-    }),
+          : undefined;
+      },
+    });
+  },
 };

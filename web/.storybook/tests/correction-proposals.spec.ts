@@ -80,3 +80,46 @@ test("会計合計と未精算額が変わらなくても支払元と負担の�
   await preview.getByRole("button", { name: "適用する" }).click();
   await expect(page.getByText("2件の訂正を適用しました。")).toBeVisible();
 });
+
+test("取消履歴のある会計で品名・カテゴリの差分と実効合計を確認して承認する", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" +
+      encodeURIComponent("画面-訂正提案--item-metadata-after-cancellation") +
+      "&viewMode=story",
+  );
+  await page.getByText("提案の内訳", { exact: true }).click();
+  await expect(page.getByText("日用品 → 食費", { exact: true })).toBeVisible();
+  await page.getByRole("checkbox", { name: /売店/ }).check();
+  const previewButton = page.getByRole("button", { name: "変更内容を確認" });
+  await previewButton.click();
+  const unavailable = page.getByRole("alertdialog", { name: "選んだ提案を適用できません" });
+  await expect(unavailable.getByText(/品目の変更内容を取得できませんでした/).first()).toBeVisible();
+  await expect(unavailable.getByRole("button", { name: "適用する" })).toBeDisabled();
+  await unavailable.getByRole("button", { name: "戻る" }).click();
+
+  await previewButton.click();
+  const preview = page.getByRole("alertdialog", { name: "1件の訂正を適用" });
+  await expect(preview.getByText(/会計合計.*900.*900/)).toBeVisible();
+  await expect(preview.getByText("未精算額は変わりません。")).toBeVisible();
+  const lunch = preview
+    .getByRole("listitem")
+    .filter({
+      has: page.getByText("昼食", { exact: true }),
+    })
+    .filter({ hasNot: page.getByText("売店", { exact: true }) });
+  await expect(lunch.getByText("日用品 → 食費", { exact: true })).toBeVisible();
+  const drink = preview
+    .getByRole("listitem")
+    .filter({
+      has: page.getByText("飲み物", { exact: true }),
+    })
+    .filter({ hasNot: page.getByText("売店", { exact: true }) });
+  await expect(drink.getByText("飲み物 → お茶", { exact: true })).toBeVisible();
+  await expect(drink.getByText("食費 → 未分類", { exact: true })).toBeVisible();
+  await expect(preview.getByText(/割引|￥800/)).toHaveCount(0);
+  expect(await page.locator("html").evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+  await preview.getByRole("button", { name: "適用する" }).click();
+  await expect(page.getByText("1件の訂正を適用しました。")).toBeVisible();
+});

@@ -537,6 +537,8 @@ pub enum CorrectionBlock {
     EffectiveBurden,
     EffectiveAdjustment,
     ItemCancellationUnavailable,
+    ItemMetadataCategoryUnavailable,
+    ItemMetadataCancelled,
     CancellationUnavailable,
 }
 
@@ -552,6 +554,8 @@ impl CorrectionBlock {
             Self::EffectiveBurden => "effective_burden",
             Self::EffectiveAdjustment => "effective_adjustment",
             Self::ItemCancellationUnavailable => "item_cancellation_unavailable",
+            Self::ItemMetadataCategoryUnavailable => "item_metadata_category_unavailable",
+            Self::ItemMetadataCancelled => "item_metadata_cancelled",
             Self::CancellationUnavailable => "cancellation_unavailable",
         }
     }
@@ -577,6 +581,10 @@ impl CorrectionBlock {
             Self::ItemCancellationUnavailable => {
                 "品目を取り消せません。取消済みの品目、会計全体の調整がある会計、締め済みの期間は対象外です。"
             }
+            Self::ItemMetadataCategoryUnavailable => {
+                "会計全体の調整があるため、カテゴリは変更できません。品名は訂正できます。"
+            }
+            Self::ItemMetadataCancelled => "取消済みの品目は編集できません。",
             Self::ReplacementDate => {
                 "この訂正では会計日を変更できません。調整履歴のある会計の時刻は同じ日付内で訂正してください。"
             }
@@ -606,6 +614,10 @@ impl CorrectionBlock {
             Self::ItemCancellationUnavailable => {
                 "This item cannot be cancelled if it is already cancelled, the purchase has a whole-purchase adjustment, or either accounting period is closed."
             }
+            Self::ItemMetadataCategoryUnavailable => {
+                "This purchase has a whole-purchase adjustment. Its categories cannot be changed, but item names can be corrected."
+            }
+            Self::ItemMetadataCancelled => "Cancelled items cannot be edited.",
             Self::ReplacementDate => {
                 "This correction cannot change the Tokyo accounting date. To correct the time of an adjusted purchase, keep its existing Tokyo date. An eligible unadjusted purchase can change its date with time_only."
             }
@@ -711,6 +723,14 @@ pub(crate) async fn eligible(
 pub(crate) fn selective_patch(
     proposed: &Value,
 ) -> Option<Result<crate::selective_purchase_correction::CorrectionPatch, serde_json::Error>> {
+    if let Some(metadata) = proposed.get("itemMetadataPatch") {
+        return Some(
+            serde_json::from_value::<crate::selective_purchase_correction::ItemMetadataPatch>(
+                metadata.clone(),
+            )
+            .map(Into::into),
+        );
+    }
     proposed
         .get("webPatch")
         .filter(|patch| !patch.is_null())

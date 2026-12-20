@@ -1,6 +1,7 @@
 import type {
   CorrectionDetailPatch,
   EditableCorrectionBaseline,
+  ItemMetadataDraft,
   RecordedItemReplacement,
   RecordedMeasure,
   RecordedUnitPrice,
@@ -131,6 +132,39 @@ function sameClock(left: string, right: string) {
   return canonicalClock(left) === canonicalClock(right);
 }
 
+function metadataChange(
+  original: EditableCorrectionBaseline["items"][number],
+  edit: ItemDraft,
+  allowCategory: boolean,
+): ItemMetadataDraft {
+  const change: ItemMetadataDraft = { id: original.id };
+  const name = edit.name?.trim();
+  if (name !== undefined && name !== original.name) change.name = name;
+  if (
+    allowCategory &&
+    edit.categoryId !== undefined &&
+    (edit.categoryId || null) !== original.categoryId
+  ) {
+    change.categoryId = edit.categoryId || null;
+  }
+  return change;
+}
+
+export function correctionItemMetadataChanges(
+  baseline: EditableCorrectionBaseline,
+  draft: DetailDraft,
+): { patch: CorrectionDetailPatch | null; issue?: string } {
+  const items: ItemMetadataDraft[] = [];
+  for (const line of baseline.items) {
+    const edit = draft.items?.[line.id];
+    if (!edit || line.cancelled) continue;
+    const change = metadataChange(line, edit, baseline.canCancelItems === true);
+    if (change.name === "") return { patch: null, issue: "品目の名前を入力してください。" };
+    if (change.name !== undefined || change.categoryId !== undefined) items.push(change);
+  }
+  return { patch: items.length > 0 ? { itemMetadata: items } : null };
+}
+
 export function correctionDetailChanges(
   baseline: EditableCorrectionBaseline,
   payer: RecordedPayer,
@@ -173,13 +207,12 @@ export function correctionDetailChanges(
   for (const original of baseline.items) {
     const edit = draft.items?.[original.id];
     if (!edit) continue;
-    const next: NonNullable<CorrectionDetailPatch["items"]>[number] = { id: original.id };
-    const name = edit.name?.trim();
-    if (name === "") return { patch: null, issue: "品目の名前を入力してください。" };
-    if (name !== undefined && name !== original.name) next.name = name;
-    if (edit.categoryId !== undefined && (edit.categoryId || null) !== original.categoryId) {
-      next.categoryId = edit.categoryId || null;
-    }
+    const next: NonNullable<CorrectionDetailPatch["items"]>[number] = metadataChange(
+      original,
+      edit,
+      true,
+    );
+    if (next.name === "") return { patch: null, issue: "品目の名前を入力してください。" };
     if (edit.amount !== undefined) {
       const amount = Number(edit.amount);
       if (!edit.amount.trim() || !Number.isSafeInteger(amount) || Math.abs(amount) > MAX_YEN) {

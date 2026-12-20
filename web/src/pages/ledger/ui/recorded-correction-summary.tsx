@@ -8,7 +8,13 @@ import type {
 import type { RecordedPayer } from "../model/recorded-purchase-correction";
 
 import { categoryOptions } from "../../../entities/household";
-import { correctionEffectiveBurden, type CorrectionPreview } from "../../../entities/purchase";
+import {
+  correctionEffectiveBurden,
+  ItemMetadataDetails,
+  type PurchaseItemMetadataChange,
+  purchaseCategoryLabel,
+  type CorrectionPreview,
+} from "../../../entities/purchase";
 import { formatYen } from "../../../shared/lib";
 import {
   displayMeasureFields,
@@ -50,6 +56,7 @@ export function RecordedCorrectionDetails({
 }) {
   const current = recordedDateFields(baseline);
   const cancelled = baseline.items.find(({ id }) => id === patch.cancelItemId);
+  const items = patch.items;
   const cancellationBurdens = cancelled
     ? cancellationPreview.safeParse(change?.proposed).data?.effectiveBurdenChanges
     : undefined;
@@ -61,8 +68,7 @@ export function RecordedCorrectionDetails({
       datePrecision: "DATE_TIME",
     });
   const labeledCategories = categoryOptions(categories);
-  const category = (id: string | null) =>
-    labeledCategories.find((row) => row.id === id)?.label ?? (id ? "登録時のカテゴリ" : "未分類");
+  const category = (id: string | null) => purchaseCategoryLabel(labeledCategories, id);
   const pay = (value: RecordedPayer) =>
     value.kind === "MEMBER"
       ? memberName(value.memberId)
@@ -196,7 +202,7 @@ export function RecordedCorrectionDetails({
           </section>
         );
       })}
-      {patch.items?.map((item) => {
+      {items?.map((item) => {
         const original = baseline.items.find(({ id }) => id === item.id);
         if (!original) return null;
         return (
@@ -303,28 +309,51 @@ export function RecordedSettlementImpact({ preview }: { preview: CorrectionPrevi
   );
 }
 
+export type PreparedDetails =
+  | { kind: "patch"; patch: CorrectionDetailPatch }
+  | {
+      kind: "metadata";
+      changes: PurchaseItemMetadataChange[];
+      beforeYen: number;
+      afterYen: number;
+    };
+
 export function RecordedCorrectionSummary({
   baseline,
   payer,
-  patch,
+  details,
   preview,
   reason,
   categories,
   memberName,
-}: Parameters<typeof RecordedCorrectionDetails>[0] & {
+}: Omit<Parameters<typeof RecordedCorrectionDetails>[0], "change" | "patch"> & {
+  details: PreparedDetails;
   preview: CorrectionPreview;
   reason: string;
 }) {
   return (
     <div className={styles.itemSection}>
-      <RecordedCorrectionDetails
-        baseline={baseline}
-        payer={payer}
-        patch={patch}
-        change={preview.changes[0]}
-        categories={categories}
-        memberName={memberName}
-      />
+      {details.kind === "metadata" ? (
+        <>
+          <dl className={styles.summary}>
+            <Difference
+              label="合計"
+              from={formatYen(details.beforeYen)}
+              to={formatYen(details.afterYen)}
+            />
+          </dl>
+          <ItemMetadataDetails changes={details.changes} categories={categoryOptions(categories)} />
+        </>
+      ) : (
+        <RecordedCorrectionDetails
+          baseline={baseline}
+          payer={payer}
+          patch={details.patch}
+          change={preview.changes[0]}
+          categories={categories}
+          memberName={memberName}
+        />
+      )}
       <RecordedSettlementImpact preview={preview} />
       <dl className={styles.summary}>
         <div>

@@ -232,6 +232,7 @@ export type { CreatePurchasePaymentAccountMutation } from "./__generated__/Creat
 export type { CreatePurchasePaymentPoolMutation } from "./__generated__/CreatePurchasePaymentPoolMutation.graphql";
 export type { ConfigurePurchasePaymentPoolMutation } from "./__generated__/ConfigurePurchasePaymentPoolMutation.graphql";
 export { householdMemberId } from "./household-member-id";
+export { canonicalRelayId } from "./relay-id";
 export type { HouseholdLedgerQuery } from "./__generated__/HouseholdLedgerQuery.graphql";
 export type { HouseholdLedgerFragment$key } from "./__generated__/HouseholdLedgerFragment.graphql";
 export type { PurchasesQuery } from "./__generated__/PurchasesQuery.graphql";

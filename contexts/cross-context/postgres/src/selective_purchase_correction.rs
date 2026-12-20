@@ -61,6 +61,8 @@ fn public_error(error: TxError) -> Error {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CorrectionPatch {
+    #[serde(skip)]
+    metadata_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     merchant: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,6 +116,73 @@ struct ItemPatch {
     member_allocations: Option<Vec<Weight>>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ItemMetadataPatch {
+    items: Vec<ItemMetadataEdit>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ItemMetadataEdit {
+    id: Uuid,
+    #[serde(
+        default,
+        deserialize_with = "present_name",
+        skip_serializing_if = "Option::is_none"
+    )]
+    name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    category_id: Option<Option<Uuid>>,
+}
+
+fn present_name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+impl ItemMetadataPatch {
+    pub fn item_ids(&self) -> Vec<Uuid> {
+        self.items.iter().map(|item| item.id).collect()
+    }
+    pub fn category_ids(&self) -> Vec<Uuid> {
+        self.items
+            .iter()
+            .filter_map(|item| item.category_id.flatten())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+}
+
+impl From<ItemMetadataPatch> for CorrectionPatch {
+    fn from(patch: ItemMetadataPatch) -> Self {
+        Self {
+            metadata_only: true,
+            merchant: None,
+            cancel: None,
+            occurred_on: None,
+            occurred_at: None,
+            payer: None,
+            all_member_allocations: None,
+            items: patch
+                .items
+                .into_iter()
+                .map(|item| ItemPatch {
+                    id: item.id,
+                    name: item.name,
+                    category_id: item.category_id,
+                    amount_yen: None,
+                    member_allocations: None,
+                })
+                .collect(),
+        }
+    }
+}
+
 fn explicit_null<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<Uuid>>, D::Error> {
@@ -138,6 +207,9 @@ impl From<Weight> for MemberAllocationWeight {
 
 impl CorrectionPatch {
     pub(crate) fn preserves_recorded_adjustments(&self, previous: DateTime<Utc>) -> bool {
+        if self.metadata_only {
+            return true;
+        }
         let day = previous.with_timezone(&TOKYO_OFFSET).date_naive();
         let same_day = match (self.occurred_on, self.occurred_at) {
             (Some(date), None) => date == day,
@@ -477,6 +549,9 @@ pub(crate) async fn plan(
             return Err(reject(Error::Blocked(CorrectionBlock::ClosedPeriod)));
         }
     }
+    if patch.metadata_only {
+        validate_item_metadata(conn, household, purchase, patch).await?;
+    }
     let categories = patch.category_ids();
     let found = categories::table
         .filter(categories::household_id.eq(household))
@@ -664,6 +739,56 @@ pub(crate) async fn plan(
             "recording":{"payer":payer_view(payer)},"items":display,
         }),
     })
+}
+
+async fn validate_item_metadata(
+    conn: &mut AsyncPgConnection,
+    household: Uuid,
+    purchase: Uuid,
+    patch: &CorrectionPatch,
+) -> Result<(), TxError> {
+    if patch.items.is_empty()
+        || patch
+            .items
+            .iter()
+            .any(|item| item.name.is_none() && item.category_id.is_none())
+    {
+        return Err(reject(Error::Invalid));
+    }
+    use crate::schema::public::recorded_purchase_adjustments as a;
+    let has_category = patch.items.iter().any(|item| item.category_id.is_some());
+    // 会計全体の調整額は有効な品目からカテゴリを推定するため、カテゴリを変更すると調整額の分類まで変わり得る。
+    if has_category
+        && diesel::select(diesel::dsl::exists(
+            a::table
+                .filter(a::household_id.eq(household))
+                .filter(a::purchase_id.eq(purchase))
+                .filter(a::cancelled_item_id.is_null()),
+        ))
+        .get_result::<bool>(conn)
+        .await?
+    {
+        return Err(reject(Error::Blocked(
+            CorrectionBlock::ItemMetadataCategoryUnavailable,
+        )));
+    }
+    let ids = patch.item_ids();
+    let active = purchase_items::table
+        .filter(purchase_items::household_id.eq(household))
+        .filter(purchase_items::purchase_id.eq(purchase))
+        .filter(purchase_items::id.eq_any(&ids))
+        .filter(sql::<Bool>(
+            "EXISTS (SELECT 1 FROM active_purchase_items a WHERE a.id = purchase_items.id)",
+        ))
+        .count()
+        .get_result::<i64>(conn)
+        .await?;
+    if usize::try_from(active).ok() != Some(ids.len()) {
+        return Err(reject(Error::Blocked(
+            CorrectionBlock::ItemMetadataCancelled,
+        )));
+    }
+    Ok(())
 }
 
 fn make_allocation(

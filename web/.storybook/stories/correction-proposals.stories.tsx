@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { CorrectionProposalQueue, ReviewPage } from "../../src/pages/review";
+import { canonicalRelayId, type Household } from "../../src/shared/api";
 import {
   mockStoryApi,
   StorySurface,
@@ -30,7 +31,11 @@ const first = {
   },
 };
 
-function CorrectionStory() {
+function CorrectionStory({
+  categories = storyHousehold.categories,
+}: {
+  categories?: Household["categories"];
+}) {
   return (
     <StorySurface>
       <ReviewPage
@@ -45,7 +50,7 @@ function CorrectionStory() {
           </>
         }
       >
-        <CorrectionProposalQueue household={storyHousehold} />
+        <CorrectionProposalQueue household={{ ...storyHousehold, categories }} />
       </ReviewPage>
     </StorySurface>
   );
@@ -244,7 +249,7 @@ export const OffsettingAdjustments: Story = {
     };
     let applied = false;
     return mockStoryApi({
-      http: async (request) => {
+      http: (request) => {
         const path = new URL(request.url).pathname;
         const prefix = "/purchases/correction-proposals/";
         if (!path.startsWith(prefix)) return undefined;
@@ -256,19 +261,125 @@ export const OffsettingAdjustments: Story = {
               : proposals,
             next_cursor: null,
           });
-        const selection = await readSelection(request);
-        if (
-          !selection ||
-          selection.proposalIds.length !== proposals.length ||
-          !proposals.every(({ id }) => selection.proposalIds.includes(id))
-        )
-          return new Response(null, { status: 400 });
-        if (action === "preview") return Response.json(preview);
-        if (action === "apply" && selection.previewId === preview.preview_id) {
-          applied = true;
-          return Response.json(preview);
-        }
-        return new Response(null, { status: 409 });
+        return readSelection(request).then((selection) => {
+          if (
+            !selection ||
+            selection.proposalIds.length !== proposals.length ||
+            !proposals.every(({ id }) => selection.proposalIds.includes(id))
+          )
+            return new Response(null, { status: 400 });
+          if (action === "preview") return Response.json(preview);
+          if (action === "apply" && selection.previewId === preview.preview_id) {
+            applied = true;
+            return Response.json(preview);
+          }
+          return new Response(null, { status: 409 });
+        });
+      },
+    });
+  },
+};
+
+const dailyCategory = "0c6a45bd-2475-4015-aa83-743625bfd08e";
+const foodCategory = "779a474f-8cac-4df1-a7cc-c05bf9136894";
+const lunchId = "e8084f58-e46b-468f-ab7f-12bd6e79d9d2";
+const drinkId = "261544ac-2b13-490d-abd8-8a8b8ec61b8a";
+
+export const ItemMetadataAfterCancellation: Story = {
+  args: {
+    categories: [
+      { id: canonicalRelayId("Category", dailyCategory), name: "日用品", archived: false },
+      { id: canonicalRelayId("Category", foodCategory), name: "食費", archived: false },
+    ],
+  },
+  beforeEach: () => {
+    const row = {
+      ...first,
+      merchant: "売店",
+      reason: "品目の分類を訂正",
+      previous: {
+        ...first.previous,
+        items: [
+          { item_id: lunchId, name: "昼食", category_id: dailyCategory, amount_yen: 600 },
+          { item_id: drinkId, name: "飲み物", category_id: foodCategory, amount_yen: 300 },
+          {
+            item_id: "ab86f9ff-8499-4d45-9250-584d7653927a",
+            name: "割引",
+            category_id: null,
+            amount_yen: -100,
+          },
+        ],
+        recorded_adjustments: [{ amount_delta_yen: 100, reason: "割引を取消" }],
+      },
+      proposed: {
+        itemMetadataPatch: {
+          items: [
+            { id: lunchId, categoryId: foodCategory },
+            { id: drinkId, name: "お茶", categoryId: null },
+          ],
+        },
+      },
+    };
+    const preparedItems = [
+      {
+        id: canonicalRelayId("PurchaseItem", drinkId),
+        value: { name: "お茶", categoryId: null, amountYen: 300 },
+      },
+      { id: lunchId, value: { name: "昼食", categoryId: foodCategory, amountYen: 600 } },
+    ];
+    const preview = {
+      preview_id: "item-metadata-preview",
+      expires_at: null,
+      conflicts: [],
+      settlement_before: [],
+      settlement_after: [],
+      changes: [
+        {
+          proposal_ids: [row.id],
+          purchase_id: row.purchase_id,
+          merchant: row.merchant,
+          before_yen: 900,
+          after_yen: 900,
+          before_occurred_at: row.previous.occurred_at,
+          after_occurred_at: row.previous.occurred_at,
+          previous: row.previous,
+          proposed: { items: preparedItems },
+        },
+      ],
+    };
+    let previewed = false;
+    let applied = false;
+    return mockStoryApi({
+      http: (request) => {
+        const path = new URL(request.url).pathname;
+        const prefix = "/purchases/correction-proposals/";
+        if (!path.startsWith(prefix)) return undefined;
+        const action = path.slice(prefix.length);
+        if (action === "list")
+          return Response.json({
+            proposals: [{ ...row, status: applied ? "applied" : "pending" }],
+            next_cursor: null,
+          });
+        return readSelection(request).then((selection) => {
+          if (selection?.proposalIds.length !== 1 || selection.proposalIds[0] !== row.id)
+            return new Response(null, { status: 400 });
+          if (action === "preview") {
+            if (previewed) return Response.json(preview);
+            previewed = true;
+            return Response.json({
+              ...preview,
+              changes: preview.changes.map((change) => ({
+                ...change,
+                proposed: { items: preparedItems.slice(0, 1) },
+              })),
+            });
+          }
+          if (action === "apply" && selection.previewId === preview.preview_id) {
+            applied = true;
+            return Response.json(preview);
+          }
+          return new Response(null, { status: 409 });
+        });
       },
     });
   },

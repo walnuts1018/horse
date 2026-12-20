@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   applyCorrectionProposals,
   previewCorrectionProposals,
+  previewItemMetadataChanges,
   type CorrectionPreview,
 } from "../../../entities/purchase";
 import { makeIdempotencyKey, type Household, type Purchase } from "../../../shared/api";
@@ -20,6 +21,7 @@ import {
 } from "../api/correct-recorded-purchase";
 import {
   correctionDetailChanges,
+  correctionItemMetadataChanges,
   type DetailDraft,
   recordedDateFields,
 } from "../model/detail-correction";
@@ -31,7 +33,7 @@ import {
   type CorrectionBaseline,
 } from "../model/recorded-purchase-correction";
 import { RecordedCorrectionFields } from "./recorded-correction-fields";
-import { RecordedCorrectionSummary } from "./recorded-correction-summary";
+import { RecordedCorrectionSummary, type PreparedDetails } from "./recorded-correction-summary";
 
 import styles from "./correct-recorded-purchase-form.module.css";
 
@@ -44,7 +46,7 @@ type Draft = {
 
 type Request = Omit<CorrectRecordedPurchaseInput, "idempotencyKey">;
 type DetailConfirmation = {
-  patch: CorrectionDetailPatch;
+  details: PreparedDetails;
   reason: string;
   proposalId: string;
   preview: CorrectionPreview;
@@ -73,11 +75,12 @@ export function CorrectRecordedPurchaseForm({
   const [draft, setDraft] = useState<Draft>({ reason: "" });
   const [confirmation, setConfirmation] = useState<Request | null>(null);
   const [detail, setDetail] = useState<DetailDraft>({});
+  const [metadata, setMetadata] = useState<DetailDraft>({});
   const [itemToCancel, setItemToCancel] = useState("");
   const [detailConfirmation, setDetailConfirmation] = useState<DetailConfirmation | null>(null);
   const [discard, setDiscard] = useState(false);
   const [showWeights, setShowWeights] = useState(false);
-  const [editTime, setEditTime] = useState(false);
+  const [editMode, setEditMode] = useState<"effective" | "time" | "metadata">("effective");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const attempt = useRef<{ payload: string; key: string }>(null);
@@ -97,7 +100,8 @@ export function CorrectRecordedPurchaseForm({
   });
   const editable = currentCorrection.data?.editable;
   const timeOnly = editable?.timeOnly === true;
-  const detailBaseline = timeOnly && !editTime ? null : (editable ?? null);
+  const metadataMode = timeOnly && editMode === "metadata";
+  const detailBaseline = timeOnly && editMode === "effective" ? null : (editable ?? null);
   const cancellableItems = editable?.canCancelItems
     ? editable.items.filter((item) => !item.cancelled)
     : [];
@@ -122,7 +126,8 @@ export function CorrectRecordedPurchaseForm({
     draft.weights === undefined &&
     draft.reason === "" &&
     !itemToCancel &&
-    Object.values(detail).every((value) => value === undefined);
+    Object.values(detail).every((value) => value === undefined) &&
+    Object.values(metadata).every((value) => value === undefined);
   const { changes, issue } = baseline
     ? correctionChanges(baseline, { amount, payer, weights: draft.weights })
     : { changes: null, issue: undefined };
@@ -139,7 +144,9 @@ export function CorrectRecordedPurchaseForm({
   const canSubmit = !pending && !stale && Boolean(changes) && Boolean(reason);
   const detailChanges =
     detailBaseline && baseline
-      ? correctionDetailChanges(detailBaseline, baseline.payer, detail)
+      ? metadataMode
+        ? correctionItemMetadataChanges(detailBaseline, metadata)
+        : correctionDetailChanges(detailBaseline, baseline.payer, detail)
       : { patch: null };
   const detailHint = stale
     ? "会計が更新されました。閉じて最新の内容を開き直してください。"
@@ -225,17 +232,36 @@ export function CorrectRecordedPurchaseForm({
           .proposalId;
       request.proposalId = proposalId;
       const preview = await previewCorrectionProposals(household.id, [proposalId]);
+      const [preparedChange] = preview.changes;
       if (
         !preview.preview_id ||
         preview.conflicts.length ||
         preview.changes.length !== 1 ||
-        preview.changes[0]?.purchase_id !== initialPurchase.id ||
-        preview.changes[0]?.proposal_ids.length !== 1 ||
-        preview.changes[0]?.proposal_ids[0] !== proposalId
+        preparedChange?.purchase_id !== initialPurchase.id ||
+        preparedChange.proposal_ids.length !== 1 ||
+        preparedChange.proposal_ids[0] !== proposalId
       ) {
         throw new Error("訂正内容を確認できませんでした。会計を開き直してください。");
       }
-      setDetailConfirmation({ patch: input.patch, reason, proposalId, preview });
+      let details: PreparedDetails;
+      if (input.patch.itemMetadata) {
+        const metadataChanges = previewItemMetadataChanges(
+          preparedChange,
+          input.patch.itemMetadata,
+        );
+        if (!metadataChanges) {
+          throw new Error("品目の変更内容を取得できませんでした。確認をやり直してください。");
+        }
+        details = {
+          kind: "metadata",
+          changes: metadataChanges,
+          beforeYen: preparedChange.before_yen,
+          afterYen: preparedChange.after_yen,
+        };
+      } else {
+        details = { kind: "patch", patch: input.patch };
+      }
+      setDetailConfirmation({ details, reason, proposalId, preview });
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -281,11 +307,12 @@ export function CorrectRecordedPurchaseForm({
         setInitialPurchase(purchase);
         setDraft({ reason: "" });
         setDetail({});
+        setMetadata({});
         setItemToCancel("");
         setDetailConfirmation(null);
         detailAttempt.current = null;
         setShowWeights(false);
-        setEditTime(false);
+        setEditMode("effective");
         setConfirmation(null);
         setDiscard(false);
         setError("");
@@ -360,17 +387,17 @@ export function CorrectRecordedPurchaseForm({
               </form>
             </details>
           )}
-          {timeOnly && !discard && !confirmation && !detailConfirmation && (
+          {editable && timeOnly && !discard && !confirmation && !detailConfirmation && (
             <fieldset className={styles.allocations} disabled={pending || stale}>
               <legend>訂正する内容</legend>
               <label>
                 <input
                   type="radio"
                   name={hintId}
-                  checked={!editTime}
+                  checked={editMode === "effective"}
                   onChange={() => {
                     setError("");
-                    setEditTime(false);
+                    setEditMode("effective");
                   }}
                 />
                 合計・支払元・負担割合
@@ -379,14 +406,28 @@ export function CorrectRecordedPurchaseForm({
                 <input
                   type="radio"
                   name={hintId}
-                  checked={editTime}
+                  checked={editMode === "time"}
                   onChange={() => {
                     setError("");
-                    setEditTime(true);
+                    setEditMode("time");
                   }}
                 />
                 時刻だけ
               </label>
+              {editable.items.some(({ cancelled }) => !cancelled) && (
+                <label>
+                  <input
+                    type="radio"
+                    name={hintId}
+                    checked={editMode === "metadata"}
+                    onChange={() => {
+                      setEditMode("metadata");
+                      setError("");
+                    }}
+                  />
+                  {editable.canCancelItems ? "品目名・カテゴリ" : "品目名"}
+                </label>
+              )}
             </fieldset>
           )}
           {discard ? (
@@ -407,7 +448,7 @@ export function CorrectRecordedPurchaseForm({
               <RecordedCorrectionSummary
                 baseline={editable}
                 payer={baseline.payer}
-                patch={detailConfirmation.patch}
+                details={detailConfirmation.details}
                 preview={detailConfirmation.preview}
                 reason={detailConfirmation.reason}
                 categories={household.categories}
@@ -434,7 +475,8 @@ export function CorrectRecordedPurchaseForm({
                 >
                   {pending
                     ? "保存中…"
-                    : detailConfirmation.patch.cancelItemId
+                    : detailConfirmation.details.kind === "patch" &&
+                        detailConfirmation.details.patch.cancelItemId
                       ? "品目を取り消す"
                       : "訂正する"}
                 </button>
@@ -449,7 +491,7 @@ export function CorrectRecordedPurchaseForm({
                   void prepareDetails(detailChanges.patch);
               }}
             >
-              {timeOnly ? (
+              {timeOnly && !metadataMode ? (
                 <label>
                   時刻
                   <input
@@ -466,15 +508,17 @@ export function CorrectRecordedPurchaseForm({
                 </label>
               ) : (
                 <RecordedCorrectionFields
-                  allowItemReplacement
+                  allowItemReplacement={!metadataMode}
+                  metadataOnly={metadataMode}
                   baseline={detailBaseline}
                   payer={baseline.payer}
                   household={household}
-                  draft={detail}
+                  draft={metadataMode ? metadata : detail}
                   onChange={(update) => {
                     onDirty();
                     setError("");
-                    setDetail((current) => ({ ...current, ...update }));
+                    const updateDraft = metadataMode ? setMetadata : setDetail;
+                    updateDraft((current) => ({ ...current, ...update }));
                   }}
                   memberName={memberName}
                   disabled={pending || stale}

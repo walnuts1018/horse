@@ -1,0 +1,31 @@
+.changes {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.changes li {
+  padding: 0.5rem;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.changes dl,
+.changes dd {
+  margin: 0;
+}
+
+.changes dl > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  justify-content: stretch;
+  gap: 0.25rem 0.5rem;
+}
+
+.changes dt {
+  color: var(--muted);
+}

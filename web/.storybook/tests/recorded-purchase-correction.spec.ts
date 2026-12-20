@@ -113,11 +113,15 @@ test("確定済み会計の数量と追加品目を、精算の試算後に適�
   await dialog.getByRole("button", { name: "品目を追加", exact: true }).click();
   await dialog.getByLabel("追加品目 1の品名", { exact: true }).fill("追加した品目");
   await dialog.getByLabel("追加品目 1の金額", { exact: true }).fill("30");
+  await dialog
+    .getByLabel("追加品目 1のカテゴリ", { exact: true })
+    .selectOption({ label: "日用品の買い物" });
   await dialog.getByLabel("訂正理由").fill("レシートの品目を記録");
   await dialog.getByRole("button", { name: "確認", exact: true }).click();
   const preview = page.getByRole("dialog", { name: "訂正内容の確認" });
   await expect(preview.getByText("1 個 → 2 個", { exact: true })).toBeVisible();
   await expect(preview.getByRole("heading", { name: "追加した品目を追加" })).toBeVisible();
+  await expect(preview.getByText("日用品の買い物", { exact: true })).toBeVisible();
   await expect(preview.getByText(/190 → .*220/)).toBeVisible();
   await expect(preview.getByRole("region", { name: "精算への影響" })).toBeVisible();
   await preview.getByRole("button", { name: "訂正する", exact: true }).click();
@@ -183,4 +187,32 @@ test("確定品目の取消は対象・合計・精算への影響を示し、�
   expect(applyCount).toBe(1);
   await expect(confirmation).toHaveCount(0);
   await expect(trigger).toBeFocused();
+});
+
+test("会計の調整後も品目名だけ訂正でき、金額やカテゴリを変更しない", async ({ page }) => {
+  const id = encodeURIComponent("画面-会計の訂正--with-history");
+  await page.goto("/iframe.html?id=" + id + "&viewMode=story");
+  await page.getByRole("button", { name: "会計を訂正" }).click();
+  const dialog = page.getByRole("dialog", { name: "会計の訂正", exact: true });
+  await dialog.getByRole("radio", { name: "品目名", exact: true }).check();
+  await expect(dialog.getByRole("button", { name: "合成品目のカテゴリを編集" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "合成品目の金額を編集" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "合成品目の品名を編集" }).click();
+  const item = dialog.getByRole("textbox", { name: "合成品目の品名" });
+  await expect(item).toHaveValue("合成品目");
+  await item.fill("訂正した品目");
+  await dialog.getByLabel("訂正理由").fill("レシートの品名を確認");
+  const checkChanges = dialog.getByRole("button", { name: "確認", exact: true });
+  const preview = page.getByRole("dialog", { name: "訂正内容の確認" });
+  await checkChanges.click();
+  await expect(
+    dialog.getByText("品目の変更内容を取得できませんでした。確認をやり直してください。"),
+  ).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  await checkChanges.click();
+  await expect(preview.getByText("合成品目 → 訂正した品目")).toBeVisible();
+  await expect(preview.getByText(/[¥￥]80 → [¥￥]80/)).toBeVisible();
+  await expect(preview.getByText("精算額に変更はありません。")).toBeVisible();
+  await preview.getByRole("button", { name: "訂正する", exact: true }).click();
+  await expect(preview).toHaveCount(0);
 });

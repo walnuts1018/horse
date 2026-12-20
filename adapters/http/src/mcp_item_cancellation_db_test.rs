@@ -44,6 +44,13 @@ async fn cancelled_item_changes_its_exact_signed_burden_and_preserves_original_r
             "reason":"Correct receipt line"
         })
     };
+    let metadata = |purchase_id, expected_revision, key, items| {
+        json!({
+            "household_id":household_id,"purchase_id":purchase_id,"expected_revision":expected_revision,
+            "intent":"propose_item_metadata","item_metadata":items,"idempotency_key":key,
+            "reason":"Correct item details"
+        })
+    };
     let propose =
         async |request: Value| run(&schema, &pool, &households, request.as_object().cloned()).await;
     let invoke = async |tool, args: Value| {
@@ -143,7 +150,116 @@ async fn cancelled_item_changes_its_exact_signed_burden_and_preserves_original_r
             .unwrap()["code"],
         "item_cancellation_unavailable"
     );
-    let (args, preview) = approval(input(purchase, meal, 3, "remove-final")).await;
+    let error = propose(metadata(
+        purchase,
+        3,
+        "rename-cancelled",
+        json!([{
+            "item_id":discount, "name":"New discount",
+        }]),
+    ))
+    .await
+    .unwrap_err();
+    assert_eq!(error.data.unwrap()["code"], "item_metadata_cancelled");
+    let error = propose(metadata(
+        Uuid::from_u128(5),
+        1,
+        "recategorize-wide-adjustment",
+        json!([{
+            "item_id":Uuid::from_u128(0x16), "category_id":null,
+        }]),
+    ))
+    .await
+    .unwrap_err();
+    assert_eq!(
+        error.data.unwrap()["code"],
+        "item_metadata_category_unavailable"
+    );
+    assert!(
+        propose(metadata(
+            purchase,
+            3,
+            "reject-amount",
+            json!([{
+                "item_id":meal, "name":"New meal", "amount_yen":1,
+            }])
+        ))
+        .await
+        .is_err()
+    );
+
+    let (args, preview) = approval(metadata(
+        Uuid::from_u128(5),
+        1,
+        "rename-wide-adjustment",
+        json!([{
+            "item_id":Uuid::from_u128(0x16), "name":"Other ordered meal",
+        }]),
+    ))
+    .await;
+    assert_eq!(preview["changes"][0]["before_yen"], 41);
+    assert_eq!(preview["changes"][0]["after_yen"], 41);
+    assert_eq!(preview["settlement_before"], preview["settlement_after"]);
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", args)
+            .await
+            .unwrap(),
+        preview
+    );
+
+    let (args, preview) = approval(metadata(
+        purchase,
+        3,
+        "rename-and-recategorize",
+        json!([{
+            "item_id":meal, "name":"Ordered meal", "category_id":null,
+        }]),
+    ))
+    .await;
+    assert_eq!(preview["changes"][0]["before_yen"], 900);
+    assert_eq!(preview["changes"][0]["after_yen"], 900);
+    assert_eq!(preview["settlement_before"], preview["settlement_after"]);
+    let previous = preview["changes"][0]["previous"]["items"]
+        .as_array()
+        .unwrap();
+    let original = previous
+        .iter()
+        .find(|item| item["item_id"] == json!(meal))
+        .unwrap();
+    assert_eq!(original["name"], "Meal");
+    assert!(original["category_id"].is_string());
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", args)
+            .await
+            .unwrap(),
+        preview
+    );
+    let record = load_purchase_command_result(&pool, household_id, purchase)
+        .await
+        .unwrap();
+    let active = record.items.iter().find(|item| item.id == meal).unwrap();
+    assert_eq!(active.name, "Ordered meal");
+    assert_eq!(active.category_id, None);
+    assert_eq!(
+        record.recorded_adjustments[0].cancelled_item_id,
+        Some(discount)
+    );
+    assert_eq!(baseline().await.member_amounts[&owner], 600);
+    assert_eq!(baseline().await.member_amounts[&member], 300);
+    let report = crate::purchase_audit::execute(
+        &pool,
+        owner,
+        serde_json::from_value(json!({
+            "household_id":household_id,"from":"2026-01-01","through":"2026-01-31",
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(report["by_category"].as_array().unwrap().iter().any(|row| {
+        row["category_id"].is_null() && row["amount_yen"] == 900 && row["item_count"] == 1
+    }));
+    let (args, preview) = approval(input(purchase, meal, 4, "remove-final")).await;
     assert_eq!(preview["changes"][0]["after_yen"], 0);
     assert_eq!(
         invoke("apply_purchase_correction_proposals", args)

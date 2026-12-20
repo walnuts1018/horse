@@ -12,7 +12,7 @@ use cross_context_postgres::{
         MAX_BATCH_PROPOSALS, ProposalActor,
     },
     recorded_purchase_adjustment::read_recorded_purchase_baseline,
-    selective_purchase_correction::{self as selective, CorrectionPatch},
+    selective_purchase_correction::{self as selective, CorrectionPatch, ItemMetadataPatch},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -168,6 +168,51 @@ pub(super) async fn draft(
         };
         return saved_draft(mcp_purchase_correction_proposals::record(&state.pool, proposal).await);
     }
+    if let Some(items) = draft.patch.get("itemMetadata") {
+        if !draft
+            .patch
+            .as_object()
+            .is_some_and(|patch| patch.len() == 1)
+        {
+            return draft_error(selective::Error::Invalid);
+        }
+        let mut raw = json!({"items":items});
+        if translate_ids(&mut raw).is_err() {
+            return draft_error(selective::Error::Invalid);
+        }
+        let Ok(patch) = serde_json::from_value::<ItemMetadataPatch>(raw) else {
+            return draft_error(selective::Error::Invalid);
+        };
+        let editable = match editable_revision(
+            &state.pool,
+            principal.member_id,
+            purchase_id,
+            draft.expected_revision,
+        )
+        .await
+        {
+            Ok(editable) => editable,
+            Err(error) => return draft_error(error),
+        };
+        return saved_draft(
+            mcp_purchase_correction_proposals::record(
+                &state.pool,
+                CorrectionProposalInput {
+                    household_id: editable.record.household_id,
+                    actor_id: principal.member_id,
+                    purchase_id,
+                    expected_revision: draft.expected_revision,
+                    idempotency_key: draft.idempotency_key,
+                    reason: reason.to_owned(),
+                    proposed: json!({"itemMetadataPatch": &patch, "webPatch":null}),
+                    member_ids: Vec::new(),
+                    category_ids: patch.category_ids(),
+                    item_ids: patch.item_ids(),
+                },
+            )
+            .await,
+        );
+    }
     if let Some(id) = draft.patch.get("cancelItemId") {
         let item_id = id
             .as_str()
@@ -181,16 +226,17 @@ pub(super) async fn draft(
         ) else {
             return draft_error(selective::Error::Invalid);
         };
-        let editable =
-            match selective::editable_purchase(&state.pool, principal.member_id, purchase_id).await
-            {
-                Ok(Some(editable)) if editable.record.revision == draft.expected_revision => {
-                    editable
-                }
-                Ok(Some(_)) => return draft_error(selective::Error::Conflict),
-                Ok(None) => return draft_error(selective::Error::NotFound),
-                Err(error) => return draft_error(error),
-            };
+        let editable = match editable_revision(
+            &state.pool,
+            principal.member_id,
+            purchase_id,
+            draft.expected_revision,
+        )
+        .await
+        {
+            Ok(editable) => editable,
+            Err(error) => return draft_error(error),
+        };
         return saved_draft(
             mcp_purchase_correction_proposals::record(
                 &state.pool,
@@ -245,6 +291,19 @@ pub(super) async fn draft(
         )
         .await,
     )
+}
+
+async fn editable_revision(
+    pool: &horse_postgres_common::PgPool,
+    member: Uuid,
+    purchase: Uuid,
+    revision: i64,
+) -> Result<selective::EditablePurchase, selective::Error> {
+    match selective::editable_purchase(pool, member, purchase).await? {
+        Some(editable) if editable.record.revision == revision => Ok(editable),
+        Some(_) => Err(selective::Error::Conflict),
+        None => Err(selective::Error::NotFound),
+    }
 }
 
 fn saved_draft(result: Result<Uuid, CorrectionProposalError>) -> Response {

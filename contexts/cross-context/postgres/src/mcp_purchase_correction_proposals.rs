@@ -399,7 +399,11 @@ async fn record_one(
         let web_field_batch =
             input.proposed.get("webFieldBatch").and_then(Value::as_bool) == Some(true);
         // 一括の項目訂正では事前に明細を個別確認しないため、全件を同じトランザクションで検証する。
-        if time_only || cancellation.is_some() || web_field_batch {
+        if time_only
+            || cancellation.is_some()
+            || web_field_batch
+            || input.proposed.get("itemMetadataPatch").is_some()
+        {
             if cancellation.is_some_and(|value| value != &serde_json::json!({"cancel":true})) {
                 return Err(invalid());
             }

@@ -1,4 +1,5 @@
 export { purchaseDateInputValue, purchaseOccurredAtLabel } from "./model/purchase-date";
+export { purchaseCategoryLabel } from "./model/item-category-label";
 export { useCreateAndPostPurchase } from "./api/create-and-post";
 export {
   useBulkUpdatePurchaseItemsMutation,
@@ -55,3 +56,12 @@ export type {
   CorrectionProposal,
   DraftTimeCorrection,
 } from "./api/correction-proposals";
+
+export {
+  listedItemMetadata,
+  previewedItemMetadata,
+  previewItemMetadataChanges,
+  type PurchaseItemMetadataEdit,
+  type PurchaseItemMetadataChange,
+} from "./model/item-metadata-preview";
+export { ItemMetadataDetails } from "./ui/item-metadata-details";
