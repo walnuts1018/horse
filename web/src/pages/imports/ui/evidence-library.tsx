@@ -410,8 +410,8 @@ export function EvidenceLibrary({
                   householdId={householdId}
                   document={active}
                   disabled={pending}
-                  onRegistered={(notice) => {
-                    setNotice(notice);
+                  onRegistered={(registrationMessage) => {
+                    setNotice(registrationMessage);
                     onObservationRegistered?.();
                   }}
                 />

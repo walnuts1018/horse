@@ -196,7 +196,10 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
         }]
     });
     let error = send(&time_input).await.unwrap_err();
-    assert_eq!(error.data.unwrap()["code"], "recorded_adjustments");
+    assert_eq!(
+        error.data.unwrap(),
+        json!({"code":"replacement_date","correction_index":0})
+    );
 
     // 前のUTC日でも、JSTの会計日が変わらなければ同じ日に計上される。
     time_input["corrections"][0]["occurred_at"] = json!("2026-01-09T16:00:00Z");

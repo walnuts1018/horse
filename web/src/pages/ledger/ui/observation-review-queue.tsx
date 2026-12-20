@@ -83,8 +83,8 @@ function UnmatchedQueue({
       <div className="ledger-purchase-actions">
         <ObservationImportDialog
           householdId={household.id}
-          onRegistered={(notice) => {
-            setNotice(notice);
+          onRegistered={(registrationMessage) => {
+            setNotice(registrationMessage);
             unmatched.refresh();
           }}
         />
