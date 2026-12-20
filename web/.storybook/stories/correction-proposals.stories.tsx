@@ -1,7 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { CorrectionProposalQueue, ReviewPage } from "../../src/pages/review";
-import { StorySurface, storyHousehold } from "./fixtures";
+import {
+  mockStoryApi,
+  StorySurface,
+  storyHousehold,
+  storyOtherMemberId,
+  storyViewerId,
+} from "./fixtures";
 
 const first = {
   id: "proposal-1",
@@ -62,6 +68,11 @@ const meta = {
   title: "画面/訂正提案",
   component: CorrectionStory,
   parameters: { layout: "fullscreen" },
+} satisfies Meta<typeof CorrectionStory>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+export const Corrections: Story = {
   beforeEach: () => {
     let proposals = [
       first,
@@ -144,8 +155,97 @@ const meta = {
       if (globalThis.fetch === mock) globalThis.fetch = originalFetch;
     };
   },
-} satisfies Meta<typeof CorrectionStory>;
+};
 
-export default meta;
-type Story = StoryObj<typeof meta>;
-export const Corrections: Story = {};
+export const OffsettingAdjustments: Story = {
+  beforeEach: () => {
+    const members = [
+      { kind: "MEMBER", memberId: storyViewerId, displayName: "花子" },
+      { kind: "MEMBER", memberId: storyOtherMemberId, displayName: "太郎" },
+    ] as const;
+    const proposals = [
+      { ...first, id: "swap-market", purchase_id: "market", merchant: "青果店" },
+      { ...first, id: "swap-bakery", purchase_id: "bakery", merchant: "パン店" },
+    ].map((row) => ({
+      ...row,
+      reason: "支払元と負担額を訂正",
+      proposed: { mcpAdjustmentPatch: { replacementTotalYen: 200 } },
+    }));
+    const settlement = members.map(({ memberId, displayName }) => ({
+      member_id: memberId,
+      display_name: displayName,
+      amount_yen: 0,
+      personal_payments_yen: 200,
+      burden_yen: 200,
+    }));
+    const changes = proposals.map((row, index) => {
+      const payerBefore = index === 0 ? members[0] : members[1];
+      const payerAfter = index === 0 ? members[1] : members[0];
+      return {
+        proposal_ids: [row.id],
+        purchase_id: row.purchase_id,
+        merchant: row.merchant,
+        before_yen: 200,
+        after_yen: 200,
+        before_occurred_at: row.previous.occurred_at,
+        after_occurred_at: row.previous.occurred_at,
+        proposed: {
+          ...row.proposed,
+          effectivePayerBefore: payerBefore,
+          effectivePayerAfter: payerAfter,
+          effectiveBurdenChanges: [
+            {
+              memberId: storyViewerId,
+              displayName: "花子",
+              beforeYen: index === 0 ? 150 : 50,
+              afterYen: index === 0 ? 50 : 150,
+            },
+            {
+              memberId: storyOtherMemberId,
+              displayName: "太郎",
+              beforeYen: index === 0 ? 50 : 150,
+              afterYen: index === 0 ? 150 : 50,
+            },
+          ],
+        },
+      };
+    });
+    const preview = {
+      preview_id: "offsetting-preview",
+      expires_at: null,
+      conflicts: [],
+      changes,
+      settlement_before: settlement,
+      settlement_after: settlement,
+    };
+    let applied = false;
+    return mockStoryApi({
+      http: async (request) => {
+        const path = new URL(request.url).pathname;
+        const prefix = "/purchases/correction-proposals/";
+        if (!path.startsWith(prefix)) return undefined;
+        const action = path.slice(prefix.length);
+        if (action === "list")
+          return Response.json({
+            proposals: applied
+              ? proposals.map((row) => ({ ...row, status: "applied" }))
+              : proposals,
+            next_cursor: null,
+          });
+        const selection = await readSelection(request);
+        if (
+          !selection ||
+          selection.proposalIds.length !== proposals.length ||
+          !proposals.every(({ id }) => selection.proposalIds.includes(id))
+        )
+          return new Response(null, { status: 400 });
+        if (action === "preview") return Response.json(preview);
+        if (action === "apply" && selection.previewId === preview.preview_id) {
+          applied = true;
+          return Response.json(preview);
+        }
+        return new Response(null, { status: 409 });
+      },
+    });
+  },
+};

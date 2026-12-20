@@ -39,7 +39,17 @@ const payer = z.object({
   kind: z.string(),
   member_id: z.string().nullish(),
   memberId: z.string().nullish(),
+  displayName: z.string().nullish(),
 });
+
+const effectiveBurden = z.object({
+  memberId: z.string(),
+  displayName: z.string().nullish(),
+  beforeYen: z.number().int(),
+  afterYen: z.number().int(),
+});
+
+type Payer = z.infer<typeof payer>;
 
 const stored = z.object({
   payer: payer.nullish(),
@@ -52,6 +62,9 @@ const stored = z.object({
   cancelled: z.boolean().optional(),
   mcpCancelPatch: z.object({ cancel: z.boolean() }).optional(),
   items: z.array(z.unknown()).optional(),
+  effectivePayerBefore: payer.optional(),
+  effectivePayerAfter: payer.optional(),
+  effectiveBurdenChanges: z.array(effectiveBurden).optional(),
 });
 const lineShape = z.object({
   name: z.string(),
@@ -60,21 +73,42 @@ const lineShape = z.object({
 });
 const lineWrapper = z.object({ value: z.unknown() });
 
+function payerIdentity(source: Payer) {
+  const kind = source.kind.toUpperCase();
+  const id = source.member_id ?? source.memberId;
+  return kind === "MEMBER" && id ? householdMemberId(id) : kind;
+}
+
+function displayMember(members: Household["members"], id: string, displayName?: string | null) {
+  return (
+    members.find((member) => member.id === householdMemberId(id))?.displayName ??
+    displayName ??
+    "登録時のメンバー"
+  );
+}
+
+function displayPayer(source: Payer, members: Household["members"]) {
+  const kind = source.kind.toUpperCase();
+  const id = source.member_id ?? source.memberId;
+  if (kind === "SHARED") return "共用";
+  if (kind === "MEMBER" && id) return displayMember(members, id, source.displayName);
+  return "未確認";
+}
+
 function details(payload: unknown, members: Household["members"]) {
   const record = stored.safeParse(payload).data;
   if (!record) return null;
   const occurredAt = record.occurred_at ?? record.occurredAt;
   const source = record.recording?.payer ?? record.payer;
-  const payerId = source?.member_id ?? source?.memberId;
-  const payerLabel =
-    source?.kind.toUpperCase() === "SHARED"
-      ? "共用"
-      : source?.kind.toUpperCase() === "MEMBER" && payerId
-        ? (members.find(({ id }) => id === householdMemberId(payerId))?.displayName ??
-          "登録時のメンバー")
-        : source
-          ? "未確認"
-          : null;
+  const payerBefore = record.effectivePayerBefore;
+  const payerAfter = record.effectivePayerAfter;
+  const effectivePayer =
+    payerBefore && payerAfter && payerIdentity(payerBefore) !== payerIdentity(payerAfter)
+      ? { from: displayPayer(payerBefore, members), to: displayPayer(payerAfter, members) }
+      : null;
+  const changedBurdens = (record.effectiveBurdenChanges ?? []).filter(
+    ({ beforeYen, afterYen }) => beforeYen !== afterYen,
+  );
   const lines = record.items?.flatMap((row) => {
     const nested = lineWrapper.safeParse(row).data?.value;
     const line = lineShape.safeParse(nested ?? row).data;
@@ -87,7 +121,9 @@ function details(payload: unknown, members: Household["members"]) {
     occurredAt: occurredAt
       ? formatWhen(occurredAt, (record.date_precision ?? record.datePrecision) === "DATE_ONLY")
       : null,
-    payerLabel,
+    payerLabel: source ? displayPayer(source, members) : null,
+    effectivePayer,
+    changedBurdens,
     lines,
     total: lines?.reduce((sum, line) => sum + line.yen, 0),
   };
@@ -200,8 +236,24 @@ export function PreviewDetails({
   ].filter(
     (line) => line.before !== undefined && line.after !== undefined && line.before !== line.after,
   );
+  const reviews = impact.changes.map((change) => {
+    const source = rows.find(({ id }) => change.proposal_ids.includes(id));
+    const previous = change.previous ?? source?.previous;
+    const proposed = change.proposed ?? source?.proposed;
+    return {
+      change,
+      source,
+      previous,
+      proposed,
+      old: details(previous, members),
+      next: details(proposed, members),
+    };
+  });
   const cancellations = impact.changes.filter(
     ({ proposed }) => stored.safeParse(proposed).data?.cancelled,
+  );
+  const hasEffectiveChanges = reviews.some(
+    ({ next }) => next?.effectivePayer || next?.changedBurdens.length,
   );
   return (
     <div className="correction-proposal-preview">
@@ -269,15 +321,15 @@ export function PreviewDetails({
               <p>未精算額は変わりません。</p>
             )}
           </section>
-          <details>
+          <details open={hasEffectiveChanges || undefined}>
             <summary>会計ごとの変更</summary>
             <ul className="correction-proposal-changes">
-              {impact.changes.map((change) => {
-                const source = rows.find(({ id }) => change.proposal_ids.includes(id));
-                const previous = change.previous ?? source?.previous;
-                const proposed = change.proposed ?? source?.proposed;
-                const old = details(previous, members);
-                const next = details(proposed, members);
+              {reviews.map(({ change, source, previous, proposed, old, next }) => {
+                const payerChange =
+                  next?.effectivePayer ??
+                  (old?.payerLabel && next?.payerLabel && old.payerLabel !== next.payerLabel
+                    ? { from: old.payerLabel, to: next.payerLabel }
+                    : null);
                 return (
                   <li key={change.purchase_id}>
                     <strong>{change.merchant || "店舗名なし"}</strong>
@@ -296,11 +348,17 @@ export function PreviewDetails({
                         {old.merchant} → {next.merchant}
                       </span>
                     )}
-                    {old?.payerLabel && next?.payerLabel && old.payerLabel !== next.payerLabel && (
+                    {payerChange && (
                       <span>
-                        支払元: {old.payerLabel} → {next.payerLabel}
+                        支払元: {payerChange.from} → {payerChange.to}
                       </span>
                     )}
+                    {next?.changedBurdens.map(({ memberId, displayName, beforeYen, afterYen }) => (
+                      <span key={memberId}>
+                        {displayMember(members, memberId, displayName)}の負担:{" "}
+                        {formatYen(beforeYen)} → {formatYen(afterYen)}
+                      </span>
+                    ))}
                     {old?.lines && next?.lines && old.lines.length !== next.lines.length && (
                       <span>
                         品目: {old.lines.length}件 → {next.lines.length}件

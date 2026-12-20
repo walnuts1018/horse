@@ -42,3 +42,28 @@ test("競合中は適用せず、選び直した訂正の金額と精算への�
   await expect(page.getByText("1件の訂正を適用しました。")).toBeVisible();
   await expect(page.getByText("適用済み", { exact: false })).toBeVisible();
 });
+
+test("会計合計と未精算額が変わらなくても支払元と負担の変更を確認できる", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" +
+      encodeURIComponent("画面-訂正提案--offsetting-adjustments") +
+      "&viewMode=story",
+  );
+  await page.getByRole("button", { name: "読み込み済みを選択" }).click();
+  await page.getByRole("button", { name: "変更内容を確認" }).click();
+  const preview = page.getByRole("alertdialog", { name: "2件の訂正を適用" });
+  await expect(preview.getByText(/会計合計.*400.*400/)).toBeVisible();
+  await expect(preview.getByText("未精算額は変わりません。")).toBeVisible();
+
+  const market = preview.getByRole("listitem").filter({ hasText: "青果店" });
+  await expect(market.getByText("支払元: 花子 → 太郎", { exact: true })).toBeVisible();
+  await expect(market.getByText(/花子の負担: .*150 → .*50/)).toBeVisible();
+  await expect(market.getByText(/太郎の負担: .*50 → .*150/)).toBeVisible();
+
+  const bakery = preview.getByRole("listitem").filter({ hasText: "パン店" });
+  await expect(bakery.getByText("支払元: 太郎 → 花子", { exact: true })).toBeVisible();
+  await expect(bakery.getByText(/花子の負担: .*50 → .*150/)).toBeVisible();
+  await expect(bakery.getByText(/太郎の負担: .*150 → .*50/)).toBeVisible();
+  await preview.getByRole("button", { name: "適用する" }).click();
+  await expect(page.getByText("2件の訂正を適用しました。")).toBeVisible();
+});
