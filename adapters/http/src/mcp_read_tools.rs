@@ -54,7 +54,7 @@ pub(super) const READ_TOOLS: [ReadTool; 9] = [
     },
     ReadTool {
         name: "search_purchases",
-        description: "Recommended: set response_format to snake_case. Filter purchases by query, and use limit and the previous page_info.next_cursor as cursor. The response includes purchases, total_count, and page_info.",
+        description: "Recommended: set response_format to snake_case. Filter purchases by query or exact reporting_merchant from get_merchant_spending, and use limit and the previous page_info.next_cursor as cursor. The response includes purchases, total_count, and page_info.",
         parameters: ReadParameters::Purchases,
     },
     ReadTool {
@@ -103,6 +103,7 @@ impl ReadParameters {
                 json!({
                     "household_id": household,
                     "query": { "type": "string", "maxLength": 200 },
+                    "reporting_merchant": { "type": "string", "maxLength": 200, "description": "Exact reporting name from get_merchant_spending. Use the same month's from/to and review selection to match the breakdown." },
                     "search": { "type": "string", "maxLength": 200, "deprecated": true, "description": "Use query instead." },
                     "from": { "type": "string", "format": "date-time" },
                     "to": { "type": "string", "format": "date-time" },
@@ -294,6 +295,7 @@ struct PurchaseArguments {
 struct SearchArguments {
     household_id: Uuid,
     query: Option<String>,
+    reporting_merchant: Option<String>,
     from: Option<chrono::DateTime<chrono::Utc>>,
     to: Option<chrono::DateTime<chrono::Utc>>,
     minimum_amount_yen: Option<i64>,
@@ -487,6 +489,17 @@ pub(super) async fn execute(
                     "Use at most 200 characters.",
                 ));
             }
+            if args
+                .reporting_merchant
+                .as_ref()
+                .is_some_and(|value| value.chars().count() > 200)
+            {
+                return Err(input_error(
+                    "reporting_merchant",
+                    "out_of_range",
+                    "Use at most 200 characters.",
+                ));
+            }
             if args.from.zip(args.to).is_some_and(|(from, to)| from >= to) {
                 return Err(input_error(
                     "to",
@@ -516,6 +529,7 @@ pub(super) async fn execute(
                     "filter": {
                         "householdId": encode_household_id(args.household_id).as_str(),
                         "search": args.query,
+                        "reportingMerchant": args.reporting_merchant,
                         "from": args.from.map(|date| date.to_rfc3339()),
                         "to": args.to.map(|date| date.to_rfc3339()),
                         "minimumAmount": args.minimum_amount_yen,

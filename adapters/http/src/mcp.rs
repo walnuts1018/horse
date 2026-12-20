@@ -242,6 +242,21 @@ impl ServerHandler for Horse {
             .await?
             .into());
         }
+        if let Some(tool) = crate::merchant_aliases::McpTool::ALL
+            .into_iter()
+            .find(|tool| tool.name() == request.name)
+        {
+            return Ok(tool
+                .execute(&self.pool, request.arguments, |household_id| {
+                    households
+                        .0
+                        .iter()
+                        .find(|household| household.household_id == household_id)
+                        .map(|household| household.actor_id)
+                })
+                .await?
+                .into());
+        }
         if let Some(tool) = management_tools::ManagementTool::ALL
             .into_iter()
             .find(|tool| tool.name() == request.name)
@@ -288,6 +303,11 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .chain(observation_tools::tools())
         .chain(transfer_revisions::tools())
         .chain(std::iter::once(timestamp_corrections::tool()))
+        .chain(
+            crate::merchant_aliases::McpTool::ALL
+                .into_iter()
+                .map(crate::merchant_aliases::McpTool::tool),
+        )
         .chain(
             management_tools::ManagementTool::ALL
                 .into_iter()

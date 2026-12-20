@@ -290,4 +290,145 @@ mod tests {
             "{forbidden}"
         );
     }
+
+    #[tokio::test]
+    async fn merchant_tools_share_web_permissions_and_reporting_names() {
+        use axum::body::{Body, to_bytes};
+        use diesel_async::SimpleAsyncConnection;
+        use horse_graphql_api::{MutationRoot, QueryRoot, Schema, subscriptions::SubscriptionRoot};
+        use serde_json::{Value, json};
+        use std::sync::Arc;
+        use tower::ServiceExt;
+        use uuid::Uuid;
+
+        let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+        horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+        let pool = horse_postgres_common::connect(postgres.connection_url())
+            .await
+            .unwrap();
+        {
+            let mut conn = pool.get().await.unwrap();
+            conn.batch_execute(
+                r#"
+                INSERT INTO households (id, name) VALUES
+                  ('00000000-0000-0000-0000-000000000001', 'Home'),
+                  ('00000000-0000-0000-0000-000000000009', 'Other');
+                INSERT INTO members (id, oidc_subject, display_name) VALUES
+                  ('00000000-0000-0000-0000-000000000002', 'owner', 'Owner'),
+                  ('00000000-0000-0000-0000-000000000003', 'member', 'Member');
+                INSERT INTO household_members (household_id, member_id, role) VALUES
+                  ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'OWNER'),
+                  ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000003', 'MEMBER');
+                INSERT INTO purchases (id, household_id, occurred_at, created_by, status, review_status, allocation_rule_version, merchant)
+                VALUES ('00000000-0000-0000-0000-000000000004',
+                        '00000000-0000-0000-0000-000000000001',
+                        '2026-04-30T15:00:00Z',
+                        '00000000-0000-0000-0000-000000000002', 'POSTED', 'confirmed', 1, 'North branch');
+                INSERT INTO purchase_items (id, household_id, purchase_id, amount_yen, name)
+                VALUES ('00000000-0000-0000-0000-000000000005',
+                        '00000000-0000-0000-0000-000000000001',
+                        '00000000-0000-0000-0000-000000000004', 300, 'Bread');
+                "#,
+            )
+            .await
+            .unwrap();
+        }
+
+        let search: Arc<dyn bookkeeping_application::purchase_search_query::PurchaseSearchQuery> =
+            Arc::new(
+                cross_context_postgres::purchase_search_query::PostgresPurchaseSearchQuery::new(
+                    pool.clone(),
+                ),
+            );
+        let schema = Schema::build(QueryRoot, MutationRoot, SubscriptionRoot)
+            .data(search)
+            .finish();
+        let service = super::super::tool_service_router(
+            pool.clone(),
+            schema,
+            ["horse.example", "horse.internal"],
+            Url::parse("https://horse.example").unwrap(),
+        );
+        let call = async |subject: &'static str, name: &str, arguments: Value| {
+            let pool = pool.clone();
+            let router = service.clone().route_layer(middleware::from_fn(
+                move |request, next| {
+                    let pool = pool.clone();
+                    async move {
+                        route_verified_subject(&pool, subject.to_owned(), request, next).await
+                    }
+                },
+            ));
+            let request = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::HOST, "horse.example")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header("mcp-protocol-version", "2025-11-25")
+                .body(Body::from(
+                    json!({
+                        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": {"name": name, "arguments": arguments},
+                    })
+                    .to_string(),
+                ))
+                .unwrap();
+            let response = router.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            serde_json::from_slice::<Value>(
+                &to_bytes(response.into_body(), 128 * 1024).await.unwrap(),
+            )
+            .unwrap()
+        };
+
+        let household = Uuid::from_u128(1);
+        let mapping = json!({
+            "household_id": household, "action": "save",
+            "alias_name": "North branch", "display_name": "Supermarket"
+        });
+        let rejected = call("member", "manage_merchant_aliases", mapping.clone()).await;
+        assert_eq!(rejected["error"]["data"]["code"], "HOUSEHOLD_UNAVAILABLE");
+        let rejected = call(
+            "owner",
+            "list_merchant_aliases",
+            json!({"household_id": Uuid::from_u128(9)}),
+        )
+        .await;
+        assert_eq!(rejected["error"]["data"]["code"], "HOUSEHOLD_UNAVAILABLE");
+
+        let saved = call("owner", "manage_merchant_aliases", mapping.clone()).await;
+        assert_eq!(
+            saved["result"]["structuredContent"]["aliases"],
+            json!([{"alias_name":"North branch","display_name":"Supermarket"}]),
+            "{saved}"
+        );
+        let rejected = call("owner", "manage_merchant_aliases", mapping).await;
+        assert_eq!(rejected["error"]["data"]["code"], "STALE_ALIAS");
+
+        let spending = call(
+            "member",
+            "get_merchant_spending",
+            json!({"household_id": household, "month": "2026-05"}),
+        )
+        .await;
+        assert_eq!(
+            spending["result"]["structuredContent"]["merchants"],
+            json!([{"name":"Supermarket","amount_yen":300}]),
+            "{spending}"
+        );
+        let purchases = call(
+            "member",
+            "search_purchases",
+            json!({
+                "household_id": household, "reporting_merchant": "Supermarket",
+                "from": "2026-05-01T00:00:00+09:00", "to": "2026-06-01T00:00:00+09:00",
+                "review_status": "CONFIRMED", "response_format": "snake_case"
+            }),
+        )
+        .await;
+        let payload = &purchases["result"]["structuredContent"];
+        assert_eq!(payload["total_count"], 1, "{purchases}");
+        assert_eq!(payload["purchases"][0]["merchant"], "North branch");
+    }
 }
