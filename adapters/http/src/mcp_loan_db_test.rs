@@ -238,6 +238,7 @@ async fn loan_and_repayment_tools_share_the_web_ledger_and_recheck_outstanding_a
         transfer_tool("cancel_transfer", changed_key).await.is_error,
         Some(true)
     );
+    assert_eq!(balances().await.unwrap()["loans"][0]["repaid_yen"], 751);
     assert_eq!(settlement_adjustment_counts().await, (2, 0));
 
     let search = transfer_tool(
