@@ -26,6 +26,13 @@ const balance = z.object({
   personal_payments_yen: z.number().int().optional(),
 });
 
+export const correctionEffectiveBurden = z.object({
+  memberId: z.string(),
+  displayName: z.string().nullish(),
+  beforeYen: z.number().int(),
+  afterYen: z.number().int(),
+});
+
 const preview = z.object({
   preview_id: z.string().nullable(),
   expires_at: z.string().nullable(),

@@ -250,6 +250,13 @@ fn result_json(result: impl serde::Serialize) -> Result<Value, Error> {
                 {
                     row["purchase_id"] = json!(node_id::encode(NodeKind::Purchase, value).as_str());
                 }
+                if let Some(value) = row["proposed"]["cancelledItem"]["id"]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                {
+                    row["proposed"]["cancelledItem"]["id"] =
+                        json!(node_id::encode(NodeKind::PurchaseItem, value).as_str());
+                }
             }
         }
     }

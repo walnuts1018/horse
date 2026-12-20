@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b8be74c3faa17f076c39b74a94926a62>>
+ * @generated SignedSource<<49ba2fc4d10ca7a920a677700d7c7762>>
  * @lightSyntaxTransform
  */
 
@@ -100,6 +100,7 @@ export type PurchaseListFragment$data = {
         }>;
         readonly recordedAdjustments: ReadonlyArray<{
           readonly amountDeltaYen: number;
+          readonly cancelledItemId: string | null | undefined;
           readonly id: string;
           readonly occurredAt: string;
           readonly reason: string;
@@ -401,6 +402,13 @@ return {
                   "plural": true,
                   "selections": [
                     (v1/*:: as any*/),
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "cancelledItemId",
+                      "storageKey": null
+                    },
                     (v3/*:: as any*/),
                     {
                       "alias": null,
@@ -728,6 +736,6 @@ return {
 };
 })();
 
-(node as any).hash = "3d5b5c7e5bc762858088d5ae5cbddcb2";
+(node as any).hash = "5f9a3b5a472648edcf987685f3561436";
 
 export default node;

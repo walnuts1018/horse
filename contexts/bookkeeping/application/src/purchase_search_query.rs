@@ -227,6 +227,7 @@ pub trait PurchaseSearchQuery: Send + Sync {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordedAdjustmentProjection {
     pub id: Uuid,
+    pub cancelled_item_id: Option<Uuid>,
     pub occurred_at: DateTime<Utc>,
     pub reason: String,
     pub amount_delta_yen: i64,

@@ -282,6 +282,15 @@ pub async fn list(
                     .into_iter()
                     .map(|row| {
                         let status = proposal_status(&row);
+                        let mut proposed = row.proposed;
+                        if let Some(item) = proposed.get("itemCancellationPatch")
+                            && let Some(items) = row.previous["items"].as_array()
+                            && let Some(original) = items.iter().find(|value| &value["item_id"] == item)
+                        {
+                            proposed["cancelledItem"] = json!({
+                                "id": item, "name":original["name"], "amountYen":original["amount_yen"],
+                            });
+                        }
                         ProposalView {
                             id: row.id,
                             purchase_id: row.purchase_id,
@@ -290,7 +299,7 @@ pub async fn list(
                             merchant: row.merchant,
                             reason: row.reason,
                             previous: row.previous,
-                            proposed: row.proposed,
+                            proposed,
                             status,
                             superseded_by: row.superseded_by,
                             created_at: row.created_at,
@@ -527,6 +536,7 @@ pub enum CorrectionBlock {
     ClosedPeriod,
     EffectiveBurden,
     EffectiveAdjustment,
+    ItemCancellationUnavailable,
     CancellationUnavailable,
 }
 
@@ -541,6 +551,7 @@ impl CorrectionBlock {
             Self::ClosedPeriod => "closed_period",
             Self::EffectiveBurden => "effective_burden",
             Self::EffectiveAdjustment => "effective_adjustment",
+            Self::ItemCancellationUnavailable => "item_cancellation_unavailable",
             Self::CancellationUnavailable => "cancellation_unavailable",
         }
     }
@@ -562,6 +573,9 @@ impl CorrectionBlock {
             }
             Self::EffectiveAdjustment => {
                 "調整を記録できません。変更額、支払い元、家計簿の現メンバー、調整を記録する期間を確認してください。"
+            }
+            Self::ItemCancellationUnavailable => {
+                "品目を取り消せません。取消済みの品目、会計全体の調整がある会計、締め済みの期間は対象外です。"
             }
             Self::ReplacementDate => {
                 "この訂正では会計日を変更できません。調整履歴のある会計の時刻は同じ日付内で訂正してください。"
@@ -588,6 +602,9 @@ impl CorrectionBlock {
             }
             Self::EffectiveAdjustment => {
                 "Check that the adjustment changes the effective total, payer or burden, uses active members, and is recorded in an open period."
+            }
+            Self::ItemCancellationUnavailable => {
+                "This item cannot be cancelled if it is already cancelled, the purchase has a whole-purchase adjustment, or either accounting period is closed."
             }
             Self::ReplacementDate => {
                 "This correction cannot change the Tokyo accounting date. To correct the time of an adjusted purchase, keep its existing Tokyo date. An eligible unadjusted purchase can change its date with time_only."
@@ -810,6 +827,9 @@ async fn evaluate(
             let failure = match &patch {
                 ProposedAdjustment::Burden(_) => CorrectionBlock::EffectiveBurden,
                 ProposedAdjustment::Effective(_) => CorrectionBlock::EffectiveAdjustment,
+                ProposedAdjustment::ItemCancellation(_) => {
+                    CorrectionBlock::ItemCancellationUnavailable
+                }
             };
             let planned = match plan_proposed_adjustment(
                 conn,

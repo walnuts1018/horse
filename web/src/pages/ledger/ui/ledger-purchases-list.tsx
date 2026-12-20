@@ -620,7 +620,12 @@ export function LedgerPurchasesList({
                                 />
                               </label>
                             )}
-                            <span className="expanded-item-name">{item.name}</span>
+                            <span className="expanded-item-name">
+                              {item.name}
+                              {purchase.recordedAdjustments?.some(
+                                ({ cancelledItemId }) => cancelledItemId === item.id,
+                              ) && <small> 取消済み</small>}
+                            </span>
                             <span className="expanded-item-category">
                               {household.categories.find(
                                 (category) => category.id === item.categoryId,

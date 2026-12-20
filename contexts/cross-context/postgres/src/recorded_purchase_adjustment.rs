@@ -8,7 +8,10 @@ use bookkeeping_application::{
 use bookkeeping_domain::{MAX_YEN, purchase_payer::PurchasePayer};
 use bookkeeping_postgres::{period_lock::is_period_frozen, purchase_payer::load_purchase_payer};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use diesel::{ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl, insert_into, update};
+use diesel::{
+    BoolExpressionMethods, ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl, insert_into,
+    update,
+};
 use diesel_async::RunQueryDsl;
 use horse_authorization::{Operation, authorize};
 use horse_postgres_common::{
@@ -260,6 +263,14 @@ async fn apply_adjustment(
         .await?;
     }
 
+    advance_revision(conn, context, revision).await
+}
+
+async fn advance_revision(
+    conn: &mut AsyncPgConnection,
+    context: &AdjustmentContext<'_>,
+    revision: i64,
+) -> Result<(), TxError> {
     let next_revision = revision.checked_add(1).ok_or_else(invalid)?;
     let changed = update(
         purchases::table
@@ -283,7 +294,15 @@ async fn apply_adjustment(
         next_revision,
         context.actor,
         context.occurred_at,
-        purchase_updated(["corrections"]),
+        purchase_updated(
+            if context.cancelled_item_id.is_some() {
+                &["items", "corrections"][..]
+            } else {
+                &["corrections"][..]
+            }
+            .iter()
+            .copied(),
+        ),
     )
     .await?;
     Ok(())
@@ -315,11 +334,17 @@ enum AdjustmentPayer {
 pub(crate) enum ProposedAdjustment {
     Burden(Vec<BurdenWeight>),
     Effective(EffectiveAdjustment),
+    ItemCancellation(Uuid),
 }
 
 pub(crate) fn adjustment_patch(
     proposed: &serde_json::Value,
 ) -> Option<Result<ProposedAdjustment, serde_json::Error>> {
+    if let Some(item) = proposed.get("itemCancellationPatch") {
+        return Some(
+            serde_json::from_value(item.clone()).map(ProposedAdjustment::ItemCancellation),
+        );
+    }
     if let Some(patch) = proposed.get("mcpAdjustmentPatch") {
         return Some(serde_json::from_value(patch.clone()).map(ProposedAdjustment::Effective));
     }
@@ -330,6 +355,14 @@ pub(crate) fn adjustment_patch(
 pub(crate) struct RecordedAdjustment {
     before: Amounts,
     after: Amounts,
+    cancelled_item: Option<CancelledItem>,
+}
+
+struct CancelledItem {
+    id: Uuid,
+    name: String,
+    amount: i64,
+    shares: MoneyByMember,
 }
 
 impl RecordedAdjustment {
@@ -350,6 +383,11 @@ impl RecordedAdjustment {
             .collect::<std::collections::BTreeSet<_>>();
 
         let mut result = proposed.clone();
+        if let Some(item) = &self.cancelled_item {
+            result["cancelledItem"] = serde_json::json!({
+                "id":item.id, "name":item.name, "amountYen":item.amount
+            });
+        }
         if proposed.get("mcpAdjustmentPatch").is_some() {
             let display_payer = |payer: PurchasePayer| match payer {
                 PurchasePayer::Member(id) => {
@@ -402,6 +440,15 @@ pub(crate) async fn plan_proposed_adjustment(
         .ok_or_else(not_found)?;
     let (payer, members, total) = effective_balances(conn, household, purchase, original).await?;
     let target = match patch {
+        ProposedAdjustment::ItemCancellation(item) => {
+            let before = Amounts {
+                payer,
+                members,
+                total,
+            };
+            return plan_item_cancellation(conn, household, purchase, item, purchased_at, before)
+                .await;
+        }
         ProposedAdjustment::Burden(weights) => {
             if !(1..=100).contains(&weights.len()) || purchased_at == now {
                 return Err(conflict());
@@ -457,6 +504,15 @@ async fn plan_effective_change(
     current: Amounts,
     target: AdjustmentTarget,
 ) -> Result<RecordedAdjustment, TxError> {
+    let no_active_lines = diesel::select(diesel::dsl::sql::<diesel::sql_types::Bool>(
+        "EXISTS (SELECT FROM recorded_purchase_adjustments WHERE purchase_id = ",
+    ).bind::<diesel::sql_types::Uuid, _>(purchase)
+     .sql(" AND cancelled_item_id IS NOT NULL) AND NOT EXISTS (SELECT FROM active_purchase_items WHERE purchase_id = ")
+     .bind::<diesel::sql_types::Uuid, _>(purchase).sql(")"))
+    .get_result::<bool>(conn).await?;
+    if no_active_lines {
+        return Err(invalid());
+    }
     let total = target.total.unwrap_or(current.total);
     if !(-MAX_YEN..=MAX_YEN).contains(&total) {
         return Err(invalid());
@@ -485,6 +541,87 @@ async fn plan_effective_change(
             members,
             total,
         },
+        cancelled_item: None,
+    })
+}
+
+async fn plan_item_cancellation(
+    conn: &mut AsyncPgConnection,
+    household: Uuid,
+    purchase: Uuid,
+    item: Uuid,
+    occurred_at: DateTime<Utc>,
+    before: Amounts,
+) -> Result<RecordedAdjustment, TxError> {
+    if is_period_frozen(conn, household, adjustment_period(occurred_at)?).await? {
+        return Err(invalid());
+    }
+    let incompatible = diesel::select(diesel::dsl::exists(
+        adjustments::table
+            .filter(adjustments::household_id.eq(household))
+            .filter(adjustments::purchase_id.eq(purchase))
+            .filter(
+                adjustments::cancelled_item_id
+                    .is_null()
+                    .or(adjustments::cancelled_item_id.eq(item)),
+            ),
+    ))
+    .get_result::<bool>(conn)
+    .await?;
+    // 会計全体の調整には品目別の負担先が保存されないため、元の品目額だけを取り消すと精算額と一致しない。
+    if incompatible {
+        return Err(invalid());
+    }
+    let (name, amount) = purchase_items::table
+        .find(item)
+        .filter(purchase_items::household_id.eq(household))
+        .filter(purchase_items::purchase_id.eq(purchase))
+        .for_share()
+        .select((purchase_items::name, purchase_items::amount_yen))
+        .first::<(String, i64)>(conn)
+        .await
+        .optional()?
+        .ok_or_else(not_found)?;
+    let original: MoneyByMember = shares::table
+        .filter(shares::household_id.eq(household))
+        .filter(shares::purchase_id.eq(purchase))
+        .filter(shares::item_id.eq(item))
+        .select((shares::member_id, shares::amount_yen))
+        .load::<(Uuid, i64)>(conn)
+        .await?
+        .into_iter()
+        .collect();
+    if original.values().copied().try_fold(0_i64, i64::checked_add) != Some(amount) {
+        return Err(invalid());
+    }
+    let total = before
+        .total
+        .checked_sub(amount)
+        .filter(|total| (-MAX_YEN..=MAX_YEN).contains(total))
+        .ok_or_else(invalid)?;
+    let mut members = before.members.clone();
+    for (&member, &share) in &original {
+        add_amount(
+            &mut members,
+            member,
+            share.checked_neg().ok_or_else(invalid)?,
+        )?;
+    }
+    members.retain(|_, amount| *amount != 0);
+    let payer = before.payer;
+    Ok(RecordedAdjustment {
+        before,
+        after: Amounts {
+            payer,
+            members,
+            total,
+        },
+        cancelled_item: Some(CancelledItem {
+            id: item,
+            name,
+            amount,
+            shares: original,
+        }),
     })
 }
 
@@ -500,7 +637,21 @@ pub(crate) async fn apply_recorded_adjustment(
         operation_id: approval.proposal,
         occurred_at: approval.now,
         reason: approval.reason,
+        cancelled_item_id: planned.cancelled_item.as_ref().map(|item| item.id),
     };
+    if let Some(item) = planned.cancelled_item {
+        add_delta(
+            conn,
+            &context,
+            payer_key(planned.before.payer)?,
+            item.amount.checked_neg().ok_or_else(invalid)?,
+            item.shares
+                .into_iter()
+                .map(|(member, value)| (member, -value)),
+        )
+        .await?;
+        return advance_revision(conn, &context, approval.revision).await;
+    }
     apply_adjustment(
         conn,
         &context,
@@ -718,6 +869,7 @@ struct AdjustmentContext<'a> {
     operation_id: Uuid,
     occurred_at: DateTime<Utc>,
     reason: &'a str,
+    cancelled_item_id: Option<Uuid>,
 }
 
 async fn add_delta(
@@ -740,6 +892,7 @@ async fn add_delta(
             adjustments::amount_delta_yen.eq(amount),
             adjustments::reason.eq(context.reason),
             adjustments::created_by.eq(context.actor),
+            adjustments::cancelled_item_id.eq(context.cancelled_item_id),
         ))
         .execute(conn)
         .await?;
@@ -756,10 +909,12 @@ async fn add_delta(
             )
         })
         .collect();
-    insert_into(member_deltas::table)
-        .values(rows)
-        .execute(conn)
-        .await?;
+    if !rows.is_empty() {
+        insert_into(member_deltas::table)
+            .values(rows)
+            .execute(conn)
+            .await?;
+    }
     Ok(())
 }
 

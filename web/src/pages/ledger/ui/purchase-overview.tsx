@@ -28,7 +28,14 @@ export function PurchaseOverview({
   toggleRef?: Ref<HTMLButtonElement>;
 }) {
   const merchant = purchase.merchant || "店舗未入力";
-  const state = purchaseReviewLabel(purchase.reviewStatus);
+  const cancelled = new Set(
+    purchase.recordedAdjustments?.flatMap(({ cancelledItemId }) =>
+      cancelledItemId ? [cancelledItemId] : [],
+    ),
+  );
+  const allItemsCancelled =
+    purchase.items.length > 0 && purchase.items.every(({ id }) => cancelled.has(id));
+  const state = allItemsCancelled ? "全品目取消済み" : purchaseReviewLabel(purchase.reviewStatus);
   const { payer, shares, reasons, evidence, totalYen } = purchaseRowSummary(purchase, members);
   const Chevron = expanded ? ChevronDown : ChevronRight;
 

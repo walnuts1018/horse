@@ -110,6 +110,7 @@ export const Recorded: Story = {
 export const Detailed: Story = {
   beforeEach: () => {
     let itemsReplaced = false;
+    let itemCancelled = false;
     const preview = {
       preview_id: "fixture-preview",
       expires_at: "2099-01-01T00:00:00Z",
@@ -145,6 +146,7 @@ export const Detailed: Story = {
               { memberId: storyOtherMemberId, amountYen: 90 },
             ],
             editable: {
+              canCancelItems: true,
               merchant: purchase.merchant,
               occurredAt: purchase.occurredAt,
               datePrecision: "DATE_ONLY",
@@ -204,6 +206,10 @@ export const Detailed: Story = {
             }
             const patch =
               typeof body === "object" && body !== null && "patch" in body ? body.patch : undefined;
+            if (JSON.stringify(patch) === JSON.stringify({ cancelItemId: "other-item" })) {
+              itemCancelled = true;
+              return Response.json({ proposalId: "fixture-proposal" });
+            }
             if (
               JSON.stringify(patch) !==
               JSON.stringify({ items: [{ id: "example-item", amountYen: 120 }] })
@@ -217,6 +223,34 @@ export const Detailed: Story = {
           path.endsWith("/correction-proposals/preview") ||
           path.endsWith("/correction-proposals/apply")
         ) {
+          if (itemCancelled) {
+            if (path.endsWith("/correction-proposals/apply")) return undefined;
+            return Response.json({
+              ...preview,
+              changes: preview.changes.map((entry) => ({
+                ...entry,
+                after_yen: 100,
+                proposed: {
+                  effectiveBurdenChanges: [
+                    {
+                      memberId: storyOtherMemberId,
+                      displayName: "太郎",
+                      beforeYen: 90,
+                      afterYen: 0,
+                    },
+                  ],
+                },
+              })),
+              settlement_after: [
+                {
+                  member_id: storyOtherMemberId,
+                  display_name: "太郎",
+                  amount_yen: 0,
+                  burden_yen: 0,
+                },
+              ],
+            });
+          }
           return Response.json(
             itemsReplaced
               ? {

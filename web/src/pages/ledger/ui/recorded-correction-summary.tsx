@@ -1,4 +1,5 @@
-import type { CorrectionPreview } from "../../../entities/purchase";
+import { z } from "zod";
+
 import type { Household } from "../../../shared/api";
 import type {
   CorrectionDetailPatch,
@@ -6,6 +7,7 @@ import type {
 } from "../api/correct-recorded-purchase";
 import type { RecordedPayer } from "../model/recorded-purchase-correction";
 
+import { correctionEffectiveBurden, type CorrectionPreview } from "../../../entities/purchase";
 import { formatYen } from "../../../shared/lib";
 import {
   displayMeasureFields,
@@ -14,6 +16,10 @@ import {
 } from "../model/detail-correction";
 
 import styles from "./correct-recorded-purchase-form.module.css";
+
+const cancellationPreview = z.object({
+  effectiveBurdenChanges: z.array(correctionEffectiveBurden),
+});
 
 function Difference({ label, from, to }: { label: string; from: string; to: string }) {
   return (
@@ -42,6 +48,10 @@ export function RecordedCorrectionDetails({
   memberName: (id: string) => string;
 }) {
   const current = recordedDateFields(baseline);
+  const cancelled = baseline.items.find(({ id }) => id === patch.cancelItemId);
+  const cancellationBurdens = cancelled
+    ? cancellationPreview.safeParse(change?.proposed).data?.effectiveBurdenChanges
+    : undefined;
   const newDate =
     patch.occurredAt &&
     recordedDateFields({
@@ -59,6 +69,11 @@ export function RecordedCorrectionDetails({
         : "未確認";
   return (
     <div className={styles.itemSection}>
+      {cancelled && (
+        <p>
+          {cancelled.name}（{formatYen(cancelled.amountYen)}）を取り消す
+        </p>
+      )}
       <dl className={styles.summary}>
         {patch.merchant !== undefined && (
           <Difference
@@ -75,7 +90,7 @@ export function RecordedCorrectionDetails({
           />
         )}
         {patch.payer && <Difference label="支払元" from={pay(payer)} to={pay(patch.payer)} />}
-        {change && change.before_yen !== change.after_yen && (
+        {change && (cancelled || change.before_yen !== change.after_yen) && (
           <Difference
             label="合計"
             from={formatYen(change.before_yen)}
@@ -83,6 +98,20 @@ export function RecordedCorrectionDetails({
           />
         )}
       </dl>
+      {cancellationBurdens && (
+        <dl className={styles.summary} aria-label="会計の負担額">
+          {cancellationBurdens
+            .filter(({ beforeYen, afterYen }) => beforeYen !== afterYen)
+            .map(({ memberId, displayName, beforeYen, afterYen }) => (
+              <Difference
+                key={memberId}
+                label={(displayName ?? memberName(memberId)) + "の負担"}
+                from={formatYen(beforeYen)}
+                to={formatYen(afterYen)}
+              />
+            ))}
+        </dl>
+      )}
       {patch.allMemberAllocations && (
         <dl className={styles.summary}>
           <div>

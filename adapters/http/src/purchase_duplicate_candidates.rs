@@ -138,11 +138,15 @@ pub(crate) async fn execute(
             CROSS JOIN windows w
             LEFT JOIN LATERAL (
                 SELECT sum(amount_yen) AS amount_yen
-                FROM purchase_items
+                FROM active_purchase_items
                 WHERE household_id = $1 AND purchase_id = p.id
             ) pa ON true
             WHERE p.household_id = $1 AND EXISTS (SELECT 1 FROM allowed)
               AND p.review_status NOT IN ('rejected', 'deleted')
+              AND (pa.amount_yen IS NOT NULL OR NOT EXISTS (
+                  SELECT 1 FROM recorded_purchase_adjustments a
+                  WHERE a.purchase_id = p.id AND a.cancelled_item_id IS NOT NULL
+              ))
               AND p.occurred_at >= w.occurred_from AND p.occurred_at < w.occurred_to
               AND (pa.amount_yen IS NULL OR abs(pa.amount_yen - $4) <= w.amount_tolerance)
             UNION ALL
@@ -192,7 +196,7 @@ pub(crate) async fn execute(
             SELECT max(total_count) AS count, jsonb_agg(to_jsonb(i) - 'total_count' ORDER BY i.id) AS payload
             FROM (
                 SELECT id, name, amount_yen, count(*) OVER () AS total_count
-                FROM purchase_items WHERE r.kind = 'purchase' AND household_id = $1 AND purchase_id = r.id
+                FROM active_purchase_items WHERE r.kind = 'purchase' AND household_id = $1 AND purchase_id = r.id
                 ORDER BY id LIMIT 50
             ) i
         ) i ON true

@@ -201,6 +201,7 @@ pub struct PurchaseObject {
 #[derive(Clone, Debug, SimpleObject)]
 pub struct RecordedPurchaseAdjustment {
     pub id: ID,
+    pub cancelled_item_id: Option<ID>,
     pub occurred_at: DateTime,
     pub amount_delta_yen: Long,
     pub reason: String,
@@ -1630,6 +1631,9 @@ impl TryFrom<bookkeeping_application::purchase_search_query::PurchaseProjection>
                 .recorded_adjustments
                 .into_iter()
                 .map(|value| RecordedPurchaseAdjustment {
+                    cancelled_item_id: value
+                        .cancelled_item_id
+                        .map(|id| encode_node_id("PurchaseItem", id)),
                     id: ID(value.id.to_string()),
                     occurred_at: value.occurred_at.into(),
                     amount_delta_yen: Long(value.amount_delta_yen),

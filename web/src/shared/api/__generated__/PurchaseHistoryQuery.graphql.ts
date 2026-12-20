@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<324048e20793890c5d38b77367fea9e1>>
+ * @generated SignedSource<<f21e82ff276aa2d4065c9a36fee5a5ec>>
  * @lightSyntaxTransform
  */
 
@@ -134,6 +134,7 @@ export type PurchaseHistoryQuery$data = {
         }>;
         readonly recordedAdjustments: ReadonlyArray<{
           readonly amountDeltaYen: number;
+          readonly cancelledItemId: string | null | undefined;
           readonly id: string;
           readonly occurredAt: string;
           readonly reason: string;
@@ -412,6 +413,13 @@ v15 = [
                 "plural": true,
                 "selections": [
                   (v3/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "cancelledItemId",
+                    "storageKey": null
+                  },
                   (v5/*:: as any*/),
                   {
                     "alias": null,
@@ -753,16 +761,16 @@ return {
     "selections": (v15/*:: as any*/)
   },
   "params": {
-    "cacheID": "ed9709f14b15852406df9a6b58a1c0fe",
+    "cacheID": "1fce4eeb9f38a7d9630d25cf8292df1d",
     "id": null,
     "metadata": {},
     "name": "PurchaseHistoryQuery",
     "operationKind": "query",
-    "text": "query PurchaseHistoryQuery(\n  $filter: PurchaseFilter!\n  $first: Int\n  $after: String\n) {\n  purchases(filter: $filter, after: $after, first: $first) {\n    edges {\n      cursor\n      node {\n        id\n        householdId\n        occurredAt\n        datePrecision\n        merchant\n        origin\n        hasEvidence\n        sourceKinds\n        payer {\n          kind\n          memberId\n        }\n        effectiveSettlement {\n          payer {\n            kind\n            memberId\n          }\n          totalYen\n          memberAmounts {\n            memberId\n            amountYen\n          }\n        }\n        recordedAdjustments {\n          id\n          occurredAt\n          amountDeltaYen\n          reason\n        }\n        paymentAllocations {\n          paymentAccountId\n          amountYen\n          account {\n            id\n            name\n          }\n        }\n        items {\n          id\n          name\n          amountYen\n          remainingRefundableAmountYen\n          currency\n          quantity {\n            numerator\n            denominator\n            unit\n          }\n          printedUnitPrice {\n            amountYen\n            basis {\n              numerator\n              denominator\n              unit\n            }\n          }\n          effectiveUnitPrice {\n            numeratorYen\n            denominatorYen\n          }\n          revision\n          categoryId\n          productVariantId\n          memberAllocations {\n            memberId\n            weight\n            amountYen\n          }\n          allocations {\n            poolId\n            poolName\n            weight\n            amountYen\n          }\n          tags {\n            id\n            householdId\n            name\n            archived\n            revision\n          }\n        }\n        totalYen\n        correctionAmountYen\n        correctionCount\n        remainingRefundableAmountYen\n        revision\n        status\n        reviewStatus\n        createdAt\n        updatedAt\n      }\n    }\n    pageInfo {\n      startCursor\n      endCursor\n      hasNextPage\n      hasPreviousPage\n    }\n    totalCount\n    syncCursor\n  }\n}\n"
+    "text": "query PurchaseHistoryQuery(\n  $filter: PurchaseFilter!\n  $first: Int\n  $after: String\n) {\n  purchases(filter: $filter, after: $after, first: $first) {\n    edges {\n      cursor\n      node {\n        id\n        householdId\n        occurredAt\n        datePrecision\n        merchant\n        origin\n        hasEvidence\n        sourceKinds\n        payer {\n          kind\n          memberId\n        }\n        effectiveSettlement {\n          payer {\n            kind\n            memberId\n          }\n          totalYen\n          memberAmounts {\n            memberId\n            amountYen\n          }\n        }\n        recordedAdjustments {\n          id\n          cancelledItemId\n          occurredAt\n          amountDeltaYen\n          reason\n        }\n        paymentAllocations {\n          paymentAccountId\n          amountYen\n          account {\n            id\n            name\n          }\n        }\n        items {\n          id\n          name\n          amountYen\n          remainingRefundableAmountYen\n          currency\n          quantity {\n            numerator\n            denominator\n            unit\n          }\n          printedUnitPrice {\n            amountYen\n            basis {\n              numerator\n              denominator\n              unit\n            }\n          }\n          effectiveUnitPrice {\n            numeratorYen\n            denominatorYen\n          }\n          revision\n          categoryId\n          productVariantId\n          memberAllocations {\n            memberId\n            weight\n            amountYen\n          }\n          allocations {\n            poolId\n            poolName\n            weight\n            amountYen\n          }\n          tags {\n            id\n            householdId\n            name\n            archived\n            revision\n          }\n        }\n        totalYen\n        correctionAmountYen\n        correctionCount\n        remainingRefundableAmountYen\n        revision\n        status\n        reviewStatus\n        createdAt\n        updatedAt\n      }\n    }\n    pageInfo {\n      startCursor\n      endCursor\n      hasNextPage\n      hasPreviousPage\n    }\n    totalCount\n    syncCursor\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5dbbcce84bc66933dfb720ccf5e1554a";
+(node as any).hash = "3e6623efb7fe34fcff6d755f23dc4c37";
 
 export default node;

@@ -1,0 +1,203 @@
+use super::*;
+use diesel::{ExpressionMethods, QueryDsl, QueryableByName, sql_query, sql_types::BigInt};
+use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
+use horse_postgres_common::schema::public::purchases;
+
+#[derive(QueryableByName)]
+struct Count {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
+
+#[tokio::test]
+async fn cancelled_item_changes_its_exact_signed_burden_and_preserves_original_receipt() {
+    let postgres = horse_test_infra::TestPostgres::start().await.unwrap();
+    horse_test_infra::apply_migrations(postgres.connection_url()).unwrap();
+    let pool = horse_postgres_common::connect(postgres.connection_url())
+        .await
+        .unwrap();
+    let mut conn = pool.get().await.unwrap();
+    conn.batch_execute(include_str!("mcp_item_cancellation_fixture.sql"))
+        .await
+        .unwrap();
+    let household_id = Uuid::from_u128(1);
+    let owner = Uuid::from_u128(2);
+    let member = Uuid::from_u128(3);
+    let purchase = Uuid::from_u128(4);
+    let meal = Uuid::from_u128(0x14);
+    let discount = Uuid::from_u128(0x15);
+    let households = [HouseholdContext {
+        household_id,
+        actor_id: owner,
+        name: "Fixture".into(),
+    }];
+    let schema = Schema::build(
+        horse_graphql_api::QueryRoot,
+        horse_graphql_api::MutationRoot,
+        horse_graphql_api::subscriptions::SubscriptionRoot,
+    )
+    .finish();
+    let input = |purchase_id, item_id, expected_revision, key| {
+        json!({
+            "household_id":household_id,"purchase_id":purchase_id,"expected_revision":expected_revision,
+            "intent":"propose_item_cancellation", "cancel_item_id":item_id, "idempotency_key":key,
+            "reason":"Correct receipt line"
+        })
+    };
+    let propose =
+        async |request: Value| run(&schema, &pool, &households, request.as_object().cloned()).await;
+    let invoke = async |tool, args: Value| {
+        crate::purchase_correction_approvals::mcp(&pool, tool, args.as_object().cloned(), |id| {
+            (id == household_id).then_some(owner)
+        })
+        .await
+        .map(|result| result.structured_content.unwrap())
+    };
+    let approval = async |request: Value| {
+        let proposal = propose(request).await.unwrap().structured_content.unwrap();
+        assert_eq!(proposal["applied"], false);
+        let mut args =
+            json!({"household_id":household_id,"proposal_ids":[proposal["proposal_id"]]});
+        let preview = invoke("preview_purchase_correction_proposals", args.clone())
+            .await
+            .unwrap();
+        assert!(preview["preview_id"].is_string(), "{preview}");
+        args["preview_id"] = preview["preview_id"].clone();
+        (args, preview)
+    };
+    let baseline = async || {
+        cross_context_postgres::recorded_purchase_adjustment::read_recorded_purchase_baseline(
+            &pool, owner, purchase,
+        )
+        .await
+        .unwrap()
+    };
+
+    let unavailable = propose(input(
+        Uuid::from_u128(5),
+        Uuid::from_u128(0x16),
+        1,
+        "unsupported",
+    ))
+    .await
+    .unwrap_err();
+    assert_eq!(
+        unavailable.data.unwrap()["code"],
+        "item_cancellation_unavailable"
+    );
+    let (args, preview) = approval(input(purchase, discount, 1, "remove-discount-first")).await;
+    assert_eq!(preview["changes"][0]["before_yen"], 800);
+    assert_eq!(preview["changes"][0]["after_yen"], 900);
+    assert_eq!(
+        preview["changes"][0]["proposed"]["cancelledItem"]["name"],
+        "Discount"
+    );
+    assert_eq!(
+        preview["changes"][0]["proposed"]["effectiveBurdenChanges"],
+        json!([
+            {"memberId":owner,"displayName":"Owner","beforeYen":575,"afterYen":600},
+            {"memberId":member,"displayName":"Member","beforeYen":225,"afterYen":300}
+        ])
+    );
+    assert_ne!(preview["settlement_before"], preview["settlement_after"]);
+    assert_eq!(baseline().await.total_yen, 800);
+
+    diesel::update(purchases::table.find(purchase))
+        .set(purchases::revision.eq(2_i64))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        invoke("apply_purchase_correction_proposals", args)
+            .await
+            .is_err()
+    );
+    assert_eq!(baseline().await.total_yen, 800);
+    let (args, preview) = approval(input(purchase, discount, 2, "remove-discount")).await;
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", args)
+            .await
+            .unwrap(),
+        preview
+    );
+    assert_eq!(baseline().await.total_yen, 900);
+    let active_items = super::super::read_tools::execute(
+        &schema,
+        &pool,
+        &households,
+        super::super::read_tools::ReadParameters::Items,
+        json!({"household_id":household_id,"query":"Discount"})
+            .as_object()
+            .cloned(),
+    )
+    .await
+    .unwrap()
+    .structured_content
+    .unwrap();
+    assert_eq!(active_items["items"], json!([]));
+    assert_eq!(
+        propose(input(purchase, discount, 3, "cancel-same-item-again"))
+            .await
+            .unwrap_err()
+            .data
+            .unwrap()["code"],
+        "item_cancellation_unavailable"
+    );
+    let (args, preview) = approval(input(purchase, meal, 3, "remove-final")).await;
+    assert_eq!(preview["changes"][0]["after_yen"], 0);
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", args)
+            .await
+            .unwrap(),
+        preview
+    );
+    assert_eq!(baseline().await.total_yen, 0);
+    assert!(baseline().await.member_amounts.is_empty());
+    let latest = load_purchase_command_result(&pool, household_id, purchase)
+        .await
+        .unwrap();
+    assert_eq!(latest.items.iter().map(|i| i.amount_yen).sum::<i64>(), 800);
+    assert_eq!(
+        latest
+            .recorded_adjustments
+            .iter()
+            .filter(|a| a.cancelled_item_id.is_some())
+            .count(),
+        2
+    );
+    assert!(latest.has_evidence);
+
+    let remaining = sql_query(
+        "SELECT count(*) AS count FROM active_purchase_items
+        WHERE purchase_id = '00000000-0000-0000-0000-000000000004'",
+    )
+    .get_result::<Count>(&mut *conn)
+    .await
+    .unwrap()
+    .count;
+    assert_eq!(remaining, 0);
+    let report = crate::purchase_audit::execute(
+        &pool,
+        owner,
+        serde_json::from_value(json!({
+            "household_id":household_id,"from":"2026-01-01","through":"2026-01-31",
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        report["totals"],
+        json!({"purchase_count":1,"item_count":1,"amount_yen":41,"adjustment_yen":1})
+    );
+    let evidence_count = sql_query(
+        "SELECT count(*) AS count FROM evidence_links
+        WHERE item_id = '00000000-0000-0000-0000-000000000015'",
+    )
+    .get_result::<Count>(&mut *conn)
+    .await
+    .unwrap()
+    .count;
+    assert_eq!(evidence_count, 1);
+    postgres.terminate().await.unwrap();
+}

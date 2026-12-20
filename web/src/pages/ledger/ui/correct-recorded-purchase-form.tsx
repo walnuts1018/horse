@@ -73,6 +73,7 @@ export function CorrectRecordedPurchaseForm({
   const [draft, setDraft] = useState<Draft>({ reason: "" });
   const [confirmation, setConfirmation] = useState<Request | null>(null);
   const [detail, setDetail] = useState<DetailDraft>({});
+  const [itemToCancel, setItemToCancel] = useState("");
   const [detailConfirmation, setDetailConfirmation] = useState<DetailConfirmation | null>(null);
   const [discard, setDiscard] = useState(false);
   const [showWeights, setShowWeights] = useState(false);
@@ -97,6 +98,10 @@ export function CorrectRecordedPurchaseForm({
   const editable = currentCorrection.data?.editable;
   const timeOnly = editable?.timeOnly === true;
   const detailBaseline = timeOnly && !editTime ? null : (editable ?? null);
+  const cancellableItems = editable?.canCancelItems
+    ? editable.items.filter((item) => !item.cancelled)
+    : [];
+  const cancellationItem = cancellableItems.find((item) => item.id === itemToCancel);
   const initialBaseline = initialCorrectionBaseline(initialPurchase, household.members);
   const baseline: CorrectionBaseline | undefined = currentCorrection.data
     ? {
@@ -116,6 +121,7 @@ export function CorrectRecordedPurchaseForm({
     draft.payer === undefined &&
     draft.weights === undefined &&
     draft.reason === "" &&
+    !itemToCancel &&
     Object.values(detail).every((value) => value === undefined);
   const { changes, issue } = baseline
     ? correctionChanges(baseline, { amount, payer, weights: draft.weights })
@@ -198,12 +204,12 @@ export function CorrectRecordedPurchaseForm({
       setPending(false);
     }
   };
-  const prepareDetails = async () => {
-    if (!detailChanges.patch || !canPreviewDetails || busy.current) return;
+  const prepareDetails = async (patch: CorrectionDetailPatch) => {
+    if (!reason || pending || stale || busy.current) return;
     const input = {
       expectedRevision: initialPurchase.revision,
       reason,
-      patch: detailChanges.patch,
+      patch,
     };
     const payload = JSON.stringify(input);
     if (detailAttempt.current?.payload !== payload)
@@ -275,6 +281,7 @@ export function CorrectRecordedPurchaseForm({
         setInitialPurchase(purchase);
         setDraft({ reason: "" });
         setDetail({});
+        setItemToCancel("");
         setDetailConfirmation(null);
         detailAttempt.current = null;
         setShowWeights(false);
@@ -305,6 +312,54 @@ export function CorrectRecordedPurchaseForm({
               </Dialog.Close>
             )}
           </header>
+          {cancellableItems.length > 0 && !discard && !confirmation && !detailConfirmation && (
+            <details className={styles.itemSection} open={Boolean(itemToCancel) || undefined}>
+              <summary>品目を取り消す</summary>
+              <form
+                className={styles.form}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (cancellationItem) void prepareDetails({ cancelItemId: cancellationItem.id });
+                }}
+              >
+                <label>
+                  取り消す品目
+                  <select
+                    value={itemToCancel}
+                    required
+                    disabled={pending || stale}
+                    onChange={(event) => {
+                      onDirty();
+                      setError("");
+                      setItemToCancel(event.currentTarget.value);
+                    }}
+                  >
+                    <option value="">選択してください</option>
+                    {cancellableItems.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} · {formatYen(item.amountYen)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  取消理由
+                  <textarea
+                    required
+                    rows={2}
+                    maxLength={500}
+                    value={draft.reason}
+                    disabled={pending || stale}
+                    onChange={(event) => change({ reason: event.currentTarget.value })}
+                  />
+                </label>
+                {error && cancellationItem && <InlineError message={error} />}
+                <button type="submit" className="button button-soft" disabled={pending || stale}>
+                  取消内容を確認
+                </button>
+              </form>
+            </details>
+          )}
           {timeOnly && !discard && !confirmation && !detailConfirmation && (
             <fieldset className={styles.allocations} disabled={pending || stale}>
               <legend>訂正する内容</legend>
@@ -347,10 +402,10 @@ export function CorrectRecordedPurchaseForm({
                 破棄する
               </button>
             </div>
-          ) : detailConfirmation && detailBaseline && baseline ? (
+          ) : detailConfirmation && editable && baseline ? (
             <>
               <RecordedCorrectionSummary
-                baseline={detailBaseline}
+                baseline={editable}
                 payer={baseline.payer}
                 patch={detailConfirmation.patch}
                 preview={detailConfirmation.preview}
@@ -377,7 +432,11 @@ export function CorrectRecordedPurchaseForm({
                   disabled={pending || stale}
                   onClick={() => void applyDetails()}
                 >
-                  {pending ? "保存中…" : "訂正する"}
+                  {pending
+                    ? "保存中…"
+                    : detailConfirmation.patch.cancelItemId
+                      ? "品目を取り消す"
+                      : "訂正する"}
                 </button>
               </div>
             </>
@@ -386,7 +445,8 @@ export function CorrectRecordedPurchaseForm({
               className={styles.form}
               onSubmit={(event) => {
                 event.preventDefault();
-                void prepareDetails();
+                if (canPreviewDetails && detailChanges.patch)
+                  void prepareDetails(detailChanges.patch);
               }}
             >
               {timeOnly ? (

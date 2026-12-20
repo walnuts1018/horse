@@ -1075,11 +1075,22 @@ async fn load_recorded_adjustments(
             a::reason,
             a::amount_delta_yen,
             a::payer_member_id,
+            a::cancelled_item_id,
         ))
-        .load::<(Uuid, Uuid, DateTime<Utc>, String, i64, Option<Uuid>)>(conn)
+        .load::<(
+            Uuid,
+            Uuid,
+            DateTime<Utc>,
+            String,
+            i64,
+            Option<Uuid>,
+            Option<Uuid>,
+        )>(conn)
         .await?;
     let mut result = std::collections::HashMap::<Uuid, PurchaseAdjustmentRows>::new();
-    for (purchase, id, occurred_at, reason, amount_delta_yen, payer_member_id) in rows {
+    for (purchase, id, occurred_at, reason, amount_delta_yen, payer_member_id, cancelled_item_id) in
+        rows
+    {
         let entries = result.entry(purchase).or_default();
         entries
             .payer_deltas
@@ -1092,6 +1103,7 @@ async fn load_recorded_adjustments(
         } else {
             entries.history.push(RecordedAdjustmentProjection {
                 id,
+                cancelled_item_id,
                 occurred_at,
                 reason,
                 amount_delta_yen,

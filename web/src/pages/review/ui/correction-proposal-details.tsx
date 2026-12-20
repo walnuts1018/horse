@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { CorrectionPreview, CorrectionProposal } from "../api/correction-proposals";
 
+import { correctionEffectiveBurden } from "../../../entities/purchase";
 import { householdMemberId, type Household } from "../../../shared/api";
 import { formatYen } from "../../../shared/lib";
 
@@ -20,6 +21,8 @@ const conflictLabels: Record<string, string> = {
   replacement_date: "会計日は一括置換できません。帳簿の「会計の訂正」で日付を確認してください。",
   invalid_proposal: "提案された変更の内容を確認してください。",
   cancellation_unavailable: "締め済みまたは統合後の会計は取り消せません。",
+  item_cancellation_unavailable:
+    "品目の取消可否が変わりました。帳簿で最新の状態を確認してください。",
 };
 
 const when = new Intl.DateTimeFormat("ja-JP", {
@@ -43,13 +46,6 @@ const payer = z.object({
   displayName: z.string().nullish(),
 });
 
-const effectiveBurden = z.object({
-  memberId: z.string(),
-  displayName: z.string().nullish(),
-  beforeYen: z.number().int(),
-  afterYen: z.number().int(),
-});
-
 type Payer = z.infer<typeof payer>;
 
 const stored = z.object({
@@ -65,7 +61,8 @@ const stored = z.object({
   items: z.array(z.unknown()).optional(),
   effectivePayerBefore: payer.optional(),
   effectivePayerAfter: payer.optional(),
-  effectiveBurdenChanges: z.array(effectiveBurden).optional(),
+  effectiveBurdenChanges: z.array(correctionEffectiveBurden).optional(),
+  cancelledItem: z.object({ name: z.string(), amountYen: z.number() }).optional(),
 });
 const lineShape = z.object({
   name: z.string(),
@@ -118,6 +115,7 @@ function details(payload: unknown, members: Household["members"]) {
   });
   return {
     merchant: record.merchant,
+    cancelledItem: record.cancelledItem,
     cancelled: record.cancelled === true || record.mcpCancelPatch?.cancel === true,
     occurredAt: occurredAt
       ? formatWhen(occurredAt, (record.date_precision ?? record.datePrecision) === "DATE_ONLY")
@@ -165,6 +163,12 @@ export function ProposalVersions({
                   {snapshot.occurredAt ?? "日時不明"}
                 </p>
                 {snapshot.cancelled && <p>会計を取り消す</p>}
+                {snapshot.cancelledItem && (
+                  <p>
+                    {snapshot.cancelledItem.name}（{formatYen(snapshot.cancelledItem.amountYen)}
+                    ）を取り消す
+                  </p>
+                )}
                 {snapshot.payerLabel && <p>支払元: {snapshot.payerLabel}</p>}
                 {snapshot.lines?.length ? (
                   <ul>
@@ -254,7 +258,7 @@ export function PreviewDetails({
     ({ proposed }) => stored.safeParse(proposed).data?.cancelled,
   );
   const hasEffectiveChanges = reviews.some(
-    ({ next }) => next?.effectivePayer || next?.changedBurdens.length,
+    ({ next }) => next?.effectivePayer || next?.changedBurdens.length || next?.cancelledItem,
   );
   return (
     <div className="correction-proposal-preview">
@@ -335,6 +339,12 @@ export function PreviewDetails({
                   <li key={change.purchase_id}>
                     <strong>{change.merchant || "店舗名なし"}</strong>
                     {next?.cancelled && <span>取消</span>}
+                    {next?.cancelledItem && (
+                      <span>
+                        {next.cancelledItem.name}（{formatYen(next.cancelledItem.amountYen)}
+                        ）を取り消す
+                      </span>
+                    )}
                     <span>
                       {formatYen(change.before_yen)} → {formatYen(change.after_yen)}
                     </span>

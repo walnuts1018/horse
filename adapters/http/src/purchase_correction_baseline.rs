@@ -49,12 +49,14 @@ pub(super) async fn read(
             let details = editable.record;
             Some(json!({
                 "timeOnly": editable.time_only,
+                "canCancelItems": details.recorded_adjustments.iter().all(|a| a.cancelled_item_id.is_some()),
                 "merchant": details.merchant,
                 "occurredAt": details.occurred_at,
                 "datePrecision": details.date_precision,
                 "items": details.items.into_iter().map(|item| json!({
                     "id": encode_relay_uuid("PurchaseItem",item.id),
                     "name":item.name,
+                    "cancelled": details.recorded_adjustments.iter().any(|a| a.cancelled_item_id == Some(item.id)),
                     "categoryId":item.category_id.map(|id|encode_relay_uuid("Category",id)),
                     "amountYen":item.amount_yen,
                     "quantity":item.quantity_numerator.zip(item.quantity_denominator)
@@ -165,6 +167,48 @@ pub(super) async fn draft(
             Err(error) => return draft_error(proposal_error(error)),
         };
         return saved_draft(mcp_purchase_correction_proposals::record(&state.pool, proposal).await);
+    }
+    if let Some(id) = draft.patch.get("cancelItemId") {
+        let item_id = id
+            .as_str()
+            .and_then(|id| decode_relay_uuid(id, "PurchaseItem"));
+        let (Some(item_id), true) = (
+            item_id,
+            draft
+                .patch
+                .as_object()
+                .is_some_and(|patch| patch.len() == 1),
+        ) else {
+            return draft_error(selective::Error::Invalid);
+        };
+        let editable =
+            match selective::editable_purchase(&state.pool, principal.member_id, purchase_id).await
+            {
+                Ok(Some(editable)) if editable.record.revision == draft.expected_revision => {
+                    editable
+                }
+                Ok(Some(_)) => return draft_error(selective::Error::Conflict),
+                Ok(None) => return draft_error(selective::Error::NotFound),
+                Err(error) => return draft_error(error),
+            };
+        return saved_draft(
+            mcp_purchase_correction_proposals::record(
+                &state.pool,
+                CorrectionProposalInput {
+                    household_id: editable.record.household_id,
+                    actor_id: principal.member_id,
+                    purchase_id,
+                    expected_revision: draft.expected_revision,
+                    idempotency_key: draft.idempotency_key,
+                    reason: reason.to_owned(),
+                    proposed: json!({"itemCancellationPatch":item_id, "webPatch":null}),
+                    member_ids: Vec::new(),
+                    category_ids: Vec::new(),
+                    item_ids: vec![item_id],
+                },
+            )
+            .await,
+        );
     }
     let patch = match parse_patch(draft.patch) {
         Ok(patch) => patch,

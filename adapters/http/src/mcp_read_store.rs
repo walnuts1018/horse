@@ -30,7 +30,7 @@ pub(super) async fn items(
         r"
         WITH items AS (
             SELECT i.*, p.occurred_at, p.merchant
-            FROM purchase_items i
+            FROM active_purchase_items i
             JOIN purchases p ON p.household_id = i.household_id AND p.id = i.purchase_id
             WHERE i.household_id = $1 AND EXISTS (
                 SELECT 1 FROM household_members hm

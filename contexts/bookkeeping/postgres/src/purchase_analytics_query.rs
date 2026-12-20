@@ -193,6 +193,9 @@ pub async fn purchase_analytics(
     }
     let item_rows = purchase_items::table
         .inner_join(purchases::table.on(purchases::id.eq(purchase_items::purchase_id)))
+        .filter(sql::<diesel::sql_types::Bool>(
+            "EXISTS (SELECT 1 FROM active_purchase_items a WHERE a.id = purchase_items.id)",
+        ))
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::id.eq_any(&purchase_ids))
         .select((
@@ -544,6 +547,9 @@ pub async fn purchase_price_observations(
     use public::{purchase_corrections, purchase_items, purchases};
     let items = purchase_items::table
         .inner_join(purchases::table.on(purchases::id.eq(purchase_items::purchase_id)))
+        .filter(sql::<diesel::sql_types::Bool>(
+            "EXISTS (SELECT 1 FROM active_purchase_items a WHERE a.id = purchase_items.id)",
+        ))
         .filter(purchases::household_id.eq(household_id))
         .filter(purchases::occurred_at.ge(start))
         .filter(purchases::occurred_at.lt(end))

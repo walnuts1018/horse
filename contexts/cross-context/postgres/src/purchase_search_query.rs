@@ -606,6 +606,9 @@ async fn purchases(
         let mut items = purchase_items::table
             .inner_join(purchases::table.on(purchases::id.eq(purchase_items::purchase_id)))
             .filter(purchases::household_id.eq(filter.household_id))
+            .filter(sql::<Bool>(
+                "EXISTS (SELECT 1 FROM active_purchase_items a WHERE a.id = purchase_items.id)",
+            ))
             .into_boxed::<Pg>();
         if item_target {
             if let Some(minimum) = filter.minimum_amount {
@@ -672,34 +675,19 @@ async fn purchases(
                 .or(exists(
                     purchase_items::table
                         .filter(purchase_items::purchase_id.eq(purchases::id))
-                        .filter(purchase_items::name.ilike(pattern.clone())),
+                        .filter(purchase_items::name.ilike(pattern.clone()))
+                        .filter(sql::<Bool>("EXISTS (SELECT 1 FROM active_purchase_items a WHERE a.id = purchase_items.id)")),
                 )),
         );
     }
     if !item_target && (filter.minimum_amount.is_some() || filter.maximum_amount.is_some()) {
-        let totals = purchase_items::table
-            .inner_join(purchases::table.on(purchases::id.eq(purchase_items::purchase_id)))
-            .filter(purchases::household_id.eq(filter.household_id))
-            .select((purchase_items::purchase_id, purchase_items::amount_yen))
-            .load::<(Uuid, i64)>(conn)
-            .await?;
-        let mut totals_by_purchase = std::collections::HashMap::<Uuid, i128>::new();
-        for (id, amount) in totals {
-            *totals_by_purchase.entry(id).or_default() += i128::from(amount);
+        let total = "(SELECT sum(i.amount_yen) FROM active_purchase_items i WHERE i.purchase_id = purchases.id)";
+        if let Some(minimum) = filter.minimum_amount {
+            query = query.filter(sql::<Nullable<BigInt>>(total).ge(minimum));
         }
-        let matching_ids = totals_by_purchase
-            .into_iter()
-            .filter_map(|(id, total)| {
-                (filter
-                    .minimum_amount
-                    .is_none_or(|min| total >= i128::from(min))
-                    && filter
-                        .maximum_amount
-                        .is_none_or(|max| total <= i128::from(max)))
-                .then_some(id)
-            })
-            .collect::<Vec<_>>();
-        query = query.filter(purchases::id.eq_any(matching_ids));
+        if let Some(maximum) = filter.maximum_amount {
+            query = query.filter(sql::<Nullable<BigInt>>(total).le(maximum));
+        }
     }
 
     let matching_purchase_ids = query.select(purchases::id).load::<Uuid>(conn).await?;

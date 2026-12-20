@@ -51,6 +51,7 @@ enum Intent {
     EditPending,
     ProposeCorrection,
     ProposeCancellation,
+    ProposeItemCancellation,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +97,7 @@ struct Input {
     purchase_id: String,
     expected_revision: i32,
     intent: Intent,
+    cancel_item_id: Option<String>,
     occurred_on: Option<String>,
     occurred_at: Option<String>,
     merchant: Option<String>,
@@ -142,7 +144,8 @@ fn update_schema() -> Value {
             "household_id":{"type":"string","format":"uuid"},
             "purchase_id":{"type":"string"},
             "expected_revision":{"type":"integer","minimum":1,"maximum":2147483646},
-            "intent":{"enum":["edit_pending","propose_correction","propose_cancellation"]},
+            "intent":{"enum":["edit_pending","propose_correction","propose_cancellation","propose_item_cancellation"]},
+            "cancel_item_id":{"type":"string","description":"The confirmed purchase item ID to cancel. Only for propose_item_cancellation."},
             "occurred_on":{"type":"string","format":"date","description":"Local date in Japan. With time_only, records a date without a time. Otherwise, the recorded time is kept when the date is unchanged."},
             "occurred_at":{"type":"string","format":"date-time","description":"Exact new transaction time with its UTC offset."},
             "merchant":{"type":"string","maxLength":240,"description":"Omit to preserve the recorded merchant. Use an empty string to clear it."},
@@ -215,6 +218,21 @@ fn correction_constraints(single: bool) -> Value {
     if single {
         let cancellation =
             json!({"required":["intent"],"properties":{"intent":{"const":"propose_cancellation"}}});
+        let item_cancellation =
+            json!({"properties":{"intent":{"const":"propose_item_cancellation"}}});
+        special_modes.push(item_cancellation.clone());
+        constraints.push(json!({
+            "if":item_cancellation,
+            "then":{
+                "required":["reason","cancel_item_id"],
+                "properties":{"reason":{"maxLength":500}},
+                "not":{"anyOf":[{"required":["occurred_on"]},{"required":["occurred_at"]},
+                    {"required":["merchant"]},{"required":["payer"]},{"required":["items"]},
+                    {"required":["member_allocations"]},{"required":["time_only"]},
+                    {"required":["burden_only"]},{"required":["effective_adjustment"]}]}
+            },
+            "else":{"not":{"required":["cancel_item_id"]}}
+        }));
         special_modes.push(cancellation.clone());
         constraints.push(json!({
             "if":cancellation,
@@ -236,7 +254,7 @@ fn correction_constraints(single: bool) -> Value {
 
 pub(super) fn tool() -> Tool {
     let schema = update_schema();
-    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a date or timestamp correction, set time_only to true and supply a reason and exactly one of occurred_on or occurred_at. Omit payer and items. Both dates must be in open accounting periods. Adjusted purchases can change time only on their current Tokyo date. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved. Set effective_adjustment to true to propose a new amount, known payer, or burden using the same adjustment logic as the Web ledger. Omit dates, merchant and items; this does not change the original purchase or delete earlier adjustments. For confirmed purchase cancellation, use intent propose_cancellation with reason and the current purchase revision; omit all edit fields. Preview and explicitly approve the cancellation using the correction proposal tools.",
+    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a date or timestamp correction, set time_only to true and supply a reason and exactly one of occurred_on or occurred_at. Omit payer and items. Both dates must be in open accounting periods. Adjusted purchases can change time only on their current Tokyo date. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved. Set effective_adjustment to true to propose a new amount, known payer, or burden using the same adjustment logic as the Web ledger. Omit dates, merchant and items; this does not change the original purchase or delete earlier adjustments. For confirmed purchase cancellation, use intent propose_cancellation with reason and the current purchase revision; omit all edit fields. Use propose_item_cancellation with cancel_item_id, reason and the current purchase revision to remove one item from totals, keeping the original receipt and line in history. Cancelling a negative item increases the total. Items already cancelled and purchases with a whole-purchase adjustment are ineligible. Preview and explicitly approve the cancellation using the correction proposal tools.",
         Arc::new(schema.as_object().expect("schema is an object").clone()))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(true).idempotent(true).open_world(false))
         .with_meta(MetaObject(Map::from_iter([("securitySchemes".into(), json!([{ "type": "oauth2", "scopes": [] }]))])))
@@ -340,13 +358,19 @@ fn validate_adjustment(input: &Input) -> Result<Validated, ErrorData> {
 
 fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated, ErrorData> {
     let member_allocations = input.member_allocations.as_deref().unwrap_or_default();
+    if input.cancel_item_id.is_some() != matches!(input.intent, Intent::ProposeItemCancellation) {
+        return Err(bad_input());
+    }
     if input.effective_adjustment {
         return validate_adjustment(input);
     }
     if input.replacement_total_yen.is_some() {
         return Err(bad_input());
     }
-    if matches!(input.intent, Intent::ProposeCancellation) {
+    if matches!(
+        input.intent,
+        Intent::ProposeCancellation | Intent::ProposeItemCancellation
+    ) {
         if input.time_only
             || input.burden_only
             || input.occurred_on.is_some()
@@ -360,11 +384,23 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
         {
             return Err(bad_input());
         }
+        let item = input
+            .cancel_item_id
+            .as_deref()
+            .map(|id| canonical(id, NodeKind::PurchaseItem))
+            .transpose()?;
+        if item.is_some_and(|id| !previous.items.iter().any(|i| i.id == id)) {
+            return Err(bad_input());
+        }
         return Ok(Validated {
-            fields: json!({"mcpCancelPatch":{"cancel":true}}),
+            fields: if let Some(item) = item {
+                json!({"itemCancellationPatch":item})
+            } else {
+                json!({"mcpCancelPatch":{"cancel":true}})
+            },
             members: BTreeSet::new(),
             categories: BTreeSet::new(),
-            items: BTreeSet::new(),
+            items: item.into_iter().collect(),
         });
     }
     if input.burden_only {
@@ -629,7 +665,9 @@ pub(super) async fn run(
                 json!({"purchase": result["result"],"confirmed":false}),
             ))
         }
-        Intent::ProposeCorrection | Intent::ProposeCancellation => {
+        Intent::ProposeCorrection
+        | Intent::ProposeCancellation
+        | Intent::ProposeItemCancellation => {
             let id = record(
                 pool,
                 proposal(input, actor.actor_id, purchase_id, validated)?,
@@ -663,7 +701,10 @@ fn proposal(
             text(
                 reason,
                 1,
-                if input.burden_only || input.effective_adjustment {
+                if input.burden_only
+                    || input.effective_adjustment
+                    || matches!(input.intent, Intent::ProposeItemCancellation)
+                {
                     500
                 } else {
                     2000
@@ -709,6 +750,7 @@ pub(crate) fn prepare_web_item_replacement(
         expected_revision: i32::try_from(current.revision)
             .map_err(|_| CorrectionProposalError::InvalidReference)?,
         intent: Intent::ProposeCorrection,
+        cancel_item_id: None,
         occurred_on: replacement.occurred_on,
         occurred_at: replacement.occurred_at,
         merchant: replacement.merchant,
@@ -1173,3 +1215,7 @@ mod batch_tests;
 #[cfg(test)]
 #[path = "mcp_pending_allocation_db_test.rs"]
 mod pending_allocation_db_test;
+
+#[cfg(test)]
+#[path = "mcp_item_cancellation_db_test.rs"]
+mod item_cancellation_tests;

@@ -135,6 +135,7 @@ type EffectivePurchaseMemberAmount {
 
 type RecordedPurchaseAdjustment {
   id: ID!
+  cancelledItemId: ID
   occurredAt: DateTime!
   amountDeltaYen: Long!
   reason: String!

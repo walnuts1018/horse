@@ -133,3 +133,47 @@ test("帳簿は調整後の負担と登録時の品目配分を区別する", as
   await expect(page.getByText(/登録時の負担 花子 [¥￥]372 · 太郎 [¥￥]744/)).toBeVisible();
   await expect(row.getByText(/負担 太郎 [¥￥]1,116/)).toBeVisible();
 });
+
+test("確定品目の取消は対象・合計・精算への影響を示し、確認するまで適用しない", async ({ page }) => {
+  const id = encodeURIComponent("画面-会計の訂正--detailed");
+  await page.goto("/iframe.html?id=" + id + "&viewMode=story");
+  const trigger = page.getByRole("button", { name: "会計を訂正" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "会計の訂正", exact: true });
+  await dialog.locator("summary").filter({ hasText: "品目を取り消す" }).click();
+  await dialog.getByRole("combobox", { name: "取り消す品目" }).selectOption("other-item");
+  await dialog.getByLabel("取消理由").fill("対象外の支出を取り消す");
+  let applyCount = 0;
+  await page.route("**/purchases/correction-proposals/apply", (route) => {
+    applyCount += 1;
+    expect(route.request().postDataJSON()).toMatchObject({
+      proposal_ids: ["fixture-proposal"],
+      preview_id: "fixture-preview",
+    });
+    return route.fulfill({
+      json: {
+        preview_id: "fixture-preview",
+        expires_at: "2099-01-01T00:00:00Z",
+        conflicts: [],
+        changes: [],
+        settlement_before: [],
+        settlement_after: [],
+      },
+    });
+  });
+  await dialog.getByRole("button", { name: "取消内容を確認" }).click();
+  const confirmation = page.getByRole("dialog", { name: "訂正内容の確認" });
+  await expect(confirmation.getByText(/別の品目.*を取り消す/)).toBeVisible();
+  await expect(confirmation.getByText(/190 → .*100/)).toBeVisible();
+  await expect(confirmation.getByLabel("会計の負担額").getByText(/90 → .*0/)).toBeVisible();
+  await expect(confirmation.getByRole("region", { name: "精算への影響" })).toBeVisible();
+  expect(applyCount).toBe(0);
+  const applied = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/correction-proposals/apply"),
+  );
+  await confirmation.getByRole("button", { name: "品目を取り消す", exact: true }).click();
+  expect((await applied).ok()).toBe(true);
+  expect(applyCount).toBe(1);
+  await expect(confirmation).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});

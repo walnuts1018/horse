@@ -37,6 +37,7 @@ export const purchaseHistoryQuery = graphql`
           }
           recordedAdjustments {
             id
+            cancelledItemId
             occurredAt
             amountDeltaYen
             reason
@@ -146,6 +147,7 @@ export const purchaseListFragment = graphql`
           }
           recordedAdjustments {
             id
+            cancelledItemId
             occurredAt
             amountDeltaYen
             reason

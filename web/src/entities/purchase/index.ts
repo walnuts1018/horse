@@ -44,6 +44,7 @@ export type {
 export {
   applyCorrectionProposals,
   CORRECTION_BATCH_LIMIT,
+  correctionEffectiveBurden,
   draftTimeCorrections,
   listCorrectionProposals,
   previewCorrectionProposals,

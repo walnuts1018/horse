@@ -677,6 +677,7 @@ pub mod public {
             amount_delta_yen -> Int8,
             reason -> Text,
             created_by -> Uuid,
+            cancelled_item_id -> Nullable<Uuid>,
         }
     }
 

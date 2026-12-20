@@ -62,6 +62,7 @@ export type RecordedUnitPrice = z.infer<typeof printedUnitPrice>;
 
 const editableBaseline = z.object({
   timeOnly: z.boolean().optional(),
+  canCancelItems: z.boolean().optional(),
   merchant: z.string(),
   occurredAt: z.string(),
   datePrecision: z.enum(["DATE_ONLY", "DATE_TIME"]),
@@ -69,6 +70,7 @@ const editableBaseline = z.object({
     z.object({
       id: z.string(),
       name: z.string(),
+      cancelled: z.boolean().optional(),
       categoryId: z.string().nullable(),
       amountYen: z.number().int(),
       quantity: measure.nullish(),
@@ -131,6 +133,7 @@ export type RecordedItemReplacement = {
 };
 
 export type CorrectionDetailPatch = {
+  cancelItemId?: string;
   itemReplacement?: RecordedItemReplacement;
   merchant?: string;
   occurredOn?: string;

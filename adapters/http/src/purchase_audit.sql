@@ -15,9 +15,12 @@ WITH authorized AS (
       AND ((p.review_status = 'confirmed' AND p.status = 'POSTED')
         OR (p.review_status = 'pending' AND p.status IN ('DRAFT', 'POSTED')))
       AND ($5::boolean OR p.review_status = 'confirmed')
+      AND (EXISTS (SELECT 1 FROM active_purchase_items i WHERE i.purchase_id = p.id)
+        OR NOT EXISTS (SELECT 1 FROM recorded_purchase_adjustments a
+                       WHERE a.purchase_id = p.id AND a.cancelled_item_id IS NOT NULL))
 ), items AS (
     SELECT i.household_id, i.id, i.purchase_id, i.category_id, i.amount_yen
-    FROM purchases_in_range p JOIN purchase_items i ON i.household_id = p.household_id AND i.purchase_id = p.id
+    FROM purchases_in_range p JOIN active_purchase_items i ON i.household_id = p.household_id AND i.purchase_id = p.id
 ), spending AS (
     SELECT p.id AS purchase_id, f.category_id, f.amount_yen
     FROM purchases_in_range p JOIN category_spending_facts f
@@ -81,7 +84,7 @@ WITH authorized AS (
     SELECT b.member_id, b.amount_delta_yen
     FROM purchases_in_range p JOIN recorded_purchase_adjustments a ON a.household_id = p.household_id AND a.purchase_id = p.id
     JOIN recorded_purchase_adjustment_member_deltas b ON b.household_id = a.household_id AND b.adjustment_id = a.id
-    WHERE p.review_status = 'confirmed'
+    WHERE p.review_status = 'confirmed' AND a.cancelled_item_id IS NULL
 ), members_rollup AS (
     SELECT a.member_id, coalesce(hm.display_name_override, m.display_name) AS member_name,
            sum(a.amount_yen)::bigint AS amount_yen

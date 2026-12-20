@@ -365,6 +365,7 @@ async fn record_one(
         let failure = match &patch {
             ProposedAdjustment::Burden(_) => CorrectionBlock::EffectiveBurden,
             ProposedAdjustment::Effective(_) => CorrectionBlock::EffectiveAdjustment,
+            ProposedAdjustment::ItemCancellation(_) => CorrectionBlock::ItemCancellationUnavailable,
         };
         plan_proposed_adjustment(
             conn,

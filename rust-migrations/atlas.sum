@@ -1,4 +1,4 @@
-h1:d7KyoY5abcu+MOhJ3VIdUHWrDM+VmHu9EjLv/Vbp27M=
+h1:wtYk02v5z5cxF0h/opzN3a5s263yolTrlZILwnkyBg4=
 20261015000000_postpurchase.sql h1:Nm8PGsWtSwcoTotZgNgZPFEQ1ymTX4nJ60dXZiYac2g=
 20261015010000_household_mail_forwardings.sql h1:unQMFzawqE4eBgFrj26HLsG507Cuij1yzJIo59rN+qA=
 20261015020000_gemini_quota.sql h1:2demcZmqwpq9EUnpz7nx4WVQT/CS6JtpSVrdMBxqoiE=
@@ -78,3 +78,4 @@ h1:d7KyoY5abcu+MOhJ3VIdUHWrDM+VmHu9EjLv/Vbp27M=
 20261220200000_mcp_household_creation_requests.sql h1:DZEH3EKFk4cXi3ds98Xc6z1QcYmIXu5MjIPbjvk5aaA=
 20261220201000_mcp_membership_change_previews.sql h1:Gbk/dD0iDecZ6u0RIMwIIEKyzoSENaY4KRNqROD6zUQ=
 20261220203000_purchase_correction_proposal_withdrawals.sql h1:QJCtvjbotipBUtQtgz4pkofGGslEUfSWzIpeFBKQrw0=
+20261220203900_recorded_item_cancellations.sql h1:AsbElUvBsFdtdwVES26rfY8s002PTfX608s+uqhXL/I=

@@ -191,6 +191,7 @@ export type Purchase = {
   } | null;
   recordedAdjustments?: readonly {
     id: string;
+    cancelledItemId?: string | null;
     occurredAt: string;
     amountDeltaYen: number;
     reason: string;

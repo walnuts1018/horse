@@ -571,6 +571,7 @@ const PURCHASE_FIELDS: &str = "fragment McpPurchase on Purchase {
             allocations { poolId poolName weight amountYen }
             memberAllocations { memberId weight amountYen } }
     paymentAllocations { paymentAccountId amountYen }
+    recordedAdjustments { cancelledItemId }
 }";
 
 const SEARCH_QUERY: &str = "query($filter: PurchaseFilter!, $after: String, $first: Int!) {

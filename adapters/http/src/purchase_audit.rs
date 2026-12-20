@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::{ApiState, SessionPrincipal, parse_household_id, with_no_store};
 
 pub(crate) const NAME: &str = "get_purchase_audit_summary";
-pub(crate) const DESCRIPTION: &str = "Reconcile purchases against a spreadsheet without paging through individual records. Returns JPY amounts, purchase and item counts, monthly, category, member burden, review-state, and recorded payer breakdowns. Dates are inclusive in Asia/Tokyo (up to 731 days). Defaults to confirmed purchases; include_pending also counts pending purchases, not rejected or deleted. Amounts include posted corrections; item counts exclude correction rows. Legacy payers are reported separately from explicitly unknown payers. This does not report transfers or settlement.";
+pub(crate) const DESCRIPTION: &str = "Reconcile purchases against a spreadsheet without paging through individual records. Returns JPY amounts, purchase and item counts, monthly, category, member burden, review-state, and recorded payer breakdowns. Dates are inclusive in Asia/Tokyo (up to 731 days). Defaults to confirmed purchases; include_pending also counts pending purchases, not rejected or deleted. Amounts include posted corrections; item counts exclude cancelled items and correction rows. Legacy payers are reported separately from explicitly unknown payers. This does not report transfers or settlement.";
 const MAX_DAYS: i64 = 731;
 
 #[derive(Deserialize)]
