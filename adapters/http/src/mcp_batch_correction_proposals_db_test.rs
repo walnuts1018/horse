@@ -432,6 +432,19 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     .execute(&mut *conn)
     .await
     .unwrap();
+    use cross_context_postgres::settlement_query::live_outstanding;
+    let as_of = chrono::Utc::now();
+    let frozen_settlement = live_outstanding(&mut conn, household_id, as_of)
+        .await
+        .unwrap();
+    let proposal_count = async |conn: &mut horse_postgres_common::AsyncPgConnection| {
+        sql_query("SELECT count(*) AS count FROM mcp_purchase_correction_proposals")
+            .get_result::<Count>(conn)
+            .await
+            .unwrap()
+            .count
+    };
+    let proposed_before = proposal_count(&mut conn).await;
     let closed = web_times(
         &pool,
         actor,
@@ -444,7 +457,36 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
         .unwrap();
     let error: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(error["code"], "closed_period");
-    assert_eq!(baseline().await.revision, updated.revision);
+    assert_eq!(error["correctionIndex"], 0);
+    let closed_mcp = send(&json!({
+        "household_id":household_id,"idempotency_key":"closed-time-only",
+        "corrections":[{
+            "purchase_id":adjusted_purchase,"expected_revision":updated.revision,
+            "time_only":true,"occurred_at":"2026-01-10T06:32:19Z","reason":"Check receipt"
+        }]
+    }))
+    .await
+    .unwrap_err();
+    assert_eq!(
+        closed_mcp.data.unwrap(),
+        json!({"code":"closed_period","correction_index":0})
+    );
+    assert_eq!(proposal_count(&mut conn).await, proposed_before);
+    assert_eq!(
+        purchases::table
+            .find(adjusted_purchase)
+            .select((purchases::revision, purchases::occurred_at))
+            .first::<(i64, chrono::DateTime<chrono::Utc>)>(&mut *conn)
+            .await
+            .unwrap(),
+        (updated.revision, corrected_time)
+    );
+    assert_eq!(
+        live_outstanding(&mut conn, household_id, as_of)
+            .await
+            .unwrap(),
+        frozen_settlement
+    );
     drop(conn);
     postgres.terminate().await.unwrap();
 }

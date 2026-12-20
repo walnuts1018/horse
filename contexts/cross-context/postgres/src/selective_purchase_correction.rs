@@ -357,9 +357,10 @@ pub(crate) async fn plan(
 ) -> Result<PatchPlan, TxError> {
     let invalid = || reject(Error::Invalid);
     let current = current(conn, household, purchase).await?;
+    // 会計読取は締めた月の計上済み会計をCLOSEDと返すため、締め済みかどうかは後続の期間検証で判定する。
     if revision < 1
         || current.revision != revision
-        || current.status != "POSTED"
+        || !matches!(current.status.as_str(), "POSTED" | "CLOSED")
         || current.review_status != ReviewStatus::Confirmed
     {
         return Err(reject(Error::Conflict));
