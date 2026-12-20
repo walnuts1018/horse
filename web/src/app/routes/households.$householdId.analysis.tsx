@@ -15,7 +15,7 @@ import {
   type AnalysisSearch,
 } from "../../pages/analysis";
 import { parseLedgerSearch, serializeLedgerSearch } from "../../pages/ledger";
-import { categoryColorQuery } from "../../shared/api";
+import { categoryColorQuery, type Household } from "../../shared/api";
 import { japanMonth } from "../../shared/lib";
 import { useHouseholdRouteContext } from "../household-route-context";
 
@@ -114,6 +114,7 @@ function HouseholdAnalysis() {
           months={months}
           includePending={includePending}
           onSelection={changeSelection}
+          categories={household.categories}
         />
       </Suspense>
       <MerchantSpending householdId={household.id} month={month} includePending={includePending} />
@@ -127,10 +128,12 @@ function HouseholdSpending({
   months,
   includePending,
   onSelection,
+  categories,
 }: {
   householdId: string;
   month: string;
   months: readonly string[];
+  categories: Household["categories"];
   includePending: boolean;
   onSelection: (next: { month: string; includePending: boolean }) => void;
 }) {
@@ -150,6 +153,7 @@ function HouseholdSpending({
       onSelection={onSelection}
       rows={data.monthlyCategorySpending}
       colors={colors.data}
+      categories={categories}
       pendingWithoutItemsCount={
         data.monthlySpendingCoverage?.find((row) => row.period === month)?.pendingWithoutItemsCount
       }

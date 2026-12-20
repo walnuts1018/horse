@@ -14,10 +14,6 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
     /fromMonth=2027-01.*categoryFilter=food.*spendingScope=CONFIRMED/,
   );
   await expect(page.getByRole("link", { name: /^長いカテゴリ/ })).toContainText("25%");
-  await expect(page.locator(".spending-stack a[title^='未分類']")).toHaveAttribute(
-    "href",
-    /fromMonth=2026-12.*categoryFilter=__uncategorized.*spendingScope=CONFIRMED/,
-  );
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
   ).toBeLessThanOrEqual(0);
@@ -35,21 +31,30 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
   );
   await page.keyboard.press("Escape");
   await expect(all).toBeFocused();
-  await page.getByRole("button", { name: "前月", exact: true }).click();
-  await expect(page.getByText("2026年12月", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: /^未分類/ })).toContainText("—");
-  const monthDetails = page.getByRole("button", { name: "月別のカテゴリ" });
-  await monthDetails.focus();
+  const december = page.getByRole("button", { name: /^2026年12月のカテゴリ/ });
+  await december.focus();
   await page.keyboard.press("Enter");
-  const months = page.getByRole("dialog", { name: "月別のカテゴリ" });
-  await months.getByRole("combobox", { name: "月", exact: true }).selectOption("2026-12");
+  const months = page.getByRole("dialog", { name: "2026年12月のカテゴリ" });
   await expect(months.getByRole("link", { name: /^未分類/ })).toContainText("1,200");
   await expect(months.getByRole("link", { name: /^未分類/ })).toHaveAttribute(
     "href",
     /fromMonth=2026-12.*categoryFilter=__uncategorized.*spendingScope=INCLUDING_PENDING/,
   );
   await page.keyboard.press("Escape");
-  await expect(monthDetails).toBeFocused();
+  await expect(december).toBeFocused();
+  const bar = december.locator("..").locator(".spending-trajectories");
+  const bounds = await bar.boundingBox();
+  if (!bounds) throw new Error("The December bar is not visible");
+  await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await months.getByRole("button", { name: "この月の分析" }).click();
+  await expect(page.getByText("2026年12月", { exact: true })).toBeVisible();
+  await expect(months).toBeHidden();
+  const refund = page
+    .getByRole("region", { name: "カテゴリ別" })
+    .getByRole("link", { name: /^未分類/ });
+  await expect(refund).toContainText("1,200");
+  await expect(refund).toContainText("マイナス");
+  await expect(refund).not.toContainText("—");
   await page.getByRole("button", { name: "翌月", exact: true }).click();
   await expect(page.getByText("2027年1月", { exact: true })).toBeVisible();
 });

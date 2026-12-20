@@ -16,14 +16,23 @@ test("凡例の件数が変わってもグラフが移動しない", async ({ pa
     .first()
     .evaluate((element) => getComputedStyle(element).stroke);
   const bar = await page
-    .locator(".spending-stack-positive a[title^='食費']")
-    .evaluate((element) => getComputedStyle(element).backgroundColor);
+    .locator(".spending-stack-positive .spending-stack-link[title^='食費']")
+    .evaluate((element) =>
+      element.parentElement ? getComputedStyle(element.parentElement).backgroundColor : "",
+    );
   const legendColor = await page
     .getByRole("link", { name: /^食費/ })
     .locator(".spending-swatch")
     .evaluate((element) => getComputedStyle(element).backgroundColor);
   expect(fill).toBe(bar);
   expect(fill).toBe(legendColor);
+  const foodBarLink = page.locator(".spending-stack-positive .spending-stack-link[title^='食費']");
+  if (width >= 672) {
+    await expect(foodBarLink).toBeVisible();
+    await expect(foodBarLink).toHaveAttribute("href", /fromMonth=2027-01.*categoryFilter=food/);
+  } else {
+    await expect(foodBarLink).toBeHidden();
+  }
   await selectPrevious.click();
   await expect(page.getByText("2026年12月", { exact: true })).toBeVisible();
   const legend = page.locator(".spending-legend-summary");
@@ -33,11 +42,17 @@ test("凡例の件数が変わってもグラフが移動しない", async ({ pa
   );
   expect((await donut.boundingBox())?.y).toBe(donutStart?.y);
   expect((await trend.boundingBox())?.y).toBe(trendStart?.y);
-  await page.getByRole("button", { name: "すべてのカテゴリ" }).click();
+  await page
+    .getByRole("button", { name: /^2026年12月のカテゴリ/ })
+    .click({ position: { x: 15, y: 30 } });
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("link", { name: /^カテゴリ12/ })).toHaveAttribute(
+  await expect(dialog.getByRole("link", { name: /^個人のカテゴリ12/ })).toHaveAttribute(
     "href",
     /fromMonth=2026-12.*categoryFilter=sample-12.*spendingScope=CONFIRMED/,
+  );
+  await expect(dialog.getByRole("link", { name: /^共用のカテゴリ12/ })).toHaveAttribute(
+    "href",
+    /fromMonth=2026-12.*categoryFilter=sample-13.*spendingScope=CONFIRMED/,
   );
   await page.keyboard.press("Escape");
   await selectPrevious.click();

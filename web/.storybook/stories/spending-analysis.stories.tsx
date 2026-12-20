@@ -2,6 +2,8 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { useState } from "react";
 
+import type { Household } from "../../src/shared/api";
+
 import { SpendingAnalysis, SpendingCharts } from "../../src/pages/analysis";
 import { MerchantSpending } from "../../src/pages/analysis/ui/merchant-spending";
 import { StorySurface } from "./fixtures";
@@ -56,11 +58,17 @@ const crowdedRows = [
   ...Array.from({ length: 15 }, (_, index) => ({
     period: december,
     categoryId: `sample-${index}`,
-    categoryName: `カテゴリ${index} ${index === 12 ? longName : ""}`,
+    categoryName: index === 13 ? "カテゴリ12" : `カテゴリ${index}`,
     amountYen: 100,
     expenseYen: 100,
     refundYen: 0,
   })),
+];
+const categories: Household["categories"] = [
+  { id: "personal", name: "個人", archived: false },
+  { id: "shared", name: "共用", archived: false },
+  { id: "sample-12", name: "カテゴリ12", parentId: "personal", archived: false },
+  { id: "sample-13", name: "カテゴリ12", parentId: "shared", archived: false },
 ];
 const pendingRows = [
   ...rows,
@@ -84,6 +92,7 @@ function Screen({ crowded = false }: { crowded?: boolean }) {
         months={months}
         onSelection={setSelection}
         rows={crowded ? crowdedRows : selection.includePending ? pendingRows : rows}
+        categories={categories}
         colors={crowded ? { food: 4 } : undefined}
         pendingWithoutItemsCount={selection.includePending && selection.month === january ? 1 : 0}
       />

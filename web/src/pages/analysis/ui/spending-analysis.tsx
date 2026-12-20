@@ -1,8 +1,11 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { useId, type CSSProperties, type ReactNode } from "react";
 
+import type { Household } from "../../../shared/api";
+
+import { categoryOptions } from "../../../entities/household";
 import { formatYen } from "../../../shared/lib";
 import {
   expenseShare,
@@ -114,14 +117,23 @@ export function SpendingCharts({
   months,
   pendingWithoutItemsCount = 0,
   colors,
+  categories,
 }: Controls & {
   householdId: string;
   rows: readonly SpendingRow[];
   months?: readonly string[];
   pendingWithoutItemsCount?: number;
   colors?: Readonly<Record<string, number>>;
+  categories?: Household["categories"];
 }) {
-  const series = spendingSeries(months ?? spendingMonths(month), rows, colors);
+  const labels = new Map(categoryOptions(categories ?? []).map(({ id, label }) => [id, label]));
+  const labeledRows = rows.map((row) => ({
+    ...row,
+    categoryName: row.categoryId
+      ? (labels.get(row.categoryId) ?? row.categoryName)
+      : row.categoryName,
+  }));
+  const series = spendingSeries(months ?? spendingMonths(month), labeledRows, colors);
   const selected = series.find((row) => row.month === month);
   const titleId = useId();
   if (!selected) return null;
@@ -159,11 +171,17 @@ export function SpendingCharts({
             ) : (
               <p className="spending-empty spending-legend-empty">この月の支出はありません</p>
             )}
-            <CategoryDialog
-              householdId={householdId}
-              includePending={includePending}
-              selected={selected}
-            />
+            <Dialog.Root>
+              <Dialog.Trigger className="text-button spending-category-trigger">
+                すべてのカテゴリ
+                <ChevronRight size={16} aria-hidden="true" />
+              </Dialog.Trigger>
+              <CategoryPopup
+                householdId={householdId}
+                includePending={includePending}
+                data={selected}
+              />
+            </Dialog.Root>
           </div>
         </div>
       </section>
@@ -205,9 +223,20 @@ function CategoryLinks({
             <span className="spending-swatch" style={categoryColor(row)} aria-hidden="true" />
             <span className="spending-category-name">{row.categoryName ?? "未分類"}</span>
             <span className="spending-category-values">
-              <strong>{formatYen(row.expenseYen)}</strong>
-              <span>{expenseShare(row.expenseYen, data.expenseYen)}</span>
-              {!summary && row.refundYen > 0 && <small>マイナス {formatYen(-row.refundYen)}</small>}
+              {row.expenseYen === 0 && row.refundYen > 0 ? (
+                <>
+                  <strong>{formatYen(-row.refundYen)}</strong>
+                  <span>マイナス</span>
+                </>
+              ) : (
+                <>
+                  <strong>{formatYen(row.expenseYen)}</strong>
+                  <span>{expenseShare(row.expenseYen, data.expenseYen)}</span>
+                  {!summary && row.refundYen > 0 && (
+                    <small>マイナス {formatYen(-row.refundYen)}</small>
+                  )}
+                </>
+              )}
             </span>
             <ChevronRight size={16} aria-hidden="true" />
           </Link>
@@ -217,60 +246,40 @@ function CategoryLinks({
   );
 }
 
-function CategoryDialog({
+function CategoryPopup({
   householdId,
   includePending,
-  selected,
-  series,
+  data,
+  onShowMonth,
 }: {
   householdId: string;
   includePending: boolean;
-  selected: SeriesMonth;
-  series?: readonly SeriesMonth[];
+  data: SeriesMonth;
+  onShowMonth?: () => void;
 }) {
-  const [month, setMonth] = useState(selected.month);
-  const data = series?.find((entry) => entry.month === month) ?? selected;
   return (
-    <Dialog.Root
-      onOpenChange={(open) => {
-        if (open) setMonth(selected.month);
-      }}
-    >
-      <Dialog.Trigger className="text-button spending-category-trigger">
-        {series ? "月別のカテゴリ" : "すべてのカテゴリ"}
-        <ChevronRight size={16} aria-hidden="true" />
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="dialog-backdrop" />
-        <Dialog.Popup className="dialog-popup spending-category-dialog">
-          <div className="dialog-header">
-            <Dialog.Title>
-              {series ? "月別のカテゴリ" : monthLabel(data.month) + "のカテゴリ"}
-            </Dialog.Title>
-            <Dialog.Close className="icon-button" aria-label="閉じる">
-              <X size={20} aria-hidden="true" />
-            </Dialog.Close>
-          </div>
-          {series && (
-            <label className="spending-category-month">
-              月
-              <select value={data.month} onChange={(event) => setMonth(event.currentTarget.value)}>
-                {series.map((entry) => (
-                  <option key={entry.month} value={entry.month}>
-                    {monthLabel(entry.month)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {data.categories.length === 0 ? (
-            <p className="spending-empty">この月の支出はありません</p>
-          ) : (
-            <CategoryLinks householdId={householdId} data={data} includePending={includePending} />
-          )}
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="dialog-backdrop" />
+      <Dialog.Popup className="dialog-popup spending-category-dialog">
+        <div className="dialog-header">
+          <Dialog.Title>{monthLabel(data.month)}のカテゴリ</Dialog.Title>
+          <Dialog.Close className="icon-button" aria-label="閉じる">
+            <X size={20} aria-hidden="true" />
+          </Dialog.Close>
+        </div>
+        {data.categories.length === 0 ? (
+          <p className="spending-empty">この月の支出はありません</p>
+        ) : (
+          <CategoryLinks householdId={householdId} data={data} includePending={includePending} />
+        )}
+        {onShowMonth && (
+          <Dialog.Close className="text-button spending-category-trigger" onClick={onShowMonth}>
+            この月の分析
+            <ChevronRight size={16} aria-hidden="true" />
+          </Dialog.Close>
+        )}
+      </Dialog.Popup>
+    </Dialog.Portal>
   );
 }
 
@@ -364,45 +373,52 @@ function MonthlyTrend({
           <span>返金・マイナス ↓</span>
         </div>
       </div>
-      <ol className="spending-trend-list" style={ratios}>
-        {series.map((entry) => (
-          <li key={entry.month} data-current={entry.month === month || undefined}>
-            <div className="spending-trajectories" aria-hidden="true">
-              <MonthlyStack
+      <Dialog.Root<string>>
+        {({ payload }) => {
+          const active = series.find((entry) => entry.month === payload) ?? selected;
+          return (
+            <>
+              <ol className="spending-trend-list" style={ratios}>
+                {series.map((entry) => (
+                  <li key={entry.month}>
+                    <div className="spending-trajectories">
+                      <MonthlyStack
+                        householdId={householdId}
+                        includePending={includePending}
+                        entry={entry}
+                        magnitude="expenseYen"
+                        maximum={maxExpense}
+                      />
+                      <span className="spending-baseline" />
+                      <MonthlyStack
+                        householdId={householdId}
+                        includePending={includePending}
+                        entry={entry}
+                        magnitude="refundYen"
+                        maximum={maxRefund}
+                      />
+                    </div>
+                    <Dialog.Trigger
+                      className="spending-trend-trigger"
+                      payload={entry.month}
+                      aria-current={entry.month === month ? "date" : undefined}
+                      aria-label={`${monthLabel(entry.month)}のカテゴリ 支出${formatYen(entry.expenseYen)} 返金・マイナス${formatYen(entry.refundYen === 0 ? 0 : -entry.refundYen)}`}
+                    >
+                      {Number(entry.month.slice(5))}月
+                    </Dialog.Trigger>
+                  </li>
+                ))}
+              </ol>
+              <CategoryPopup
                 householdId={householdId}
                 includePending={includePending}
-                entry={entry}
-                magnitude="expenseYen"
-                maximum={maxExpense}
+                data={active}
+                onShowMonth={active.month === month ? undefined : () => onMonth(active.month)}
               />
-              <div className="spending-baseline" />
-              <MonthlyStack
-                householdId={householdId}
-                includePending={includePending}
-                entry={entry}
-                magnitude="refundYen"
-                maximum={maxRefund}
-              />
-            </div>
-            <button
-              type="button"
-              aria-current={entry.month === month ? "date" : undefined}
-              aria-label={`${monthLabel(entry.month)} 支出${formatYen(entry.expenseYen)} 返金・マイナス${formatYen(-entry.refundYen)}`}
-              onClick={() => {
-                if (entry.month !== month) onMonth(entry.month);
-              }}
-            >
-              {Number(entry.month.slice(5))}月
-            </button>
-          </li>
-        ))}
-      </ol>
-      <CategoryDialog
-        householdId={householdId}
-        includePending={includePending}
-        selected={selected}
-        series={series}
-      />
+            </>
+          );
+        }}
+      </Dialog.Root>
     </section>
   );
 }
@@ -422,7 +438,7 @@ function MonthlyStack({
 }) {
   const positive = magnitude === "expenseYen";
   return (
-    <div
+    <span
       className={
         positive
           ? "spending-stack spending-stack-positive"
@@ -431,17 +447,26 @@ function MonthlyStack({
     >
       {entry.categories
         .filter((row) => row[magnitude] > 0)
-        .map((row) => (
-          <Link
-            key={row.key}
-            to="/households/$householdId/ledger"
-            params={{ householdId }}
-            search={spendingLedgerSearch(entry.month, row.categoryId, includePending)}
-            tabIndex={-1}
-            title={`${row.categoryName ?? "未分類"} ${formatYen(row[magnitude] * (positive ? 1 : -1))}`}
-            style={{ ...categoryColor(row), blockSize: `${(100 * row[magnitude]) / maximum}%` }}
-          />
-        ))}
-    </div>
+        .map((row) => {
+          const label = `${row.categoryName ?? "未分類"} ${formatYen(row[magnitude] * (positive ? 1 : -1))}`;
+          return (
+            <span
+              className="spending-stack-segment"
+              key={row.key}
+              style={{ ...categoryColor(row), blockSize: `${(100 * row[magnitude]) / maximum}%` }}
+            >
+              <Link
+                className="spending-stack-link"
+                to="/households/$householdId/ledger"
+                params={{ householdId }}
+                search={spendingLedgerSearch(entry.month, row.categoryId, includePending)}
+                tabIndex={-1}
+                aria-label={`${monthLabel(entry.month)} ${label}`}
+                title={label}
+              />
+            </span>
+          );
+        })}
+    </span>
   );
 }
