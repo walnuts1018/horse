@@ -72,7 +72,7 @@ function details(payload: unknown, members: Household["members"]) {
         : source
           ? "未確認"
           : null;
-  const lines = (record.items ?? []).flatMap((row) => {
+  const lines = record.items?.flatMap((row) => {
     const nested = lineWrapper.safeParse(row).data?.value;
     const line = lineShape.safeParse(nested ?? row).data;
     const yen = line?.amount_yen ?? line?.amountYen;
@@ -85,7 +85,7 @@ function details(payload: unknown, members: Household["members"]) {
       : null,
     payerLabel,
     lines,
-    total: lines.reduce((sum, line) => sum + line.yen, 0),
+    total: lines?.reduce((sum, line) => sum + line.yen, 0),
   };
 }
 
@@ -124,7 +124,7 @@ export function ProposalVersions({
                   {snapshot.occurredAt ?? "日時不明"}
                 </p>
                 {snapshot.payerLabel && <p>支払元: {snapshot.payerLabel}</p>}
-                {snapshot.lines.length > 0 && (
+                {snapshot.lines?.length ? (
                   <ul>
                     {snapshot.lines.map(({ name, yen }, index) => (
                       <li key={index}>
@@ -133,8 +133,8 @@ export function ProposalVersions({
                       </li>
                     ))}
                   </ul>
-                )}
-                <strong>{formatYen(snapshot.total)}</strong>
+                ) : null}
+                {snapshot.total !== undefined && <strong>{formatYen(snapshot.total)}</strong>}
               </>
             ) : (
               <p>内訳なし</p>
@@ -291,7 +291,7 @@ export function PreviewDetails({
                         支払元: {old.payerLabel} → {next.payerLabel}
                       </span>
                     )}
-                    {old && next && old.lines.length !== next.lines.length && (
+                    {old?.lines && next?.lines && old.lines.length !== next.lines.length && (
                       <span>
                         品目: {old.lines.length}件 → {next.lines.length}件
                       </span>

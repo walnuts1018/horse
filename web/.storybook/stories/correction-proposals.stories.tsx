@@ -20,7 +20,7 @@ const first = {
   proposed: {
     occurredAt: "2026-12-19T01:05:00Z",
     datePrecision: "DATE_TIME",
-    items: [{ value: { name: "牛乳", amountYen: 200 } }],
+    mcpTimePatch: { occurredAt: "2026-12-19T01:05:00Z" },
   },
 };
 
@@ -68,10 +68,11 @@ const meta = {
       {
         ...first,
         id: "proposal-2",
-        reason: "明細の表記を訂正",
+        reason: "無料の品目に訂正",
         proposed: {
-          ...first.proposed,
-          items: [{ value: { name: "低脂肪乳", amountYen: 200 } }],
+          occurredAt: first.proposed.occurredAt,
+          datePrecision: first.proposed.datePrecision,
+          items: [{ value: { name: "低脂肪乳", amountYen: 0 } }],
         },
       },
     ];
