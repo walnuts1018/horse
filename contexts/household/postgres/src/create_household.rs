@@ -340,75 +340,201 @@ async fn persist_create_household_decision(
     pool: &PgPool,
     decision: CreateHouseholdDecision,
 ) -> Result<String, CreateHouseholdPersistenceError> {
-    let actor_id = decision.actor_id.value();
-    let household_id = Uuid::new_v4();
-
     let mut pooled = pool
         .get()
         .await
         .map_err(|error| CreateHouseholdPersistenceError::Pool(error.to_string()))?;
-    (*pooled)
-        .transaction::<String, CreateHouseholdPersistenceError, _>(async |conn| {
-            use public::household_members::dsl as members;
-            use public::households::dsl as households;
-            use public::members::dsl as people;
-
-            diesel::insert_into(households::households)
-                .values((
-                    households::id.eq(household_id),
-                    households::name.eq(decision.name.as_str()),
-                    households::revision.eq(1_i64),
-                    households::default_allocation_version.eq(1_i64),
-                    households::created_at.eq(now),
-                    households::updated_at.eq(now),
-                ))
-                .execute(&mut *conn)
-                .await?;
-
-            diesel::insert_into(members::household_members)
-                .values((
-                    members::household_id.eq(household_id),
-                    members::member_id.eq(actor_id),
-                    members::role.eq("OWNER"),
-                ))
-                .execute(&mut *conn)
-                .await?;
-
-            for member_name in &decision.member_names {
-                let member_id = Uuid::new_v4();
-                let subject = format!("invite:{member_id}");
-                diesel::insert_into(people::members)
-                    .values((
-                        people::id.eq(member_id),
-                        people::oidc_subject.eq(subject),
-                        people::display_name.eq(member_name.as_str()),
-                        people::created_at.eq(now),
-                    ))
-                    .execute(&mut *conn)
-                    .await?;
-                diesel::insert_into(members::household_members)
-                    .values((
-                        members::household_id.eq(household_id),
-                        members::member_id.eq(member_id),
-                    ))
-                    .execute(&mut *conn)
-                    .await?;
-            }
-
-            horse_postgres_common::insert_ui_change(
-                conn,
-                household_id,
-                household_id,
-                1_i64,
-                actor_id,
-                Utc::now(),
-                create_household::household_created_change(),
-            )
-            .await?;
-
-            Ok(household_id.to_string())
+    pooled
+        .transaction::<Uuid, CreateHouseholdPersistenceError, _>(async |conn| {
+            insert_household(conn, &decision).await
         })
         .await
+        .map(|id| id.to_string())
+}
+
+async fn insert_household(
+    conn: &mut crate::AsyncPgConnection,
+    decision: &CreateHouseholdDecision,
+) -> Result<Uuid, CreateHouseholdPersistenceError> {
+    let actor_id = decision.actor_id.value();
+    let household_id = Uuid::new_v4();
+    use public::household_members::dsl as members;
+    use public::households::dsl as households;
+    use public::members::dsl as people;
+
+    diesel::insert_into(households::households)
+        .values((
+            households::id.eq(household_id),
+            households::name.eq(decision.name.as_str()),
+            households::revision.eq(1_i64),
+            households::default_allocation_version.eq(1_i64),
+            households::created_at.eq(now),
+            households::updated_at.eq(now),
+        ))
+        .execute(&mut *conn)
+        .await?;
+
+    diesel::insert_into(members::household_members)
+        .values((
+            members::household_id.eq(household_id),
+            members::member_id.eq(actor_id),
+            members::role.eq("OWNER"),
+        ))
+        .execute(&mut *conn)
+        .await?;
+
+    for member_name in &decision.member_names {
+        let member_id = Uuid::new_v4();
+        let subject = format!("invite:{member_id}");
+        diesel::insert_into(people::members)
+            .values((
+                people::id.eq(member_id),
+                people::oidc_subject.eq(subject),
+                people::display_name.eq(member_name.as_str()),
+                people::created_at.eq(now),
+            ))
+            .execute(&mut *conn)
+            .await?;
+        diesel::insert_into(members::household_members)
+            .values((
+                members::household_id.eq(household_id),
+                members::member_id.eq(member_id),
+            ))
+            .execute(&mut *conn)
+            .await?;
+    }
+
+    horse_postgres_common::insert_ui_change(
+        conn,
+        household_id,
+        household_id,
+        1_i64,
+        actor_id,
+        Utc::now(),
+        create_household::household_created_change(),
+    )
+    .await?;
+
+    Ok(household_id)
+}
+
+#[derive(Debug)]
+pub enum McpCreateHouseholdError {
+    LoginRequired,
+    InvalidInput,
+    Conflict,
+    ReplayUnavailable,
+    Persistence(CreateHouseholdPersistenceError),
+}
+
+impl From<DieselError> for McpCreateHouseholdError {
+    fn from(error: DieselError) -> Self {
+        Self::Persistence(error.into())
+    }
+}
+
+impl From<CreateHouseholdPersistenceError> for McpCreateHouseholdError {
+    fn from(error: CreateHouseholdPersistenceError) -> Self {
+        Self::Persistence(error)
+    }
+}
+
+pub struct McpCreatedHousehold {
+    pub household_id: Uuid,
+    pub name: String,
+    pub created: bool,
+}
+
+#[derive(diesel::QueryableByName)]
+struct PreviousCreation {
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Uuid>)]
+    household_id: Option<Uuid>,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    requested_name: String,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    current_name: Option<String>,
+}
+
+pub async fn create_household_for_mcp(
+    pool: &PgPool,
+    oidc_subject: &str,
+    name: String,
+    idempotency_key: Uuid,
+) -> Result<McpCreatedHousehold, McpCreateHouseholdError> {
+    use diesel::sql_types::{Text, Uuid as SqlUuid};
+
+    if idempotency_key.is_nil() || oidc_subject.starts_with("invite:") {
+        return Err(McpCreateHouseholdError::InvalidInput);
+    }
+    let mut conn = pool
+        .get()
+        .await
+        .map_err(|error| CreateHouseholdPersistenceError::Pool(error.to_string()))?;
+    conn.transaction::<_, McpCreateHouseholdError, _>(async |conn| {
+        use public::members;
+
+        // 所属先がない利用者も作成できるため、本人の行をロックして同じ操作の再送と新規作成を直列化する。
+        let actor_id = members::table
+            .filter(members::oidc_subject.eq(oidc_subject))
+            .select(members::id)
+            .for_no_key_update()
+            .first::<Uuid>(conn)
+            .await
+            .optional()?
+            .ok_or(McpCreateHouseholdError::LoginRequired)?;
+        let decision = create_household::decide_create_household(CreateHouseholdCommand {
+            actor_id: actor_id.into(),
+            name,
+            member_names: Vec::new(),
+        })
+        .map_err(|_| McpCreateHouseholdError::InvalidInput)?;
+        let previous = diesel::sql_query(
+            "SELECT request.household_id, request.requested_name,
+                    CASE WHEN hm.member_id IS NOT NULL THEN h.name END AS current_name
+             FROM mcp_household_creation_requests request
+             LEFT JOIN households h ON h.id = request.household_id
+             LEFT JOIN household_members hm ON hm.household_id = h.id
+                  AND hm.member_id = request.actor_id AND hm.left_at IS NULL
+             WHERE request.actor_id = $1 AND request.idempotency_key = $2",
+        )
+        .bind::<SqlUuid, _>(actor_id)
+        .bind::<SqlUuid, _>(idempotency_key)
+        .get_result::<PreviousCreation>(conn)
+        .await
+        .optional()?;
+        if let Some(previous) = previous {
+            if previous.requested_name != decision.name.as_str() {
+                return Err(McpCreateHouseholdError::Conflict);
+            }
+            let (Some(household_id), Some(name)) = (previous.household_id, previous.current_name)
+            else {
+                return Err(McpCreateHouseholdError::ReplayUnavailable);
+            };
+            return Ok(McpCreatedHousehold {
+                household_id,
+                name,
+                created: false,
+            });
+        }
+        let household_id = insert_household(conn, &decision).await?;
+        diesel::sql_query(
+            "INSERT INTO mcp_household_creation_requests
+                (actor_id, idempotency_key, requested_name, household_id)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind::<SqlUuid, _>(actor_id)
+        .bind::<SqlUuid, _>(idempotency_key)
+        .bind::<Text, _>(decision.name.as_str())
+        .bind::<SqlUuid, _>(household_id)
+        .execute(conn)
+        .await?;
+        Ok(McpCreatedHousehold {
+            household_id,
+            name: decision.name.as_str().to_owned(),
+            created: true,
+        })
+    })
+    .await
 }
 
 #[derive(Debug, Clone)]

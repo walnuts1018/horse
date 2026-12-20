@@ -22,6 +22,7 @@ import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import { canConfirmPurchase, pendingPurchasesByAmount } from "../model/review-queue";
 import { ReviewBatch } from "./review-batch";
 import { ReviewEvidence } from "./review-evidence";
+import { ReviewImpactDialog } from "./review-impact-dialog";
 
 import "./purchase-review.css";
 
@@ -310,6 +311,19 @@ export function PurchaseReviewQueueView({
         onMore={deletedHasNext ? deletedLoadMore : undefined}
         loadingMore={deletedLoadingMore}
       />
+      <div className="review-queue-state">
+        {active && <output>未確認 {remaining}件</output>}
+        <ReviewImpactDialog householdId={household.id} />
+        {active && (
+          <ReviewBatch
+            household={household}
+            purchases={pending}
+            disabled={Boolean(refreshError) || dirty || undoBusy || queueBusy || awaitingSave}
+            onConflict={refresh}
+            onApplied={(rows) => markHandled(rows, `${rows.length}件を確定しました`)}
+          />
+        )}
+      </div>
       {!active ? (
         <h2 ref={heading} tabIndex={-1}>
           {refreshError
@@ -320,16 +334,6 @@ export function PurchaseReviewQueueView({
         </h2>
       ) : (
         <>
-          <div className="review-queue-state">
-            <output>未確認 {remaining}件</output>
-            <ReviewBatch
-              household={household}
-              purchases={pending}
-              disabled={Boolean(refreshError) || dirty || undoBusy || queueBusy || awaitingSave}
-              onConflict={refresh}
-              onApplied={(rows) => markHandled(rows, `${rows.length}件を確定しました`)}
-            />
-          </div>
           <article className="review-card panel" aria-labelledby={transactionTitleId}>
             <header className="review-card-heading">
               <div>

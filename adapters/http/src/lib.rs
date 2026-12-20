@@ -178,6 +178,12 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             get(merchant_aliases::spending),
         )
         .route(
+            "/purchases/pending-summary/{household}",
+            post(mcp::pending_review_reads::web_summary)
+                .layer::<_, Infallible>(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024)),
+        )
+        .route(
             "/purchases/duplicate-candidates/{household}",
             post(purchase_duplicate_candidates::web)
                 .layer::<_, Infallible>(same_origin.clone())

@@ -36,6 +36,8 @@ mod evidence_memos;
 mod file_credentials;
 #[path = "mcp_gateway.rs"]
 pub(crate) mod gateway;
+#[path = "mcp_household_creation.rs"]
+mod household_creation;
 #[path = "mcp_jwt_assertion.rs"]
 mod jwt_assertion;
 #[path = "mcp_management_tools.rs"]
@@ -45,7 +47,7 @@ pub(crate) mod observation_tools;
 #[path = "mcp_pending_purchase_tool.rs"]
 mod pending_purchase_tool;
 #[path = "mcp_pending_review_reads.rs"]
-mod pending_review_reads;
+pub(crate) mod pending_review_reads;
 #[path = "mcp_purchase_merge_tools.rs"]
 pub(crate) mod purchase_merge_tools;
 #[path = "mcp_purchase_values.rs"]
@@ -131,6 +133,20 @@ impl ServerHandler for Horse {
                 actor,
                 &households.0,
                 &request.name,
+                request.arguments,
+            )
+            .await?
+            .into());
+        }
+        if request.name == household_creation::NAME {
+            let actor = parts
+                .extensions
+                .get::<VerifiedMcpActor>()
+                .ok_or_else(|| ErrorData::internal_error("Verified actor unavailable", None))?;
+            return Ok(household_creation::execute(
+                &self.pool,
+                &self.public_origin,
+                actor,
                 request.arguments,
             )
             .await?
@@ -376,6 +392,7 @@ fn registered_tools() -> impl Iterator<Item = Tool> {
         .filter(|tool| tool.name != observation_tools::LIST_NAME)
         .map(mcp_tool)
         .chain(pending_purchase_tool::tools())
+        .chain(std::iter::once(household_creation::tool()))
         .chain(evidence_memos::tools())
         .chain(document_deletions::tools())
         .chain(

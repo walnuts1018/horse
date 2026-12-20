@@ -146,5 +146,34 @@ async fn purchase_id_round_trips_between_mcp_tools_and_replays() {
     .await;
     assert_eq!(denied.status(), axum::http::StatusCode::NOT_FOUND);
 
+    let filters =
+        || json!({"merchant": "Shop", "minimum_amount_yen": -100, "maximum_amount_yen": 500});
+    let mut mcp_page = read(
+        ReadParameters::Pending,
+        json!({"household_id": household_id, "filters": filters()}),
+    )
+    .await;
+    assert_eq!(mcp_page["purchases"][0]["purchase_id"], purchase_id);
+    let object = mcp_page.as_object_mut().unwrap();
+    object.remove("purchases");
+    object.remove("has_more");
+    object.remove("next_cursor");
+    let summary = crate::mcp::pending_review_reads::summary(
+        &pool,
+        household_id,
+        households[0].actor_id,
+        serde_json::from_value(filters()).unwrap(),
+    )
+    .await;
+    assert_eq!(summary.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(summary.into_body(), 8192)
+        .await
+        .unwrap();
+    let web: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(web, mcp_page);
+    assert_eq!(web["count"], 1);
+    assert_eq!(web["total_yen"], 500);
+    assert_eq!(web["unknown_payer_yen"], 500);
+
     postgres.terminate().await.unwrap();
 }

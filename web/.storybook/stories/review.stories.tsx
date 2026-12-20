@@ -433,3 +433,50 @@ export const ExcludeStatementLine: Story = {
     await expect(canvas.queryByRole("button", { name: "照合・紐付け" })).not.toBeInTheDocument();
   },
 };
+
+export const FilterPendingImpact: Story = {
+  name: "絞り込んだ未確認全件の精算影響",
+  globals: { viewport: { value: "mobile", isRotated: false } },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: householdGraphql,
+      http: async (request) => {
+        if (new URL(request.url).pathname !== `/purchases/pending-summary/${storyHousehold.id}`)
+          return undefined;
+        const criteria: unknown = await request.json();
+        if (
+          request.method !== "POST" ||
+          !isRecord(criteria) ||
+          criteria.merchant !== "中央市場" ||
+          criteria.source_kind !== "card" ||
+          criteria.minimum_amount_yen !== 1000
+        ) {
+          return new Response(null, { status: 400 });
+        }
+        return Response.json({
+          count: 22,
+          total_yen: 42000,
+          unknown_payer_yen: 500,
+          missing_burden_count: 3,
+          known_payer_effect: {
+            members: [{ member_id: storyViewerId, member_name: "太郎", net_yen: 22000 }],
+            shared_carry_yen: -800,
+          },
+        });
+      },
+    }),
+  play: async ({ canvas, canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "精算影響を確認" }));
+    const dialog = within(await page.findByRole("dialog", { name: "未確認の精算影響" }));
+    await userEvent.type(dialog.getByLabelText("店名"), "中央市場");
+    await userEvent.selectOptions(dialog.getByLabelText("入力元"), "card");
+    await userEvent.type(dialog.getByLabelText("下限額(円)"), "1000");
+    await userEvent.click(dialog.getByRole("button", { name: "一致する全件を計算" }));
+    const summary = within(await dialog.findByRole("region", { name: "精算影響の計算結果" }));
+    await expect(summary.getByText(/22件/)).toBeVisible();
+    await expect(summary.getByText("太郎")).toBeVisible();
+    await expect(summary.getByText("支払い元未確認の金額")).toBeVisible();
+    await expect(summary.getByText("3件")).toBeVisible();
+  },
+};

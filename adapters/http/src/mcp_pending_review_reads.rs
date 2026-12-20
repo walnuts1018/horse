@@ -1,9 +1,17 @@
 use std::collections::BTreeMap;
 
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use bookkeeping_application::actual_settlement::ActualSettlement;
 use chrono::{DateTime, Utc};
 use cross_context_postgres::{
-    pending_settlement::{PendingFilters as PendingQuery, pending_rows, pending_totals},
+    pending_settlement::{
+        PendingFilters as PendingQuery, PendingRow, PendingTotals, pending_rows, pending_totals,
+    },
     settlement_query::live_outstanding,
 };
 use diesel::{
@@ -19,10 +27,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{HouseholdContext, read_contract::input_error};
+use crate::{ApiState, SessionPrincipal, decode_relay_uuid, with_no_store};
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PendingFilters {
+pub(crate) struct PendingFilters {
     pub merchant: Option<String>,
     pub source_kind: Option<SourceKind>,
     pub reason: Option<PendingReason>,
@@ -32,7 +41,7 @@ pub(super) struct PendingFilters {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum SourceKind {
+pub(crate) enum SourceKind {
     Receipt,
     Order,
     Email,
@@ -54,7 +63,7 @@ impl SourceKind {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum PendingReason {
+pub(crate) enum PendingReason {
     UnknownPayer,
     MissingBurden,
     NeedsReview,
@@ -107,6 +116,8 @@ enum ReadError {
     Database(diesel::result::Error),
     Unauthorized,
     InvalidCursor,
+    InvalidFilters,
+    Unavailable,
     Amount,
 }
 
@@ -124,6 +135,9 @@ fn error(reason: ReadError) -> ErrorData {
             "Use a cursor from the same pending review filters.",
         ),
         ReadError::Unauthorized => ErrorData::invalid_params("Household is not available.", None),
+        ReadError::InvalidFilters => {
+            ErrorData::invalid_params("Check the shop and amount filters.", None)
+        }
         ReadError::Database(error) => {
             tracing::warn!(%error, "Failed to read MCP review amounts");
             ErrorData::internal_error("Review amounts could not be loaded.", None)
@@ -131,37 +145,56 @@ fn error(reason: ReadError) -> ErrorData {
         ReadError::Amount => {
             ErrorData::internal_error("Review amounts could not be calculated.", None)
         }
+        ReadError::Unavailable => ErrorData::internal_error("The database is unavailable.", None),
     }
 }
 
 async fn ensure_membership(
     conn: &mut AsyncPgConnection,
-    household: &HouseholdContext,
+    household_id: Uuid,
+    actor_id: Uuid,
 ) -> Result<(), ReadError> {
     use diesel::OptionalExtension;
     let row = sql_query(
         "SELECT member_id AS actor_id FROM household_members
         WHERE household_id = $1 AND member_id = $2 AND left_at IS NULL",
     )
-    .bind::<SqlUuid, _>(household.household_id)
-    .bind::<SqlUuid, _>(household.actor_id)
+    .bind::<SqlUuid, _>(household_id)
+    .bind::<SqlUuid, _>(actor_id)
     .get_result::<Permission>(conn)
     .await
     .optional()?;
-    if row.is_some_and(|r| r.actor_id == household.actor_id) {
+    if row.is_some_and(|r| r.actor_id == actor_id) {
         Ok(())
     } else {
         Err(ReadError::Unauthorized)
     }
 }
 
-pub(super) async fn list_pending(
+struct PendingSnapshot {
+    rows: Vec<PendingRow>,
+    totals: PendingTotals,
+    names: BTreeMap<String, String>,
+}
+
+impl PendingSnapshot {
+    fn summary(&self) -> Value {
+        json!({
+            "count": self.rows.len(),
+            "total_yen": self.totals.total_yen,
+            "known_payer_effect": actuals_json(&self.totals.known, &self.names),
+            "unknown_payer_yen": self.totals.unknown,
+            "missing_burden_count": self.totals.missing,
+        })
+    }
+}
+
+async fn snapshot(
     pool: &PgPool,
-    household: &HouseholdContext,
+    household_id: Uuid,
+    actor_id: Uuid,
     filters: PendingFilters,
-    first: usize,
-    after: Option<Uuid>,
-) -> Result<Value, ErrorData> {
+) -> Result<PendingSnapshot, ReadError> {
     if filters
         .merchant
         .as_ref()
@@ -171,51 +204,98 @@ pub(super) async fn list_pending(
             .zip(filters.maximum_amount_yen)
             .is_some_and(|(min, max)| min > max)
     {
-        return Err(ErrorData::invalid_params(
-            "Check the shop and amount filters.",
-            None,
-        ));
+        return Err(ReadError::InvalidFilters);
     }
-
-    let mut conn = pool
-        .get()
+    let mut conn = pool.get().await.map_err(|_| ReadError::Unavailable)?;
+    conn.build_transaction()
+        .repeatable_read()
+        .read_only()
+        .run(async |conn| {
+            ensure_membership(conn, household_id, actor_id).await?;
+            let query = PendingQuery {
+                merchant: filters.merchant.as_deref(),
+                source_kind: filters.source_kind.map(SourceKind::as_str),
+                reason: filters.reason.map(PendingReason::as_str),
+                minimum_amount_yen: filters.minimum_amount_yen,
+                maximum_amount_yen: filters.maximum_amount_yen,
+            };
+            let rows = pending_rows(conn, household_id, &query, None).await?;
+            let totals = pending_totals(&rows).map_err(|_| ReadError::Amount)?;
+            let names = names(conn, household_id).await?;
+            Ok(PendingSnapshot {
+                rows,
+                totals,
+                names,
+            })
+        })
         .await
-        .map_err(|_| ErrorData::internal_error("The database is unavailable.", None))?;
-    conn.build_transaction().repeatable_read().read_only().run(async |conn| {
-        ensure_membership(conn, household).await?;
-        let query = PendingQuery {
-            merchant: filters.merchant.as_deref(),
-            source_kind: filters.source_kind.map(SourceKind::as_str),
-            reason: filters.reason.map(PendingReason::as_str),
-            minimum_amount_yen: filters.minimum_amount_yen,
-            maximum_amount_yen: filters.maximum_amount_yen,
-        };
-        let rows = pending_rows(conn, household.household_id, &query, None).await?;
-        let totals = pending_totals(&rows).map_err(|_| ReadError::Amount)?;
-        let start = if let Some(after) = after {
-            rows.iter().position(|row| row.purchase_id == after).ok_or(ReadError::InvalidCursor)? + 1
-        } else { 0 };
-        let has_more = rows.len() > start + first;
-        let next_cursor = has_more.then(|| rows[start + first - 1].purchase_id);
-        let names = names(conn, household.household_id).await?;
-        Ok(json!({
-            "count": rows.len(),
-            "total_yen": totals.total_yen,
-            "known_payer_effect": actuals_json(&totals.known, &names),
-            "unknown_payer_yen": totals.unknown,
-            "missing_burden_count": totals.missing,
-            "has_more": has_more,
-            "next_cursor": next_cursor,
-            "purchases": rows.iter().skip(start).take(first).map(|row| json!({
-                "purchase_id": encode(NodeKind::Purchase, row.purchase_id).as_str(),
-                "revision": row.revision, "merchant": row.merchant,
-                "occurred_at": row.occurred_at, "amount_yen": row.amount_yen,
-                "reason": row.reason, "source_kinds": row.sources,
-                "item_count": row.item_count, "uncategorized_item_count": row.uncategorized_item_count,
-                "has_missing_burden": row.has_missing_burden,
-            })).collect::<Vec<_>>(),
-        }))
-    }).await.map_err(error)
+}
+
+pub(super) async fn list_pending(
+    pool: &PgPool,
+    household: &HouseholdContext,
+    filters: PendingFilters,
+    first: usize,
+    after: Option<Uuid>,
+) -> Result<Value, ErrorData> {
+    let data = snapshot(pool, household.household_id, household.actor_id, filters)
+        .await
+        .map_err(error)?;
+    let rows = &data.rows;
+    let start = if let Some(after) = after {
+        rows.iter()
+            .position(|row| row.purchase_id == after)
+            .ok_or_else(|| error(ReadError::InvalidCursor))?
+            + 1
+    } else {
+        0
+    };
+    let has_more = rows.len() > start + first;
+    let next_cursor = has_more.then(|| rows[start + first - 1].purchase_id);
+    let mut response = data.summary();
+    response["has_more"] = json!(has_more);
+    response["next_cursor"] = json!(next_cursor);
+    response["purchases"] = json!(rows.iter().skip(start).take(first).map(|row| json!({
+        "purchase_id": encode(NodeKind::Purchase, row.purchase_id).as_str(),
+        "revision": row.revision, "merchant": row.merchant,
+        "occurred_at": row.occurred_at, "amount_yen": row.amount_yen,
+        "reason": row.reason, "source_kinds": row.sources,
+        "item_count": row.item_count, "uncategorized_item_count": row.uncategorized_item_count,
+        "has_missing_burden": row.has_missing_burden,
+    })).collect::<Vec<_>>());
+    Ok(response)
+}
+
+pub(crate) async fn web_summary(
+    State(state): State<ApiState>,
+    Path(raw_household_id): Path<String>,
+    SessionPrincipal(actor): SessionPrincipal,
+    Json(filters): Json<PendingFilters>,
+) -> Response {
+    let Some(household_id) = decode_relay_uuid(&raw_household_id, "Household") else {
+        return with_no_store(StatusCode::NOT_FOUND.into_response());
+    };
+    with_no_store(summary(&state.pool, household_id, actor.member_id, filters).await)
+}
+
+pub(crate) async fn summary(
+    pool: &PgPool,
+    household_id: Uuid,
+    member_id: Uuid,
+    filters: PendingFilters,
+) -> Response {
+    match snapshot(pool, household_id, member_id, filters).await {
+        Ok(data) => Json(data.summary()).into_response(),
+        Err(ReadError::Unauthorized) => StatusCode::NOT_FOUND.into_response(),
+        Err(ReadError::InvalidFilters) => StatusCode::BAD_REQUEST.into_response(),
+        Err(ReadError::Database(error)) => {
+            tracing::warn!(%error, "Failed to read filtered pending settlement");
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+        Err(ReadError::InvalidCursor | ReadError::Amount | ReadError::Unavailable) => {
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+    }
 }
 
 pub(super) async fn get_settlement(
@@ -227,7 +307,7 @@ pub(super) async fn get_settlement(
         .await
         .map_err(|_| ErrorData::internal_error("The database is unavailable.", None))?;
     conn.build_transaction().repeatable_read().read_only().run(async |conn| {
-        ensure_membership(conn, household).await?;
+        ensure_membership(conn, household.household_id, household.actor_id).await?;
         let as_of = Utc::now();
         let confirmed = live_outstanding(conn, household.household_id, as_of).await
             .map_err(|reason| {
