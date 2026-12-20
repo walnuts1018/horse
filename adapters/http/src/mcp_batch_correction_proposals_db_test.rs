@@ -773,6 +773,73 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
             .unwrap(),
         frozen_settlement
     );
+    let before = baseline().await;
+    let replacement_total = before.total_yen + 125;
+    let adjustment = send(&json!({
+        "household_id":household_id,"idempotency_key":"record-effective-amount-and-payer",
+        "corrections":[{
+            "purchase_id":adjusted_purchase,"expected_revision":before.revision,
+            "effective_adjustment":true,"replacement_total_yen":replacement_total,
+            "payer":{"kind":"member","member_id":other},
+            "reason":"Correct the recorded total and payer",
+        }]
+    }))
+    .await
+    .unwrap()
+    .structured_content
+    .unwrap();
+    assert_eq!(adjustment["applied"], false);
+    let mut approval = json!({
+        "household_id":household_id,"proposal_ids":[adjustment["proposals"][0]["proposal_id"]],
+    });
+    let preview = invoke("preview_purchase_correction_proposals", approval.clone()).await;
+    assert!(preview["preview_id"].is_string(), "{preview}");
+    assert_eq!(preview["changes"][0]["before_yen"], before.total_yen);
+    assert_eq!(preview["changes"][0]["after_yen"], replacement_total);
+    assert_eq!(
+        preview["changes"][0]["proposed"]["effectivePayerBefore"],
+        json!({"kind":"SHARED"})
+    );
+    assert_eq!(
+        preview["changes"][0]["proposed"]["effectivePayerAfter"],
+        json!({"kind":"MEMBER","memberId":other,"displayName":"Other"})
+    );
+    assert_ne!(preview["settlement_before"], preview["settlement_after"]);
+    assert_eq!(baseline().await.revision, before.revision);
+    approval["preview_id"] = preview["preview_id"].clone();
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", approval).await,
+        preview
+    );
+
+    let after_adjustment = baseline().await;
+    assert_eq!(after_adjustment.revision, before.revision + 1);
+    assert_eq!(after_adjustment.total_yen, replacement_total);
+    assert_eq!(
+        after_adjustment.payer,
+        bookkeeping_domain::purchase_payer::PurchasePayer::Member(other)
+    );
+    assert_eq!(
+        after_adjustment.member_amounts,
+        std::collections::BTreeMap::from([(other, replacement_total)])
+    );
+    let unchanged_item_amount = purchase_items::table
+        .find(Uuid::from_u128(0x15))
+        .select(purchase_items::amount_yen)
+        .first::<i64>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(unchanged_item_amount, 900);
+    let count = sql_query(
+        "SELECT count(*) AS count FROM recorded_purchase_adjustments WHERE purchase_id = $1",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(adjusted_purchase)
+    .get_result::<Count>(&mut *conn)
+    .await
+    .unwrap()
+    .count;
+    assert_eq!(count, history + 2);
+
     drop(conn);
     postgres.terminate().await.unwrap();
 }

@@ -1,6 +1,11 @@
 use async_graphql::{InputType, Request, ScalarType, Variables};
+use bookkeeping_application::workflow_failure::WorkflowFailure;
+use bookkeeping_domain::purchase_payer::PurchasePayer;
 use bookkeeping_postgres::monthly_spending_query::validate_monthly_spending_period;
-use cross_context_postgres::create_purchase_workflow::find_mcp_purchase_registration;
+use cross_context_postgres::{
+    create_purchase_workflow::find_mcp_purchase_registration,
+    recorded_purchase_adjustment::read_recorded_purchase_baseline,
+};
 use horse_graphql_api::{
     Actor, Schema, encode_household_id,
     node_id::{NodeKind, decode, encode},
@@ -70,7 +75,7 @@ pub(super) const READ_TOOLS: [ReadTool; 10] = [
     },
     ReadTool {
         name: "get_purchase",
-        description: "Recommended: set response_format to snake_case to read a purchase by purchase_id. Set include_memo:true to read its own memo and revision, not evidence memos. You can also recover the ID of your own MCP purchase by the original idempotency_key after an ambiguous failure. A not_found registration does not prove the original request is no longer in progress.",
+        description: "Recommended: set response_format to snake_case to read a purchase by purchase_id. Set include_memo:true to read its own memo and revision, not evidence memos. Set include_adjustment_baseline:true for current effective payer, total and burden on a confirmed purchase before proposing an adjustment. You can also recover the ID of your own MCP purchase by the original idempotency_key after an ambiguous failure. A not_found registration does not prove the original request is no longer in progress.",
         parameters: ReadParameters::Purchase,
     },
     ReadTool {
@@ -143,6 +148,7 @@ impl ReadParameters {
                     "response_format": response_format,
                     "purchase_id": { "type": "string", "maxLength": 100, "description": "Purchase ID returned by create_purchase or search_purchases. Do not supply idempotency_key as well." },
                     "include_memo": {"type":"boolean","default":false,"description":"Include the purchase's own memo and revision. Requires purchase_id."},
+                    "include_adjustment_baseline": {"type":"boolean","default":false,"description":"For a confirmed purchase, include the current total, payer and member burden after prior adjustments. Requires purchase_id."},
                     "idempotency_key": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Exact idempotency_key originally supplied to create_purchase, when its resulting purchase_id is unknown." },
                 }),
                 json!(["household_id"]),
@@ -317,6 +323,8 @@ struct PurchaseArguments {
     idempotency_key: Option<String>,
     #[serde(default)]
     include_memo: bool,
+    #[serde(default)]
+    include_adjustment_baseline: bool,
     #[serde(default)]
     response_format: ResponseFormat,
 }
@@ -778,6 +786,13 @@ pub(super) async fn execute(
                     "Provide purchase_id to read the purchase memo.",
                 ));
             }
+            if args.include_adjustment_baseline && args.purchase_id.is_none() {
+                return Err(input_error(
+                    "include_adjustment_baseline",
+                    "requires_purchase_id",
+                    "Provide purchase_id to read the effective adjustment baseline.",
+                ));
+            }
             let input_ids = (args.purchase_id.as_deref(), args.idempotency_key.as_deref());
             let requested_purchase_id = match input_ids {
                 (Some(id), None) if !id.is_empty() && id.len() <= 100 => id,
@@ -842,7 +857,12 @@ pub(super) async fn execute(
                 let context = store::purchase_context(pool, entry, &[id]).await?;
                 attach_purchase_context(&mut result, &context[id.to_string()]);
             }
+            let revision = result["revision"].as_i64();
             let mut response = args.response_format.purchase(result)?;
+            if args.include_adjustment_baseline {
+                response["adjustment_baseline"] =
+                    adjustment_baseline(pool, entry.actor_id, visible_id, revision).await?;
+            }
             if args.include_memo {
                 response["purchase_memo"] = crate::purchase_memo::mcp_read(
                     pool,
@@ -1102,6 +1122,49 @@ fn page_limit(first: Option<u8>, cursor: Option<&str>) -> Result<u8, ErrorData> 
         ));
     }
     Ok(first)
+}
+
+async fn adjustment_baseline(
+    pool: &PgPool,
+    actor: Uuid,
+    purchase: Uuid,
+    revision: Option<i64>,
+) -> Result<Value, ErrorData> {
+    let row = read_recorded_purchase_baseline(pool, actor, purchase)
+        .await
+        .map_err(|error| match error {
+            WorkflowFailure::Infrastructure(_) => {
+                ErrorData::internal_error("The effective adjustment baseline could not be loaded.", None)
+            }
+            _ => input_error(
+                "include_adjustment_baseline",
+                "no_adjustment_baseline",
+                "Only supported confirmed purchases with a known payer have an adjustment baseline.",
+            ),
+        })?;
+    if revision != Some(row.revision) {
+        return Err(input_error(
+            "purchase_id",
+            "stale",
+            "The purchase has changed. Reload it before proposing an adjustment.",
+        ));
+    }
+    let payer = match row.payer {
+        PurchasePayer::Member(id) => {
+            json!({"kind":"member","member_id":encode(NodeKind::Member, id).as_str()})
+        }
+        PurchasePayer::Shared => json!({"kind":"shared"}),
+        PurchasePayer::Unknown => json!({"kind":"unknown"}),
+    };
+    Ok(json!({
+        "revision": row.revision,
+        "total_yen": row.total_yen,
+        "payer": payer,
+        "member_amounts": row.member_amounts.into_iter().map(|(id, amount)| json!({
+            "member_id": encode(NodeKind::Member, id).as_str(),
+            "amount_yen": amount,
+        })).collect::<Vec<_>>(),
+    }))
 }
 
 async fn query(

@@ -182,47 +182,36 @@ async fn correct(
         return Err(conflict());
     }
 
-    let (current_payer, current_members, current_total) =
+    let (payer, members, total) =
         effective_balances(conn, household, purchase, initial_payer).await?;
-    let selected_payer = input.payer.unwrap_or(current_payer);
-    let _ = payer_key(selected_payer)?;
-    if let Some(PurchasePayer::Member(member_id)) = input.payer
-        && household_postgres::household_access::active_member_role(conn, household, member_id)
-            .await?
-            .is_none()
-    {
-        return Err(invalid());
-    }
-    let corrected_members =
-        replacement_shares(conn, &input, current_total, &current_members).await?;
-    if current_total == input.replacement_total_yen
-        && current_members == corrected_members
-        && (current_total == 0 || current_payer == selected_payer)
-    {
-        return Err(invalid());
-    }
-    let adjustment = AdjustmentContext {
+    let planned = plan_effective_change(
+        conn,
         household,
         purchase,
-        actor,
-        operation_id,
-        occurred_at: now,
-        reason,
-    };
-    apply_adjustment(
+        Amounts {
+            payer,
+            members,
+            total,
+        },
+        AdjustmentTarget {
+            total: Some(input.replacement_total_yen),
+            payer: input.payer,
+            weights: input.member_weights,
+        },
+    )
+    .await?;
+    apply_recorded_adjustment(
         conn,
-        &adjustment,
-        purchase_record.0,
-        Amounts {
-            payer: current_payer,
-            total: current_total,
-            members: current_members,
+        AdjustmentApproval {
+            household,
+            purchase,
+            actor,
+            proposal: operation_id,
+            revision: purchase_record.0,
+            now,
+            reason,
         },
-        Amounts {
-            payer: selected_payer,
-            total: input.replacement_total_yen,
-            members: corrected_members,
-        },
+        planned,
     )
     .await?;
     Ok(operation_id)
@@ -307,22 +296,45 @@ pub(crate) struct BurdenWeight {
     weight: i32,
 }
 
-pub(crate) fn burden_patch(
-    proposed: &serde_json::Value,
-) -> Option<Result<Vec<BurdenWeight>, serde_json::Error>> {
-    proposed
-        .get("mcpBurdenPatch")
-        .map(|patch| serde_json::from_value(patch.clone()))
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct EffectiveAdjustment {
+    replacement_total_yen: Option<i64>,
+    payer: Option<AdjustmentPayer>,
+    #[serde(default)]
+    member_weights: Vec<BurdenWeight>,
 }
 
-pub(crate) struct BurdenAdjustment {
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum AdjustmentPayer {
+    Member { member_id: Uuid },
+    Shared,
+}
+
+pub(crate) enum ProposedAdjustment {
+    Burden(Vec<BurdenWeight>),
+    Effective(EffectiveAdjustment),
+}
+
+pub(crate) fn adjustment_patch(
+    proposed: &serde_json::Value,
+) -> Option<Result<ProposedAdjustment, serde_json::Error>> {
+    if let Some(patch) = proposed.get("mcpAdjustmentPatch") {
+        return Some(serde_json::from_value(patch.clone()).map(ProposedAdjustment::Effective));
+    }
+    proposed
+        .get("mcpBurdenPatch")
+        .map(|patch| serde_json::from_value(patch.clone()).map(ProposedAdjustment::Burden))
+}
+pub(crate) struct RecordedAdjustment {
     before: Amounts,
     after: Amounts,
 }
 
-impl BurdenAdjustment {
-    pub(crate) fn total(&self) -> i64 {
-        self.before.total
+impl RecordedAdjustment {
+    pub(crate) fn totals(&self) -> (i64, i64) {
+        (self.before.total, self.after.total)
     }
 
     pub(crate) fn display(
@@ -336,7 +348,20 @@ impl BurdenAdjustment {
             .keys()
             .chain(self.after.members.keys())
             .collect::<std::collections::BTreeSet<_>>();
+
         let mut result = proposed.clone();
+        if proposed.get("mcpAdjustmentPatch").is_some() {
+            let display_payer = |payer: PurchasePayer| match payer {
+                PurchasePayer::Member(id) => {
+                    let id = id.to_string();
+                    serde_json::json!({"kind":"MEMBER","memberId":id,"displayName":names.get(&id)})
+                }
+                PurchasePayer::Shared => serde_json::json!({"kind":"SHARED"}),
+                PurchasePayer::Unknown => serde_json::json!({"kind":"UNKNOWN"}),
+            };
+            result["effectivePayerBefore"] = display_payer(self.before.payer);
+            result["effectivePayerAfter"] = display_payer(self.after.payer);
+        }
         result["effectiveBurdenChanges"] = serde_json::json!(
             members
                 .into_iter()
@@ -355,57 +380,118 @@ impl BurdenAdjustment {
     }
 }
 
-pub(crate) async fn plan_burden_adjustment(
+struct AdjustmentTarget {
+    total: Option<i64>,
+    payer: Option<PurchasePayer>,
+    weights: Vec<(Uuid, i32)>,
+}
+
+pub(crate) async fn plan_proposed_adjustment(
     conn: &mut AsyncPgConnection,
     household: Uuid,
     purchase: Uuid,
     purchased_at: DateTime<Utc>,
     now: DateTime<Utc>,
-    weights: &[BurdenWeight],
-) -> Result<BurdenAdjustment, TxError> {
-    if !(1..=100).contains(&weights.len())
-        || purchased_at >= now
-        || is_period_frozen(conn, household, adjustment_period(now)?).await?
-    {
+    patch: ProposedAdjustment,
+) -> Result<RecordedAdjustment, TxError> {
+    if purchased_at > now || is_period_frozen(conn, household, adjustment_period(now)?).await? {
         return Err(conflict());
     }
     let original = load_purchase_payer(conn, household, purchase)
         .await?
         .ok_or_else(not_found)?;
     let (payer, members, total) = effective_balances(conn, household, purchase, original).await?;
-    if total == 0 || !(-MAX_YEN..=MAX_YEN).contains(&total) {
-        return Err(invalid());
-    }
-    let corrected = explicit_shares(
+    let target = match patch {
+        ProposedAdjustment::Burden(weights) => {
+            if !(1..=100).contains(&weights.len()) || purchased_at == now {
+                return Err(conflict());
+            }
+            if total == 0 {
+                return Err(invalid());
+            }
+            AdjustmentTarget {
+                total: Some(total),
+                payer: None,
+                weights: weights
+                    .into_iter()
+                    .map(|weight| (weight.member_id, weight.weight))
+                    .collect(),
+            }
+        }
+        ProposedAdjustment::Effective(patch) => {
+            if patch.member_weights.len() > 100 {
+                return Err(invalid());
+            }
+            AdjustmentTarget {
+                total: patch.replacement_total_yen,
+                payer: patch.payer.map(|payer| match payer {
+                    AdjustmentPayer::Member { member_id } => PurchasePayer::Member(member_id),
+                    AdjustmentPayer::Shared => PurchasePayer::Shared,
+                }),
+                weights: patch
+                    .member_weights
+                    .into_iter()
+                    .map(|weight| (weight.member_id, weight.weight))
+                    .collect(),
+            }
+        }
+    };
+    plan_effective_change(
         conn,
         household,
-        total,
-        weights
-            .iter()
-            .map(|weight| (weight.member_id, weight.weight)),
-    )
-    .await?;
-    if corrected == members {
-        return Err(invalid());
-    }
-    Ok(BurdenAdjustment {
-        before: Amounts {
+        purchase,
+        Amounts {
             payer,
             members,
             total,
         },
+        target,
+    )
+    .await
+}
+
+async fn plan_effective_change(
+    conn: &mut AsyncPgConnection,
+    household: Uuid,
+    purchase: Uuid,
+    current: Amounts,
+    target: AdjustmentTarget,
+) -> Result<RecordedAdjustment, TxError> {
+    let total = target.total.unwrap_or(current.total);
+    if !(-MAX_YEN..=MAX_YEN).contains(&total) {
+        return Err(invalid());
+    }
+    let payer = target.payer.unwrap_or(current.payer);
+    let _ = payer_key(payer)?;
+    if let Some(PurchasePayer::Member(member_id)) = target.payer
+        && household_postgres::household_access::active_member_role(conn, household, member_id)
+            .await?
+            .is_none()
+    {
+        return Err(invalid());
+    }
+    let members =
+        replacement_shares(conn, household, purchase, total, target.weights, &current).await?;
+    if total == current.total
+        && members == current.members
+        && (total == 0 || payer == current.payer)
+    {
+        return Err(invalid());
+    }
+    Ok(RecordedAdjustment {
+        before: current,
         after: Amounts {
             payer,
-            members: corrected,
+            members,
             total,
         },
     })
 }
 
-pub(crate) async fn apply_burden_adjustment(
+pub(crate) async fn apply_recorded_adjustment(
     conn: &mut AsyncPgConnection,
-    approval: BurdenApproval<'_>,
-    planned: BurdenAdjustment,
+    approval: AdjustmentApproval<'_>,
+    planned: RecordedAdjustment,
 ) -> Result<(), TxError> {
     let context = AdjustmentContext {
         household: approval.household,
@@ -425,7 +511,7 @@ pub(crate) async fn apply_burden_adjustment(
     .await
 }
 
-pub(crate) struct BurdenApproval<'a> {
+pub(crate) struct AdjustmentApproval<'a> {
     pub(crate) household: Uuid,
     pub(crate) purchase: Uuid,
     pub(crate) actor: Uuid,
@@ -511,34 +597,30 @@ async fn effective_balances(
 
 async fn replacement_shares(
     conn: &mut AsyncPgConnection,
-    input: &CorrectRecordedPurchase,
-    current_total: i64,
-    current: &MoneyByMember,
+    household: Uuid,
+    purchase: Uuid,
+    replacement: i64,
+    weights: Vec<(Uuid, i32)>,
+    current: &Amounts,
 ) -> Result<MoneyByMember, TxError> {
-    let replacement = input.replacement_total_yen;
     if replacement == 0 {
         return Ok(MoneyByMember::new());
     }
-    if !input.member_weights.is_empty() {
-        return explicit_shares(
-            conn,
-            input.household_id,
-            replacement,
-            input.member_weights.iter().copied(),
-        )
-        .await;
+    if !weights.is_empty() {
+        return explicit_shares(conn, household, replacement, weights).await;
     }
-    if current_total != 0 {
-        return scale_signed_shares(current_total, replacement, current).ok_or_else(invalid);
+    if current.total != 0 {
+        return scale_signed_shares(current.total, replacement, &current.members)
+            .ok_or_else(invalid);
     }
 
     let weights = default_weights::table
-        .filter(default_weights::household_id.eq(input.household_id))
-        .filter(default_weights::purchase_id.eq(input.purchase_id))
+        .filter(default_weights::household_id.eq(household))
+        .filter(default_weights::purchase_id.eq(purchase))
         .select((default_weights::member_id, default_weights::weight))
         .load::<(Uuid, i32)>(conn)
         .await?;
-    allocate_shares(replacement, weights, current.clone())
+    allocate_shares(replacement, weights, current.members.clone())
 }
 
 async fn explicit_shares(

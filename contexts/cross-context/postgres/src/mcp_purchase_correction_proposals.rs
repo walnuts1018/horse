@@ -17,7 +17,9 @@ use crate::{
     purchase_correction_approvals::{
         CorrectionBlock, eligible, replacement_block, selective_patch,
     },
-    recorded_purchase_adjustment::{burden_patch, plan_burden_adjustment},
+    recorded_purchase_adjustment::{
+        ProposedAdjustment, adjustment_patch, plan_proposed_adjustment,
+    },
     schema::public::{categories, purchase_items, purchases},
 };
 
@@ -349,7 +351,7 @@ async fn record_one(
     }
     let blocked = |reason| TransactionError::Workflow(CorrectionProposalError::Blocked(reason));
     let eligibility = eligible(conn, input.household_id, input.purchase_id).await?;
-    if let Some(weights) = burden_patch(&input.proposed) {
+    if let Some(patch) = adjustment_patch(&input.proposed) {
         if let Some(reason) = eligibility.block_for_selective(true) {
             return Err(blocked(reason));
         }
@@ -359,22 +361,24 @@ async fn record_one(
         {
             return Err(invalid());
         }
-        let weights = weights.map_err(|_| invalid())?;
-        plan_burden_adjustment(
+        let patch = patch.map_err(|_| invalid())?;
+        let failure = match &patch {
+            ProposedAdjustment::Burden(_) => CorrectionBlock::EffectiveBurden,
+            ProposedAdjustment::Effective(_) => CorrectionBlock::EffectiveAdjustment,
+        };
+        plan_proposed_adjustment(
             conn,
             input.household_id,
             input.purchase_id,
             occurred_at,
             Utc::now(),
-            &weights,
+            patch,
         )
         .await
         .map_err(|error| match error {
             TransactionError::Workflow(WorkflowFailure::NotFound) => not_found(),
             TransactionError::Workflow(WorkflowFailure::Conflict) => conflict(),
-            TransactionError::Workflow(WorkflowFailure::Decision(_)) => {
-                blocked(CorrectionBlock::EffectiveBurden)
-            }
+            TransactionError::Workflow(WorkflowFailure::Decision(_)) => blocked(failure),
             TransactionError::Workflow(WorkflowFailure::Infrastructure(_)) => {
                 TransactionError::Workflow(CorrectionProposalError::Persistence)
             }

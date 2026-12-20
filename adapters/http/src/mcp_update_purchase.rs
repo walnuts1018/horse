@@ -107,6 +107,9 @@ struct Input {
     #[serde(default)]
     burden_only: bool,
     #[serde(default)]
+    effective_adjustment: bool,
+    replacement_total_yen: Option<i64>,
+    #[serde(default)]
     member_allocations: Vec<MemberWeight>,
     items: Option<Vec<Item>>,
     reason: Option<String>,
@@ -133,6 +136,8 @@ fn update_schema() -> Value {
             "merchant":{"type":"string","maxLength":240,"description":"Omit to preserve the recorded merchant. Use an empty string to clear it."},
             "time_only":{"type":"boolean","description":"For a confirmed purchase, propose changing only the date or timestamp. If the purchase has accounting adjustments, the Tokyo date must stay the same. Omit payer and items."},
             "burden_only":{"type":"boolean","description":"Propose changing the effective burden of a confirmed purchase. Supply member_allocations and reason, and omit all other replacement fields."},
+            "effective_adjustment":{"type":"boolean","description":"Propose an adjustment to a confirmed purchase without replacing its items, including a purchase with existing adjustments. Supply reason and one or more of replacement_total_yen, a known payer, or member_allocations. Omitted values retain the effective current total, payer, and proportions."},
+            "replacement_total_yen":{"type":"integer","minimum": -bookkeeping_domain::MAX_YEN,"maximum":bookkeeping_domain::MAX_YEN,"description":"With effective_adjustment only, the desired effective total in signed JPY, not the difference or the original item sum."},
             "payer":{"oneOf":[
                 {"type":"object","required":["kind","member_id"],"additionalProperties":false,
                  "properties":{"kind":{"const":"member"},"member_id":{"type":"string"}}},
@@ -176,9 +181,24 @@ fn correction_constraints(single: bool) -> Value {
     let burden_mode =
         json!({"required":["burden_only"],"properties":{"burden_only":{"const":true}}});
     let mut special_modes = vec![time_mode.clone(), burden_mode.clone()];
+    let adjustment_mode = json!({"required":["effective_adjustment"],"properties":{"effective_adjustment":{"const":true}}});
+    let mut adjustment = json!({
+        "required":["reason"],
+        "anyOf":[{"required":["replacement_total_yen"]},{"required":["payer"]},
+                 {"required":["member_allocations"],"properties":{"member_allocations":{"minItems":1}}}],
+        "properties":{"time_only":{"const":false},"burden_only":{"const":false},"reason":{"maxLength":500}},
+        "not":{"anyOf":[{"required":["occurred_on"]},{"required":["occurred_at"]},
+                         {"required":["merchant"]},{"required":["items"]}]}
+    });
+    if single {
+        adjustment["properties"]["intent"] = json!({"const":"propose_correction"});
+    }
+    special_modes.push(adjustment_mode.clone());
     let mut constraints = vec![
         json!({"if":time_mode,"then":timestamp}),
         json!({"if":burden_mode,"then":burden}),
+        json!({"if":adjustment_mode,"then":adjustment,
+               "else":{"not":{"required":["replacement_total_yen"]}}}),
     ];
     if single {
         let cancellation =
@@ -204,7 +224,7 @@ fn correction_constraints(single: bool) -> Value {
 
 pub(super) fn tool() -> Tool {
     let schema = update_schema();
-    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a date or timestamp correction, set time_only to true and supply a reason and exactly one of occurred_on or occurred_at. Omit payer and items. Both dates must be in open accounting periods. Adjusted purchases can change time only on their current Tokyo date. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved. For confirmed purchase cancellation, use intent propose_cancellation with reason and the current purchase revision; omit all edit fields. Preview and explicitly approve the cancellation using the correction proposal tools.",
+    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a date or timestamp correction, set time_only to true and supply a reason and exactly one of occurred_on or occurred_at. Omit payer and items. Both dates must be in open accounting periods. Adjusted purchases can change time only on their current Tokyo date. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved. Set effective_adjustment to true to propose a new amount, known payer, or burden using the same adjustment logic as the Web ledger. Omit dates, merchant and items; this does not change the original purchase or delete earlier adjustments. For confirmed purchase cancellation, use intent propose_cancellation with reason and the current purchase revision; omit all edit fields. Preview and explicitly approve the cancellation using the correction proposal tools.",
         Arc::new(schema.as_object().expect("schema is an object").clone()))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(true).idempotent(true).open_world(false))
         .with_meta(MetaObject(Map::from_iter([("securitySchemes".into(), json!([{ "type": "oauth2", "scopes": [] }]))])))
@@ -248,7 +268,71 @@ fn weights(rows: &[MemberWeight], members: &mut BTreeSet<Uuid>) -> Result<Vec<Va
         .collect()
 }
 
+fn validate_adjustment(input: &Input) -> Result<Validated, ErrorData> {
+    if !matches!(input.intent, Intent::ProposeCorrection)
+        || input.burden_only
+        || input.time_only
+        || input.occurred_on.is_some()
+        || input.occurred_at.is_some()
+        || input.merchant.is_some()
+        || input.items.is_some()
+        || !text(&input.idempotency_key, 1, 200)
+        || !(1..i32::MAX).contains(&input.expected_revision)
+        || input.replacement_total_yen.is_some_and(|total| {
+            !(-bookkeeping_domain::MAX_YEN..=bookkeeping_domain::MAX_YEN).contains(&total)
+        })
+        || (input.replacement_total_yen.is_none()
+            && input.payer.is_none()
+            && input.member_allocations.is_empty())
+    {
+        return Err(bad_input());
+    }
+    let mut members = BTreeSet::new();
+    let payer = match &input.payer {
+        Some(Payer::Member { member_id }) => {
+            let id = canonical(member_id, NodeKind::Member)?;
+            members.insert(id);
+            Some(json!({"kind":"member","member_id":id}))
+        }
+        Some(Payer::Shared) => Some(json!({"kind":"shared"})),
+        Some(Payer::Unknown) => return Err(bad_input()),
+        None => None,
+    };
+    let mut seen = BTreeSet::new();
+    if input.member_allocations.len() > 100 {
+        return Err(bad_input());
+    }
+    let allocations = input
+        .member_allocations
+        .iter()
+        .map(|weight| {
+            let id = canonical(&weight.member_id, NodeKind::Member)?;
+            if weight.weight <= 0 || !seen.insert(id) {
+                return Err(bad_input());
+            }
+            members.insert(id);
+            Ok(json!({"memberId":id,"weight":weight.weight}))
+        })
+        .collect::<Result<Vec<_>, ErrorData>>()?;
+    Ok(Validated {
+        fields: json!({"mcpAdjustmentPatch":{
+            "replacementTotalYen":input.replacement_total_yen,
+            "payer":payer,
+            "memberWeights":allocations,
+        }}),
+        members,
+        categories: BTreeSet::new(),
+        items: BTreeSet::new(),
+    })
+}
+
 fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated, ErrorData> {
+    if input.effective_adjustment {
+        return validate_adjustment(input);
+    }
+    if input.replacement_total_yen.is_some() {
+        return Err(bad_input());
+    }
     if matches!(input.intent, Intent::ProposeCancellation) {
         if input.time_only
             || input.burden_only
@@ -551,7 +635,17 @@ fn proposal(
 ) -> Result<CorrectionProposalInput, ErrorData> {
     let reason = input
         .reason
-        .filter(|reason| text(reason, 1, if input.burden_only { 500 } else { 2000 }))
+        .filter(|reason| {
+            text(
+                reason,
+                1,
+                if input.burden_only || input.effective_adjustment {
+                    500
+                } else {
+                    2000
+                },
+            )
+        })
         .ok_or_else(bad_input)?;
     Ok(CorrectionProposalInput {
         household_id: input.household_id,
@@ -644,6 +738,8 @@ pub(crate) async fn prepare_web_item_replacement(
         payer: Some(replacement.payer),
         time_only: false,
         burden_only: false,
+        effective_adjustment: false,
+        replacement_total_yen: None,
         member_allocations: weights,
         items: Some(replacement.items),
         reason: Some(reason),
@@ -681,7 +777,7 @@ pub(super) fn batch_tool() -> Tool {
     entry["allOf"] = correction_constraints(false);
     Tool::new(
         BATCH_NAME,
-        "Create up to 100 proposals for distinct confirmed purchases in one household. Each correction can use the same replacement, time_only, or burden_only mode as update_purchase with propose_correction. Household and idempotency key are shared by the batch. If any purchase, revision, or reference is invalid nothing is created. This never edits or approves purchases, including zero-net changes.",
+        "Create up to 100 proposals for distinct confirmed purchases in one household. Each correction can use the same replacement, time_only, burden_only, or effective_adjustment mode as update_purchase with propose_correction. Household and idempotency key are shared by the batch. If any purchase, revision, or reference is invalid nothing is created. This never edits or approves purchases, including zero-net changes.",
         Arc::new(Map::from_iter([
             ("type".into(), json!("object")),
             ("additionalProperties".into(), json!(false)),

@@ -21,8 +21,8 @@ use uuid::Uuid;
 use crate::{
     purchase_merge::UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE,
     recorded_purchase_adjustment::{
-        BurdenAdjustment, BurdenApproval, apply_burden_adjustment, burden_patch,
-        plan_burden_adjustment,
+        AdjustmentApproval, ProposedAdjustment, RecordedAdjustment, adjustment_patch,
+        apply_recorded_adjustment, plan_proposed_adjustment,
     },
 };
 
@@ -424,6 +424,7 @@ pub enum CorrectionBlock {
     FutureTime,
     ClosedPeriod,
     EffectiveBurden,
+    EffectiveAdjustment,
     CancellationUnavailable,
 }
 
@@ -437,6 +438,7 @@ impl CorrectionBlock {
             Self::FutureTime => "future_time",
             Self::ClosedPeriod => "closed_period",
             Self::EffectiveBurden => "effective_burden",
+            Self::EffectiveAdjustment => "effective_adjustment",
             Self::CancellationUnavailable => "cancellation_unavailable",
         }
     }
@@ -456,6 +458,9 @@ impl CorrectionBlock {
             Self::EffectiveBurden => {
                 "負担割合を変更できません。会計の合計が0円でないこと、負担額が変わること、家計簿の現メンバーを指定していることを確認してください。"
             }
+            Self::EffectiveAdjustment => {
+                "調整を記録できません。変更額、支払い元、家計簿の現メンバー、調整を記録する期間を確認してください。"
+            }
             Self::ReplacementDate => {
                 "会計全体の置換では日付を変更できません。帳簿の「会計の訂正」で日付を指定してください。"
             }
@@ -465,7 +470,7 @@ impl CorrectionBlock {
     pub fn english(self) -> &'static str {
         match self {
             Self::RecordedAdjustments => {
-                "This purchase has recorded adjustments. To correct its time on the same Tokyo date, use update_purchase with time_only. To change the effective burden without changing the total or payer, use update_purchase with burden_only."
+                "This purchase has recorded adjustments. Use update_purchase with time_only for the time on its Tokyo date or effective_adjustment for a correction to its settled amount, payer, or burden without replacing items."
             }
             Self::LegacyAccounting => {
                 "This purchase has legacy accounting records and cannot be replaced. Check the available changes in the purchase correction form in the ledger."
@@ -478,6 +483,9 @@ impl CorrectionBlock {
             }
             Self::EffectiveBurden => {
                 "Check that the purchase has a non-zero total and that the active members and weights change the effective burden."
+            }
+            Self::EffectiveAdjustment => {
+                "Check that the adjustment changes the effective total, payer or burden, uses active members, and is recorded in an open period."
             }
             Self::ReplacementDate => {
                 "Full replacement proposals cannot change the Tokyo accounting date or use future times. Change an eligible date separately with update_purchase and time_only."
@@ -602,7 +610,7 @@ fn initial_preview() -> Preview {
 enum PreparedCorrection {
     Replacement(Box<EditPendingPurchase>),
     Fields(Box<crate::selective_purchase_correction::PatchPlan>),
-    Burden(Box<BurdenAdjustment>),
+    Adjustment(Box<RecordedAdjustment>),
 }
 
 fn map_patch_error(error: crate::selective_purchase_correction::TxError) -> TxError {
@@ -671,48 +679,51 @@ async fn evaluate(
             continue;
         }
         let eligibility = eligible(conn, actor.household_id, row.purchase_id).await?;
-        if let Some(weights) = burden_patch(&row.proposed) {
+        if let Some(patch) = adjustment_patch(&row.proposed) {
             if let Some(reason) = eligibility.block_for_selective(true) {
                 summary.conflicts.push(conflict(&row, reason.code()));
                 continue;
             }
-            let Ok(weights) = weights else {
+            let Ok(patch) = patch else {
                 summary.conflicts.push(conflict(&row, "invalid_proposal"));
                 continue;
             };
-            let planned = match plan_burden_adjustment(
+            let failure = match &patch {
+                ProposedAdjustment::Burden(_) => CorrectionBlock::EffectiveBurden,
+                ProposedAdjustment::Effective(_) => CorrectionBlock::EffectiveAdjustment,
+            };
+            let planned = match plan_proposed_adjustment(
                 conn,
                 actor.household_id,
                 row.purchase_id,
                 row.occurred_at,
                 as_of,
-                &weights,
+                patch,
             )
             .await
             {
                 Ok(plan) => plan,
                 Err(error) => match map_adjustment_error(error) {
                     TransactionError::Workflow(Exit::Failure(Error::Conflict)) => {
-                        summary
-                            .conflicts
-                            .push(conflict(&row, CorrectionBlock::EffectiveBurden.code()));
+                        summary.conflicts.push(conflict(&row, failure.code()));
                         continue;
                     }
                     error => return Err(error),
                 },
             };
+            let (before_yen, after_yen) = planned.totals();
             summary.changes.push(Change {
                 proposal_ids: vec![row.id],
                 purchase_id: row.purchase_id,
                 merchant: row.merchant.clone(),
-                before_yen: planned.total(),
-                after_yen: planned.total(),
+                before_yen,
+                after_yen,
                 before_occurred_at: row.occurred_at,
                 after_occurred_at: row.occurred_at,
                 previous: row.previous.clone(),
                 proposed: planned.display(&row.proposed, &names),
             });
-            commands.push((row, PreparedCorrection::Burden(Box::new(planned))));
+            commands.push((row, PreparedCorrection::Adjustment(Box::new(planned))));
             continue;
         }
         if let Some(patch) = selective_patch(&row.proposed) {
@@ -858,10 +869,10 @@ async fn evaluate(
                             TransactionError::Pool(error) => TransactionError::Pool(error),
                         })?;
                 }
-                PreparedCorrection::Burden(planned) => {
-                    apply_burden_adjustment(
+                PreparedCorrection::Adjustment(planned) => {
+                    apply_recorded_adjustment(
                         conn,
-                        BurdenApproval {
+                        AdjustmentApproval {
                             household: actor.household_id,
                             purchase: row.purchase_id,
                             actor: actor.member_id,
