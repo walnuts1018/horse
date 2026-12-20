@@ -129,9 +129,9 @@ impl ReadParameters {
                     "spending_scope": { "type": "string", "enum": ["CONFIRMED", "INCLUDING_PENDING"], "description": "Match Web spending eligibility. For a merchant breakdown, use CONFIRMED unless include_pending was true." },
                     "category_id": {"type":"string","maxLength":100,"description":"A category ID from get_household_context. Do not set uncategorized to true with this field."},
                     "uncategorized": {"type":"boolean","description":"Match purchases with at least one uncategorized item, as in the Web ledger."},
-                    "payer_kind": {"type":"string","enum":["MEMBER","SHARED","UNKNOWN"],"description":"With MEMBER, supply payer_member_id. SHARED and UNKNOWN do not accept a member."},
-                    "payer_member_id": {"type":"string","maxLength":100,"description":"Payer's member ID from get_household_context. You can omit payer_kind when selecting a member."},
-                    "allocation_member_id": {"type":"string","maxLength":100,"description":"Member ID from get_household_context to filter by whose expense burden is recorded, independent of the payer."},
+                    "payer_kind": {"type":"string","enum":["MEMBER","SHARED","UNKNOWN"],"description":"Filter by the original payer kind, before recorded adjustments. With MEMBER, supply payer_member_id. SHARED and UNKNOWN do not accept a member."},
+                    "payer_member_id": {"type":"string","maxLength":100,"description":"Original payer's member ID from get_household_context, before recorded adjustments. You can omit payer_kind when selecting a member."},
+                    "allocation_member_id": {"type":"string","maxLength":100,"description":"Member ID from get_household_context for the original item burden, before recorded adjustments and independent of the payer."},
                     "source_kind": {"type":"string","enum":["receipt","order","email","card","bank"],"description":"Type of the linked evidence source."},
                     "has_evidence": {"type":"boolean","description":"True requires linked evidence; false requires none. Omit for either."},
                     "cursor": cursor,
@@ -566,7 +566,6 @@ const PURCHASE_FIELDS: &str = "fragment McpPurchase on Purchase {
     totalYen currency status reviewStatus revision
     payer { kind memberId }
     effectiveSettlement { payer { kind memberId } totalYen memberAmounts { memberId amountYen } }
-    recordedAdjustments { id occurredAt amountDeltaYen reason }
     items { id name amountYen categoryId quantity { numerator denominator unit }
             printedUnitPrice { amountYen basis { numerator denominator unit } }
             allocations { poolId poolName weight amountYen }
@@ -582,8 +581,14 @@ const SEARCH_QUERY: &str = "query($filter: PurchaseFilter!, $after: String, $fir
     }
 }";
 
-const DETAIL_QUERY: &str =
-    "query($id: ID!) { node(id: $id) { ... on Purchase { ...McpPurchase } } }";
+const DETAIL_QUERY: &str = "query($id: ID!) {
+    node(id: $id) {
+        ... on Purchase {
+            ...McpPurchase
+            recordedAdjustments { id occurredAt amountDeltaYen reason }
+        }
+    }
+}";
 
 const OBSERVATIONS_QUERY: &str = "query($household: ID!, $after: String, $first: Int!) {
     unmatchedObservations(householdId: $household, state: UNMATCHED, after: $after, first: $first) {

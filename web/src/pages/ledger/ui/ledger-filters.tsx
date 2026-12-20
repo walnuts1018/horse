@@ -122,12 +122,15 @@ export function LedgerFilters({
       household.members.find((member) => member.id === id)?.displayName;
     if (payerFilter) {
       const names: Record<string, string> = { SHARED: "共用", UNKNOWN: "未確認" };
-      addActiveFilter(`支払い元: ${names[payerFilter] ?? memberName(payerFilter) ?? "メンバー"}`, {
-        payerFilter: "",
-      });
+      addActiveFilter(
+        `登録時の支払い元: ${names[payerFilter] ?? memberName(payerFilter) ?? "メンバー"}`,
+        {
+          payerFilter: "",
+        },
+      );
     }
     if (allocationFilter) {
-      addActiveFilter(`負担した人: ${memberName(allocationFilter) ?? "メンバー"}`, {
+      addActiveFilter(`登録時の負担者: ${memberName(allocationFilter) ?? "メンバー"}`, {
         allocationFilter: "",
       });
     }
@@ -362,7 +365,7 @@ export function LedgerFilters({
                             </select>
                           </label>
                           <label className={styles.field}>
-                            <span>支払い元</span>
+                            <span>登録時の支払い元</span>
                             <select
                               value={draft.payerFilter}
                               onChange={(event) =>
@@ -380,7 +383,7 @@ export function LedgerFilters({
                             </select>
                           </label>
                           <label className={styles.field}>
-                            <span>負担した人</span>
+                            <span>登録時の負担者</span>
                             <select
                               value={draft.allocationFilter}
                               onChange={(event) =>

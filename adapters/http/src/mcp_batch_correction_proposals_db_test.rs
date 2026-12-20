@@ -301,10 +301,26 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
     );
     let corrected = baseline().await;
     assert_eq!(corrected.total_yen, 900);
+    assert_eq!(before.total_yen, corrected.total_yen);
     assert_eq!(
         corrected.member_amounts,
         std::collections::BTreeMap::from([(other, 900)])
     );
+    let listed = cross_context_postgres::purchase_command_result::load_purchase_command_results(
+        &pool,
+        &[household_id],
+        &[adjusted_purchase],
+    )
+    .await
+    .unwrap();
+    let purchase = listed.first().unwrap();
+    assert_eq!(purchase.total_yen, 900);
+    assert_eq!(purchase.items[0].member_allocations[0].member_id, member_id);
+    assert_eq!(purchase.items[0].member_allocations[0].amount_yen, 900);
+    let effective = purchase.effective_settlement.as_ref().unwrap();
+    assert_eq!(effective.total_yen, corrected.total_yen);
+    assert_eq!(effective.payer, corrected.payer);
+    assert_eq!(effective.member_amounts, corrected.member_amounts);
     let history = sql_query("SELECT count(*) AS count FROM recorded_purchase_adjustments")
         .get_result::<Count>(&mut *conn)
         .await
