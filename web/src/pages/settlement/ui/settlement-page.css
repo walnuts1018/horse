@@ -696,10 +696,11 @@ details[open] > .settlement-disclosure-row > svg {
 
 .settlement-activity-controls {
   display: flex;
+  min-inline-size: 0;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .settlement-activity-heading,
@@ -712,14 +713,6 @@ details[open] > .settlement-disclosure-row > svg {
 .settlement-activity-heading {
   justify-content: space-between;
   flex-wrap: wrap;
-}
-
-.settlement-activity-controls {
-  display: flex;
-  min-inline-size: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .settlement-activity-controls select {
