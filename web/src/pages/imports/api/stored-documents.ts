@@ -124,6 +124,28 @@ export async function registerInlineDocument(
   return storedDocumentResult(await response.json());
 }
 
+export async function attachStoredDocument(
+  householdId: string,
+  documentId: string,
+  purchaseId: string,
+  rationale: string,
+) {
+  const response = await fetch(`/purchases/${encodeURIComponent(purchaseId)}/evidence/attach`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ householdId, documentId, ...(rationale && { rationale }) }),
+  });
+  if (!response.ok) {
+    throw new Error(
+      response.status === 404
+        ? "対象の添付または会計を開けません。選び直してください。"
+        : `添付を関連付けられませんでした (${response.status})`,
+    );
+  }
+  return storedDocumentResult(await response.json());
+}
+
 function storedDocumentResult(payload: unknown) {
   const result = isRecord(payload) ? payload : undefined;
   if (typeof result?.id !== "string" || !result.id) {

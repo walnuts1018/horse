@@ -130,6 +130,42 @@ async fn exercise(pool: &PgPool) {
     let denied = register_inline(pool, outsider, "observations-outsider", web_input()).await;
     assert_eq!(denied.status(), StatusCode::NOT_FOUND);
 
+    let raw_purchase_id = horse_graphql_api::node_id::encode(
+        horse_graphql_api::node_id::NodeKind::Purchase,
+        purchase,
+    );
+    let attachment_input = || {
+        serde_json::from_value(json!({
+            "householdId": horse_graphql_api::node_id::encode(
+                horse_graphql_api::node_id::NodeKind::Household,
+                household,
+            ).as_str(),
+            "documentId": document,
+            "rationale": "同じ購入の明細",
+        }))
+        .unwrap()
+    };
+    let attached = attach_web(
+        pool,
+        member,
+        &actor.0,
+        raw_purchase_id.as_str(),
+        attachment_input(),
+    )
+    .await;
+    assert_eq!(attached.status(), StatusCode::OK);
+    let attached = axum::body::to_bytes(attached.into_body(), 1024).await.unwrap();
+    let attached: Value = serde_json::from_slice(&attached).unwrap();
+    assert_eq!(attached["duplicate"], false);
+    let replay = call(
+        "attach_purchase_evidence",
+        json!({"household_id": household, "purchase_id": purchase, "document_id": document}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay["link_id"], attached["id"]);
+    assert_eq!(replay["created"], false);
+
     let rows = json!({
         "household_id": household,
         "document_id": document,

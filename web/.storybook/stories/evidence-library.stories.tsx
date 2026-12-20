@@ -8,6 +8,7 @@ import type { DocumentFilters } from "../../src/pages/imports/model/documents";
 import { EvidenceLibrary } from "../../src/pages/imports/ui/evidence-library";
 import { isRecord } from "../../src/shared/lib/guard";
 import { mockStoryApi, storyHousehold, StorySurface } from "./fixtures";
+import { householdGraphql } from "./household-data";
 
 const baseDocument = {
   householdId: storyHousehold.id,
@@ -40,6 +41,7 @@ const documents = [
 
 function setupEvidence(state: "populated" | "empty" | "failure") {
   let registered = false;
+  let linked = false;
   const inlineNote = {
     ...baseDocument,
     id: "story-evidence-note",
@@ -48,8 +50,24 @@ function setupEvidence(state: "populated" | "empty" | "failure") {
     sourceKind: "order",
   };
   return mockStoryApi({
+    graphql: householdGraphql,
     http: (request) => {
       const { pathname, searchParams } = new URL(request.url);
+      if (request.method === "POST" && pathname === "/purchases/story-purchase-b/evidence/attach") {
+        return request.json().then((payload: unknown) => {
+          if (
+            !registered ||
+            !isRecord(payload) ||
+            payload.householdId !== storyHousehold.id ||
+            payload.documentId !== inlineNote.id
+          ) {
+            return Response.json({}, { status: 400 });
+          }
+          const duplicate = linked;
+          linked = true;
+          return Response.json({ id: "story-evidence-link", duplicate });
+        });
+      }
       if (!pathname.startsWith("/documents")) return undefined;
       if (pathname === "/documents/inline" && request.method === "POST") {
         return request.json().then((payload: unknown) => {
@@ -100,7 +118,8 @@ function setupEvidence(state: "populated" | "empty" | "failure") {
       const document = (registered ? [inlineNote, ...documents] : documents).find(
         ({ id }) => pathname === `/documents/${id}`,
       );
-      if (document) return Response.json(document);
+      if (document)
+        return Response.json({ ...document, hasEvidence: document.hasEvidence || linked });
       return Response.json({}, { status: 404 });
     },
   });
@@ -163,7 +182,7 @@ export const Failure: Story = {
 };
 
 export const RegisterExternalReference: Story = {
-  name: "外部参照の登録",
+  name: "外部参照の登録と会計への添付",
   globals: { viewport: { value: "mobile", isRotated: false } },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -179,5 +198,12 @@ export const RegisterExternalReference: Story = {
     const detail = within(canvas.getByRole("region", { name: "添付の詳細" }));
     await expect(await detail.findByRole("heading", { name: "配送先のメモ" })).toBeVisible();
     await expect(await detail.findByText("購入履歴 注文123")).toBeVisible();
+    await userEvent.click(detail.getByRole("button", { name: "会計に添付" }));
+    const attachDialog = within(await page.findByRole("dialog", { name: "会計に添付" }));
+    await userEvent.type(attachDialog.getByRole("searchbox", { name: "会計を検索" }), "駅前");
+    await userEvent.click(attachDialog.getByRole("button", { name: "検索" }));
+    await userEvent.click(await attachDialog.findByRole("radio", { name: /駅前スーパー/ }));
+    await userEvent.click(attachDialog.getByRole("button", { name: "添付する" }));
+    await expect(await canvas.findByText("会計に添付しました")).toBeVisible();
   },
 };

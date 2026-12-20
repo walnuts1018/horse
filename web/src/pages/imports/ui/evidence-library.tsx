@@ -19,6 +19,7 @@ import {
   sourceKindLabel,
   type DocumentFilters,
 } from "../model/documents";
+import { AttachEvidenceForm } from "./attach-evidence-form";
 import { InlineEvidenceForm } from "./inline-evidence-form";
 
 import "./evidence-library.css";
@@ -388,6 +389,19 @@ export function EvidenceLibrary({
                 {sourceKindLabel(active.sourceKind)} · {active.isConfirmed ? "確認済み" : "未確認"}
               </p>
               <div className="evidence-library-actions">
+                <AttachEvidenceForm
+                  key={active.id}
+                  householdId={householdId}
+                  document={active}
+                  disabled={pending}
+                  onLinked={async (duplicate) => {
+                    setNotice(duplicate ? "選んだ会計に添付済みです" : "会計に添付しました");
+                    await client.invalidateQueries({ queryKey: listKey });
+                    await client.invalidateQueries({
+                      queryKey: ["stored-document", householdId, active.id],
+                    });
+                  }}
+                />
                 <a
                   className="button button-soft"
                   href={storedDocumentContentUrl(active.id)}

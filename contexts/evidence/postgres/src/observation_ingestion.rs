@@ -183,12 +183,28 @@ pub async fn register_evidence(
     .await
 }
 
+#[derive(Clone, Copy)]
+pub enum EvidenceLinkOrigin {
+    Web,
+    Mcp,
+}
+
+impl EvidenceLinkOrigin {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Web => "web",
+            Self::Mcp => "mcp",
+        }
+    }
+}
+
 pub async fn attach_purchase_evidence(
     pool: &PgPool,
     principal: Principal<'_>,
     purchase_id: Uuid,
     document_id: Uuid,
     rationale: Option<String>,
+    origin: EvidenceLinkOrigin,
 ) -> Result<(Uuid, bool), Error> {
     let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
     conn.transaction::<_, Error, _>(async move |conn| {
@@ -212,7 +228,7 @@ pub async fn attach_purchase_evidence(
             return Ok((existing.id, false));
         }
 
-        let mut observation = json!({"origin": "mcp"});
+        let mut observation = json!({"origin": origin.as_str()});
         if let Some(rationale) = rationale {
             observation["rationale"] = json!(rationale);
         }

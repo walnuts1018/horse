@@ -2,14 +2,14 @@ use std::{collections::HashSet, sync::Arc};
 
 use axum::{
     Json,
-    extract::State,
+    extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use evidence_postgres::observation_ingestion::{
-    self as storage, Action, Error, ExternalObservation, ObservationBatch, ObservationChange,
-    Principal, RegisterEvidence,
+    self as storage, Action, Error, EvidenceLinkOrigin, ExternalObservation, ObservationBatch,
+    ObservationChange, Principal, RegisterEvidence,
 };
 use horse_postgres_common::PgPool;
 use rmcp::{
@@ -386,6 +386,72 @@ async fn register_inline(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AttachEvidenceRequest {
+    household_id: String,
+    document_id: Uuid,
+    rationale: Option<String>,
+}
+
+pub(crate) async fn attach_evidence(
+    State(state): State<ApiState>,
+    Path(raw_purchase_id): Path<String>,
+    SessionPrincipal(actor): SessionPrincipal,
+    Json(input): Json<AttachEvidenceRequest>,
+) -> Response {
+    with_no_store(
+        attach_web(
+            &state.pool,
+            actor.member_id,
+            &actor.subject,
+            &raw_purchase_id,
+            input,
+        )
+        .await,
+    )
+}
+
+async fn attach_web(
+    pool: &PgPool,
+    member_id: Uuid,
+    subject: &str,
+    raw_purchase_id: &str,
+    input: AttachEvidenceRequest,
+) -> Response {
+    let Ok(household_id) = parse_household_id(Some(&input.household_id)) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(purchase_id) = crate::decode_relay_uuid(raw_purchase_id, "Purchase") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if optional_text(input.rationale.as_deref(), 2000).is_err() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let actor = Principal {
+        household_id,
+        member_id,
+        subject,
+    };
+    match storage::attach_purchase_evidence(
+        pool,
+        actor,
+        purchase_id,
+        input.document_id,
+        input.rationale,
+        EvidenceLinkOrigin::Web,
+    )
+    .await
+    {
+        Ok((link_id, created)) => {
+            Json(json!({"id": link_id, "duplicate": !created})).into_response()
+        }
+        Err(Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(Error::Conflict) => StatusCode::CONFLICT.into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AttachPurchaseEvidenceArgs {
     household_id: Uuid,
@@ -625,6 +691,7 @@ pub(super) async fn execute(
                 purchase_id,
                 args.document_id,
                 args.rationale,
+                EvidenceLinkOrigin::Mcp,
             )
             .await
             .map_err(storage_error)?;

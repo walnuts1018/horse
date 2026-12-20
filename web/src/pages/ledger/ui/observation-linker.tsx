@@ -17,6 +17,7 @@ import {
   type StatementTransferCandidatesQuery$data,
 } from "../../../entities/ledger";
 import {
+  readLinkablePurchases,
   statementRefundCorrectionsQuery,
   useCorrectPurchaseFromStatementMutation,
   useLinkStatementRefundCorrectionMutation,
@@ -27,7 +28,6 @@ import { type Household, type Purchase, type UnmatchedObservation } from "../../
 import { errorMessage } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { readObservationMatches, type ObservationMatch } from "../api/observation/matches";
-import { readLinkablePurchases } from "../api/read-linkable-purchases";
 import { LatestRequest } from "../model/latest-request";
 import { useObservationCandidateList } from "../model/use-observation-candidate-list";
 

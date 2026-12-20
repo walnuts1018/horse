@@ -13,6 +13,7 @@ export { mapUpdatePurchaseItemInput } from "./api/map-update-purchase-item-input
 export { useSavePurchaseItemEdits } from "./api/use-save-purchase-item-edits";
 export { useHouseholdPurchases } from "./api/use-household-purchases";
 export { readHouseholdPurchases } from "./api/read-household-purchases";
+export { readLinkablePurchases } from "./api/read-linkable-purchases";
 export { mapPurchase } from "./api/map-purchase";
 export { EditPurchaseItemAllocations } from "./ui/purchase-item-allocations";
 export {

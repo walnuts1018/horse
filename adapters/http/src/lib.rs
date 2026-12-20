@@ -110,6 +110,12 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             post(confirm_document_evidence).layer(same_origin.clone()),
         )
         .route(
+            "/purchases/{id}/evidence/attach",
+            post(mcp::observation_tools::attach_evidence)
+                .layer(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
             "/purchases/merge/preview",
             post(mcp::purchase_merge_tools::http_preview).layer(same_origin.clone()),
         )
