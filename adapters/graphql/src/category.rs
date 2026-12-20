@@ -1,12 +1,13 @@
 use async_graphql::{Context, ID, InputObject, Result, SimpleObject, Union};
 use catalog_application::category::{
-    ActorId, CategoryId, CategoryMutation, CategoryMutationError, CreateCategoryCommand,
-    HouseholdId, SetCategoryArchivedCommand, UpdateCategoryNameCommand,
+    ActorId, CategoryId, CategoryMutation, CategoryMutationError, CategoryParentQuery,
+    CategoryParentRevision, CreateCategoryCommand, HouseholdId, SetCategoryArchivedCommand,
+    UpdateCategoryNameCommand, UpdateCategoryParentCommand,
 };
 use catalog_domain::category::CategoryView as DomainCategory;
 use uuid::Uuid;
 
-use crate::MutationErrorCode;
+use crate::{Actor, Long, MutationErrorCode};
 
 #[derive(Clone, Debug, InputObject)]
 pub struct CreateCategoryInput {
@@ -25,6 +26,38 @@ pub struct UpdateCategoryNameInput {
 pub struct SetCategoryArchivedInput {
     category_id: ID,
     archived: bool,
+}
+
+#[derive(Clone, Debug, InputObject)]
+pub struct UpdateCategoryParentInput {
+    household_id: ID,
+    category_id: ID,
+    parent_id: Option<ID>,
+    expected_revision: Long,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct CategoryParentEdit {
+    category_id: ID,
+    parent_id: Option<ID>,
+    revision: Long,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct UpdateCategoryParentSuccess {
+    result: CategoryParentEdit,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct UpdateCategoryParentUserError {
+    pub code: MutationErrorCode,
+    pub message: String,
+}
+
+#[derive(Union)]
+pub enum UpdateCategoryParentResult {
+    Success(UpdateCategoryParentSuccess),
+    UserError(UpdateCategoryParentUserError),
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -86,6 +119,97 @@ pub enum SetCategoryArchivedResult {
     UserError(SetCategoryArchivedUserError),
 }
 
+fn parent_query(actor: Actor, household_id: &ID, category_id: &ID) -> Option<CategoryParentQuery> {
+    Some(CategoryParentQuery {
+        actor_id: ActorId::from(actor.0),
+        household_id: HouseholdId::from(crate::decode_household_id(household_id).ok()?),
+        category_id: CategoryId::from(decode_node_id(category_id, "Category").ok()?),
+    })
+}
+
+pub async fn category_parent_edit(
+    ctx: &Context<'_>,
+    household_id: ID,
+    category_id: ID,
+) -> Result<Option<CategoryParentEdit>> {
+    let actor = crate::actor(ctx)?;
+    let Some(query) = parent_query(actor, &household_id, &category_id) else {
+        return Ok(None);
+    };
+    let result = ctx
+        .data::<std::sync::Arc<dyn CategoryMutation>>()?
+        .parent(query)
+        .await;
+    match result {
+        Ok(parent) => Ok(Some(parent.into())),
+        Err(CategoryMutationError::NotFound) => Ok(None),
+        Err(error) => Err(crate::internal_error(error)),
+    }
+}
+
+pub async fn update_category_parent(
+    ctx: &Context<'_>,
+    input: UpdateCategoryParentInput,
+) -> Result<UpdateCategoryParentResult> {
+    let actor = crate::actor(ctx)?;
+    let Some(category) = parent_query(actor, &input.household_id, &input.category_id) else {
+        return Ok(parent_error(
+            MutationErrorCode::BadInput,
+            error_message(MutationErrorCode::BadInput),
+        ));
+    };
+    let parent_id = match input.parent_id {
+        Some(id) => match decode_node_id(&id, "Category") {
+            Ok(id) => Some(CategoryId::from(id)),
+            Err(()) => {
+                return Ok(parent_error(
+                    MutationErrorCode::BadInput,
+                    error_message(MutationErrorCode::BadInput),
+                ));
+            }
+        },
+        None => None,
+    };
+    let result = ctx
+        .data::<std::sync::Arc<dyn CategoryMutation>>()?
+        .update_parent(UpdateCategoryParentCommand {
+            category,
+            parent_id,
+            expected_revision: input.expected_revision.0,
+        })
+        .await;
+    match result {
+        Ok(parent) => Ok(UpdateCategoryParentSuccess {
+            result: parent.into(),
+        }
+        .into()),
+        Err(error) => match user_error_code(&error) {
+            Some(code) => Ok(parent_error(code, category_error_message(&error, code))),
+            None => Err(crate::internal_error(error)),
+        },
+    }
+}
+
+fn parent_error(code: MutationErrorCode, message: String) -> UpdateCategoryParentResult {
+    UpdateCategoryParentUserError { code, message }.into()
+}
+
+impl From<CategoryParentRevision> for CategoryParentEdit {
+    fn from(value: CategoryParentRevision) -> Self {
+        Self {
+            category_id: encode_node_id("Category", value.category_id.as_str())
+                .expect("persisted category id must be a UUID")
+                .into(),
+            parent_id: value.parent_id.as_ref().map(|id| {
+                encode_node_id("Category", id.as_str())
+                    .expect("persisted category id must be a UUID")
+                    .into()
+            }),
+            revision: Long(value.revision),
+        }
+    }
+}
+
 pub async fn create_category(
     ctx: &Context<'_>,
     input: CreateCategoryInput,
@@ -119,7 +243,11 @@ pub async fn create_category(
         }
         .into()),
         Err(error) => match user_error_code(&error) {
-            Some(code) => Ok(create_error(code).into()),
+            Some(code) => Ok(CreateCategoryUserError {
+                code,
+                message: category_error_message(&error, code),
+            }
+            .into()),
             None => Err(crate::internal_error(error)),
         },
     }
@@ -149,7 +277,11 @@ pub async fn update_category_name(
         }
         .into()),
         Err(error) => match user_error_code(&error) {
-            Some(code) => Ok(update_error(code).into()),
+            Some(code) => Ok(UpdateCategoryNameUserError {
+                code,
+                message: category_error_message(&error, code),
+            }
+            .into()),
             None => Err(crate::internal_error(error)),
         },
     }
@@ -213,11 +345,36 @@ fn encode_node_id(kind: &str, raw_id: &str) -> std::result::Result<String, ()> {
 
 fn user_error_code(error: &CategoryMutationError) -> Option<MutationErrorCode> {
     match error {
-        CategoryMutationError::BadInput => Some(MutationErrorCode::BadInput),
+        CategoryMutationError::BadInput
+        | CategoryMutationError::ArchivedParent
+        | CategoryMutationError::ArchivedCategory
+        | CategoryMutationError::ParentCycle => Some(MutationErrorCode::BadInput),
+        CategoryMutationError::RevisionConflict | CategoryMutationError::DuplicateSibling => {
+            Some(MutationErrorCode::Conflict)
+        }
         CategoryMutationError::NotFound => Some(MutationErrorCode::NotFound),
         CategoryMutationError::InvariantViolation(_) | CategoryMutationError::Infrastructure(_) => {
             None
         }
+    }
+}
+
+fn category_error_message(error: &CategoryMutationError, code: MutationErrorCode) -> String {
+    match error {
+        CategoryMutationError::ArchivedParent => {
+            "非表示のカテゴリやその配下には追加できません。".into()
+        }
+        CategoryMutationError::ArchivedCategory => {
+            "カテゴリを再表示してから変更してください。".into()
+        }
+        CategoryMutationError::ParentCycle => "自分自身や配下のカテゴリは選べません。".into(),
+        CategoryMutationError::RevisionConflict => {
+            "カテゴリが更新されました。現在の設定を読み込み直してください。".into()
+        }
+        CategoryMutationError::DuplicateSibling => {
+            "同じ階層にその名前のカテゴリがあります。".into()
+        }
+        _ => error_message(code),
     }
 }
 

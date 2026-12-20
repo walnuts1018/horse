@@ -1,10 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
+import { useState, type ComponentProps } from "react";
 import { expect, fn, userEvent, within } from "storybook/test";
 
 import { PurchaseCreatePage } from "../../src/pages/purchase-create";
-import { japanMonth, savePurchaseDraft } from "../../src/shared/lib";
+import { japanMonth, listPurchaseOutbox, savePurchaseDraft } from "../../src/shared/lib";
 import { isRecord } from "../../src/shared/lib/guard";
+import { differentlyParentedCategories } from "./duplicate-category-data";
 import {
   mockStoryApi,
   storyFoodCategoryId,
@@ -138,5 +140,46 @@ export const WithoutPaymentMethod: Story = {
       pools: [],
       defaultAllocation: [],
     },
+  },
+};
+
+const categorizedHousehold = {
+  ...storyHousehold,
+  id: "story-purchase-category-choices",
+  categories: differentlyParentedCategories,
+};
+
+function PurchaseCategoryStory(props: ComponentProps<typeof PurchaseCreatePage>) {
+  const [queuedCategory, setQueuedCategory] = useState<string | null>(null);
+  return (
+    <>
+      <PurchaseCreatePage
+        {...props}
+        onQueued={(key) => {
+          void listPurchaseOutbox(storyViewerId, categorizedHousehold.id).then((entries) => {
+            const queued = entries.find((entry) => entry.idempotencyKey === key);
+            setQueuedCategory(queued?.input.items[0]?.categoryId ?? "");
+          });
+        }}
+      />
+      <output aria-label="送信するカテゴリID">{queuedCategory}</output>
+    </>
+  );
+}
+
+export const CategoryChoices: Story = {
+  args: { household: categorizedHousehold },
+  render: (args) => <PurchaseCategoryStory {...args} />,
+  beforeEach: async () => {
+    await savePurchaseDraft(storyViewerId, categorizedHousehold.id, {
+      merchant: "カテゴリ確認店",
+      occurredAt: "2026-01-01T12:00",
+      recording: { payer: { kind: "SHARED" } },
+      itemName: "",
+      itemAmount: "",
+      categoryId: "",
+      items: [],
+    });
+    return mockStoryApi({ graphql: purchaseGraphql });
   },
 };

@@ -13,6 +13,7 @@ import {
 import type { PurchaseDraftItem } from "../../../shared/lib";
 import type { MemberAllocationPresentation } from "./purchase-recording-fields";
 
+import { categoryOptions } from "../../../entities/household";
 import { EditPurchaseItemAllocations } from "../../../entities/purchase";
 import { type Household, type Purchase } from "../../../shared/api";
 import {
@@ -120,7 +121,7 @@ export function EditPurchaseItems({
   const itemGridRef = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const enabledCategories = useMemo(
-    () => household.categories.filter((category) => !category.archived),
+    () => categoryOptions(household.categories).filter((category) => !category.archived),
     [household.categories],
   );
   const defaultAllocations = useMemo(
@@ -696,7 +697,7 @@ export function EditPurchaseItems({
               <option value="__uncategorized">未分類</option>
               {enabledCategories.map((category) => (
                 <option key={category.id} value={category.id}>
-                  {category.name}
+                  {category.label}
                 </option>
               ))}
             </select>

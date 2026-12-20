@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { useCallback, useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 
 import type { SettingsTab } from "../../src/pages/settings/model/settings-navigation";
 
@@ -76,10 +76,63 @@ const graphQL = {
   }),
 };
 
+const parentStoryHousehold = {
+  ...storyHousehold,
+  categories: [
+    { id: "parent-story-food", name: "食費", archived: false },
+    { id: "parent-story-snacks", name: "おやつ", archived: false },
+    { id: "parent-story-sundries", name: "日用品", archived: false },
+    {
+      id: "parent-story-other-snacks",
+      name: "おやつ",
+      parentId: "parent-story-sundries",
+      archived: false,
+    },
+    {
+      id: "parent-story-chocolate",
+      name: "チョコレート",
+      parentId: "parent-story-snacks",
+      archived: false,
+    },
+  ],
+} satisfies Household;
+
 function setupSettings() {
   let scheduled = true;
+  let parent: string | null = null;
+  let revision = 1;
+  const categoryId = "parent-story-snacks";
   return mockStoryApi({
-    graphql: graphQL,
+    graphql: {
+      ...graphQL,
+      CategoryParentEditQuery: () => ({
+        categoryParentEdit: { categoryId, parentId: parent, revision },
+      }),
+      UpdateCategoryParentMutation: ({ input }: Record<string, unknown>) => {
+        if (
+          !isRecord(input) ||
+          input.categoryId !== categoryId ||
+          input.expectedRevision !== revision ||
+          input.parentId !== "parent-story-food"
+        ) {
+          return {
+            updateCategoryParent: {
+              __typename: "UpdateCategoryParentUserError",
+              code: "CONFLICT",
+              message: "カテゴリが更新されました",
+            },
+          };
+        }
+        parent = input.parentId;
+        revision += 1;
+        return {
+          updateCategoryParent: {
+            __typename: "UpdateCategoryParentSuccess",
+            result: { categoryId, parentId: parent, revision },
+          },
+        };
+      },
+    },
     http: (request) => {
       if (!new URL(request.url).pathname.startsWith("/purchases/member-allocation-schedule/")) {
         return undefined;
@@ -218,5 +271,39 @@ export const DeleteConfirmation: Story = {
       "download",
     );
     await expect(within(dialog).getByRole("link", { name: "添付ファイルを開く" })).toBeVisible();
+  },
+};
+
+export const CatalogParent: Story = {
+  name: "上位カテゴリの変更",
+  args: { initialTab: "catalog", household: parentStoryHousehold },
+  globals: narrow,
+  play: async ({ canvasElement }) => {
+    const dialogSurface = within(canvasElement.ownerDocument.body);
+    const canvas = within(canvasElement);
+    const trigger = await canvas.findByRole("button", {
+      name: "最上位のおやつの上位カテゴリを変更",
+    });
+    await expect(
+      canvas.getByRole("button", { name: "日用品のおやつの上位カテゴリを変更" }),
+    ).toBeVisible();
+    await userEvent.click(trigger);
+    const dialog = within(await dialogSurface.findByRole("alertdialog"));
+    const parent = await dialog.findByRole("combobox", { name: "上位カテゴリ" });
+    await waitFor(() => expect(parent).toBeEnabled());
+    const save = dialog.getByRole("button", { name: "保存" });
+    await expect(save).toBeDisabled();
+    await expect(dialog.queryByRole("option", { name: /チョコレート/ })).not.toBeInTheDocument();
+    await userEvent.selectOptions(parent, dialog.getByRole("option", { name: "食費" }));
+    await expect(save).toBeEnabled();
+    await userEvent.click(save);
+    await expect(await canvas.findByText("上位カテゴリを保存しました")).toBeVisible();
+    await userEvent.click(trigger);
+    const reopened = within(await dialogSurface.findByRole("alertdialog"));
+    await waitFor(() =>
+      expect(reopened.getByRole("combobox", { name: "上位カテゴリ" })).toHaveValue(
+        "parent-story-food",
+      ),
+    );
   },
 };

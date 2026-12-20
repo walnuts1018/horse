@@ -2,7 +2,7 @@ import { Combobox } from "@base-ui/react/combobox";
 import { Plus, X } from "lucide-react";
 import { type ClipboardEvent, type KeyboardEvent, type RefObject } from "react";
 
-import type { Household } from "../../../shared/api";
+import type { CategoryOption } from "../../../entities/household";
 import type { PurchaseEntrySuggestion, RecentPurchasePrice } from "../model/product-suggestions";
 
 import {
@@ -46,7 +46,7 @@ export function PurchaseItemEntry({
   itemName: string;
   itemAmount: string;
   categoryId: string;
-  categories: Household["categories"];
+  categories: CategoryOption[];
   suggestions: PurchaseEntrySuggestion[];
   selectedProductVariantId: string;
   suggestionsDismissed: boolean;
@@ -226,7 +226,7 @@ export function PurchaseItemEntry({
               <option value="">未分類</option>
               {categories.map((category) => (
                 <option key={category.id} value={category.id}>
-                  {category.name}
+                  {category.label}
                 </option>
               ))}
             </select>

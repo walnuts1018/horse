@@ -48,3 +48,13 @@ test("適用前の負担割合を編集し、履歴を残して取り消せる",
   await expect(edit).toHaveCount(0);
   await expect(page.getByText("2090-01-01", { exact: true })).toBeVisible();
 });
+
+test("上位カテゴリを保存して開き直すと選択した値が残る", async ({ page }) => {
+  const story = encodeURIComponent("画面-設定--catalog-parent");
+  await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+  const dialog = page.getByRole("alertdialog", { name: "上位カテゴリを変更" });
+  await expect(dialog.getByRole("combobox", { name: "上位カテゴリ" })).toHaveValue(
+    "parent-story-food",
+  );
+  await expect(page.getByText("上位カテゴリを保存しました")).toBeVisible();
+});

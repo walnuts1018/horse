@@ -2,6 +2,7 @@ import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import type { RecordedMeasure } from "../api/correct-recorded-purchase";
 
+import { categoryOptions } from "../../../entities/household";
 import {
   makeIdempotencyKey,
   type Household,
@@ -298,11 +299,11 @@ export function EditPendingPurchaseForm({
                   }
                 >
                   <option value="">未分類</option>
-                  {household.categories
+                  {categoryOptions(household.categories)
                     .filter((category) => !category.archived || category.id === row.categoryId)
                     .map((category) => (
                       <option key={category.id} value={category.id}>
-                        {category.name}
+                        {category.label}
                       </option>
                     ))}
                 </select>

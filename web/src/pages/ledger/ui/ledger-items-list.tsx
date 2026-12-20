@@ -4,6 +4,7 @@ import type { Household, Purchase } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
 import type { LedgerSelectionProps } from "../model/ledger-selection-mode";
 
+import { categoryOptions } from "../../../entities/household";
 import { formatYen } from "../../../shared/lib";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { selectableLedgerItemIds } from "../model/ledger-item-selection";
@@ -46,6 +47,7 @@ export function LedgerItemsList({
   updateFilters: (updates: Partial<LedgerSearch>) => void;
   setHighlightedEvidenceItem: (itemId: string | null) => void;
 } & LedgerSelectionProps) {
+  const categories = categoryOptions(household.categories);
   const [inlineEditingItem, setInlineEditingItem] = useState<string | null>(null);
   const filteredItems = purchases.flatMap((purchase) =>
     purchase.items.map((item) => ({ purchase, item })),
@@ -128,7 +130,6 @@ export function LedgerItemsList({
                     draft={itemDrafts[item.id]}
                     household={household}
                     merchant={purchase.merchant}
-                    categories={household.categories}
                     catalog={catalog}
                     onChange={(updates) => updateItemDraft(item.id, updates)}
                   />
@@ -181,8 +182,8 @@ export function LedgerItemsList({
                     <b>{item.name}</b>
                     <span>
                       {purchase.merchant || "店舗未入力"} · {purchaseMonth(purchase.occurredAt)} ·{" "}
-                      {household.categories.find((category) => category.id === item.categoryId)
-                        ?.name ?? "未分類"}
+                      {categories.find((category) => category.id === item.categoryId)?.label ??
+                        "未分類"}
                       {item.allocations.length > 0 &&
                         ` · ${item.allocations.map((allocation) => allocation.poolName).join("・")}`}
                       {item.tags.length > 0 && ` · ${item.tags.map((tag) => tag.name).join("・")}`}

@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useRef, type KeyboardEvent, type RefObject } from "react";
 
+import type { CategoryOption } from "../../../entities/household";
 import type { Household } from "../../../shared/api";
 import type { PurchaseDraftItem } from "../../../shared/lib";
 
@@ -43,7 +44,7 @@ export function PurchaseItemsGrid({
     label: string;
   };
   memberAllocation?: MemberAllocationPresentation;
-  enabledCategories: Household["categories"];
+  enabledCategories: CategoryOption[];
   classNames: { itemTable?: string; itemList?: string };
   selectedKeys: ReadonlySet<string>;
   mobileSelectionMode: boolean;
@@ -151,7 +152,7 @@ export function PurchaseItemsGrid({
                   <option value="">未分類</option>
                   {enabledCategories.map((category) => (
                     <option key={category.id} value={category.id}>
-                      {category.name}
+                      {category.label}
                     </option>
                   ))}
                 </select>

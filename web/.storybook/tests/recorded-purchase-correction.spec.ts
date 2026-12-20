@@ -80,6 +80,13 @@ test("明細の訂正は選んだ項目だけ編集し、試算を確かめて�
   const next = dialog.getByRole("button", { name: "確認", exact: true });
   await expect(next).toBeDisabled();
   await amount.fill("120");
+  await items.getByRole("button", { name: "合成品目のカテゴリを編集" }).click();
+  const category = items.getByRole("combobox", { name: "合成品目のカテゴリ" });
+  await expect(category.getByRole("option", { name: "食費の買い物" })).toHaveAttribute(
+    "value",
+    "story-food",
+  );
+  await category.selectOption({ label: "日用品の買い物" });
   await dialog.getByRole("button", { name: "全品目の負担割合を揃える" }).click();
   await expect(dialog.getByRole("group", { name: "全品目に適用する負担割合" })).toBeVisible();
   await dialog.getByRole("button", { name: "品目別の負担割合に戻す" }).click();

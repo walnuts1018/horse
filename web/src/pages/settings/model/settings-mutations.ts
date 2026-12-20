@@ -42,10 +42,19 @@ export function useSettingsMutations({
 
   const addCategory = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const form = event.currentTarget;
+    const parent = new FormData(form).get("parentId");
+    const parentId = typeof parent === "string" && parent !== "" ? parent : null;
     void saveMutation(
-      () => createCategoryMutation({ householdId: household.id, name: categoryName.trim() }),
+      () =>
+        createCategoryMutation({ householdId: household.id, name: categoryName.trim(), parentId }),
       "create-category",
-    ).then((saved) => saved && setCategoryName(""));
+    ).then((saved) => {
+      if (saved) {
+        form.reset();
+        setCategoryName("");
+      }
+    });
   };
 
   const archiveCategory = async (categoryId: string, archived: boolean) => {

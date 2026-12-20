@@ -2,6 +2,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useEffect, type ReactNode } from "react";
 
 import { householdMemberId, type Household } from "../../../shared/api";
+import { errorMessage } from "../../../shared/lib";
 import { useSettingsChangeTracking } from "../model/settings-change-tracking";
 import { useSettingsMutations } from "../model/settings-mutations";
 import {
@@ -110,6 +111,7 @@ export function SettingsPage({
       </Tabs.Panel>
       <Tabs.Panel value="catalog" keepMounted className={styles.settingsLayout}>
         <ManageCategoriesSection
+          key={household.id}
           householdId={household.id}
           categories={household.categories}
           categoryName={mutations.categoryName}
@@ -119,6 +121,15 @@ export function SettingsPage({
           onAdd={mutations.addCategory}
           onArchive={(categoryId, archived) => void mutations.archiveCategory(categoryId, archived)}
           onRename={mutations.renameCategory}
+          onCategoryParentSaved={async () => {
+            try {
+              await onRefresh();
+              onNotice("上位カテゴリを保存しました", "success");
+            } catch (reason) {
+              onNotice(errorMessage(reason), "error");
+            }
+          }}
+          onCategoryParentPending={(pending) => changes.setPending("category-parent", pending)}
           onFormDirty={changes.markFormDirty}
           onFormClean={changes.markFormClean}
         />

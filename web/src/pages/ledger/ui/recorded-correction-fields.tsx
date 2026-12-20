@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { EditableCorrectionBaseline } from "../api/correct-recorded-purchase";
 
+import { categoryOptions } from "../../../entities/household";
 import { makeIdempotencyKey, type Household } from "../../../shared/api";
 import { formatYen, MAX_YEN } from "../../../shared/lib";
 import {
@@ -127,7 +128,7 @@ function PurchaseItemFields({
   disabled: boolean;
 }) {
   const draftCategory = draft.categoryId ?? item.categoryId ?? "";
-  const categories = household.categories.filter(
+  const categories = categoryOptions(household.categories).filter(
     ({ id, archived }) => !archived || id === draftCategory,
   );
   const unavailableCategory = draftCategory && !categories.some(({ id }) => id === draftCategory);
@@ -167,7 +168,7 @@ function PurchaseItemFields({
         label="カテゴリ"
         action={item.name + "のカテゴリを編集"}
         value={
-          categories.find(({ id }) => id === draftCategory)?.name ??
+          categories.find(({ id }) => id === draftCategory)?.label ??
           (unavailableCategory ? "登録時のカテゴリ" : "未分類")
         }
         disabled={disabled}
@@ -179,9 +180,9 @@ function PurchaseItemFields({
         >
           <option value="">未分類</option>
           {unavailableCategory && <option value={draftCategory}>登録時のカテゴリ</option>}
-          {categories.map(({ id, name }) => (
+          {categories.map(({ id, label }) => (
             <option key={id} value={id}>
-              {name}
+              {label}
             </option>
           ))}
         </select>

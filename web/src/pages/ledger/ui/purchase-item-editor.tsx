@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { Household, ProductConcept, PurchaseItem } from "../../../shared/api";
 import type { LedgerItemDraft } from "../model/purchase-item-draft";
 
+import { categoryOptions } from "../../../entities/household";
 import { EditPurchaseItemAllocations } from "../../../entities/purchase";
 import { isOneOf } from "../../../shared/lib";
 import { amountInputCaret, formatAmountInput } from "../lib/amount-input";
@@ -26,7 +27,6 @@ export function PurchaseItemEditor({
   draft,
   household,
   merchant,
-  categories,
   catalog,
   onChange,
 }: {
@@ -34,7 +34,6 @@ export function PurchaseItemEditor({
   draft?: LedgerItemDraft;
   household: Household;
   merchant: string;
-  categories: Array<{ id: string; name: string; archived: boolean }>;
   catalog: ProductConcept[];
   onChange: (updates: Partial<LedgerItemDraft>) => void;
 }) {
@@ -73,11 +72,11 @@ export function PurchaseItemEditor({
         onChange={(event) => onChange({ categoryId: event.target.value })}
       >
         <option value="">未分類</option>
-        {categories
+        {categoryOptions(household.categories)
           .filter((category) => !category.archived)
           .map((category) => (
             <option key={category.id} value={category.id}>
-              {category.name}
+              {category.label}
             </option>
           ))}
       </select>

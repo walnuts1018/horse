@@ -5,8 +5,11 @@ import { useState } from "react";
 import type { Purchase } from "../../src/shared/api";
 
 import { CorrectRecordedPurchaseForm } from "../../src/pages/ledger/ui/correct-recorded-purchase-form";
+import { isRecord } from "../../src/shared/lib";
+import { differentlyParentedCategories } from "./duplicate-category-data";
 import {
   mockStoryApi,
+  storyDailyCategoryId,
   storyHousehold,
   storyOtherMemberId,
   storyViewerId,
@@ -47,14 +50,20 @@ const purchase: Purchase = {
   updatedAt: "2026-01-01T00:00:00Z",
 };
 
-function CorrectionStory({ withHistory = false }: { withHistory?: boolean }) {
+function CorrectionStory({
+  withHistory = false,
+  household = storyHousehold,
+}: {
+  withHistory?: boolean;
+  household?: typeof storyHousehold;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <StorySurface>
       <section aria-label="帳簿の会計">
         <h1>サンプル店</h1>
         <CorrectRecordedPurchaseForm
-          household={storyHousehold}
+          household={household}
           purchase={
             withHistory
               ? {
@@ -108,6 +117,7 @@ export const Recorded: Story = {
 };
 
 export const Detailed: Story = {
+  args: { household: { ...storyHousehold, categories: differentlyParentedCategories } },
   beforeEach: () => {
     let itemsReplaced = false;
     let itemCancelled = false;
@@ -204,15 +214,19 @@ export const Detailed: Story = {
               itemsReplaced = true;
               return Response.json({ proposalId: "fixture-proposal" });
             }
-            const patch =
-              typeof body === "object" && body !== null && "patch" in body ? body.patch : undefined;
+            const patch = isRecord(body) && isRecord(body.patch) ? body.patch : undefined;
             if (JSON.stringify(patch) === JSON.stringify({ cancelItemId: "other-item" })) {
               itemCancelled = true;
               return Response.json({ proposalId: "fixture-proposal" });
             }
+            const edits = patch?.items;
             if (
-              JSON.stringify(patch) !==
-              JSON.stringify({ items: [{ id: "example-item", amountYen: 120 }] })
+              !Array.isArray(edits) ||
+              edits.length !== 1 ||
+              !isRecord(edits[0]) ||
+              edits[0].id !== "example-item" ||
+              edits[0].amountYen !== 120 ||
+              edits[0].categoryId !== storyDailyCategoryId
             ) {
               return new Response(null, { status: 422 });
             }

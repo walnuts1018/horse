@@ -293,3 +293,9 @@ export {
   parseChartColor,
   type ChartColor,
 } from "./category-colors";
+
+export type { CategoryParentEditQuery } from "./__generated__/CategoryParentEditQuery.graphql";
+export type {
+  UpdateCategoryParentMutation,
+  UpdateCategoryParentMutation$variables,
+} from "./__generated__/UpdateCategoryParentMutation.graphql";

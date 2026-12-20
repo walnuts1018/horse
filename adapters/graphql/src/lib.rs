@@ -399,6 +399,15 @@ impl QueryRoot {
         settlement_mutations::loan_balances(ctx, household_id, after, before, first, last).await
     }
 
+    async fn category_parent_edit(
+        &self,
+        ctx: &Context<'_>,
+        household_id: ID,
+        category_id: ID,
+    ) -> Result<Option<category::CategoryParentEdit>> {
+        category::category_parent_edit(ctx, household_id, category_id).await
+    }
+
     async fn monthly_category_spending(
         &self,
         ctx: &Context<'_>,
@@ -813,6 +822,14 @@ impl MutationRoot {
         input: category::UpdateCategoryNameInput,
     ) -> Result<category::UpdateCategoryNameResult> {
         category::update_category_name(ctx, input).await
+    }
+
+    async fn update_category_parent(
+        &self,
+        ctx: &Context<'_>,
+        input: category::UpdateCategoryParentInput,
+    ) -> Result<category::UpdateCategoryParentResult> {
+        category::update_category_parent(ctx, input).await
     }
 
     async fn set_category_archived(
@@ -1347,6 +1364,7 @@ pub enum MutationError {
     CreateCategoryUserError(category::CreateCategoryUserError),
     UpdateCategoryNameUserError(category::UpdateCategoryNameUserError),
     SetCategoryArchivedUserError(category::SetCategoryArchivedUserError),
+    UpdateCategoryParentUserError(category::UpdateCategoryParentUserError),
     RecordAccountMovementUserError(account_mutations::RecordAccountMovementUserError),
     RecordExternalIncomeUserError(account_mutations::RecordExternalIncomeUserError),
     CreateAccountUserError(account_creation::CreateAccountUserError),

@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use uuid::Uuid;
 
 pub use crate::actor_id::ActorId;
@@ -162,6 +164,7 @@ pub struct CreateCategoryDecision {
 pub enum CategoryEvent {
     Created { category_id: CategoryId },
     NameUpdated { category_id: CategoryId },
+    ParentUpdated { category_id: CategoryId },
     Archived { category_id: CategoryId },
     Unarchived { category_id: CategoryId },
 }
@@ -171,6 +174,7 @@ impl CategoryEvent {
         match self {
             Self::Created { category_id }
             | Self::NameUpdated { category_id }
+            | Self::ParentUpdated { category_id }
             | Self::Archived { category_id }
             | Self::Unarchived { category_id } => category_id,
         }
@@ -213,6 +217,9 @@ pub enum CategoryError {
     InvalidHouseholdId,
     InvalidCategoryId,
     InvalidParentId,
+    ParentNotFound,
+    ArchivedParent,
+    ParentCycle,
     InvalidName,
 }
 
@@ -222,6 +229,30 @@ fn validate_parent(
 ) -> Result<(), CategoryError> {
     if parent_id == Some(category_id) {
         return Err(CategoryError::InvalidParentId);
+    }
+    Ok(())
+}
+
+pub fn validate_parent_hierarchy(
+    moving_category: Option<Uuid>,
+    parent: Uuid,
+    hierarchy: impl IntoIterator<Item = (Uuid, Option<Uuid>, bool)>,
+) -> Result<(), CategoryError> {
+    let hierarchy: HashMap<_, _> = hierarchy
+        .into_iter()
+        .map(|(id, parent, archived)| (id, (parent, archived)))
+        .collect();
+    let mut visited = HashSet::new();
+    let mut candidate = Some(parent);
+    while let Some(id) = candidate {
+        if moving_category == Some(id) || !visited.insert(id) {
+            return Err(CategoryError::ParentCycle);
+        }
+        let (parent, archived) = hierarchy.get(&id).ok_or(CategoryError::ParentNotFound)?;
+        if *archived {
+            return Err(CategoryError::ArchivedParent);
+        }
+        candidate = *parent;
     }
     Ok(())
 }

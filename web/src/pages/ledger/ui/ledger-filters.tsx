@@ -4,6 +4,7 @@ import { useCallback, useId, useRef, useState } from "react";
 
 import type { Household, Tag } from "../../../shared/api";
 
+import { categoryOptions } from "../../../entities/household";
 import { isOneOf } from "../../../shared/lib";
 import {
   getLedgerMonthPresetRange,
@@ -37,6 +38,7 @@ export function LedgerFilters({
   onViewModeChange: (mode: LedgerSearch["viewMode"]) => void;
 }) {
   const [searchReset, setSearchReset] = useState(0);
+  const categories = categoryOptions(household.categories);
   const submitSearch = useCallback(
     (search: string) => onFiltersChange({ search }),
     [onFiltersChange],
@@ -114,8 +116,7 @@ export function LedgerFilters({
       const categoryName =
         categoryFilter === "__uncategorized"
           ? "未分類"
-          : (household.categories.find((category) => category.id === categoryFilter)?.name ??
-            "カテゴリ");
+          : (categories.find((category) => category.id === categoryFilter)?.label ?? "カテゴリ");
       addActiveFilter(`カテゴリ: ${categoryName}`, { categoryFilter: "" });
     }
     const memberName = (id: string) =>
@@ -357,9 +358,9 @@ export function LedgerFilters({
                             >
                               <option value="">すべて</option>
                               <option value="__uncategorized">未分類</option>
-                              {household.categories.map((category) => (
+                              {categories.map((category) => (
                                 <option key={category.id} value={category.id}>
-                                  {category.name}
+                                  {category.label}
                                 </option>
                               ))}
                             </select>

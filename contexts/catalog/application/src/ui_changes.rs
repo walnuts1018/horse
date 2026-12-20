@@ -8,6 +8,9 @@ pub fn category_event(event: &catalog_domain::category::CategoryEvent) -> UiChan
         catalog_domain::category::CategoryEvent::NameUpdated { .. } => {
             ("category.name_updated", ["name"].as_slice())
         }
+        catalog_domain::category::CategoryEvent::ParentUpdated { .. } => {
+            ("category.parent_updated", ["parentId"].as_slice())
+        }
         catalog_domain::category::CategoryEvent::Archived { .. } => {
             ("category.archived", ["archived"].as_slice())
         }

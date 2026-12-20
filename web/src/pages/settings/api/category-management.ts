@@ -1,5 +1,11 @@
+import { fetchQuery } from "react-relay";
+
 import {
   commitGraphQLMutation,
+  getRelayEnvironment,
+  type CategoryParentEditQuery,
+  type UpdateCategoryParentMutation,
+  type UpdateCategoryParentMutation$variables,
   readGraphQLMutationResult,
   type CreateCategoryMutation,
   type CreateCategoryMutation$variables,
@@ -11,7 +17,9 @@ import {
   type SetDefaultAllocationMutation$variables,
 } from "../../../shared/api";
 import {
+  categoryParentEditQuery,
   createCategoryMutation,
+  updateCategoryParentMutation,
   setCategoryArchivedMutation,
   updateCategoryNameMutation,
   setDefaultAllocationMutation,
@@ -78,6 +86,34 @@ export function setDefaultAllocation(
         "SetDefaultAllocationSuccess",
         "標準の負担割合を保存できませんでした",
         "未対応の標準負担割合の保存結果です",
+      );
+    },
+  );
+}
+
+export async function readCategoryParent(householdId: string, categoryId: string) {
+  const result = await fetchQuery<CategoryParentEditQuery>(
+    getRelayEnvironment(),
+    categoryParentEditQuery,
+    { householdId, categoryId },
+    { fetchPolicy: "network-only" },
+  ).toPromise();
+  if (!result?.categoryParentEdit) throw new Error("カテゴリが見つかりませんでした");
+  return result.categoryParentEdit;
+}
+
+export function updateCategoryParent(
+  input: UpdateCategoryParentMutation$variables["input"],
+): Promise<void> {
+  return commitGraphQLMutation<UpdateCategoryParentMutation, void>(
+    updateCategoryParentMutation,
+    { input },
+    (response) => {
+      readGraphQLMutationResult(
+        response.updateCategoryParent,
+        "UpdateCategoryParentSuccess",
+        "上位カテゴリを保存できませんでした",
+        "未対応のカテゴリ更新結果です",
       );
     },
   );

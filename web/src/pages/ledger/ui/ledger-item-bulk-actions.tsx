@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Household, ProductConcept, Tag } from "../../../shared/api";
 import type { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 
+import { categoryOptions } from "../../../entities/household";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import { LedgerProductVariantSelect } from "./ledger-product-variant-select";
 
@@ -76,11 +77,11 @@ export function LedgerItemBulkActions({
                   >
                     <option value="">変更なし</option>
                     <option value="__uncategorized">未分類</option>
-                    {household.categories
+                    {categoryOptions(household.categories)
                       .filter((category) => !category.archived)
                       .map((category) => (
                         <option key={category.id} value={category.id}>
-                          {category.name}
+                          {category.label}
                         </option>
                       ))}
                   </select>

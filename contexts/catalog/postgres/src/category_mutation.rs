@@ -1,6 +1,7 @@
 use catalog_application::category::{
-    self as application_category, CategoryMutation, CategoryMutationError, CreateCategoryCommand,
-    SetCategoryArchivedCommand, UpdateCategoryNameCommand,
+    self as application_category, CategoryMutation, CategoryMutationError, CategoryParentQuery,
+    CategoryParentRevision, CreateCategoryCommand, SetCategoryArchivedCommand,
+    UpdateCategoryNameCommand, UpdateCategoryParentCommand,
 };
 use catalog_domain::category::CategoryView;
 
@@ -17,6 +18,44 @@ impl PostgresCategoryMutation {
 }
 
 impl CategoryMutation for PostgresCategoryMutation {
+    fn parent(
+        &self,
+        query: CategoryParentQuery,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<CategoryParentRevision, CategoryMutationError>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async move {
+            category::with_transaction(&self.pool, move |conn| {
+                Box::pin(category::read_parent(conn, query))
+            })
+            .await
+            .map_err(map_error)
+        })
+    }
+
+    fn update_parent(
+        &self,
+        command: UpdateCategoryParentCommand,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<CategoryParentRevision, CategoryMutationError>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async move {
+            category::with_transaction(&self.pool, move |conn| {
+                Box::pin(category::update_parent(conn, command))
+            })
+            .await
+            .map_err(map_error)
+        })
+    }
+
     fn create<'a>(
         &'a self,
         command: CreateCategoryCommand,
@@ -95,6 +134,11 @@ fn map_error(error: category::CategoryWorkflowError) -> CategoryMutationError {
         E::HouseholdNotFound | E::CategoryNotFound | E::ParentNotFound | E::NotAMember => {
             CategoryMutationError::NotFound
         }
+        E::ArchivedParent => CategoryMutationError::ArchivedParent,
+        E::ArchivedCategory => CategoryMutationError::ArchivedCategory,
+        E::ParentCycle => CategoryMutationError::ParentCycle,
+        E::RevisionConflict => CategoryMutationError::RevisionConflict,
+        E::DuplicateSibling => CategoryMutationError::DuplicateSibling,
         E::InvariantViolation(message) => CategoryMutationError::InvariantViolation(message),
         E::Pool(error) => CategoryMutationError::Infrastructure(format!("{error:?}")),
         E::Database(error) => CategoryMutationError::Infrastructure(format!("{error:?}")),

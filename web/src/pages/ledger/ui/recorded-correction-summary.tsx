@@ -7,6 +7,7 @@ import type {
 } from "../api/correct-recorded-purchase";
 import type { RecordedPayer } from "../model/recorded-purchase-correction";
 
+import { categoryOptions } from "../../../entities/household";
 import { correctionEffectiveBurden, type CorrectionPreview } from "../../../entities/purchase";
 import { formatYen } from "../../../shared/lib";
 import {
@@ -59,8 +60,9 @@ export function RecordedCorrectionDetails({
       occurredAt: patch.occurredAt,
       datePrecision: "DATE_TIME",
     });
+  const labeledCategories = categoryOptions(categories);
   const category = (id: string | null) =>
-    categories.find((row) => row.id === id)?.name ?? (id ? "登録時のカテゴリ" : "未分類");
+    labeledCategories.find((row) => row.id === id)?.label ?? (id ? "登録時のカテゴリ" : "未分類");
   const pay = (value: RecordedPayer) =>
     value.kind === "MEMBER"
       ? memberName(value.memberId)

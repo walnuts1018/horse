@@ -74,7 +74,7 @@ test("全画面のストーリーがスマホ幅で横にはみ出さずに表�
 });
 
 test("帳簿の絞り込みは一覧を動かさず、閉じると破棄され、適用すると反映される", async ({ page }) => {
-  const story = encodeURIComponent("画面-帳簿--purchases");
+  const story = encodeURIComponent("画面-帳簿--category-filters");
   await page.goto(`/iframe.html?id=${story}&viewMode=story`);
   const trigger = page.getByRole("button", { name: "絞り込み", exact: true });
   const dialog = page.getByRole("dialog", { name: "絞り込み" });
@@ -102,8 +102,34 @@ test("帳簿の絞り込みは一覧を動かさず、閉じると破棄され�
     "false",
   );
   await dialog.getByRole("button", { name: "今月", exact: true }).click();
+  const category = dialog.getByRole("combobox", { name: "カテゴリ", exact: true });
+  await expect(category.getByRole("option", { name: "食費の買い物" })).toHaveAttribute(
+    "value",
+    "story-food",
+  );
+  await category.selectOption({ label: "日用品の買い物" });
   await dialog.getByRole("button", { name: "適用", exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(activeFilters).toBeVisible();
+  await expect(
+    activeFilters.getByRole("button", { name: "カテゴリ: 日用品の買い物を解除" }),
+  ).toBeVisible();
+  await expect(purchaseList.getByText("ドラッグストア", { exact: true })).toBeVisible();
+  await expect(purchaseList.getByText("駅前スーパー", { exact: true })).toHaveCount(0);
   await expect(trigger).toBeFocused();
+});
+
+test("同名カテゴリを新規品目と追加後の品目で区別し、選んだIDを送る", async ({ page }) => {
+  const story = encodeURIComponent("画面-買い物を追加--category-choices");
+  await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+  await expect(page.getByRole("combobox", { name: "店名" })).toHaveValue("カテゴリ確認店");
+  await page.getByLabel("品名", { exact: true }).fill("テスト品目");
+  await page.getByLabel("金額", { exact: true }).fill("120");
+  const entryCategory = page.getByRole("combobox", { name: "新しい品目のカテゴリ" });
+  await entryCategory.selectOption({ label: "食費の買い物" });
+  await page.getByRole("button", { name: "品目を追加", exact: true }).click();
+  const itemCategory = page.getByRole("combobox", { name: "カテゴリ", exact: true });
+  await expect(itemCategory).toHaveValue("story-food");
+  await itemCategory.selectOption({ label: "日用品の買い物" });
+  await page.getByRole("button", { name: "記録する", exact: true }).click();
+  await expect(page.getByRole("status", { name: "送信するカテゴリID" })).toHaveText("story-daily");
 });

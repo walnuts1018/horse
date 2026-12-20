@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { LedgerSearch } from "../model/ledger-search";
 
+import { categoryOptions } from "../../../entities/household";
 import { useHouseholdPurchases } from "../../../entities/purchase";
 import { makeIdempotencyKey, type Household, type Purchase } from "../../../shared/api";
 import { errorMessage, formatTokyoDateTimeLocal, formatYen } from "../../../shared/lib";
@@ -79,6 +80,7 @@ export function LedgerPurchasesList({
   onAdd?: () => void;
   onUnsavedChanges?: (dirty: boolean) => void;
 } & LedgerSelectionProps) {
+  const categories = categoryOptions(household.categories);
   const loadingFirstPage = !moreError && (loadingMore || hasNextPage);
   const expandedToggle = useRef<HTMLButtonElement>(null);
   const [editingPending, setEditingPending] = useState<string | null>(null);
@@ -448,7 +450,6 @@ export function LedgerPurchasesList({
                                   draft={itemDrafts[item.id]}
                                   household={household}
                                   merchant={purchaseDraft.merchant}
-                                  categories={household.categories}
                                   catalog={catalog}
                                   onChange={(updates) => updateItemDraft(item.id, updates)}
                                 />
@@ -627,9 +628,8 @@ export function LedgerPurchasesList({
                               ) && <small> 取消済み</small>}
                             </span>
                             <span className="expanded-item-category">
-                              {household.categories.find(
-                                (category) => category.id === item.categoryId,
-                              )?.name ?? "未分類"}
+                              {categories.find((category) => category.id === item.categoryId)
+                                ?.label ?? "未分類"}
                             </span>
                             <b>{formatYen(item.amountYen)}</b>
                             <span className="expanded-item-allocation">

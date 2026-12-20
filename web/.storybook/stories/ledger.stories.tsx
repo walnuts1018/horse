@@ -4,6 +4,7 @@ import { useState } from "react";
 import { expect, fn, userEvent } from "storybook/test";
 
 import { LedgerPage, parseLedgerSearch, type LedgerSearch } from "../../src/pages/ledger";
+import { differentlyParentedCategories } from "./duplicate-category-data";
 import {
   mockStoryApi,
   storyHousehold,
@@ -16,12 +17,18 @@ import { householdGraphql } from "./household-data";
 const onAdd = fn();
 const onUnsavedChanges = fn();
 
-function LedgerStory({ initialFilters = {} }: { initialFilters?: Partial<LedgerSearch> }) {
+function LedgerStory({
+  initialFilters = {},
+  household = storyHousehold,
+}: {
+  initialFilters?: Partial<LedgerSearch>;
+  household?: typeof storyHousehold;
+}) {
   const [filters, setFilters] = useState(() => parseLedgerSearch(initialFilters));
   return (
     <StorySurface>
       <LedgerPage
-        household={storyHousehold}
+        household={household}
         filters={filters}
         onFiltersChange={(updates) => setFilters((previous) => ({ ...previous, ...updates }))}
         onAdd={onAdd}
@@ -42,6 +49,10 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Purchases: Story = {};
+
+export const CategoryFilters: Story = {
+  args: { household: { ...storyHousehold, categories: differentlyParentedCategories } },
+};
 
 export const Mobile: Story = {
   globals: { viewport: { value: "mobile", isRotated: false } },

@@ -114,15 +114,52 @@ pub async fn set_category_archived<O: SetCategoryArchivedOperations>(
     operations.persist(category, decision).await
 }
 
+pub struct CategoryParentQuery {
+    pub actor_id: ActorId,
+    pub household_id: HouseholdId,
+    pub category_id: CategoryId,
+}
+
+pub struct UpdateCategoryParentCommand {
+    pub category: CategoryParentQuery,
+    pub parent_id: Option<CategoryId>,
+    pub expected_revision: i64,
+}
+
+pub struct CategoryParentRevision {
+    pub category_id: CategoryId,
+    pub parent_id: Option<CategoryId>,
+    pub revision: i64,
+}
+
 #[derive(Debug)]
 pub enum CategoryMutationError {
     BadInput,
     NotFound,
+    ArchivedParent,
+    ArchivedCategory,
+    ParentCycle,
+    RevisionConflict,
+    DuplicateSibling,
     InvariantViolation(&'static str),
     Infrastructure(String),
 }
 
 pub trait CategoryMutation: Send + Sync {
+    fn parent(
+        &self,
+        query: CategoryParentQuery,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<CategoryParentRevision, CategoryMutationError>> + Send + '_>,
+    >;
+
+    fn update_parent(
+        &self,
+        command: UpdateCategoryParentCommand,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<CategoryParentRevision, CategoryMutationError>> + Send + '_>,
+    >;
+
     fn create<'a>(
         &'a self,
         command: CreateCategoryCommand,

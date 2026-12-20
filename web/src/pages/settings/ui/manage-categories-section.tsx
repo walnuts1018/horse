@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useState, type SubmitEvent } from "react";
 
+import { categoryOptions, categoryParentOptions } from "../../../entities/household";
 import {
   categoryColorQuery,
   categoryColors,
@@ -10,6 +11,7 @@ import {
   type ChartColor,
   type Household,
 } from "../../../shared/api";
+import { CategoryParentDialog } from "./category-parent-dialog";
 
 import "./settings-page.css";
 import styles from "./settings-page.module.css";
@@ -24,6 +26,8 @@ export function ManageCategoriesSection({
   onAdd,
   onArchive,
   onRename,
+  onCategoryParentSaved,
+  onCategoryParentPending,
   onFormDirty,
   onFormClean,
 }: {
@@ -36,6 +40,8 @@ export function ManageCategoriesSection({
   onAdd: (event: SubmitEvent<HTMLFormElement>) => void;
   onArchive: (categoryId: string, archived: boolean) => void;
   onRename: (categoryId: string, name: string) => Promise<boolean>;
+  onCategoryParentSaved: () => Promise<void>;
+  onCategoryParentPending: (pending: boolean) => void;
   onFormDirty: (formID: string) => void;
   onFormClean: (formID: string) => void;
 }) {
@@ -57,6 +63,17 @@ export function ManageCategoriesSection({
   });
   const [categoryNames, setCategoryNames] = useState<Record<string, string>>({});
   const [pendingCategoryId, setPendingCategoryId] = useState<string | null>(null);
+  const [parentEditor, setParentEditor] = useState<{
+    id: string;
+    trigger: HTMLButtonElement;
+  } | null>(null);
+  const selectedCategory = categories.find((category) => category.id === parentEditor?.id);
+  const formID = parentEditor ? `category-parent:${parentEditor.id}` : null;
+  const labeledCategories = categoryOptions(categories);
+  const closeParentEditor = () => {
+    if (formID) onFormClean(formID);
+    setParentEditor(null);
+  };
   return (
     <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
       <div className={`panel-heading ${styles.panelHeading}`}>
@@ -74,33 +91,47 @@ export function ManageCategoriesSection({
       )}
       {updateColor.isError && <p role="alert">カテゴリの色を保存できませんでした。</p>}
       <div className="category-management">
-        {categories.map((category) => {
+        {labeledCategories.map((category) => {
           const color = colorsResult.data?.[category.id];
+          const { parentContext, label: fieldLabel } = category;
           const name = (categoryNames[category.id] ?? category.name).trim();
           const unchanged = name === category.name;
           const saving = pendingCategoryId === category.id;
+          const saveLabel = saving
+            ? "保存中…"
+            : !name
+              ? "名前を入力"
+              : unchanged
+                ? "変更なし"
+                : "保存";
           return (
             <div className="category-management-row" key={category.id}>
               <span
                 className={`category-tag ${color === undefined ? "swatch-auto" : `swatch-bg-${color}`}`}
                 aria-hidden="true"
               />
-              <input
-                aria-label={`${category.name}のカテゴリ名`}
-                value={categoryNames[category.id] ?? category.name}
-                maxLength={120}
-                disabled={disabled}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setCategoryNames((current) => ({ ...current, [category.id]: value }));
-                  if (value === category.name) onFormClean(`category:${category.id}`);
-                  else onFormDirty(`category:${category.id}`);
-                }}
-              />
+              <div className="category-management-name">
+                <input
+                  aria-label={`${fieldLabel}のカテゴリ名`}
+                  value={categoryNames[category.id] ?? category.name}
+                  maxLength={120}
+                  disabled={disabled}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setCategoryNames((current) => ({ ...current, [category.id]: value }));
+                    if (value === category.name) onFormClean(`category:${category.id}`);
+                    else onFormDirty(`category:${category.id}`);
+                  }}
+                />
+                {parentContext && (
+                  <small className="category-parent-context">{parentContext}</small>
+                )}
+              </div>
               <button
                 type="button"
                 className="text-button"
                 disabled={disabled || !name || unchanged}
+                aria-label={parentContext ? `${fieldLabel}：${saveLabel}` : undefined}
                 onClick={() => {
                   setPendingCategoryId(category.id);
                   void onRename(category.id, name).then((saved) => {
@@ -112,12 +143,13 @@ export function ManageCategoriesSection({
                   });
                 }}
               >
-                {saving ? "保存中…" : !name ? "名前を入力" : unchanged ? "変更なし" : "保存"}
+                {saveLabel}
               </button>
               {(categoryNames[category.id] ?? category.name) !== category.name && (
                 <button
                   type="button"
                   className="text-button"
+                  aria-label={parentContext ? `${fieldLabel}の名前変更を取り消す` : undefined}
                   onClick={() => {
                     setCategoryNames((current) => ({ ...current, [category.id]: category.name }));
                     onFormClean(`category:${category.id}`);
@@ -127,7 +159,7 @@ export function ManageCategoriesSection({
                 </button>
               )}
               <select
-                aria-label={`${category.name}のグラフの色`}
+                aria-label={`${fieldLabel}のグラフの色`}
                 disabled={disabled || !colorsResult.isSuccess || updateColor.isPending}
                 value={colorsResult.data?.[category.id] ?? ""}
                 onChange={(event) =>
@@ -144,10 +176,28 @@ export function ManageCategoriesSection({
                   </option>
                 ))}
               </select>
+              {!category.archived && (
+                <button
+                  type="button"
+                  className="text-button"
+                  aria-label={`${fieldLabel}の上位カテゴリを変更`}
+                  disabled={disabled}
+                  onClick={(event) =>
+                    setParentEditor({ id: category.id, trigger: event.currentTarget })
+                  }
+                >
+                  上位を変更
+                </button>
+              )}
               <button
                 type="button"
                 className="text-button"
                 disabled={disabled || pendingCategoryId === category.id}
+                aria-label={
+                  parentContext
+                    ? `${fieldLabel}を${category.archived ? "再表示" : "非表示"}`
+                    : undefined
+                }
                 onClick={() => onArchive(category.id, !category.archived)}
               >
                 {category.archived ? "再表示" : "非表示"}
@@ -156,19 +206,48 @@ export function ManageCategoriesSection({
           );
         })}
       </div>
-      <form className="inline-create" data-unsaved-id="create-category" onSubmit={onAdd}>
+      <form
+        className="inline-create category-create"
+        data-unsaved-id="create-category"
+        onSubmit={onAdd}
+      >
         <input
           aria-label="カテゴリ名"
           value={categoryName}
           onChange={(event) => onCategoryNameChange(event.target.value)}
           placeholder="カテゴリ名"
           required
+          disabled={disabled}
         />
+        <select name="parentId" aria-label="上位カテゴリ" disabled={disabled}>
+          <option value="">上位カテゴリなし</option>
+          {categoryParentOptions(categories).map(({ id, label }) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
         <button type="submit" className="button button-soft" disabled={disabled}>
           <Plus size={15} />
           追加
         </button>
       </form>
+      {parentEditor && selectedCategory && formID && (
+        <CategoryParentDialog
+          key={parentEditor.id}
+          householdId={householdId}
+          category={selectedCategory}
+          categories={categories}
+          finalFocus={() => parentEditor.trigger}
+          onClose={closeParentEditor}
+          onSaved={onCategoryParentSaved}
+          onPendingChange={onCategoryParentPending}
+          onDirtyChange={(dirty) => {
+            if (dirty) onFormDirty(formID);
+            else onFormClean(formID);
+          }}
+        />
+      )}
     </section>
   );
 }
