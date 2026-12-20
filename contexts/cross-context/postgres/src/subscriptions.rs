@@ -202,21 +202,16 @@ impl SubscriptionQuery for PostgresSubscriptionQuery {
         household_id: Uuid,
         purchase_id: Uuid,
     ) -> Result<Option<PurchaseSnapshot>, String> {
-        use crate::purchase_command_result::load_purchase_command_result;
-        match load_purchase_command_result(&self.pool, household_id, purchase_id).await {
-            Ok(value) => Ok(Some(purchase_snapshot(value))),
-            Err(crate::purchase_command_result::PurchaseCommandResultError::PurchaseNotFound) => {
-                Ok(None)
-            }
-            Err(error) => Err(format!("{error:?}")),
-        }
+        self.purchase_snapshots(vec![(household_id, purchase_id)])
+            .await
+            .map(|mut snapshots| snapshots.remove(&(household_id, purchase_id)))
     }
 
     async fn purchase_snapshots(
         &self,
         purchases: Vec<(Uuid, Uuid)>,
     ) -> Result<HashMap<(Uuid, Uuid), PurchaseSnapshot>, String> {
-        use crate::purchase_command_result::load_purchase_command_results;
+        use crate::purchase_command_result::load_purchase_subscription_results;
         let households = purchases
             .iter()
             .map(|(household_id, _)| *household_id)
@@ -229,7 +224,7 @@ impl SubscriptionQuery for PostgresSubscriptionQuery {
             .collect::<std::collections::HashSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        load_purchase_command_results(&self.pool, &households, &purchase_ids)
+        load_purchase_subscription_results(&self.pool, &households, &purchase_ids)
             .await
             .map(|results| {
                 results

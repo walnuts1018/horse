@@ -142,8 +142,7 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
         "Market 1"
     );
     let two_purchase_query_count = AtomicUsize::load(&QUERY_COUNT, Ordering::Relaxed);
-    // 支払い元、メンバー別の負担、訂正額はそれぞれ全購入を1クエリで取得する。
-    // この品目なしのフィクスチャでは、従来の7本に3本を加えた10本がスナップショットの上限になる。
+    // 購読スナップショットは同じ読取トランザクションで本体・品目・証跡を取得し、購読に含まれない財務詳細は読まない。
     const SNAPSHOT_QUERY_LIMIT: usize = 10;
     assert!(
         two_purchase_query_count <= SNAPSHOT_QUERY_LIMIT + 1,
@@ -491,6 +490,36 @@ async fn purchase_events_and_multiple_purchase_snapshots_use_bounded_queries() {
             .await
             .unwrap();
     }
+    QUERY_COUNT.store(0, Ordering::Relaxed);
+    let snapshot = query
+        .purchase_snapshot(household_id, oldest_purchase)
+        .await
+        .unwrap()
+        .unwrap();
+    let with_items_query_count = AtomicUsize::load(&QUERY_COUNT, Ordering::Relaxed);
+    assert!(
+        with_items_query_count <= SNAPSHOT_QUERY_LIMIT + 2,
+        "snapshot queries with items: {with_items_query_count}",
+    );
+    assert_eq!(snapshot.total_yen, 300);
+    assert_eq!(snapshot.source_kinds, ["receipt"]);
+    assert_eq!(snapshot.items[0].id, item_id);
+    QUERY_COUNT.store(0, Ordering::Relaxed);
+    let snapshots = query
+        .purchase_snapshots(vec![
+            (household_id, oldest_purchase),
+            (household_id, newer_purchase),
+        ])
+        .await
+        .unwrap();
+    let batched_with_items_query_count = AtomicUsize::load(&QUERY_COUNT, Ordering::Relaxed);
+    assert_eq!(batched_with_items_query_count, with_items_query_count);
+    assert_eq!(
+        snapshots[&(household_id, oldest_purchase)].items[0].id,
+        item_id
+    );
+    assert_eq!(snapshots[&(household_id, newer_purchase)].total_yen, 100);
+
     let review_filter = PurchaseSearchFilter {
         review_status: Some(bookkeeping_domain::review::ReviewStatus::Pending),
         highest_amount_first: true,

@@ -476,6 +476,29 @@ pub async fn load_purchase_command_results(
     household_ids: &[Uuid],
     purchase_ids: &[Uuid],
 ) -> Result<Vec<PurchaseCommandResult>, PurchaseCommandResultError> {
+    load_purchase_results(pool, household_ids, purchase_ids, Hydration::Complete).await
+}
+
+pub(crate) async fn load_purchase_subscription_results(
+    pool: &PgPool,
+    household_ids: &[Uuid],
+    purchase_ids: &[Uuid],
+) -> Result<Vec<PurchaseCommandResult>, PurchaseCommandResultError> {
+    load_purchase_results(pool, household_ids, purchase_ids, Hydration::Subscription).await
+}
+
+#[derive(Clone, Copy)]
+enum Hydration {
+    Complete,
+    Subscription,
+}
+
+async fn load_purchase_results(
+    pool: &PgPool,
+    household_ids: &[Uuid],
+    purchase_ids: &[Uuid],
+    hydration: Hydration,
+) -> Result<Vec<PurchaseCommandResult>, PurchaseCommandResultError> {
     if household_ids.is_empty() || purchase_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -487,7 +510,7 @@ pub async fn load_purchase_command_results(
         .repeatable_read()
         .read_only()
         .run(async move |conn| {
-            load_purchase_command_results_on(conn, household_ids, purchase_ids).await
+            load_purchase_results_on(conn, household_ids, purchase_ids, hydration).await
         })
         .await
 }
@@ -496,6 +519,15 @@ pub(crate) async fn load_purchase_command_results_on(
     conn: &mut diesel_async::AsyncPgConnection,
     household_ids: &[Uuid],
     purchase_ids: &[Uuid],
+) -> Result<Vec<PurchaseCommandResult>, PurchaseCommandResultError> {
+    load_purchase_results_on(conn, household_ids, purchase_ids, Hydration::Complete).await
+}
+
+async fn load_purchase_results_on(
+    conn: &mut diesel_async::AsyncPgConnection,
+    household_ids: &[Uuid],
+    purchase_ids: &[Uuid],
+    hydration: Hydration,
 ) -> Result<Vec<PurchaseCommandResult>, PurchaseCommandResultError> {
     use public::{
         accounting_periods::dsl as periods, accounts::dsl as accounts,
@@ -862,7 +894,13 @@ pub(crate) async fn load_purchase_command_results_on(
                 .push(source_kind);
         }
     }
-    let mut member_allocations = load_member_allocations(conn, household_ids, purchase_ids).await?;
+    // 購読のスナップショットには支払元・メンバー別負担・調整履歴が含まれないため、通常の会計取得にだけ補う。
+    let include_financial_details = matches!(hydration, Hydration::Complete);
+    let mut member_allocations = if include_financial_details && !item_ids.is_empty() {
+        load_member_allocations(conn, household_ids, purchase_ids).await?
+    } else {
+        Default::default()
+    };
     let mut items_by_purchase = std::collections::HashMap::new();
     for row in item_rows {
         let item_correction_total = item_correction_totals
@@ -897,8 +935,14 @@ pub(crate) async fn load_purchase_command_results_on(
             });
     }
     let mut results = Vec::with_capacity(bases.len());
-    let mut payers = load_purchase_payers(conn, household_ids, purchase_ids).await?;
-    let mut adjustments = load_recorded_adjustments(conn, household_ids, purchase_ids).await?;
+    let (mut payers, mut adjustments) = if include_financial_details {
+        (
+            load_purchase_payers(conn, household_ids, purchase_ids).await?,
+            load_recorded_adjustments(conn, household_ids, purchase_ids).await?,
+        )
+    } else {
+        Default::default()
+    };
     for base in bases {
         let period_start = accounting_period_start(base.2)?;
         let status = match base.6.as_str() {
