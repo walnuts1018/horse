@@ -30,6 +30,14 @@ export function useHouseholdNavigation(unsavedChangesRegistry: UnsavedChangesReg
   useBlocker({
     shouldBlockFn: async ({ current, next }) => {
       if (hasSameNavigationTarget(current, next)) return false;
+      // 同じ家計簿の設定タブではフォームが残るため、ページから離れる場合だけ破棄を確認する。
+      if (
+        current.routeId === "/households/$householdId/settings" &&
+        next.routeId === current.routeId &&
+        current.params.householdId === next.params.householdId
+      ) {
+        return false;
+      }
       if (!unsavedChangesRegistry.hasUnsavedChanges()) return false;
       return !(await confirm({
         title: "未保存の変更を破棄しますか？",
