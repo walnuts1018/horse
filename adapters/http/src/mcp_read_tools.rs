@@ -1,10 +1,11 @@
-use async_graphql::{Request, ScalarType, Variables};
+use async_graphql::{InputType, Request, ScalarType, Variables};
 use bookkeeping_postgres::monthly_spending_query::validate_monthly_spending_period;
 use cross_context_postgres::create_purchase_workflow::find_mcp_purchase_registration;
 use horse_graphql_api::{
     Actor, Schema, encode_household_id,
     node_id::{NodeKind, decode, encode},
     policy_mutations::YearMonth,
+    purchase_mutations::{PurchasePayerKind, SourceKind},
 };
 use horse_postgres_common::PgPool;
 use rmcp::{ErrorData, model::CallToolResult};
@@ -64,7 +65,7 @@ pub(super) const READ_TOOLS: [ReadTool; 10] = [
     },
     ReadTool {
         name: "search_purchases",
-        description: "Recommended: set response_format to snake_case. Filter purchases by query or exact reporting_merchant from get_merchant_spending, and use limit and the previous page_info.next_cursor as cursor. The response includes purchases, total_count, and page_info.",
+        description: "Recommended: set response_format to snake_case. Filter purchases by query, reporting merchant, category, payer, burden member, source, or evidence. Use limit and the previous page_info.next_cursor as cursor with the same filters. The response includes purchases, total_count, and page_info.",
         parameters: ReadParameters::Purchases,
     },
     ReadTool {
@@ -121,6 +122,13 @@ impl ReadParameters {
                     "maximum_amount_yen": { "type": "integer", "minimum": 0 },
                     "review_status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "REJECTED"] },
                     "spending_scope": { "type": "string", "enum": ["CONFIRMED", "INCLUDING_PENDING"], "description": "Match Web spending eligibility. For a merchant breakdown, use CONFIRMED unless include_pending was true." },
+                    "category_id": {"type":"string","maxLength":100,"description":"A category ID from get_household_context. Do not set uncategorized to true with this field."},
+                    "uncategorized": {"type":"boolean","description":"Match purchases with at least one uncategorized item, as in the Web ledger."},
+                    "payer_kind": {"type":"string","enum":["MEMBER","SHARED","UNKNOWN"],"description":"With MEMBER, supply payer_member_id. SHARED and UNKNOWN do not accept a member."},
+                    "payer_member_id": {"type":"string","maxLength":100,"description":"Payer's member ID from get_household_context. You can omit payer_kind when selecting a member."},
+                    "allocation_member_id": {"type":"string","maxLength":100,"description":"Member ID from get_household_context to filter by whose expense burden is recorded, independent of the payer."},
+                    "source_kind": {"type":"string","enum":["receipt","order","email","card","bank"],"description":"Type of the linked evidence source."},
+                    "has_evidence": {"type":"boolean","description":"True requires linked evidence; false requires none. Omit for either."},
                     "cursor": cursor,
                     "limit": page_size,
                     "after": deprecated(cursor, "Use cursor instead."),
@@ -325,10 +333,132 @@ struct SearchArguments {
     maximum_amount_yen: Option<i64>,
     review_status: Option<ReviewStatus>,
     spending_scope: Option<SpendingScope>,
+    category_id: Option<String>,
+    uncategorized: Option<bool>,
+    payer_kind: Option<String>,
+    payer_member_id: Option<String>,
+    allocation_member_id: Option<String>,
+    source_kind: Option<String>,
+    has_evidence: Option<bool>,
     cursor: Option<String>,
     limit: Option<i64>,
     #[serde(default)]
     response_format: ResponseFormat,
+}
+
+impl SearchArguments {
+    fn purchase_filter(&self) -> Result<Value, ErrorData> {
+        let category_id = search_node_id(
+            self.category_id.as_deref(),
+            "category_id",
+            NodeKind::Category,
+        )?;
+        if category_id.is_some() && self.uncategorized == Some(true) {
+            return Err(input_error(
+                "uncategorized",
+                "conflicting_arguments",
+                "Choose a category_id or set uncategorized to true, not both.",
+            ));
+        }
+        let payer_kind = self
+            .payer_kind
+            .as_deref()
+            .map(|value| {
+                PurchasePayerKind::parse(Some(async_graphql::Value::String(
+                    value.to_ascii_uppercase(),
+                )))
+                .map_err(|_| {
+                    input_error(
+                        "payer_kind",
+                        "invalid_type_or_format",
+                        "Use MEMBER, SHARED, or UNKNOWN.",
+                    )
+                })
+            })
+            .transpose()?;
+        let payer_member_id = search_node_id(
+            self.payer_member_id.as_deref(),
+            "payer_member_id",
+            NodeKind::Member,
+        )?;
+        match (payer_kind, payer_member_id.is_some()) {
+            (Some(PurchasePayerKind::Member), false) => {
+                return Err(input_error(
+                    "payer_member_id",
+                    "required",
+                    "Provide a member ID when payer_kind is MEMBER.",
+                ));
+            }
+            (Some(PurchasePayerKind::Shared | PurchasePayerKind::Unknown), true) => {
+                return Err(input_error(
+                    "payer_member_id",
+                    "conflicting_arguments",
+                    "Omit payer_member_id when payer_kind is SHARED or UNKNOWN.",
+                ));
+            }
+            _ => {}
+        }
+        let allocation_member_id = search_node_id(
+            self.allocation_member_id.as_deref(),
+            "allocation_member_id",
+            NodeKind::Member,
+        )?;
+        let source_kind = self
+            .source_kind
+            .as_deref()
+            .map(|value| {
+                SourceKind::try_from(value)
+                    .map(|kind| kind.to_value())
+                    .map_err(|_| {
+                        input_error(
+                            "source_kind",
+                            "invalid_type_or_format",
+                            "Use receipt, order, email, card, or bank.",
+                        )
+                    })
+            })
+            .transpose()?;
+        Ok(json!({
+            "householdId": encode_household_id(self.household_id).as_str(),
+            "search": self.query,
+            "reportingMerchant": self.reporting_merchant,
+            "from": self.from.map(|date| date.to_rfc3339()),
+            "to": self.to.map(|date| date.to_rfc3339()),
+            "minimumAmount": self.minimum_amount_yen,
+            "maximumAmount": self.maximum_amount_yen,
+            "reviewStatus": self.review_status,
+            "spendingScope": self.spending_scope,
+            "categoryId": category_id,
+            "uncategorized": self.uncategorized,
+            "payerKind": payer_kind,
+            "payerMemberId": payer_member_id,
+            "allocationMemberId": allocation_member_id,
+            "sourceKind": source_kind,
+            "hasEvidence": self.has_evidence,
+        }))
+    }
+}
+
+fn search_node_id(
+    input: Option<&str>,
+    field: &'static str,
+    kind: NodeKind,
+) -> Result<Option<async_graphql::ID>, ErrorData> {
+    input
+        .map(|value| {
+            decode(value, kind)
+                .ok()
+                .or_else(|| Uuid::parse_str(value).ok())
+                .map(|id| encode(kind, id))
+                .ok_or_else(|| {
+                    input_error(
+                        field,
+                        "invalid_id",
+                        "Use the corresponding ID from get_household_context.",
+                    )
+                })
+        })
+        .transpose()
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -368,7 +498,7 @@ struct MonthlySpendingArguments {
 
 fn deserialize_month<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let month = String::deserialize(d)?;
-    YearMonth::parse(async_graphql::Value::from(month.as_str()))
+    <YearMonth as ScalarType>::parse(async_graphql::Value::from(month.as_str()))
         .map_err(|_| serde::de::Error::custom("Use YYYY-MM."))?;
     Ok(month)
 }
@@ -596,6 +726,7 @@ pub(super) async fn execute(
                 ));
             }
             validate_amount(args.minimum_amount_yen, args.maximum_amount_yen, false)?;
+            let filter = args.purchase_filter()?;
             let entry = household(args.household_id)?;
             let first = read_page_limit(args.limit, args.cursor.as_deref())?;
             if args
@@ -614,17 +745,7 @@ pub(super) async fn execute(
                 entry,
                 &format!("{SEARCH_QUERY}\n{PURCHASE_FIELDS}"),
                 json!({
-                    "filter": {
-                        "householdId": encode_household_id(args.household_id).as_str(),
-                        "search": args.query,
-                        "reportingMerchant": args.reporting_merchant,
-                        "from": args.from.map(|date| date.to_rfc3339()),
-                        "to": args.to.map(|date| date.to_rfc3339()),
-                        "minimumAmount": args.minimum_amount_yen,
-                        "maximumAmount": args.maximum_amount_yen,
-                        "reviewStatus": args.review_status,
-                        "spendingScope": args.spending_scope,
-                    },
+                    "filter": filter,
                     "after": args.cursor,
                     "first": first,
                 }),
@@ -1012,6 +1133,10 @@ async fn query(
 #[cfg(test)]
 #[path = "mcp_monthly_spending_db_test.rs"]
 mod monthly_spending_db_test;
+
+#[cfg(test)]
+#[path = "mcp_purchase_search_db_test.rs"]
+mod purchase_search_db_test;
 
 #[cfg(test)]
 mod read_contract_tests {
