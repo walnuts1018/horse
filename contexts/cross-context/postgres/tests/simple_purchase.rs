@@ -159,6 +159,9 @@ async fn payer_drives_review_and_monthly_totals_without_creating_legacy_accounts
         &pool,
         EditPendingPurchase {
             expected_revision: 1,
+            allocation_edit:
+                bookkeeping_domain::purchase_commands::PurchaseAllocationEdit::Preserve,
+            existing_items: Default::default(),
             submitted: edit,
         },
     )
@@ -412,6 +415,9 @@ async fn payer_drives_review_and_monthly_totals_without_creating_legacy_accounts
             &pool,
             EditPendingPurchase {
                 expected_revision: 1,
+                allocation_edit:
+                    bookkeeping_domain::purchase_commands::PurchaseAllocationEdit::Preserve,
+                existing_items: Default::default(),
                 submitted: draft,
             },
         )

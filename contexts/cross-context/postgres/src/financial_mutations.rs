@@ -279,9 +279,9 @@ fn map_context_failure<E: std::fmt::Debug>(
     match error {
         WorkflowFailure::NotFound => FinancialMutationError::NotFound,
         WorkflowFailure::Conflict => FinancialMutationError::Conflict,
-        WorkflowFailure::Decision(WorkflowRejection::InvalidInput) => {
-            FinancialMutationError::InvalidInput
-        }
+        WorkflowFailure::Decision(
+            WorkflowRejection::InvalidInput | WorkflowRejection::ActiveAllocationRequired,
+        ) => FinancialMutationError::InvalidInput,
         WorkflowFailure::Infrastructure(error) => {
             FinancialMutationError::Infrastructure(format!("{error:?}"))
         }
@@ -297,9 +297,9 @@ fn map_transfer_failure(
     match error {
         WorkflowFailure::NotFound => FinancialMutationError::NotFound,
         WorkflowFailure::Conflict => FinancialMutationError::Conflict,
-        WorkflowFailure::Decision(WorkflowRejection::InvalidInput) => {
-            FinancialMutationError::InvalidInput
-        }
+        WorkflowFailure::Decision(
+            WorkflowRejection::InvalidInput | WorkflowRejection::ActiveAllocationRequired,
+        ) => FinancialMutationError::InvalidInput,
         WorkflowFailure::Infrastructure(error) => {
             FinancialMutationError::Infrastructure(format!("{error:?}"))
         }

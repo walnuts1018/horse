@@ -9,4 +9,5 @@ pub enum WorkflowFailure<DecisionError, InfrastructureError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowRejection {
     InvalidInput,
+    ActiveAllocationRequired,
 }

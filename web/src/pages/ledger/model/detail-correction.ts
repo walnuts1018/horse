@@ -217,7 +217,7 @@ function parseRecordedMeasure(quantity: string, unit: string): RecordedMeasure |
     : null;
 }
 
-function measureFields(values: MeasureDraft) {
+export function parsePurchaseMeasureFields(values: MeasureDraft) {
   const quantity = parseRecordedMeasure(values.quantity, values.unit);
   const basis = parseRecordedMeasure(values.printedBasis, values.printedUnit);
   const amount = values.printedPrice.trim() ? parseNonNegativeYen(values.printedPrice) : null;
@@ -250,7 +250,7 @@ function itemReplacement(
     baseline.items.flatMap((item) => {
       const edit = draft.items?.[item.id]?.measure;
       if (!edit) return [];
-      const change = measureFields(edit);
+      const change = parsePurchaseMeasureFields(edit);
       const quantityChanged = measureChanged(item.quantity, change.quantity);
       const priceChanged =
         item.printedUnitPrice?.amount_yen !== change.printed_unit_price?.amount_yen ||
@@ -308,7 +308,7 @@ function itemReplacement(
       name,
       category_id: item.categoryId || null,
       amount_yen: amount,
-      ...(item.measure ? measureFields(item.measure) : {}),
+      ...(item.measure ? parsePurchaseMeasureFields(item.measure) : {}),
       member_allocations: serializeReplacementWeights(all?.rows ?? explicit?.rows ?? []),
     });
   }

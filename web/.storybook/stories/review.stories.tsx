@@ -65,17 +65,33 @@ function ReviewStory({
   withEvidence = false,
   missingPayer = false,
   firstPageOnly = false,
+  withFormerBurden = false,
+  withMeasures = false,
 }: {
   empty?: boolean;
   initiallyDeleted?: boolean;
   withEvidence?: boolean;
   missingPayer?: boolean;
   firstPageOnly?: boolean;
+  withFormerBurden?: boolean;
+  withMeasures?: boolean;
 }) {
   const [records, setRecords] = useState<Purchase[]>(() => {
     if (empty) return [];
     const large = purchase("large", "中央市場", 4000);
     large.hasEvidence = withEvidence;
+    if (withMeasures) {
+      large.items = large.items.map((item) => ({
+        ...item,
+        quantityNumerator: "1",
+        quantityDenominator: "2",
+        quantityUnit: "kg",
+        printedUnitPriceYen: 250,
+        printedUnitPriceQuantityNumerator: "1",
+        printedUnitPriceQuantityDenominator: "1",
+        printedUnitPriceUnit: "kg",
+      }));
+    }
     if (missingPayer) large.payer = null;
     if (initiallyDeleted) {
       large.reviewStatus = "DELETED";
@@ -83,6 +99,12 @@ function ReviewStory({
     }
     return [purchase("small", "駅前店", 80), large];
   });
+  const household = withFormerBurden
+    ? {
+        ...storyHousehold,
+        members: storyHousehold.members.filter(({ id }) => id === storyViewerId),
+      }
+    : storyHousehold;
   return (
     <StorySurface>
       <ReviewPage
@@ -97,14 +119,12 @@ function ReviewStory({
         }
       >
         <PurchaseReviewQueueView
-          household={storyHousehold}
+          household={household}
           purchases={records}
           deleted={records.filter(({ reviewStatus }) => reviewStatus === "DELETED")}
           onUnsavedChanges={fn()}
           readAttachments={withEvidence ? readPurchaseEvidence : async () => []}
-          renderEditor={(options) => (
-            <EditPendingPurchaseForm {...options} household={storyHousehold} />
-          )}
+          renderEditor={(options) => <EditPendingPurchaseForm {...options} household={household} />}
           review={async ({ purchaseId, decision, expectedRevision }) => {
             const selected = records.find(({ id }) => id === purchaseId);
             if (selected?.revision !== expectedRevision) throw new Error("取引が更新されました。");
@@ -247,6 +267,64 @@ export const MissingPayer: Story = { args: { missingPayer: true } };
 export const WithDeleted: Story = { args: { initiallyDeleted: true } };
 
 export const WithEvidence: Story = { args: { withEvidence: true } };
+
+function savePendingItem(matches: (value: Record<string, unknown>) => boolean) {
+  return ({ input }: Record<string, unknown>) => {
+    const items = isRecord(input) && Array.isArray(input.items) ? input.items : [];
+    const row = items[0];
+    const valid =
+      isRecord(input) &&
+      input.purchaseId === "large" &&
+      items.length === 1 &&
+      isRecord(row) &&
+      row.id === "large-item" &&
+      isRecord(row.value) &&
+      matches(row.value);
+    return {
+      editPendingPurchase: valid
+        ? {
+            __typename: "CreatePurchaseSuccess",
+            result: { id: "large", revision: 2 },
+          }
+        : {
+            __typename: "CreatePurchaseUserError",
+            code: "BAD_INPUT",
+            message: "品目の変更内容が一致していません。",
+          },
+    };
+  };
+}
+
+export const WithFormerBurden: Story = {
+  args: { withFormerBurden: true },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        EditPendingPurchaseMutation: savePendingItem(({ memberAllocations }) => {
+          if (!Array.isArray(memberAllocations) || memberAllocations.length !== 1) return false;
+          const [row] = memberAllocations;
+          return isRecord(row) && row.memberId === storyViewerId && row.weight === 2;
+        }),
+      },
+    }),
+};
+
+export const WithEditableMeasures: Story = {
+  args: { withMeasures: true },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        EditPendingPurchaseMutation: savePendingItem(
+          ({ quantity, printedUnitPrice }) =>
+            isRecord(quantity) &&
+            quantity.numerator === "5" &&
+            quantity.denominator === "4" &&
+            quantity.unit === "kg" &&
+            printedUnitPrice === null,
+        ),
+      },
+    }),
+};
 
 export const WithEditableMemo: Story = {
   args: { withEvidence: true },

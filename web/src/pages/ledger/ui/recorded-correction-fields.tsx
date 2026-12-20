@@ -10,15 +10,16 @@ import {
   recordedDateFields,
   recordedMeasureFields,
   type DetailDraft,
-  type MeasureDraft,
 } from "../model/detail-correction";
 import {
   correctionWeightMax,
   payerValue,
   type RecordedPayer,
 } from "../model/recorded-purchase-correction";
+import { PurchaseMeasureFields } from "./purchase-measure-fields";
 
 import styles from "./correct-recorded-purchase-form.module.css";
+import measureStyles from "./purchase-measure-fields.module.css";
 
 type DetailItem = EditableCorrectionBaseline["items"][number];
 
@@ -226,7 +227,7 @@ function PurchaseItemFields({
           value={displayMeasureFields(measure)}
           disabled={disabled}
         >
-          <MeasureFields
+          <PurchaseMeasureFields
             label={item.name}
             value={measure}
             onChange={(next) => change({ measure: next })}
@@ -266,44 +267,6 @@ function PurchaseItemFields({
   );
 }
 
-function MeasureFields({
-  label,
-  onChange,
-  value,
-}: {
-  label: string;
-  onChange: (value: MeasureDraft) => void;
-  value: MeasureDraft;
-}) {
-  const fields: Array<{
-    key: keyof MeasureDraft;
-    label: string;
-    keyboard: "decimal" | "text" | "numeric";
-  }> = [
-    { key: "quantity", label: "数量", keyboard: "decimal" },
-    { key: "unit", label: "数量単位", keyboard: "text" },
-    { key: "printedPrice", label: "印字単価", keyboard: "numeric" },
-    { key: "printedBasis", label: "単価の基準量", keyboard: "decimal" },
-    { key: "printedUnit", label: "単価の単位", keyboard: "text" },
-  ];
-  return (
-    <div className={styles.measureInputs}>
-      {fields.map(({ key, label: name, keyboard }) => (
-        <label key={key}>
-          {name}
-          <input
-            aria-label={label + "の" + name}
-            inputMode={keyboard}
-            maxLength={keyboard === "text" ? 32 : 64}
-            value={value[key]}
-            onChange={(event) => onChange({ ...value, [key]: event.currentTarget.value })}
-          />
-        </label>
-      ))}
-    </div>
-  );
-}
-
 function AddedItemFields({
   index,
   item,
@@ -323,7 +286,7 @@ function AddedItemFields({
   return (
     <fieldset className={styles.itemCard}>
       <legend>{label}</legend>
-      <div className={styles.measureInputs}>
+      <div className={measureStyles.inputs}>
         <label>
           品名
           <input
@@ -366,7 +329,7 @@ function AddedItemFields({
       </div>
       <details>
         <summary>数量・印字単価</summary>
-        <MeasureFields
+        <PurchaseMeasureFields
           label={label}
           value={item.measure ?? recordedMeasureFields({})}
           onChange={(measure) => change({ measure })}

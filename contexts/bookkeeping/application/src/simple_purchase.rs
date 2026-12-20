@@ -1,5 +1,11 @@
+use std::collections::BTreeMap;
+
 use bookkeeping_domain::{
-    RecordedYen, purchase_commands::CreatePurchaseCommand, purchase_payer::PurchasePayer,
+    RecordedYen,
+    purchase_commands::{
+        CreatePurchaseCommand, ExistingItemAllocationEdit, PurchaseAllocationEdit,
+    },
+    purchase_payer::PurchasePayer,
 };
 use uuid::Uuid;
 
@@ -33,6 +39,8 @@ pub enum SimplePurchaseMode {
 pub struct EditPendingPurchase {
     pub submitted: RecordSimplePurchase,
     pub expected_revision: i64,
+    pub allocation_edit: PurchaseAllocationEdit,
+    pub existing_items: BTreeMap<Uuid, ExistingItemAllocationEdit>,
 }
 
 pub struct CorrectRecordedPurchase {

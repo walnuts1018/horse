@@ -4,7 +4,12 @@ use bookkeeping_application::{
     ui_changes::{purchase_created, purchase_updated},
     workflow_failure::{WorkflowFailure, WorkflowRejection},
 };
-use bookkeeping_domain::{MAX_YEN, purchase_payer::PurchasePayer, review::ReviewOrigin};
+use bookkeeping_domain::{
+    MAX_YEN,
+    purchase_commands::{ExistingItemAllocationEdit, PurchaseAllocationEdit},
+    purchase_payer::PurchasePayer,
+    review::ReviewOrigin,
+};
 use bookkeeping_postgres::{
     period_lock::is_period_frozen,
     purchase_payer::{
@@ -23,7 +28,9 @@ use horse_postgres_common::{
     AsyncPgConnection, PgPool, TransactionError, insert_ui_change, with_transaction,
 };
 use household_postgres::{
-    MemberAllocationError, MemberAllocationWeight, PurchaseItemAllocationRequest,
+    MemberAllocationError, MemberAllocationIssue, MemberAllocationWeight,
+    PurchaseItemAllocationRequest,
+    member_allocation::{load_saved_purchase_allocations, persist_replacement_member_allocations},
     persist_purchase_member_allocations,
 };
 use uuid::Uuid;
@@ -353,9 +360,33 @@ pub(crate) async fn replace_purchase_in_transaction(
         .iter()
         .map(|item| Uuid::parse_str(item.item_id.as_str()).map_err(|_| invalid_input()))
         .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-    if submitted_ids.len() != purchase.items.len() {
+    if submitted_ids.len() != purchase.items.len()
+        || command
+            .existing_items
+            .keys()
+            .any(|id| !item_ids.contains(id))
+    {
         return Err(invalid_input());
     }
+    let preserved_items = command
+        .existing_items
+        .into_iter()
+        .filter_map(|(id, edit)| (edit == ExistingItemAllocationEdit::Preserve).then_some(id))
+        .collect::<Vec<_>>();
+    let preserve_purchase = matches!(&command.allocation_edit, PurchaseAllocationEdit::Preserve);
+    let allocations = match command.allocation_edit {
+        PurchaseAllocationEdit::Preserve | PurchaseAllocationEdit::HouseholdDefault => Vec::new(),
+        PurchaseAllocationEdit::Explicit(weights) => weights,
+    };
+    let saved = load_saved_purchase_allocations(
+        conn,
+        household_id,
+        purchase_id,
+        preserve_purchase,
+        &preserved_items,
+    )
+    .await
+    .map_err(member_allocation_error)?;
     let removed_ids: Vec<_> = item_ids.difference(&submitted_ids).copied().collect();
     if approved && !removed_ids.is_empty() {
         return Err(TransactionError::Workflow(WorkflowFailure::Conflict));
@@ -377,16 +408,17 @@ pub(crate) async fn replace_purchase_in_transaction(
             .await?;
     }
 
-    let payer = details.payer.unwrap_or(previous_payer);
-    update_purchase_payer(conn, household_id, purchase_id, payer)
-        .await
-        .map_err(|error| {
-            if matches!(error, Error::NotFound) {
-                invalid_input()
-            } else {
-                TransactionError::Database(error)
-            }
-        })?;
+    if let Some(payer) = details.payer.filter(|payer| *payer != previous_payer) {
+        update_purchase_payer(conn, household_id, purchase_id, payer)
+            .await
+            .map_err(|error| {
+                if matches!(error, Error::NotFound) {
+                    invalid_input()
+                } else {
+                    TransactionError::Database(error)
+                }
+            })?;
+    }
     update(purchases::table.find(purchase_id))
         .set((
             purchases::occurred_at.eq(occurred_at),
@@ -438,20 +470,18 @@ pub(crate) async fn replace_purchase_in_transaction(
             allocations: member_weights(allocation.weights).collect(),
         });
     }
-    let allocations = member_weights(details.allocations).collect::<Vec<_>>();
-    persist_purchase_member_allocations(
+    let allocations = member_weights(allocations).collect::<Vec<_>>();
+    persist_replacement_member_allocations(
         conn,
         household_id,
         purchase_id,
         occurred_at,
         &allocations,
         &items,
+        saved,
     )
     .await
-    .map_err(|error| match error {
-        MemberAllocationError::Database(error) => TransactionError::Database(error),
-        _ => invalid_input(),
-    })?;
+    .map_err(member_allocation_error)?;
     insert_ui_change(
         conn,
         household_id,
@@ -480,6 +510,18 @@ fn member_weights(weights: Vec<(Uuid, i32)>) -> impl Iterator<Item = MemberAlloc
     weights
         .into_iter()
         .map(|(member_id, weight)| MemberAllocationWeight { member_id, weight })
+}
+
+fn member_allocation_error(error: MemberAllocationError) -> TxError {
+    match error {
+        MemberAllocationError::Database(error) => TransactionError::Database(error),
+        MemberAllocationError::Invalid(MemberAllocationIssue::FormerMemberFallback) => {
+            TransactionError::Workflow(WorkflowFailure::Decision(
+                WorkflowRejection::ActiveAllocationRequired,
+            ))
+        }
+        _ => invalid_input(),
+    }
 }
 
 fn invalid_input() -> TxError {

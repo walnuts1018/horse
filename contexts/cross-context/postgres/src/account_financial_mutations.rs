@@ -104,9 +104,9 @@ fn map_workflow_failure<E: std::fmt::Debug>(
     match error {
         WorkflowFailure::NotFound => AccountMutationError::NotFound,
         WorkflowFailure::Conflict => AccountMutationError::Conflict,
-        WorkflowFailure::Decision(WorkflowRejection::InvalidInput) => {
-            AccountMutationError::InvalidInput
-        }
+        WorkflowFailure::Decision(
+            WorkflowRejection::InvalidInput | WorkflowRejection::ActiveAllocationRequired,
+        ) => AccountMutationError::InvalidInput,
         WorkflowFailure::Infrastructure(error) => {
             AccountMutationError::Infrastructure(format!("{error:?}"))
         }

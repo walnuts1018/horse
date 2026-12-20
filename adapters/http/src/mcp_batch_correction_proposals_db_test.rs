@@ -585,14 +585,12 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
         ]
     })).unwrap();
     let draft = prepare_web_item_replacement(
-        &pool,
         draft,
         &item_before,
         member_id,
         "Missing receipt item".into(),
         "web-item-fixture".into(),
     )
-    .await
     .unwrap();
     let proposal_id = record(&pool, draft).await.unwrap();
     let visible = invoke(

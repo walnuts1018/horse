@@ -1,5 +1,7 @@
 import { useRef, useState, type SubmitEvent } from "react";
 
+import type { RecordedMeasure } from "../api/correct-recorded-purchase";
+
 import {
   makeIdempotencyKey,
   type Household,
@@ -9,8 +11,15 @@ import {
 import { errorMessage, formatYen, parseTokyoDateTimeLocal } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { editPendingPurchase, type EditPendingPurchaseInput } from "../api/edit-pending-purchase";
-import { recordedDateFields } from "../model/detail-correction";
+import {
+  parsePurchaseMeasureFields,
+  recordedDateFields,
+  recordedMeasureFields,
+  type MeasureDraft,
+} from "../model/detail-correction";
+import { createLedgerItemDraft } from "../model/ledger-item-autosave";
 import { previewMemberBurdens } from "../model/preview-member-burdens";
+import { PurchaseMeasureFields } from "./purchase-measure-fields";
 
 type Row = {
   key: string;
@@ -18,47 +27,71 @@ type Row = {
   name: string;
   amount: string;
   categoryId: string;
+  measure: MeasureDraft;
   weights: Record<string, string>;
 };
 
 function rowFromItem(item: PurchaseItem): Row {
+  const draft = createLedgerItemDraft(item);
   return {
     key: item.id,
     original: item,
-    name: item.name,
-    amount: String(item.amountYen),
-    categoryId: item.categoryId ?? "",
+    name: draft.name,
+    amount: draft.amountYen,
+    categoryId: draft.categoryId,
+    measure: {
+      quantity: draft.quantity,
+      unit: draft.quantityUnit,
+      printedPrice: draft.printedUnitPriceYen,
+      printedBasis: draft.printedBasisQuantity,
+      printedUnit: draft.printedUnitPriceUnit,
+    },
     weights: Object.fromEntries(
       (item.memberAllocations ?? []).map(({ memberId, weight }) => [memberId, String(weight)]),
     ),
   };
 }
 
-function rowInput(row: Row): EditPendingPurchaseInput["items"][number] {
+function normalizeBurden(row: Row, activeMemberIds: ReadonlySet<string>) {
+  const weights = Object.entries(row.weights).flatMap(([memberId, value]) => {
+    const weight = Number(value);
+    return Number.isSafeInteger(weight) && weight > 0 && weight <= 2_147_483_647
+      ? [{ memberId, weight }]
+      : [];
+  });
+  const originalWeights = row.original?.memberAllocations ?? [];
+  const unchanged =
+    weights.length === originalWeights.length &&
+    originalWeights.every(({ memberId, weight }) => Number(row.weights[memberId]) === weight);
+  const allocation = unchanged
+    ? weights
+    : weights.filter(({ memberId }) => activeMemberIds.has(memberId));
+  const hasFormerMembers = originalWeights.some(({ memberId }) => !activeMemberIds.has(memberId));
+  return {
+    memberAllocations: unchanged ? undefined : allocation,
+    preview: previewMemberBurdens(
+      row.amount,
+      Object.fromEntries(allocation.map(({ memberId, weight }) => [memberId, String(weight)])),
+    ),
+    hasFormerMembers,
+    needsActiveAllocation: hasFormerMembers && !unchanged && allocation.length === 0,
+  };
+}
+
+function graphqlMeasure(value: RecordedMeasure) {
+  return {
+    numerator: String(value.numerator),
+    denominator: String(value.denominator),
+    unit: value.unit,
+  };
+}
+
+function rowInput(
+  row: Row,
+  memberAllocations: ReturnType<typeof normalizeBurden>["memberAllocations"],
+): EditPendingPurchaseInput["items"][number] {
   const item = row.original;
-  const quantity =
-    item?.quantityNumerator && item.quantityDenominator && item.quantityUnit
-      ? {
-          numerator: item.quantityNumerator,
-          denominator: item.quantityDenominator,
-          unit: item.quantityUnit,
-        }
-      : undefined;
-  const printedUnitPrice =
-    item?.printedUnitPriceYen !== null &&
-    item?.printedUnitPriceYen !== undefined &&
-    item.printedUnitPriceQuantityNumerator &&
-    item.printedUnitPriceQuantityDenominator &&
-    item.printedUnitPriceUnit
-      ? {
-          amountYen: item.printedUnitPriceYen,
-          basis: {
-            numerator: item.printedUnitPriceQuantityNumerator,
-            denominator: item.printedUnitPriceQuantityDenominator,
-            unit: item.printedUnitPriceUnit,
-          },
-        }
-      : undefined;
+  const { quantity, printed_unit_price: printedPrice } = parsePurchaseMeasureFields(row.measure);
   return {
     id: item?.id,
     value: {
@@ -66,12 +99,11 @@ function rowInput(row: Row): EditPendingPurchaseInput["items"][number] {
       amountYen: Number(row.amount),
       categoryId: row.categoryId || undefined,
       productVariantId: item?.productVariantId,
-      quantity,
-      printedUnitPrice,
-      memberAllocations: Object.entries(row.weights).flatMap(([memberId, value]) => {
-        const weight = Number(value);
-        return weight > 0 ? [{ memberId, weight }] : [];
-      }),
+      quantity: quantity ? graphqlMeasure(quantity) : null,
+      printedUnitPrice: printedPrice
+        ? { amountYen: printedPrice.amount_yen, basis: graphqlMeasure(printedPrice.basis) }
+        : null,
+      memberAllocations,
     },
   };
 }
@@ -95,15 +127,20 @@ export function EditPendingPurchaseForm({
   const [original] = useState(() => ({
     ...recordedDateFields(purchase),
     occurredAt: purchase.occurredAt,
+    payerId: purchase.payer?.kind === "SHARED" ? "shared" : (purchase.payer?.memberId ?? ""),
   }));
   const [day, setDay] = useState(original.day);
   const [time, setTime] = useState(original.time);
-  const [payerId, setPayerId] = useState(
-    purchase.payer?.kind === "SHARED" ? "shared" : (purchase.payer?.memberId ?? ""),
-  );
+  const [payerId, setPayerId] = useState(original.payerId);
+  const formerPayer =
+    original.payerId !== "" &&
+    original.payerId !== "shared" &&
+    !household.members.some(({ id }) => id === original.payerId);
   const [rows, setRows] = useState(() => purchase.items.map(rowFromItem));
   const [expectedRevision] = useState(purchase.revision);
   const [pending, setPending] = useState(false);
+  const activeMemberIds = new Set(household.members.map(({ id }) => id));
+  const edits = rows.map((row) => ({ row, burden: normalizeBurden(row, activeMemberIds) }));
   const [error, setError] = useState("");
   const saving = useRef(false);
   const lastAttempt = useRef<{ payload: string; key: string }>(null);
@@ -124,6 +161,17 @@ export function EditPendingPurchaseForm({
       setError("購入日時を確認してください。");
       return;
     }
+    if (edits.some(({ burden }) => burden.needsActiveAllocation)) {
+      setError("在籍中のメンバーの負担割合を入力してください。");
+      return;
+    }
+    let items: EditPendingPurchaseInput["items"];
+    try {
+      items = edits.map(({ row, burden }) => rowInput(row, burden.memberAllocations));
+    } catch (cause) {
+      setError(errorMessage(cause));
+      return;
+    }
     const payload: Omit<EditPendingPurchaseInput, "idempotencyKey"> = {
       householdId: household.id,
       purchaseId: purchase.id,
@@ -136,13 +184,15 @@ export function EditPendingPurchaseForm({
       merchant,
       recording: {
         payer:
-          payerId === "shared"
-            ? { kind: "SHARED" }
-            : payerId
-              ? { kind: "MEMBER", memberId: payerId }
-              : { kind: "UNKNOWN" },
+          payerId === original.payerId
+            ? undefined
+            : payerId === "shared"
+              ? { kind: "SHARED" }
+              : payerId
+                ? { kind: "MEMBER", memberId: payerId }
+                : { kind: "UNKNOWN" },
       },
-      items: rows.map(rowInput),
+      items,
     };
     const serialized = JSON.stringify(payload);
     if (lastAttempt.current?.payload !== serialized) {
@@ -197,6 +247,7 @@ export function EditPendingPurchaseForm({
             onChange={(event) => setPayerId(event.currentTarget.value)}
           >
             <option value="">未確認</option>
+            {formerPayer && <option value={original.payerId}>登録時の支払者（退会済み）</option>}
             {household.members.map((member) => (
               <option key={member.id} value={member.id}>
                 {member.displayName}
@@ -207,8 +258,11 @@ export function EditPendingPurchaseForm({
         </label>
       </div>
       <div className="purchase-edit-items">
-        {rows.map((row, index) => {
-          const burdens = previewMemberBurdens(row.amount, row.weights);
+        {edits.map(({ row, burden }, index) => {
+          const formerBurdenYen = [...burden.preview].reduce(
+            (total, [memberId, amount]) => (activeMemberIds.has(memberId) ? total : total + amount),
+            0,
+          );
           return (
             <fieldset className="expanded-item-editor" key={row.key}>
               <legend>品目 {index + 1}</legend>
@@ -253,11 +307,21 @@ export function EditPendingPurchaseForm({
                 </select>
               </label>
               <details>
+                <summary>数量・印字単価</summary>
+                <PurchaseMeasureFields
+                  label={row.name.trim() || "品目"}
+                  value={row.measure}
+                  onChange={(measure) => updateRow(row.key, { measure })}
+                />
+              </details>
+              <details>
                 <summary>負担割合</summary>
                 {household.members.map((member) => (
                   <label key={member.id}>
                     {member.displayName}
-                    {burdens.has(member.id) && <output>{formatYen(burdens.get(member.id))}</output>}
+                    {burden.preview.has(member.id) && (
+                      <output>{formatYen(burden.preview.get(member.id))}</output>
+                    )}
                     <input
                       type="number"
                       inputMode="numeric"
@@ -273,6 +337,12 @@ export function EditPendingPurchaseForm({
                     />
                   </label>
                 ))}
+                {burden.hasFormerMembers && (
+                  <div className="review-item-line">
+                    <span>退会済みのメンバー</span>
+                    <output>{formatYen(formerBurdenYen)}</output>
+                  </div>
+                )}
               </details>
               {rows.length > 1 && !linkedItems.has(row.key) && (
                 <button
@@ -300,7 +370,14 @@ export function EditPendingPurchaseForm({
             onDirty();
             setRows((current) => [
               ...current,
-              { key: crypto.randomUUID(), name: "", amount: "", categoryId: "", weights: {} },
+              {
+                key: crypto.randomUUID(),
+                name: "",
+                amount: "",
+                categoryId: "",
+                measure: recordedMeasureFields({}),
+                weights: {},
+              },
             ]);
           }}
         >

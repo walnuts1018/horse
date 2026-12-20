@@ -52,3 +52,26 @@ pub use update_purchase_item::{
     UpdatePurchaseItemCommand, UpdatePurchaseItemDecision, UpdatePurchaseItemError, ValueChange,
     decide_update_purchase_item,
 };
+
+// 新規登録と異なり、訂正では指定を省略しても保存済みの負担を残す。
+pub enum PurchaseAllocationEdit {
+    Preserve,
+    Explicit(Vec<(uuid::Uuid, i32)>),
+    HouseholdDefault,
+}
+
+impl PurchaseAllocationEdit {
+    pub fn from_request(weights: Option<Vec<(uuid::Uuid, i32)>>) -> Self {
+        match weights {
+            None => Self::Preserve,
+            Some(weights) if weights.is_empty() => Self::HouseholdDefault,
+            Some(weights) => Self::Explicit(weights),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum ExistingItemAllocationEdit {
+    Preserve,
+    Replace,
+}

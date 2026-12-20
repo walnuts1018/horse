@@ -400,9 +400,9 @@ fn movement_persistence_error(
     match error {
         WorkflowFailure::NotFound => Ok(movement_error(MutationErrorCode::NotFound).into()),
         WorkflowFailure::Conflict => Ok(movement_error(MutationErrorCode::Conflict).into()),
-        WorkflowFailure::Decision(WorkflowRejection::InvalidInput) => {
-            Ok(movement_error(MutationErrorCode::BadInput).into())
-        }
+        WorkflowFailure::Decision(
+            WorkflowRejection::InvalidInput | WorkflowRejection::ActiveAllocationRequired,
+        ) => Ok(movement_error(MutationErrorCode::BadInput).into()),
         WorkflowFailure::Infrastructure(error) => Err(crate::internal_error(error)),
     }
 }
@@ -413,9 +413,9 @@ fn income_persistence_error(
     match error {
         WorkflowFailure::NotFound => Ok(income_error(MutationErrorCode::NotFound).into()),
         WorkflowFailure::Conflict => Ok(income_error(MutationErrorCode::Conflict).into()),
-        WorkflowFailure::Decision(WorkflowRejection::InvalidInput) => {
-            Ok(income_error(MutationErrorCode::BadInput).into())
-        }
+        WorkflowFailure::Decision(
+            WorkflowRejection::InvalidInput | WorkflowRejection::ActiveAllocationRequired,
+        ) => Ok(income_error(MutationErrorCode::BadInput).into()),
         WorkflowFailure::Infrastructure(error) => Err(crate::internal_error(error)),
     }
 }
@@ -426,9 +426,9 @@ fn transfer_persistence_error(
     match error {
         WorkflowFailure::NotFound => Ok(transfer_error(MutationErrorCode::NotFound).into()),
         WorkflowFailure::Conflict => Ok(transfer_error(MutationErrorCode::Conflict).into()),
-        WorkflowFailure::Decision(WorkflowRejection::InvalidInput) => {
-            Ok(transfer_error(MutationErrorCode::BadInput).into())
-        }
+        WorkflowFailure::Decision(
+            WorkflowRejection::InvalidInput | WorkflowRejection::ActiveAllocationRequired,
+        ) => Ok(transfer_error(MutationErrorCode::BadInput).into()),
         WorkflowFailure::Infrastructure(error) => Err(crate::internal_error(error)),
     }
 }
@@ -439,9 +439,9 @@ fn refund_persistence_error(
     match error {
         WorkflowFailure::NotFound => Ok(refund_error(MutationErrorCode::NotFound).into()),
         WorkflowFailure::Conflict => Ok(refund_error(MutationErrorCode::Conflict).into()),
-        WorkflowFailure::Decision(WorkflowRejection::InvalidInput) => {
-            Ok(refund_error(MutationErrorCode::BadInput).into())
-        }
+        WorkflowFailure::Decision(
+            WorkflowRejection::InvalidInput | WorkflowRejection::ActiveAllocationRequired,
+        ) => Ok(refund_error(MutationErrorCode::BadInput).into()),
         WorkflowFailure::Infrastructure(error) => Err(crate::internal_error(error)),
     }
 }

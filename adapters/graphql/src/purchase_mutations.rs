@@ -7,7 +7,8 @@ use bookkeeping_application::simple_purchase::{
 };
 use bookkeeping_domain::purchase_commands::{
     CategoryId, CreatePurchaseCommand, CreatePurchaseItem, CreatePurchasePayment, DatePrecision,
-    Measure, PrintedUnitPrice, ProductVariantId, PurchaseAllocationWeight, PurchaseOccurredAt,
+    ExistingItemAllocationEdit, Measure, PrintedUnitPrice, ProductVariantId,
+    PurchaseAllocationEdit, PurchaseAllocationWeight, PurchaseOccurredAt,
     PurchaseOrigin as WorkflowPurchaseOrigin, QuantityUnit, ReceiptCandidateId,
     RequestedPurchaseAllocation, SourceDocumentId,
 };
@@ -773,6 +774,22 @@ pub fn parse_purchase_replacement(
                 .transpose()
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    let supplied_allocations = input.recording.member_allocations.is_some();
+    let existing_items = input
+        .items
+        .iter()
+        .zip(&item_ids)
+        .filter_map(|(item, id)| {
+            id.map(|id| {
+                let allocation = if item.value.member_allocations.is_none() {
+                    ExistingItemAllocationEdit::Preserve
+                } else {
+                    ExistingItemAllocationEdit::Replace
+                };
+                (id, allocation)
+            })
+        })
+        .collect();
     let mut parsed = parse_create_input(
         actor_id,
         CreatePurchaseInput {
@@ -791,7 +808,10 @@ pub fn parse_purchase_replacement(
             items: input.items.into_iter().map(|item| item.value).collect(),
         },
     )?;
-    let details = parsed.recording.ok_or_else(bad_input)?;
+    let mut details = parsed.recording.ok_or_else(bad_input)?;
+    let allocation_edit = PurchaseAllocationEdit::from_request(
+        supplied_allocations.then(|| std::mem::take(&mut details.allocations)),
+    );
     parsed.command.purchase_id =
         PurchaseId::new(purchase_id.to_string()).expect("UUID is nonempty");
     let mut fingerprint = Sha256::new();
@@ -815,6 +835,8 @@ pub fn parse_purchase_replacement(
             details,
         },
         expected_revision: i64::from(input.expected_revision),
+        allocation_edit,
+        existing_items,
     })
 }
 
@@ -823,7 +845,8 @@ pub async fn edit_pending_purchase(
     input: EditPendingPurchaseInput,
 ) -> Result<CreatePurchaseResult> {
     use bookkeeping_application::{
-        purchase_mutations::PurchaseMutationHandler, workflow_failure::WorkflowFailure,
+        purchase_mutations::PurchaseMutationHandler,
+        workflow_failure::{WorkflowFailure, WorkflowRejection},
     };
 
     let actor = crate::actor(ctx)?;
@@ -835,7 +858,16 @@ pub async fn edit_pending_purchase(
     let handler = ctx.data::<std::sync::Arc<dyn PurchaseMutationHandler>>()?;
     let recorded = match handler.edit_pending_purchase(command).await {
         Ok(recorded) => recorded,
-        Err(WorkflowFailure::Decision(_)) => return Ok(bad_input().into()),
+        Err(WorkflowFailure::Decision(WorkflowRejection::ActiveAllocationRequired)) => {
+            return Ok(PurchaseMutationUserError {
+                code: MutationErrorCode::BadInput,
+                message: "負担の既定値に在籍を終了したメンバーが含まれています。品目の負担に在籍中のメンバーを指定してください。".to_owned(),
+            }
+            .into());
+        }
+        Err(WorkflowFailure::Decision(WorkflowRejection::InvalidInput)) => {
+            return Ok(bad_input().into());
+        }
         Err(WorkflowFailure::NotFound) => return Ok(not_found().into()),
         Err(WorkflowFailure::Conflict) => return Ok(conflict().into()),
         Err(WorkflowFailure::Infrastructure(error)) => return Err(crate::internal_error(error)),

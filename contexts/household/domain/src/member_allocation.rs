@@ -21,6 +21,7 @@ pub enum MemberAllocationIssue {
     Empty,
     DuplicateMember,
     InvalidMember,
+    FormerMemberFallback,
     InvalidWeight,
 }
 

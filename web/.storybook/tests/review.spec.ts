@@ -320,3 +320,41 @@ test("除外した明細は除外済みに残り、照合を解除した明細�
   await expect(page.getByText("中央薬局", { exact: true })).toBeVisible();
   await expect(page.getByText("駅前書店", { exact: true })).toHaveCount(0);
 });
+
+test("退会者の負担を残し、変更時は保存する現役分だけをプレビューする", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" + encodeURIComponent("画面-確認--with-former-burden") + "&viewMode=story",
+  );
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  const item = page.getByRole("group", { name: "品目 1" });
+  await item.getByText("負担割合", { exact: true }).click();
+  const weight = item.getByRole("spinbutton", { name: /花子/ });
+  await expect(item.getByText(/2,000/)).toHaveCount(2);
+
+  await weight.fill("2");
+  await expect(item.getByText(/4,000/)).toBeVisible();
+  await expect(item.getByText("退会済みのメンバー").locator("..").getByRole("status")).toHaveText(
+    /0$/,
+  );
+  await page.getByRole("button", { name: "変更を保存" }).click();
+  await expect(weight).toHaveCount(0);
+});
+
+test("確認画面で数量を訂正し、既存の印字単価を消せる", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=" +
+      encodeURIComponent("画面-確認--with-editable-measures") +
+      "&viewMode=story",
+  );
+  await page.getByRole("button", { name: "編集", exact: true }).click();
+  const item = page.getByRole("group", { name: "品目 1" });
+  await item.getByText("数量・印字単価", { exact: true }).click();
+  const quantity = item.getByRole("textbox", { name: "お米の数量", exact: true });
+  await expect(quantity).toHaveValue("1/2");
+  await quantity.fill("1.25");
+  for (const label of ["印字単価", "単価の基準量", "単価の単位"]) {
+    await item.getByRole("textbox", { name: "お米の" + label, exact: true }).fill("");
+  }
+  await page.getByRole("button", { name: "変更を保存" }).click();
+  await expect(quantity).toHaveCount(0);
+});

@@ -155,15 +155,12 @@ pub(super) async fn draft(
             Err(error) => return draft_error(error),
         };
         let proposal = match crate::mcp::update_purchase_tool::prepare_web_item_replacement(
-            &state.pool,
             replacement,
             &current,
             principal.member_id,
             reason.to_owned(),
             draft.idempotency_key,
-        )
-        .await
-        {
+        ) {
             Ok(proposal) => proposal,
             Err(error) => return draft_error(proposal_error(error)),
         };

@@ -7,6 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use bookkeeping_domain::purchase_payer::PurchasePayer;
 use cross_context_postgres::{
     mcp_purchase_correction_proposals::{
         BatchProposal, BatchProposalError, CorrectionProposalError, CorrectionProposalInput,
@@ -17,14 +18,11 @@ use cross_context_postgres::{
     },
     purchase_correction_approvals::CorrectionBlock,
 };
-use diesel::{ExpressionMethods, QueryDsl};
-use diesel_async::RunQueryDsl;
 use horse_graphql_api::{
     Actor, Schema, encode_household_id,
     node_id::{NodeKind, decode, encode},
 };
-use horse_postgres_common::{PgPool, schema::public::purchase_member_allocation_weights};
-use household_postgres::member_allocation::get_member_allocation_defaults;
+use horse_postgres_common::PgPool;
 use rmcp::{
     ErrorData,
     model::{CallToolResult, MetaObject, Tool, ToolAnnotations},
@@ -81,8 +79,8 @@ struct Item {
     quantity: Option<Option<PurchaseMeasureInput>>,
     #[serde(default, deserialize_with = "optional_value")]
     printed_unit_price: Option<Option<PurchaseUnitPriceInput>>,
-    #[serde(default)]
-    member_allocations: Vec<MemberWeight>,
+    #[serde(default, deserialize_with = "present_value")]
+    member_allocations: Option<Vec<MemberWeight>>,
 }
 
 fn optional_value<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
@@ -101,6 +99,7 @@ struct Input {
     occurred_on: Option<String>,
     occurred_at: Option<String>,
     merchant: Option<String>,
+    #[serde(default, deserialize_with = "present_value")]
     payer: Option<Payer>,
     #[serde(default)]
     time_only: bool,
@@ -109,18 +108,31 @@ struct Input {
     #[serde(default)]
     effective_adjustment: bool,
     replacement_total_yen: Option<i64>,
-    #[serde(default)]
-    member_allocations: Vec<MemberWeight>,
+    #[serde(default, deserialize_with = "present_value")]
+    member_allocations: Option<Vec<MemberWeight>>,
     items: Option<Vec<Item>>,
     reason: Option<String>,
     idempotency_key: String,
 }
 
+fn present_value<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
 fn update_schema() -> Value {
     let weights = json!({"type":"array","maxItems":100,"items":{
         "type":"object","additionalProperties":false,"required":["member_id","weight"],
         "properties":{"member_id":{"type":"string"},"weight":{"type":"integer","minimum":1,"maximum":2147483647}}
     }});
+    let mut purchase_weights = weights.clone();
+    purchase_weights["description"] = json!(
+        "For a full edit, omit to keep the purchase default, supply weights to replace it, or supply [] to use the household default on the purchase date."
+    );
+    let mut item_weights = weights;
+    item_weights["description"] = json!(
+        "For an existing item, omit to keep its saved weights. For a new item, or an explicit [], use the purchase default. If that default includes a former household member, specify current members' weights instead."
+    );
     json!({
         "type":"object","additionalProperties":false,
         "required":["household_id","purchase_id","expected_revision","intent","idempotency_key"],
@@ -138,19 +150,19 @@ fn update_schema() -> Value {
             "burden_only":{"type":"boolean","description":"Propose changing the effective burden of a confirmed purchase. Supply member_allocations and reason, and omit all other replacement fields."},
             "effective_adjustment":{"type":"boolean","description":"Propose an adjustment to a confirmed purchase without replacing its items, including a purchase with existing adjustments. Supply reason and one or more of replacement_total_yen, a known payer, or member_allocations. Omitted values retain the effective current total, payer, and proportions."},
             "replacement_total_yen":{"type":"integer","minimum": -bookkeeping_domain::MAX_YEN,"maximum":bookkeeping_domain::MAX_YEN,"description":"With effective_adjustment only, the desired effective total in signed JPY, not the difference or the original item sum."},
-            "payer":{"oneOf":[
+            "payer":{"description":"Omit to keep the saved payer. To clear it, use kind unknown.","oneOf":[
                 {"type":"object","required":["kind","member_id"],"additionalProperties":false,
                  "properties":{"kind":{"const":"member"},"member_id":{"type":"string"}}},
                 {"type":"object","required":["kind"],"additionalProperties":false,
                  "properties":{"kind":{"enum":["shared","unknown"]}}}
             ]},
-            "member_allocations": weights,
+            "member_allocations": purchase_weights,
             "items":{"type":"array","minItems":1,"maxItems":100,"items":{
                 "type":"object","additionalProperties":false,"required":["name","amount_yen"],
                 "properties":{"item_id":{"type":"string"},"name":{"type":"string","maxLength":240},
                     "amount_yen":{"type":"integer"},"category_id":{"type":"string"},
                     "quantity":measure_schema(),"printed_unit_price":unit_price_schema(),
-                    "member_allocations":weights}
+                    "member_allocations":item_weights}
             }},
             "reason":{"type":"string","maxLength":2000,"description":"Required when proposing a correction or cancellation of a confirmed purchase."},
             "idempotency_key":{"type":"string","minLength":1,"maxLength":200}
@@ -217,7 +229,7 @@ fn correction_constraints(single: bool) -> Value {
     }
     constraints.push(json!({
         "if":{"not":{"anyOf":special_modes}},
-        "then":{"required":["payer","items"]}
+        "then":{"required":["items"]}
     }));
     Value::Array(constraints)
 }
@@ -269,6 +281,7 @@ fn weights(rows: &[MemberWeight], members: &mut BTreeSet<Uuid>) -> Result<Vec<Va
 }
 
 fn validate_adjustment(input: &Input) -> Result<Validated, ErrorData> {
+    let member_allocations = input.member_allocations.as_deref().unwrap_or_default();
     if !matches!(input.intent, Intent::ProposeCorrection)
         || input.burden_only
         || input.time_only
@@ -283,7 +296,7 @@ fn validate_adjustment(input: &Input) -> Result<Validated, ErrorData> {
         })
         || (input.replacement_total_yen.is_none()
             && input.payer.is_none()
-            && input.member_allocations.is_empty())
+            && member_allocations.is_empty())
     {
         return Err(bad_input());
     }
@@ -299,11 +312,10 @@ fn validate_adjustment(input: &Input) -> Result<Validated, ErrorData> {
         None => None,
     };
     let mut seen = BTreeSet::new();
-    if input.member_allocations.len() > 100 {
+    if member_allocations.len() > 100 {
         return Err(bad_input());
     }
-    let allocations = input
-        .member_allocations
+    let allocations = member_allocations
         .iter()
         .map(|weight| {
             let id = canonical(&weight.member_id, NodeKind::Member)?;
@@ -327,6 +339,7 @@ fn validate_adjustment(input: &Input) -> Result<Validated, ErrorData> {
 }
 
 fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated, ErrorData> {
+    let member_allocations = input.member_allocations.as_deref().unwrap_or_default();
     if input.effective_adjustment {
         return validate_adjustment(input);
     }
@@ -341,7 +354,7 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
             || input.merchant.is_some()
             || input.payer.is_some()
             || input.items.is_some()
-            || !input.member_allocations.is_empty()
+            || !member_allocations.is_empty()
             || !text(&input.idempotency_key, 1, 200)
             || !(1..i32::MAX).contains(&input.expected_revision)
         {
@@ -362,15 +375,14 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
             || input.merchant.is_some()
             || input.payer.is_some()
             || input.items.is_some()
-            || !(1..=100).contains(&input.member_allocations.len())
+            || !(1..=100).contains(&member_allocations.len())
             || !text(&input.idempotency_key, 1, 200)
             || !(1..i32::MAX).contains(&input.expected_revision)
         {
             return Err(bad_input());
         }
         let mut members = BTreeSet::new();
-        let allocations = input
-            .member_allocations
+        let allocations = member_allocations
             .iter()
             .map(|weight| {
                 let id = canonical(&weight.member_id, NodeKind::Member)?;
@@ -392,7 +404,7 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
             || input.merchant.is_some()
             || input.payer.is_some()
             || input.items.is_some()
-            || !input.member_allocations.is_empty()
+            || !member_allocations.is_empty()
             || !text(&input.idempotency_key, 1, 200)
             || !(1..i32::MAX).contains(&input.expected_revision)
         {
@@ -435,16 +447,23 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
     }
 
     let mut members = BTreeSet::new();
-    let payer = match input.payer.as_ref().ok_or_else(bad_input)? {
-        Payer::Member { member_id } => {
-            let id = canonical(member_id, NodeKind::Member)?;
-            members.insert(id);
-            json!({"kind": "MEMBER", "memberId": encode(NodeKind::Member, id).as_str()})
-        }
-        Payer::Shared => json!({"kind": "SHARED"}),
-        Payer::Unknown => json!({"kind": "UNKNOWN"}),
-    };
-    let allocation = weights(&input.member_allocations, &mut members)?;
+    let mut recording = json!({});
+    if let Some(payer) = &input.payer {
+        recording["payer"] = match payer {
+            Payer::Member { member_id } => {
+                let id = canonical(member_id, NodeKind::Member)?;
+                if previous.payer != Some(PurchasePayer::Member(id)) {
+                    members.insert(id);
+                }
+                json!({"kind": "MEMBER", "memberId": encode(NodeKind::Member, id).as_str()})
+            }
+            Payer::Shared => json!({"kind": "SHARED"}),
+            Payer::Unknown => json!({"kind": "UNKNOWN"}),
+        };
+    }
+    if let Some(member_allocations) = &input.member_allocations {
+        recording["memberAllocations"] = json!(weights(member_allocations, &mut members)?);
+    }
     let mut categories = BTreeSet::new();
     let mut items = BTreeSet::new();
     let mut total = 0_i64;
@@ -474,7 +493,6 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
                 .map(|id| canonical(id, NodeKind::Category))
                 .transpose()?;
             categories.extend(category);
-            let member_allocations = weights(&row.member_allocations, &mut members)?;
             let previous = item.map(|id| old_lines.get(&id).copied().ok_or_else(bad_input)).transpose()?;
             let quantity = match row.quantity.as_ref() {
                 Some(Some(quantity)) => Some(quantity.graphql().ok_or_else(bad_input)?),
@@ -494,13 +512,19 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
                     ),
                 }))),
             };
-            Ok(json!({"id": item.map(|id| encode(NodeKind::PurchaseItem, id)),
-                  "value": {"name": row.name, "amountYen": row.amount_yen,
-                            "categoryId": category.map(|id| encode(NodeKind::Category, id)),
-                            "productVariantId": previous.and_then(|line| line.product_variant_id)
-                                .map(|id| encode(NodeKind::ProductVariant, id)),
-                            "quantity": quantity, "printedUnitPrice": unit_price,
-                            "memberAllocations": member_allocations}}))
+            let mut value = json!({
+                "name": row.name,
+                "amountYen": row.amount_yen,
+                "categoryId": category.map(|id| encode(NodeKind::Category, id)),
+                "productVariantId": previous.and_then(|line| line.product_variant_id)
+                    .map(|id| encode(NodeKind::ProductVariant, id)),
+                "quantity": quantity,
+                "printedUnitPrice": unit_price,
+            });
+            if let Some(allocations) = &row.member_allocations {
+                value["memberAllocations"] = json!(weights(allocations, &mut members)?);
+            }
+            Ok(json!({"id": item.map(|id| encode(NodeKind::PurchaseItem, id)), "value": value}))
         })
         .collect::<Result<Vec<_>, ErrorData>>()?;
     let (occurred_at, date_precision) =
@@ -531,7 +555,7 @@ fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated
     };
     Ok(Validated {
         fields: json!({"merchant":input.merchant.as_deref().unwrap_or(&previous.merchant),"occurredAt":occurred_at,
-            "datePrecision":date_precision,"recording":{"payer":payer,"memberAllocations":allocation},"items":lines}),
+            "datePrecision":date_precision,"recording":recording,"items":lines}),
         members,
         categories,
         items,
@@ -671,61 +695,14 @@ pub(crate) struct WebItemReplacement {
     items: Vec<Item>,
 }
 
-pub(crate) async fn prepare_web_item_replacement(
-    pool: &PgPool,
-    mut replacement: WebItemReplacement,
+pub(crate) fn prepare_web_item_replacement(
+    replacement: WebItemReplacement,
     current: &PurchaseCommandResult,
     actor_id: Uuid,
     reason: String,
     idempotency_key: String,
 ) -> Result<CorrectionProposalInput, CorrectionProposalError> {
     let invalid = |_| CorrectionProposalError::InvalidReference;
-    let weights = {
-        use purchase_member_allocation_weights::dsl as saved;
-        let mut conn = pool
-            .get()
-            .await
-            .map_err(|_| CorrectionProposalError::Persistence)?;
-        saved::purchase_member_allocation_weights
-            .filter(saved::household_id.eq(current.household_id))
-            .filter(saved::purchase_id.eq(current.id))
-            .order(saved::member_id)
-            .select((saved::member_id, saved::weight))
-            .load::<(Uuid, i32)>(&mut conn)
-            .await
-            .map_err(|_| CorrectionProposalError::Persistence)?
-            .into_iter()
-            .map(|(member, weight)| MemberWeight {
-                member_id: member.to_string(),
-                weight,
-            })
-            .collect()
-    };
-    if replacement
-        .items
-        .iter()
-        .any(|item| item.item_id.is_none() && item.member_allocations.is_empty())
-    {
-        let effective = get_member_allocation_defaults(
-            pool,
-            actor_id,
-            current.household_id,
-            current.occurred_at.with_timezone(&tokyo()).date_naive(),
-        )
-        .await
-        .map_err(|_| CorrectionProposalError::Persistence)?
-        .into_iter()
-        .map(|row| MemberWeight {
-            member_id: row.member_id.to_string(),
-            weight: row.weight,
-        })
-        .collect::<Vec<_>>();
-        for item in &mut replacement.items {
-            if item.item_id.is_none() && item.member_allocations.is_empty() {
-                item.member_allocations.clone_from(&effective);
-            }
-        }
-    }
     let input = Input {
         household_id: current.household_id,
         purchase_id: current.id.to_string(),
@@ -740,7 +717,7 @@ pub(crate) async fn prepare_web_item_replacement(
         burden_only: false,
         effective_adjustment: false,
         replacement_total_yen: None,
-        member_allocations: weights,
+        member_allocations: None,
         items: Some(replacement.items),
         reason: Some(reason),
         idempotency_key,
@@ -1192,3 +1169,7 @@ mod tests {
 #[cfg(test)]
 #[path = "mcp_batch_correction_proposals_db_test.rs"]
 mod batch_tests;
+
+#[cfg(test)]
+#[path = "mcp_pending_allocation_db_test.rs"]
+mod pending_allocation_db_test;

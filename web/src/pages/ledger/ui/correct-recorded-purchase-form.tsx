@@ -155,14 +155,11 @@ export function CorrectRecordedPurchaseForm({
         ? memberName(value.slice(7))
         : "未確認";
 
-  const cancellingPurchase = confirmation?.replacementTotalYen === 0;
   const heading = discard
     ? "訂正内容を破棄しますか？"
-    : cancellingPurchase
-      ? "会計を取り消しますか？"
-      : confirmation || detailConfirmation
-        ? "訂正内容の確認"
-        : "会計の訂正";
+    : confirmation || detailConfirmation
+      ? "訂正内容の確認"
+      : "会計の訂正";
 
   useEffect(() => {
     const element = title.current;
@@ -507,7 +504,7 @@ export function CorrectRecordedPurchaseForm({
                   disabled={pending || stale}
                   onClick={() => void save()}
                 >
-                  {pending ? "保存中…" : cancellingPurchase ? "会計を取り消す" : "訂正する"}
+                  {pending ? "保存中…" : "訂正する"}
                 </button>
               </div>
             </>

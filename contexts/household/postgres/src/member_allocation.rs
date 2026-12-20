@@ -55,6 +55,74 @@ async fn active_members(
     Ok(ids.into_iter().collect())
 }
 
+#[derive(Default)]
+pub struct SavedPurchaseAllocations {
+    purchase: Option<MemberAllocation>,
+    items: BTreeMap<Uuid, MemberAllocation>,
+}
+
+fn saved_allocation(
+    entries: Vec<MemberAllocationWeight>,
+) -> Result<Option<MemberAllocation>, MemberAllocationError> {
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    // 対象会計の外部キーで保証された履歴には、在籍を終了したメンバーも含まれる。
+    let members = entries.iter().map(|entry| entry.member_id).collect();
+    Ok(Some(MemberAllocation::new(&entries, &members)?))
+}
+
+pub async fn load_saved_purchase_allocations(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    purchase_id: Uuid,
+    preserve_purchase: bool,
+    preserved_items: &[Uuid],
+) -> Result<SavedPurchaseAllocations, MemberAllocationError> {
+    use public::{
+        purchase_item_member_allocations as item_rows,
+        purchase_member_allocation_weights as weights,
+    };
+
+    let mut saved = SavedPurchaseAllocations::default();
+    if preserve_purchase {
+        let entries = weights::table
+            .filter(weights::household_id.eq(household_id))
+            .filter(weights::purchase_id.eq(purchase_id))
+            .select((weights::member_id, weights::weight))
+            .load::<(Uuid, i32)>(conn)
+            .await?;
+        saved.purchase = saved_allocation(
+            entries
+                .into_iter()
+                .map(|(member_id, weight)| MemberAllocationWeight { member_id, weight })
+                .collect(),
+        )?;
+    }
+    if !preserved_items.is_empty() {
+        let entries = item_rows::table
+            .filter(item_rows::household_id.eq(household_id))
+            .filter(item_rows::purchase_id.eq(purchase_id))
+            .filter(item_rows::item_id.eq_any(preserved_items))
+            .select((item_rows::item_id, item_rows::member_id, item_rows::weight))
+            .load::<(Uuid, Uuid, i32)>(conn)
+            .await?;
+        let mut grouped = BTreeMap::<Uuid, Vec<MemberAllocationWeight>>::new();
+        for (item_id, member_id, weight) in entries {
+            grouped
+                .entry(item_id)
+                .or_default()
+                .push(MemberAllocationWeight { member_id, weight });
+        }
+        for (item_id, entries) in grouped {
+            if let Some(allocation) = saved_allocation(entries)? {
+                saved.items.insert(item_id, allocation);
+            }
+        }
+    }
+    Ok(saved)
+}
+
 pub async fn persist_purchase_member_allocations(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
@@ -63,25 +131,56 @@ pub async fn persist_purchase_member_allocations(
     purchase_allocations: &[MemberAllocationWeight],
     items: &[PurchaseItemAllocationRequest],
 ) -> Result<(), MemberAllocationError> {
+    persist_replacement_member_allocations(
+        conn,
+        household_id,
+        purchase_id,
+        occurred_at,
+        purchase_allocations,
+        items,
+        SavedPurchaseAllocations::default(),
+    )
+    .await
+}
+
+pub async fn persist_replacement_member_allocations(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    purchase_id: Uuid,
+    occurred_at: DateTime<Utc>,
+    purchase_allocations: &[MemberAllocationWeight],
+    items: &[PurchaseItemAllocationRequest],
+    saved: SavedPurchaseAllocations,
+) -> Result<(), MemberAllocationError> {
     use public::{
         purchase_item_member_allocations as item_rows,
         purchase_member_allocation_weights as weights,
     };
     let members = active_members(conn, household_id).await?;
-    let purchase = if purchase_allocations.is_empty() {
+    let purchase = if let Some(saved) = saved.purchase {
+        saved
+    } else if purchase_allocations.is_empty() {
         resolve_default(conn, household_id, allocation_date(occurred_at), &members).await?
     } else {
         MemberAllocation::new(purchase_allocations, &members)?
     };
 
+    let fallback_includes_former_members = purchase
+        .weights()
+        .any(|weight| !members.contains(&weight.member_id));
     let mut item_values = Vec::new();
     for item in items {
         let override_allocation = (!item.allocations.is_empty())
             .then(|| MemberAllocation::new(&item.allocations, &members))
             .transpose()?;
+        let item_allocation = override_allocation
+            .as_ref()
+            .or_else(|| saved.items.get(&item.item_id));
+        if item_allocation.is_none() && fallback_includes_former_members {
+            return Err(MemberAllocationIssue::FormerMemberFallback.into());
+        }
         item_values.extend(
-            override_allocation
-                .as_ref()
+            item_allocation
                 .unwrap_or(&purchase)
                 .split_yen(item.amount_yen)
                 .map(|(weight, amount)| {
