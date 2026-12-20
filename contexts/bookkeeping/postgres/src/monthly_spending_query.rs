@@ -471,6 +471,13 @@ async fn require_member(
     }
 }
 
+pub fn validate_monthly_spending_period(
+    from: &str,
+    to: &str,
+) -> Result<(), MonthlySpendingQueryError> {
+    period_range(from, to).map(|_| ())
+}
+
 fn period_range(
     from: &str,
     to: &str,

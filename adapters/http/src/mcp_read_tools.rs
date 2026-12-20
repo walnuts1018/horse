@@ -1,12 +1,14 @@
-use async_graphql::{Request, Variables};
+use async_graphql::{Request, ScalarType, Variables};
+use bookkeeping_postgres::monthly_spending_query::validate_monthly_spending_period;
 use cross_context_postgres::create_purchase_workflow::find_mcp_purchase_registration;
 use horse_graphql_api::{
     Actor, Schema, encode_household_id,
     node_id::{NodeKind, decode, encode},
+    policy_mutations::YearMonth,
 };
 use horse_postgres_common::PgPool;
 use rmcp::{ErrorData, model::CallToolResult};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -41,9 +43,10 @@ pub(super) enum ReadParameters {
     DuplicateCandidates,
     Pending,
     PurchaseAudit,
+    MonthlySpending,
 }
 
-pub(super) const READ_TOOLS: [ReadTool; 9] = [
+pub(super) const READ_TOOLS: [ReadTool; 10] = [
     ReadTool {
         name: "get_household_context",
         description: "List households visible to this user, or supply household_id for members, categories, burden defaults and their history, payment hints, and the current household_revision. The top-level members and household_revision come from the same snapshot and can be used with rename_household_member.",
@@ -53,6 +56,11 @@ pub(super) const READ_TOOLS: [ReadTool; 9] = [
         name: purchase_audit::NAME,
         description: purchase_audit::DESCRIPTION,
         parameters: ReadParameters::PurchaseAudit,
+    },
+    ReadTool {
+        name: "get_monthly_category_spending",
+        description: "Read the same monthly category spending as Horse Web's analysis. Inclusive Tokyo months are at most 120 months apart. Returns net amounts, expenses and refunds in JPY by month and category. Defaults to confirmed records; set include_pending to also count unconfirmed purchases and report unconfirmed purchases that have no items.",
+        parameters: ReadParameters::MonthlySpending,
     },
     ReadTool {
         name: "search_purchases",
@@ -184,6 +192,15 @@ impl ReadParameters {
                     "include_pending": {"type": "boolean", "default": false},
                 }),
                 json!(["household_id", "from", "through"]),
+            ),
+            Self::MonthlySpending => (
+                json!({
+                    "household_id": household,
+                    "from_month": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
+                    "to_month": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
+                    "include_pending": {"type": "boolean", "default": false},
+                }),
+                json!(["household_id", "from_month", "to_month"]),
             ),
             Self::Settlement => (
                 json!({
@@ -339,6 +356,25 @@ struct PageArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct MonthlySpendingArguments {
+    household_id: Uuid,
+    #[serde(deserialize_with = "deserialize_month")]
+    from_month: String,
+    #[serde(deserialize_with = "deserialize_month")]
+    to_month: String,
+    #[serde(default)]
+    include_pending: bool,
+}
+
+fn deserialize_month<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let month = String::deserialize(d)?;
+    YearMonth::parse(async_graphql::Value::from(month.as_str()))
+        .map_err(|_| serde::de::Error::custom("Use YYYY-MM."))?;
+    Ok(month)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SettlementArguments {
     household_id: Uuid,
     period: Option<String>,
@@ -415,6 +451,22 @@ const OBSERVATIONS_QUERY: &str = "query($household: ID!, $after: String, $first:
         pageInfo { hasNextPage endCursor }
         edges { node { id documentId sourceReference sourceKind merchant occurredAt amountYen orderId transactionId } }
     }
+}";
+
+const MONTHLY_SPENDING_QUERY: &str = "
+query($household: ID!, $from: YearMonth!, $to: YearMonth!, $includePending: Boolean!) {
+  category_spending: monthlyCategorySpending(householdId: $household, from: $from, to: $to, includePending: $includePending) {
+    month: period
+    category_id: categoryId
+    category_name: categoryName
+    amount_yen: amountYen
+    expense_yen: expenseYen
+    refund_yen: refundYen
+  }
+  pending_coverage: monthlySpendingCoverage(householdId: $household, from: $from, to: $to) @include(if: $includePending) {
+    month: period
+    pending_without_items_count: pendingWithoutItemsCount
+  }
 }";
 
 const SETTLEMENT_QUERY: &str = "query($household: ID!, $period: YearMonth!) {
@@ -799,6 +851,34 @@ pub(super) async fn execute(
                     ),
                 })?
         }
+        ReadParameters::MonthlySpending => {
+            let args: MonthlySpendingArguments = arguments(input, &input_schema)?;
+            validate_monthly_spending_period(&args.from_month, &args.to_month).map_err(|_| {
+                input_error(
+                    "to_month",
+                    "invalid_range",
+                    "Use a month at or after from_month and at most 120 months later.",
+                )
+            })?;
+            let entry = household(args.household_id)?;
+            let mut report = query(
+                schema,
+                entry,
+                MONTHLY_SPENDING_QUERY,
+                json!({
+                    "household": encode_household_id(args.household_id).as_str(),
+                    "from": args.from_month,
+                    "to": args.to_month,
+                    "includePending": args.include_pending,
+                }),
+            )
+            .await?;
+            report["household_id"] = json!(args.household_id);
+            report["from_month"] = json!(args.from_month);
+            report["to_month"] = json!(args.to_month);
+            report["include_pending"] = json!(args.include_pending);
+            report
+        }
         ReadParameters::Settlement => {
             let args: SettlementArguments = arguments(input, &input_schema)?;
             let entry = household(args.household_id)?;
@@ -928,6 +1008,10 @@ async fn query(
         .into_json()
         .map_err(|_| ErrorData::internal_error("The response could not be encoded.", None))
 }
+
+#[cfg(test)]
+#[path = "mcp_monthly_spending_db_test.rs"]
+mod monthly_spending_db_test;
 
 #[cfg(test)]
 mod read_contract_tests {
