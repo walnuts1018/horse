@@ -484,7 +484,7 @@ export const ExcludeStatementLine: Story = {
     await expect(await matched.findByText("該当する明細がありません。")).toBeVisible();
     await expect(matched.queryByText("中央薬局", { exact: true })).not.toBeInTheDocument();
 
-    await userEvent.click(canvas.getByRole("button", { name: "未照合", exact: true }));
+    await userEvent.click(canvas.getByRole("button", { name: /^未照合$/u }));
     await expect(await canvas.findByText("中央薬局", { exact: true })).toBeVisible();
     await expect(canvas.queryByText("駅前書店", { exact: true })).not.toBeInTheDocument();
   },

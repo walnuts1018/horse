@@ -120,7 +120,7 @@ export function mockStoryApi({
 }: {
   graphql?: Record<string, GraphqlResolver>;
   graphqlEvents?: () => ReadableStream<Uint8Array>;
-  http?: (request: Request) => Response | Promise<Response> | undefined;
+  http?: (request: Request) => Response | undefined | Promise<Response | undefined>;
 } = {}) {
   const originalFetch = globalThis.fetch;
   const mockFetch: typeof fetch = async (resource, options) => {
