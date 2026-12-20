@@ -154,7 +154,9 @@ async fn exercise(pool: &PgPool) {
     )
     .await;
     assert_eq!(attached.status(), StatusCode::OK);
-    let attached = axum::body::to_bytes(attached.into_body(), 1024).await.unwrap();
+    let attached = axum::body::to_bytes(attached.into_body(), 1024)
+        .await
+        .unwrap();
     let attached: Value = serde_json::from_slice(&attached).unwrap();
     assert_eq!(attached["duplicate"], false);
     let replay = call(

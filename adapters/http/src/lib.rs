@@ -85,7 +85,7 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/documents/inline",
             post(mcp::observation_tools::register_inline_evidence)
-                .layer(same_origin.clone())
+                .layer::<_, Infallible>(same_origin.clone())
                 .layer(axum::extract::DefaultBodyLimit::max(128 * 1024)),
         )
         .route(
@@ -112,7 +112,7 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
         .route(
             "/purchases/{id}/evidence/attach",
             post(mcp::observation_tools::attach_evidence)
-                .layer(same_origin.clone())
+                .layer::<_, Infallible>(same_origin.clone())
                 .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
         )
         .route(

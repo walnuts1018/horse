@@ -146,17 +146,17 @@ impl ManagementTool {
             );
         }
         Tool::new(self.name(), description, Arc::new(input_schema))
-        .with_annotations(
-            ToolAnnotations::new()
-                .read_only(false)
-                .destructive(destructive)
-                .idempotent(idempotent)
-                .open_world(false),
-        )
-        .with_meta(MetaObject(Map::from_iter([(
-            "securitySchemes".to_owned(),
-            json!([{"type":"oauth2","scopes":[]}]),
-        )])))
+            .with_annotations(
+                ToolAnnotations::new()
+                    .read_only(false)
+                    .destructive(destructive)
+                    .idempotent(idempotent)
+                    .open_world(false),
+            )
+            .with_meta(MetaObject(Map::from_iter([(
+                "securitySchemes".to_owned(),
+                json!([{"type":"oauth2","scopes":[]}]),
+            )])))
     }
 }
 
@@ -454,8 +454,9 @@ async fn run_category(
         } => {
             let entry = find_household(households, household_id)?;
             let id = checked_id(&category_id, NodeKind::Category)?;
-            let color = category_colors::parse_color(&chart_color)
-                .ok_or_else(|| invalid("Use a chart_color from 0 to 5, or null for automatic color."))?;
+            let color = category_colors::parse_color(&chart_color).ok_or_else(|| {
+                invalid("Use a chart_color from 0 to 5, or null for automatic color.")
+            })?;
             let row = category_color::set(pool, household_id, entry.actor_id, id, color)
                 .await
                 .map_err(category_color_error)?;
@@ -605,7 +606,9 @@ async fn run_burden_action(
     mut input: Value,
 ) -> Result<Value, ErrorData> {
     let Some(fields) = input.as_object_mut() else {
-        return Err(invalid("Check the required fields and data types for this action."));
+        return Err(invalid(
+            "Check the required fields and data types for this action.",
+        ));
     };
     if !fields.contains_key("action") {
         return run_burden_defaults(schema, households, arguments(input)?).await;
@@ -632,10 +635,12 @@ async fn run_burden_action(
             .map_err(burden_error)?;
             let allocations = weights
                 .into_iter()
-                .map(|weight| json!({
-                    "member_id": encode(NodeKind::Member, weight.member_id).as_str(),
-                    "weight": weight.weight,
-                }))
+                .map(|weight| {
+                    json!({
+                        "member_id": encode(NodeKind::Member, weight.member_id).as_str(),
+                        "weight": weight.weight,
+                    })
+                })
                 .collect::<Vec<_>>();
             Ok(json!({"effective_from": selection.effective_from, "allocations": allocations}))
         }
@@ -980,15 +985,9 @@ mod tests {
                 actor_id: actor,
                 name: "Home".to_owned(),
             }];
-            execute(
-                &schema,
-                &pool,
-                &households,
-                tool,
-                args.as_object().cloned(),
-            )
-            .await
-            .map(|result| result.structured_content.unwrap())
+            execute(&schema, &pool, &households, tool, args.as_object().cloned())
+                .await
+                .map(|result| result.structured_content.unwrap())
         };
         let colors = ManagementTool::Categories;
         let color_request = |color| {
@@ -1019,7 +1018,8 @@ mod tests {
         let schedule = ManagementTool::BurdenDefaults;
         let future = Utc::now().date_naive() + chrono::Days::new(4);
         let future_target = future + chrono::Days::new(1);
-        let desired = json!([{"member_id": owner, "weight": 1}, {"member_id": member, "weight": 3}]);
+        let desired =
+            json!([{"member_id": owner, "weight": 1}, {"member_id": member, "weight": 3}]);
         let create = json!({
             "household_id": household, "action":"create",
             "effective_from": future, "allocations": desired,
@@ -1044,7 +1044,10 @@ mod tests {
         assert_eq!(stale.data.unwrap()["code"], "STALE_SCHEDULE");
         let current = call(member, schedule, list.clone()).await.unwrap();
         let version = current["scheduled"][0]["version"].as_str().unwrap();
-        assert_eq!(current["scheduled"][0]["effective_from"], json!(future_target));
+        assert_eq!(
+            current["scheduled"][0]["effective_from"],
+            json!(future_target)
+        );
         let weights = call(
             member,
             schedule,
@@ -1063,6 +1066,9 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(call(member, schedule, list).await.unwrap()["scheduled"], json!([]));
+        assert_eq!(
+            call(member, schedule, list).await.unwrap()["scheduled"],
+            json!([])
+        );
     }
 }

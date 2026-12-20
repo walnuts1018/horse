@@ -35,15 +35,16 @@ pub(super) async fn list(
 }
 
 pub(super) fn revisions_json(rows: Vec<ScheduledRevision>) -> Value {
-    json!(rows
-        .into_iter()
-        .map(|row| {
-            json!({
-                "effective_from": row.effective_from,
-                "version": row.version.to_string(),
+    json!(
+        rows.into_iter()
+            .map(|row| {
+                json!({
+                    "effective_from": row.effective_from,
+                    "version": row.version.to_string(),
+                })
             })
-        })
-        .collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    )
 }
 
 #[derive(Deserialize)]

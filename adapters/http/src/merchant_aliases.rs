@@ -87,14 +87,8 @@ async fn apply_change(
             alias_name,
             expected_display_name,
         } => {
-            merchant_aliases::remove(
-                pool,
-                household,
-                actor,
-                &alias_name,
-                &expected_display_name,
-            )
-            .await
+            merchant_aliases::remove(pool, household, actor, &alias_name, &expected_display_name)
+                .await
         }
     }
 }

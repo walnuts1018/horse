@@ -365,8 +365,7 @@ async fn register_inline(
         agent_name: None,
         evidence: input.evidence,
     })
-    .storage(member_id)
-    else {
+    .storage(member_id) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     let actor = Principal {

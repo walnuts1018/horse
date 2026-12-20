@@ -358,14 +358,15 @@ mod tests {
         );
         let call = async |subject: &'static str, name: &str, arguments: Value| {
             let pool = pool.clone();
-            let router = service.clone().route_layer(middleware::from_fn(
-                move |request, next| {
-                    let pool = pool.clone();
-                    async move {
-                        route_verified_subject(&pool, subject.to_owned(), request, next).await
-                    }
-                },
-            ));
+            let router =
+                service
+                    .clone()
+                    .route_layer(middleware::from_fn(move |request, next| {
+                        let pool = pool.clone();
+                        async move {
+                            route_verified_subject(&pool, subject.to_owned(), request, next).await
+                        }
+                    }));
             let request = Request::builder()
                 .method("POST")
                 .uri("/mcp")
