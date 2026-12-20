@@ -387,9 +387,15 @@ async fn record_one(
         if let Some(reason) = eligibility.block_for_selective(preserves_adjustments) {
             return Err(blocked(reason));
         }
-        if input.proposed.get("mcpTimePatch").is_some() {
-            if !preserves_adjustments {
+        let time_only = input.proposed.get("mcpTimePatch").is_some()
+            || input.proposed.get("webTimeOnly").and_then(Value::as_bool) == Some(true);
+        let cancellation = input.proposed.get("mcpCancelPatch");
+        if time_only || cancellation.is_some() {
+            if time_only && !preserves_adjustments {
                 return Err(blocked(CorrectionBlock::ReplacementDate));
+            }
+            if cancellation.is_some_and(|value| value != &serde_json::json!({"cancel":true})) {
+                return Err(invalid());
             }
             use crate::selective_purchase_correction::{Error as PatchError, plan};
             plan(
@@ -407,6 +413,9 @@ async fn record_one(
                 }
                 TransactionError::Workflow(PatchError::NotFound) => not_found(),
                 TransactionError::Workflow(PatchError::Conflict) => conflict(),
+                TransactionError::Workflow(PatchError::CancellationUnavailable) => {
+                    blocked(CorrectionBlock::CancellationUnavailable)
+                }
                 TransactionError::Workflow(_) => invalid(),
                 TransactionError::Database(error) => TransactionError::Database(error),
                 TransactionError::Pool(error) => TransactionError::Pool(error),

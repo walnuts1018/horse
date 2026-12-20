@@ -17,11 +17,13 @@ use uuid::Uuid;
 
 use super::HouseholdContext;
 
+const LIST: &str = "list_reopenable_purchases";
 const PREVIEW: &str = "preview_purchase_review";
 const CONFIRM: &str = "confirm_purchases";
 const REJECT: &str = "reject_purchases";
 const DELETE: &str = "delete_pending_purchases";
-const TOOL_NAMES: [&str; 4] = [PREVIEW, CONFIRM, REJECT, DELETE];
+const REOPEN: &str = "reopen_purchases";
+const TOOL_NAMES: [&str; 6] = [LIST, PREVIEW, CONFIRM, REJECT, DELETE, REOPEN];
 
 pub(super) fn tools() -> impl Iterator<Item = Tool> {
     TOOL_NAMES.into_iter().filter_map(tool)
@@ -32,11 +34,28 @@ pub(super) fn contains(name: &str) -> bool {
 }
 
 pub(super) fn tool(name: &str) -> Option<Tool> {
+    if name == LIST {
+        let schema = json!({
+            "type":"object", "additionalProperties":false, "required":["household_id"],
+            "properties": {
+                "household_id": {"type":"string","format":"uuid"},
+                "cursor": {"type":"string","format":"uuid","description":"Use the previous page's next_cursor."},
+                "limit": {"type":"integer","minimum":1,"maximum":INLINE_REVIEW_PURCHASES}
+            }
+        });
+        return Some(build_tool(
+            LIST,
+            "List purchases that the current member can return to pending. Confirmations and rejections can be undone by their original reviewer only; eligible deleted pending purchases can be recovered by another member. Pass the returned purchase IDs and revisions to preview_purchase_review with action reopen.",
+            schema,
+            true,
+        ));
+    }
     let action = match name {
         PREVIEW => None,
         CONFIRM => Some(McpPurchaseReviewAction::Confirm),
         REJECT => Some(McpPurchaseReviewAction::Reject),
         DELETE => Some(McpPurchaseReviewAction::Delete),
+        REOPEN => Some(McpPurchaseReviewAction::Reopen),
         _ => return None,
     };
     let name = TOOL_NAMES
@@ -47,7 +66,7 @@ pub(super) fn tool(name: &str) -> Option<Tool> {
         "properties": {
             "household_id": {"type": "string", "format": "uuid"},
             "purchases": {
-                "type": "array", "minItems": 1, "maxItems": if matches!(action, Some(McpPurchaseReviewAction::Reject | McpPurchaseReviewAction::Delete)) { INLINE_REVIEW_PURCHASES } else { MAX_REVIEW_PURCHASES },
+                "type": "array", "minItems": 1, "maxItems": if matches!(action, Some(McpPurchaseReviewAction::Reject | McpPurchaseReviewAction::Delete | McpPurchaseReviewAction::Reopen)) { INLINE_REVIEW_PURCHASES } else { MAX_REVIEW_PURCHASES },
                 "items": {
                     "type": "object", "additionalProperties": false,
                     "required": ["purchase_id", "revision"],
@@ -80,7 +99,7 @@ pub(super) fn tool(name: &str) -> Option<Tool> {
     } else {
         properties.insert(
             "action".into(),
-            json!({"type":"string","enum":["confirm","reject","delete"]}),
+            json!({"type":"string","enum":["confirm","reject","delete","reopen"]}),
         );
         properties.insert("agent_display_name".into(), json!({
             "type":"string","maxLength":240,"description":"Optional, self-reported name of the requesting AI application.",
@@ -100,20 +119,47 @@ pub(super) fn tool(name: &str) -> Option<Tool> {
         Some(McpPurchaseReviewAction::Delete) => {
             "Remove pending, unposted purchases from the review queue without erasing their history. Require explicit user approval in the MCP client, then copy execution_arguments exactly (purchase IDs and revisions, or selection_fingerprint for a large batch)."
         }
+        Some(McpPurchaseReviewAction::Reopen) => {
+            "Return the exact purchases from a fresh reopen preview to pending. This can affect settlement. Require explicit user approval in the MCP client, then copy execution_arguments exactly."
+        }
     };
-    Some(
-        Tool::new(name, description, Arc::new(schema.as_object()?.clone()))
-            .with_annotations(
-                ToolAnnotations::new()
-                    .read_only(action.is_none())
-                    .destructive(action.is_some())
-                    .open_world(false),
-            )
-            .with_meta(MetaObject(Map::from_iter([(
-                "securitySchemes".into(),
-                json!([{ "type": "oauth2", "scopes": [] }]),
-            )]))),
+    Some(build_tool(name, description, schema, action.is_none()))
+}
+
+fn build_tool(
+    name: &'static str,
+    description: &'static str,
+    schema: Value,
+    read_only: bool,
+) -> Tool {
+    Tool::new(
+        name,
+        description,
+        Arc::new(
+            schema
+                .as_object()
+                .expect("tool schema is an object")
+                .clone(),
+        ),
     )
+    .with_annotations(
+        ToolAnnotations::new()
+            .read_only(read_only)
+            .destructive(!read_only)
+            .open_world(false),
+    )
+    .with_meta(MetaObject(Map::from_iter([(
+        "securitySchemes".into(),
+        json!([{ "type": "oauth2", "scopes": [] }]),
+    )])))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReopenableInput {
+    household_id: Uuid,
+    cursor: Option<Uuid>,
+    limit: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +250,20 @@ pub(super) async fn run(
     args: Option<Map<String, Value>>,
 ) -> Result<CallToolResult, ErrorData> {
     let input = Value::Object(args.unwrap_or_default());
+    if name == LIST {
+        let form: ReopenableInput = serde_json::from_value(input).map_err(|_| invalid_input())?;
+        let page = mcp_purchase_reviews::list_reopenable(
+            pool,
+            actor(households, form.household_id)?,
+            form.cursor,
+            form.limit.unwrap_or(INLINE_REVIEW_PURCHASES as u8),
+        )
+        .await
+        .map_err(tool_error)?;
+        return Ok(CallToolResult::structured(publish_purchase_rows(json!(
+            page
+        ))));
+    }
     if name == PREVIEW {
         let form: PreviewInput = serde_json::from_value(input).map_err(|_| invalid_input())?;
         let request = PreviewRequest {
@@ -220,6 +280,7 @@ pub(super) async fn run(
                 McpPurchaseReviewAction::Confirm => CONFIRM,
                 McpPurchaseReviewAction::Reject => REJECT,
                 McpPurchaseReviewAction::Delete => DELETE,
+                McpPurchaseReviewAction::Reopen => REOPEN,
             },
             "preview": publish_purchase_rows(result.tool_view()),
             "execution_arguments": publish_purchase_rows(result.execution_arguments(form.household_id)),
@@ -229,6 +290,7 @@ pub(super) async fn run(
         CONFIRM => McpPurchaseReviewAction::Confirm,
         REJECT => McpPurchaseReviewAction::Reject,
         DELETE => McpPurchaseReviewAction::Delete,
+        REOPEN => McpPurchaseReviewAction::Reopen,
         _ => return Err(invalid_input()),
     };
     let form: ExecuteInput = serde_json::from_value(input).map_err(|_| invalid_input())?;
@@ -275,7 +337,7 @@ fn tool_error(error: McpReviewError) -> ErrorData {
         ),
         McpReviewError::RequiresSmallerBatch => ErrorData::invalid_params(
             format!(
-                "Use at most {INLINE_REVIEW_PURCHASES} purchases for rejection, deletion, or older purchases without a recorded payer."
+                "Use at most {INLINE_REVIEW_PURCHASES} purchases for reopening, rejection, deletion, or older purchases without a recorded payer."
             ),
             None,
         ),
@@ -288,6 +350,9 @@ fn tool_error(error: McpReviewError) -> ErrorData {
                 "Identify the payer before confirming these purchases.",
                 None,
             )
+        }
+        McpReviewError::ReviewRejected(ReviewPurchaseRejection::ClosedPeriod) => {
+            ErrorData::invalid_params("The accounting period is closed.", None)
         }
         McpReviewError::ReviewRejected(_) => ErrorData::invalid_params(
             "Review the items, payment and allocations before confirming these purchases.",

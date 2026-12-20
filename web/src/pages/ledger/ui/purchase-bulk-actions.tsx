@@ -11,19 +11,19 @@ export function PurchaseBulkActions({
   accounts,
   bulkEdit,
   showSelectionControls,
-  mergeAction,
+  recordedActions,
 }: {
   accounts: Household["accounts"];
   bulkEdit: PurchaseBulkEditController;
   showSelectionControls: boolean;
-  mergeAction?: ReactNode;
+  recordedActions?: ReactNode;
 }) {
   return (
     <>
       {showSelectionControls &&
-        bulkEdit.selectedCount >= 2 &&
+        bulkEdit.selectedCount >= 1 &&
         !bulkEdit.canApply &&
-        mergeAction && <div className="ledger-range-controls">{mergeAction}</div>}
+        recordedActions && <div className="ledger-range-controls">{recordedActions}</div>}
       {showSelectionControls && bulkEdit.selectedCount > 0 && bulkEdit.canApply && (
         <section
           className={"panel ledger-bulk-actions " + styles.bulkActions}

@@ -24,6 +24,7 @@ import { LedgerItemsList } from "./ledger-items-list";
 import { LedgerPurchasesList } from "./ledger-purchases-list";
 import { ObservationLedger } from "./observation-ledger";
 import { PurchaseBulkActions } from "./purchase-bulk-actions";
+import { PurchaseBulkTimeAction } from "./purchase-bulk-time-action";
 import { PurchaseMergeAction } from "./purchase-merge-action";
 
 import styles from "./ledger-search.module.css";
@@ -176,7 +177,7 @@ function LedgerPurchaseResults({
       ? selectionSession.mode
       : null;
   if (selectionSession && !selectionMode) setSelectionSession(null);
-  const [mergedPurchase, setMergedPurchase] = useState<string>();
+  const [bulkOutcome, setBulkOutcome] = useState<{ scope: string; message: string }>();
   const purchaseBulkEdit = usePurchaseBulkEdit({
     householdId: household.id,
     purchases,
@@ -224,6 +225,14 @@ function LedgerPurchaseResults({
     onSelectionModeChange: changeSelectionMode,
     onSelectionRangeChange: toggleSelectionRange,
   };
+  const selectedPurchases = purchases.filter(({ id }) =>
+    purchaseBulkEdit.selectedPurchases.has(id),
+  );
+  const finishRecordedAction = (message: string) => {
+    setBulkOutcome({ scope: selectionKey, message });
+    changeSelectionMode(null);
+    refresh();
+  };
   const recordCount =
     viewMode === "items"
       ? `${purchases.reduce((count, purchase) => count + purchase.items.length, 0)}品目${purchases.length < totalCount ? "（読み込み済み）" : ""}`
@@ -238,22 +247,28 @@ function LedgerPurchaseResults({
           accounts={household.accounts}
           bulkEdit={purchaseBulkEdit}
           showSelectionControls={!searchUpdating && selectionMode?.kind === "purchases"}
-          mergeAction={
+          recordedActions={
             !editing && !correctionTarget && selectionMode?.kind === "purchases" ? (
-              <PurchaseMergeAction
-                key={selectionKey}
-                household={household}
-                selected={purchases.filter(({ id }) => purchaseBulkEdit.selectedPurchases.has(id))}
-                onApplied={() => {
-                  setMergedPurchase(selectionKey);
-                  changeSelectionMode(null);
-                  refresh();
-                }}
-              />
+              <>
+                <PurchaseMergeAction
+                  key={selectionKey}
+                  household={household}
+                  selected={selectedPurchases}
+                  onApplied={() => finishRecordedAction("会計を1件に統合しました。")}
+                />
+                <PurchaseBulkTimeAction
+                  key={`time:${selectionKey}`}
+                  householdId={household.id}
+                  selected={selectedPurchases}
+                  onApplied={(count) =>
+                    finishRecordedAction(`${count}件の会計の時刻を訂正しました。`)
+                  }
+                />
+              </>
             ) : null
           }
         />
-        {mergedPurchase === selectionKey && <output>会計を1件に統合しました。</output>}
+        {bulkOutcome?.scope === selectionKey && <output>{bulkOutcome.message}</output>}
         <LedgerItemBulkActions
           edit={ledgerItemBulkEdit}
           household={household}

@@ -129,6 +129,12 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
             post(purchase_correction_approvals::list_web).layer(same_origin.clone()),
         )
         .route(
+            "/purchases/correction-proposals/draft-times",
+            post(mcp::update_purchase_tool::propose_web_times)
+                .layer::<_, Infallible>(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(96 * 1024)),
+        )
+        .route(
             "/purchases/correction-proposals/preview",
             post(purchase_correction_approvals::preview_web).layer(same_origin.clone()),
         )

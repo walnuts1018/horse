@@ -308,6 +308,76 @@ async fn proposals_are_atomic_and_replay_after_purchase_changes() {
         .unwrap()
         .count;
     assert_eq!(history, 4);
+
+    let normal = Uuid::from_u128(4);
+    let actor = ProposalActor {
+        household_id,
+        member_id,
+    };
+    let normal_id = encode(NodeKind::Purchase, normal);
+    let adjusted_id = encode(NodeKind::Purchase, adjusted_purchase);
+    let shared = send(&json!({
+        "household_id":household_id,"idempotency_key":"shared-time-idea",
+        "corrections":[{
+            "purchase_id":normal,"expected_revision":2,"time_only":true,
+            "occurred_at":"2026-01-10T02:00:00Z","reason":"Check receipt"
+        }]
+    }))
+    .await
+    .unwrap()
+    .structured_content
+    .unwrap();
+    let input = serde_json::from_value(json!({
+        "householdId": encode(NodeKind::Household, household_id).as_str(),
+        "idempotencyKey": Uuid::from_u128(0x71),
+        "reason": "Receipt times",
+        "corrections": [
+            {"purchaseId": normal_id.as_str(), "expectedRevision": 2,
+             "occurredAt": "2026-01-10T04:15:21Z"},
+            {"purchaseId": adjusted_id.as_str(), "expectedRevision": corrected.revision,
+             "occurredAt": "2026-01-10T05:32:19Z"}
+        ]
+    }))
+    .unwrap();
+    let response = web_times(&pool, actor, input).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload = axum::body::to_bytes(response.into_body(), 16_384)
+        .await
+        .unwrap();
+    let prepared: Value = serde_json::from_slice(&payload).unwrap();
+    let ids = [
+        &prepared["proposals"][0]["proposal_id"],
+        &prepared["proposals"][1]["proposal_id"],
+    ];
+    let visible = invoke(
+        "list_purchase_correction_proposals",
+        json!({"household_id": household_id}),
+    )
+    .await;
+    let proposals = visible["proposals"].as_array().unwrap();
+    assert!(proposals.iter().any(|row| {
+        row["id"] == shared["proposals"][0]["proposal_id"] && row["status"] == "pending"
+    }));
+    assert!(!proposals.iter().any(|row| ids.contains(&&row["id"])));
+
+    let mut approval = json!({"household_id":household_id,"proposal_ids":ids});
+    let preview = invoke("preview_purchase_correction_proposals", approval.clone()).await;
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(preview["settlement_before"], preview["settlement_after"]);
+    assert_eq!(baseline().await.revision, corrected.revision);
+    approval["preview_id"] = preview["preview_id"].clone();
+    assert_eq!(
+        invoke("apply_purchase_correction_proposals", approval).await,
+        preview
+    );
+    let corrected_time = purchases::table
+        .find(adjusted_purchase)
+        .select(purchases::occurred_at)
+        .first::<chrono::DateTime<chrono::Utc>>(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(corrected_time.to_rfc3339(), "2026-01-10T05:32:19+00:00");
+    assert_eq!(baseline().await.member_amounts, corrected.member_amounts);
     drop(conn);
     postgres.terminate().await.unwrap();
 }

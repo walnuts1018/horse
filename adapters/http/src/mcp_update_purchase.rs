@@ -1,6 +1,12 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use async_graphql::{Request, Variables};
+use axum::{
+    Json,
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use cross_context_postgres::{
     mcp_purchase_correction_proposals::{
         BatchProposal, CorrectionProposalError, CorrectionProposalInput, MAX_BATCH_PROPOSALS,
@@ -32,6 +38,8 @@ use super::{
     },
 };
 
+use crate::{ApiState, SessionPrincipal, require_household_member, with_no_store};
+
 pub(super) const NAME: &str = "update_purchase";
 pub(super) const BATCH_NAME: &str = "propose_purchase_corrections";
 
@@ -40,6 +48,7 @@ pub(super) const BATCH_NAME: &str = "propose_purchase_corrections";
 enum Intent {
     EditPending,
     ProposeCorrection,
+    ProposeCancellation,
 }
 
 #[derive(Deserialize)]
@@ -106,7 +115,7 @@ fn update_schema() -> Value {
             "household_id":{"type":"string","format":"uuid"},
             "purchase_id":{"type":"string"},
             "expected_revision":{"type":"integer","minimum":1,"maximum":2147483646},
-            "intent":{"enum":["edit_pending","propose_correction"]},
+            "intent":{"enum":["edit_pending","propose_correction","propose_cancellation"]},
             "occurred_on":{"type":"string","format":"date","description":"Local date in Japan. If it matches the recorded date, preserves the recorded time."},
             "occurred_at":{"type":"string","format":"date-time","description":"Exact new transaction time with its UTC offset."},
             "merchant":{"type":"string","maxLength":240,"description":"Omit to preserve the recorded merchant. Use an empty string to clear it."},
@@ -126,7 +135,7 @@ fn update_schema() -> Value {
                     "quantity":measure_schema(),"printed_unit_price":unit_price_schema(),
                     "member_allocations":weights}
             }},
-            "reason":{"type":"string","maxLength":2000,"description":"Required when proposing a correction to a confirmed purchase."},
+            "reason":{"type":"string","maxLength":2000,"description":"Required when proposing a correction or cancellation of a confirmed purchase."},
             "idempotency_key":{"type":"string","minLength":1,"maxLength":200}
         }
     })
@@ -154,16 +163,36 @@ fn correction_constraints(single: bool) -> Value {
     let time_mode = json!({"required":["time_only"],"properties":{"time_only":{"const":true}}});
     let burden_mode =
         json!({"required":["burden_only"],"properties":{"burden_only":{"const":true}}});
-    json!([
-        {"if":{"not":{"anyOf":[time_mode,burden_mode]}},"then":{"required":["payer","items"]}},
-        {"if":time_mode,"then":timestamp},
-        {"if":burden_mode,"then":burden}
-    ])
+    let mut special_modes = vec![time_mode.clone(), burden_mode.clone()];
+    let mut constraints = vec![
+        json!({"if":time_mode,"then":timestamp}),
+        json!({"if":burden_mode,"then":burden}),
+    ];
+    if single {
+        let cancellation =
+            json!({"required":["intent"],"properties":{"intent":{"const":"propose_cancellation"}}});
+        special_modes.push(cancellation.clone());
+        constraints.push(json!({
+            "if":cancellation,
+            "then":{
+                "required":["reason"],
+                "not":{"anyOf":[{"required":["occurred_on"]},{"required":["occurred_at"]},
+                                 {"required":["merchant"]},{"required":["payer"]},{"required":["items"]},
+                                 {"required":["member_allocations"]},{"required":["time_only"]},
+                                 {"required":["burden_only"]}]}
+            }
+        }));
+    }
+    constraints.push(json!({
+        "if":{"not":{"anyOf":special_modes}},
+        "then":{"required":["payer","items"]}
+    }));
+    Value::Array(constraints)
 }
 
 pub(super) fn tool() -> Tool {
     let schema = update_schema();
-    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a timestamp-only correction, set time_only to true, supply occurred_at and reason, and omit payer and items. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved.",
+    Tool::new(NAME, "Replace the submitted fields of a pending purchase without confirming it, or separately record a proposed replacement for a confirmed purchase. A proposal never changes the recorded purchase or settlement. For a replacement, preserve item IDs and supply all items. For a timestamp-only correction, set time_only to true, supply occurred_at and reason, and omit payer and items. For an effective burden correction, set burden_only to true and supply only member_allocations and reason. The amount, payer, item allocations, and adjustment history are preserved. For confirmed purchase cancellation, use intent propose_cancellation with reason and the current purchase revision; omit all edit fields. Preview and explicitly approve the cancellation using the correction proposal tools.",
         Arc::new(schema.as_object().expect("schema is an object").clone()))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(true).idempotent(true).open_world(false))
         .with_meta(MetaObject(Map::from_iter([("securitySchemes".into(), json!([{ "type": "oauth2", "scopes": [] }]))])))
@@ -208,6 +237,27 @@ fn weights(rows: &[MemberWeight], members: &mut BTreeSet<Uuid>) -> Result<Vec<Va
 }
 
 fn validate(input: &Input, previous: &PurchaseCommandResult) -> Result<Validated, ErrorData> {
+    if matches!(input.intent, Intent::ProposeCancellation) {
+        if input.time_only
+            || input.burden_only
+            || input.occurred_on.is_some()
+            || input.occurred_at.is_some()
+            || input.merchant.is_some()
+            || input.payer.is_some()
+            || input.items.is_some()
+            || !input.member_allocations.is_empty()
+            || !text(&input.idempotency_key, 1, 200)
+            || !(1..i32::MAX).contains(&input.expected_revision)
+        {
+            return Err(bad_input());
+        }
+        return Ok(Validated {
+            fields: json!({"mcpCancelPatch":{"cancel":true}}),
+            members: BTreeSet::new(),
+            categories: BTreeSet::new(),
+            items: BTreeSet::new(),
+        });
+    }
     if input.burden_only {
         if !matches!(input.intent, Intent::ProposeCorrection)
             || input.time_only
@@ -446,7 +496,7 @@ pub(super) async fn run(
                 json!({"purchase": result["result"],"confirmed":false}),
             ))
         }
-        Intent::ProposeCorrection => {
+        Intent::ProposeCorrection | Intent::ProposeCancellation => {
             let id = record(
                 pool,
                 proposal(input, actor.actor_id, purchase_id, validated)?,
@@ -527,21 +577,139 @@ pub(super) async fn propose_batch(
 ) -> Result<CallToolResult, ErrorData> {
     let batch = serde_json::from_value::<BatchInput>(Value::Object(arguments.unwrap_or_default()))
         .map_err(|_| bad_input())?;
-    if !text(&batch.idempotency_key, 1, 200)
-        || !(1..=MAX_BATCH_PROPOSALS).contains(&batch.corrections.len())
-    {
-        return Err(bad_input());
-    }
     let household_id = canonical(&batch.household_id, NodeKind::Household)?;
     let member_id = households
         .iter()
         .find(|row| row.household_id == household_id)
         .map(|row| row.actor_id)
         .ok_or_else(|| proposal_tool_error(CorrectionProposalError::NotFound, None))?;
-    let actor = ProposalActor {
+    let proposals = record_proposals(
+        pool,
+        ProposalActor {
+            household_id,
+            member_id,
+        },
+        batch,
+        BatchScope::Shared,
+    )
+    .await?;
+    Ok(CallToolResult::structured(batch_json(proposals)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WebTimeBatch {
+    household_id: String,
+    idempotency_key: Uuid,
+    reason: String,
+    corrections: Vec<WebTimeCorrection>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WebTimeCorrection {
+    purchase_id: String,
+    expected_revision: i32,
+    occurred_at: String,
+}
+
+pub(crate) async fn propose_web_times(
+    State(state): State<ApiState>,
+    SessionPrincipal(principal): SessionPrincipal,
+    Json(input): Json<WebTimeBatch>,
+) -> Response {
+    let Ok(household_id) = canonical(&input.household_id, NodeKind::Household) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if !(1..=MAX_BATCH_PROPOSALS).contains(&input.corrections.len())
+        || input.idempotency_key.is_nil()
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let member_id = principal.member_id;
+    let Ok(mut conn) = state.pool.get().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    if let Err(response) = require_household_member(&mut conn, household_id, member_id).await {
+        return response;
+    }
+    drop(conn);
+    with_no_store(
+        web_times(
+            &state.pool,
+            ProposalActor {
+                household_id,
+                member_id,
+            },
+            input,
+        )
+        .await,
+    )
+}
+
+async fn web_times(pool: &PgPool, actor: ProposalActor, input: WebTimeBatch) -> Response {
+    let batch = BatchInput {
+        household_id: input.household_id,
+        idempotency_key: format!("web-time/{}", input.idempotency_key),
+        corrections: input
+            .corrections
+            .into_iter()
+            .map(|row| {
+                Map::from_iter([
+                    ("purchase_id".into(), json!(row.purchase_id)),
+                    ("expected_revision".into(), json!(row.expected_revision)),
+                    ("occurred_at".into(), json!(row.occurred_at)),
+                    ("reason".into(), json!(&input.reason)),
+                    ("time_only".into(), json!(true)),
+                ])
+            })
+            .collect(),
+    };
+    match record_proposals(pool, actor, batch, BatchScope::PrivateWebTime).await {
+        Ok(proposals) => Json(batch_json(proposals)).into_response(),
+        Err(error) => {
+            let data = error.data.unwrap_or(Value::Null);
+            let (status, message) = match data["code"].as_str() {
+                Some("UNAVAILABLE") => (StatusCode::NOT_FOUND, "会計が見つかりません。"),
+                Some("CORRECTION_CONFLICT") => (
+                    StatusCode::CONFLICT,
+                    "会計が更新されました。帳簿を開き直してから再試行してください。",
+                ),
+                _ => (
+                    StatusCode::BAD_REQUEST,
+                    "確定済みの会計を選び、元の会計日と同じ日の過去の時刻を指定してください。",
+                ),
+            };
+            (
+                status,
+                Json(json!({"message": message, "correctionIndex": data["correction_index"]})),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BatchScope {
+    Shared,
+    PrivateWebTime,
+}
+
+async fn record_proposals(
+    pool: &PgPool,
+    actor: ProposalActor,
+    batch: BatchInput,
+    scope: BatchScope,
+) -> Result<Vec<BatchProposal>, ErrorData> {
+    if !text(&batch.idempotency_key, 1, 200)
+        || !(1..=MAX_BATCH_PROPOSALS).contains(&batch.corrections.len())
+    {
+        return Err(bad_input());
+    }
+    let ProposalActor {
         household_id,
         member_id,
-    };
+    } = actor;
     let raw = Value::Array(
         batch
             .corrections
@@ -550,8 +718,12 @@ pub(super) async fn propose_batch(
             .map(Value::Object)
             .collect(),
     );
+    let key_scope = match scope {
+        BatchScope::Shared => raw,
+        BatchScope::PrivateWebTime => json!(["web-time", raw]),
+    };
     let fingerprint: [u8; 32] = Sha256::digest(
-        serde_json::to_vec(&ordered_json(raw))
+        serde_json::to_vec(&ordered_json(key_scope))
             .map_err(|_| proposal_tool_error(CorrectionProposalError::Persistence, None))?,
     )
     .into();
@@ -559,7 +731,7 @@ pub(super) async fn propose_batch(
         .await
         .map_err(|error| proposal_tool_error(error, None))?
     {
-        return Ok(batch_result(previous));
+        return Ok(previous);
     }
     let mut requests = Vec::with_capacity(batch.corrections.len());
     let mut purchase_ids = BTreeSet::new();
@@ -603,7 +775,17 @@ pub(super) async fn propose_batch(
                 Some(index),
             ));
         }
-        let validated = validate(&input, &previous).map_err(|_| invalid())?;
+        let mut validated = validate(&input, &previous).map_err(|_| invalid())?;
+        if matches!(scope, BatchScope::PrivateWebTime) {
+            let patch = validated
+                .fields
+                .as_object_mut()
+                .and_then(|fields| fields.remove("mcpTimePatch"))
+                .ok_or_else(invalid)?;
+            // プレビューを閉じても既存の共有提案が失効しないよう、Webの未承認案として記録する。
+            validated.fields["webPatch"] = patch;
+            validated.fields["webTimeOnly"] = json!(true);
+        }
         requests.push(proposal(input, member_id, purchase_id, validated).map_err(|_| invalid())?);
     }
     match record_batch(
@@ -615,7 +797,7 @@ pub(super) async fn propose_batch(
     )
     .await
     {
-        Ok(proposed) => Ok(batch_result(proposed)),
+        Ok(proposed) => Ok(proposed),
         Err(error) => {
             if error.index.is_none()
                 && matches!(&error.error, CorrectionProposalError::Conflict)
@@ -623,7 +805,7 @@ pub(super) async fn propose_batch(
                     .await
                     .map_err(|error| proposal_tool_error(error, None))?
             {
-                return Ok(batch_result(saved));
+                return Ok(saved);
             }
             Err(proposal_tool_error(error.error, error.index))
         }
@@ -644,14 +826,14 @@ fn ordered_json(value: Value) -> Value {
     }
 }
 
-fn batch_result(proposals: Vec<BatchProposal>) -> CallToolResult {
-    CallToolResult::structured(json!({
+fn batch_json(proposals: Vec<BatchProposal>) -> Value {
+    json!({
         "proposals":proposals.into_iter().map(|proposal| json!({
             "purchase_id":encode(NodeKind::Purchase,proposal.purchase_id).as_str(),
             "proposal_id":proposal.proposal_id,
         })).collect::<Vec<_>>(),
         "applied":false,
-    }))
+    })
 }
 
 fn proposal_tool_error(error: CorrectionProposalError, index: Option<usize>) -> ErrorData {

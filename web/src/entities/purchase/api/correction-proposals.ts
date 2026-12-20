@@ -58,7 +58,11 @@ export type CorrectionPreview = z.infer<typeof preview>;
 
 export const CORRECTION_BATCH_LIMIT = 100;
 
-async function request(path: "list" | "preview" | "apply", payload: unknown, signal?: AbortSignal) {
+async function request(
+  path: "list" | "preview" | "apply" | "draft-times",
+  payload: unknown,
+  signal?: AbortSignal,
+) {
   const response = await fetch(`/purchases/correction-proposals/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -67,6 +71,17 @@ async function request(path: "list" | "preview" | "apply", payload: unknown, sig
     signal,
   });
   if (!response.ok) {
+    if (path === "draft-times") {
+      const issue = z
+        .object({ message: z.string(), correctionIndex: z.number().int().nullable() })
+        .safeParse(await response.json().catch(() => null));
+      if (issue.success) {
+        const prefix =
+          issue.data.correctionIndex === null ? "" : `${issue.data.correctionIndex + 1}件目: `;
+        throw new Error(prefix + issue.data.message);
+      }
+      throw new Error("時刻の訂正を準備できませんでした。");
+    }
     if (response.status === 409) {
       throw new Error(
         "提案が更新されたか、確認の期限が切れました。変更内容を確認し直してください。",
@@ -118,4 +133,23 @@ export async function applyCorrectionProposals(
       preview_id: previewId,
     }),
   );
+}
+
+export type DraftTimeCorrection = {
+  purchaseId: string;
+  expectedRevision: number;
+  occurredAt: string;
+};
+
+const preparedTimes = z.object({
+  proposals: z.array(z.object({ purchase_id: z.string(), proposal_id: z.string() })),
+});
+
+export async function draftTimeCorrections(payload: {
+  householdId: string;
+  idempotencyKey: string;
+  reason: string;
+  corrections: DraftTimeCorrection[];
+}) {
+  return preparedTimes.parse(await request("draft-times", payload)).proposals;
 }

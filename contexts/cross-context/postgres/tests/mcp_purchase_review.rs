@@ -8,7 +8,7 @@ use cross_context_postgres::mcp_purchase_correction_proposals::{
 };
 use cross_context_postgres::mcp_purchase_reviews::{
     ExecuteRequest, McpPurchaseReviewAction, McpReviewError, PreviewRequest, ReviewActor,
-    ReviewPreview, ReviewTarget, execute, preview,
+    ReviewPreview, ReviewTarget, execute, list_reopenable, preview,
 };
 use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
@@ -423,6 +423,17 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
             .unwrap(),
         "deleted"
     );
+    let recovery_actor = ReviewActor {
+        household_id: household,
+        member_id: owner,
+    };
+    let recoverable = list_reopenable(&pool, recovery_actor, None, 25)
+        .await
+        .unwrap();
+    assert_eq!(recoverable.purchases.len(), 1);
+    assert_eq!(recoverable.purchases[0].purchase_id, draft);
+    assert_eq!(recoverable.purchases[0].revision, 2);
+
     let restore = ReviewPurchaseCommand {
         actor_id: owner,
         purchase_id: draft,
@@ -473,6 +484,59 @@ async fn active_household_members_can_review_using_an_unchanged_single_use_previ
             .unwrap(),
         350
     );
+
+    let eligible = list_reopenable(&pool, actor, None, 25).await.unwrap();
+    assert_eq!(eligible.purchases.len(), 1);
+    assert_eq!(eligible.purchases[0].purchase_id, purchase);
+    assert_eq!(eligible.purchases[0].review_status, "confirmed");
+    let reopen_target = ReviewTarget {
+        purchase_id: purchase,
+        revision: new_target.revision + 1,
+    };
+    let request = |actor| PreviewRequest {
+        actor,
+        action: McpPurchaseReviewAction::Reopen,
+        purchases: vec![reopen_target],
+        agent_display_name: None,
+    };
+    assert!(matches!(
+        preview(&pool, request(recovery_actor)).await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    let reopen = preview(&pool, request(actor)).await.unwrap();
+    let execution = || ExecuteRequest {
+        actor,
+        action: McpPurchaseReviewAction::Reopen,
+        preview_id: reopen.preview_id,
+        selection_fingerprint: None,
+        purchases: vec![reopen_target],
+        total_yen: 900,
+        summary: reopen.execution_arguments(household)["summary"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    };
+    assert_eq!(
+        reopen.tool_view()["impact"]["pending"]["after"]["total_yen"]
+            .as_i64()
+            .unwrap()
+            - reopen.tool_view()["impact"]["pending"]["before"]["total_yen"]
+                .as_i64()
+                .unwrap(),
+        900
+    );
+    execute(&pool, execution()).await.unwrap();
+    assert!(matches!(
+        execute(&pool, execution()).await,
+        Err(McpReviewError::ConflictingPreview)
+    ));
+    let review_status = purchases::table
+        .find(purchase)
+        .select((purchases::status, purchases::review_status))
+        .first::<(String, String)>(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(review_status, ("DRAFT".to_owned(), "pending".to_owned()));
 }
 
 #[derive(diesel::QueryableByName)]

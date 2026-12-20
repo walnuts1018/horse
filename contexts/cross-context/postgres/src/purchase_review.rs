@@ -17,7 +17,7 @@ use bookkeeping_postgres::purchase_payer::{load_purchase_payer, update_purchase_
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, QueryableByName, insert_into, sql_query,
-    sql_types::{Array, BigInt, Bool, Uuid as SqlUuid},
+    sql_types::{Array, BigInt, Bool, Text, Uuid as SqlUuid},
     update,
 };
 use diesel_async::RunQueryDsl;
@@ -474,6 +474,12 @@ pub(crate) async fn confirm_member_drafts_in_batch(
     Ok(true)
 }
 
+#[derive(QueryableByName)]
+struct ReopenEligibility {
+    #[diesel(sql_type = Bool)]
+    allowed: bool,
+}
+
 async fn reopen_in_transaction(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
@@ -482,39 +488,19 @@ async fn reopen_in_transaction(
     review_status: &str,
 ) -> Result<ReviewPurchaseOutcome, TxError> {
     let conflict = || TransactionError::Workflow(WorkflowFailure::Conflict);
-    if command.payer.is_some()
-        || ![
-            ReviewStatus::Confirmed.as_str(),
-            ReviewStatus::Rejected.as_str(),
-            ReviewStatus::Deleted.as_str(),
-        ]
-        .contains(&review_status)
-    {
+    if command.payer.is_some() {
         return Err(conflict());
     }
 
-    // 転記済みの却下は仕訳を反転し、支払元を同時に変えた確定は元の支払元を上書きする。
-    // 購入の状態だけで元に戻せる操作を記録し、その操作以降に更新されていない場合に限って取り消す。
-    let mut event_query = household_events::table
-        .filter(household_events::household_id.eq(household_id))
-        .filter(household_events::entity_kind.eq("purchase"))
-        .filter(household_events::entity_id.eq(command.purchase_id))
-        .filter(household_events::revision.eq(command.expected_revision))
-        .into_boxed();
-    // 削除は未転記の取引だけに限るため、家計簿の確認権限を持つメンバーが取引を復帰できる。
-    if review_status != ReviewStatus::Deleted.as_str() {
-        event_query = event_query.filter(household_events::actor_id.eq(command.actor_id));
-    }
-    let event = event_query
-        .order(household_events::cursor.desc())
-        .select(household_events::payload)
-        .first::<serde_json::Value>(conn)
-        .await
-        .optional()?
-        .ok_or_else(conflict)?;
-    if event["canReopen"].as_bool() != Some(true)
-        || event["after"]["reviewStatus"].as_str() != Some(review_status)
-    {
+    let eligibility = sql_query("SELECT purchase_review_can_reopen($1, $2, $3, $4, $5) AS allowed")
+        .bind::<SqlUuid, _>(household_id)
+        .bind::<SqlUuid, _>(command.purchase_id)
+        .bind::<BigInt, _>(command.expected_revision)
+        .bind::<SqlUuid, _>(command.actor_id)
+        .bind::<Text, _>(review_status)
+        .get_result::<ReopenEligibility>(conn)
+        .await?;
+    if !eligibility.allowed {
         return Err(conflict());
     }
 

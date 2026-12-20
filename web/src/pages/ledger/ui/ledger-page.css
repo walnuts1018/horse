@@ -1063,3 +1063,35 @@
 .ledger-selection-controls button {
   min-block-size: 44px;
 }
+
+.bulk-time-fields {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.bulk-time-list {
+  max-block-size: min(40dvh, 20rem);
+  overflow: auto;
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bulk-time-list li,
+.bulk-time-list label,
+.bulk-time-fields > label {
+  display: grid;
+  gap: 0.25rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.bulk-time-list small {
+  color: var(--muted);
+}
+
+.bulk-time-list input {
+  min-inline-size: 0;
+}

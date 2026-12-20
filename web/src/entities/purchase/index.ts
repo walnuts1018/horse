@@ -44,7 +44,12 @@ export type {
 export {
   applyCorrectionProposals,
   CORRECTION_BATCH_LIMIT,
+  draftTimeCorrections,
   listCorrectionProposals,
   previewCorrectionProposals,
 } from "./api/correction-proposals";
-export type { CorrectionPreview, CorrectionProposal } from "./api/correction-proposals";
+export type {
+  CorrectionPreview,
+  CorrectionProposal,
+  DraftTimeCorrection,
+} from "./api/correction-proposals";

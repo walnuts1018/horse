@@ -18,6 +18,7 @@ const conflictLabels: Record<string, string> = {
   unknown_payer: "支払元を確定してから訂正してください。",
   replacement_date: "会計日は一括置換できません。帳簿の「会計の訂正」で日付を確認してください。",
   invalid_proposal: "提案された変更の内容を確認してください。",
+  cancellation_unavailable: "締め済みまたは統合後の会計は取り消せません。",
 };
 
 const when = new Intl.DateTimeFormat("ja-JP", {
@@ -48,6 +49,8 @@ const stored = z.object({
   occurredAt: z.string().optional(),
   date_precision: z.string().optional(),
   datePrecision: z.string().optional(),
+  cancelled: z.boolean().optional(),
+  mcpCancelPatch: z.object({ cancel: z.boolean() }).optional(),
   items: z.array(z.unknown()).optional(),
 });
 const lineShape = z.object({
@@ -80,6 +83,7 @@ function details(payload: unknown, members: Household["members"]) {
   });
   return {
     merchant: record.merchant,
+    cancelled: record.cancelled === true || record.mcpCancelPatch?.cancel === true,
     occurredAt: occurredAt
       ? formatWhen(occurredAt, (record.date_precision ?? record.datePrecision) === "DATE_ONLY")
       : null,
@@ -123,6 +127,7 @@ export function ProposalVersions({
                   {snapshot.merchant || merchant || "店舗名なし"} ·{" "}
                   {snapshot.occurredAt ?? "日時不明"}
                 </p>
+                {snapshot.cancelled && <p>会計を取り消す</p>}
                 {snapshot.payerLabel && <p>支払元: {snapshot.payerLabel}</p>}
                 {snapshot.lines?.length ? (
                   <ul>
@@ -195,6 +200,9 @@ export function PreviewDetails({
   ].filter(
     (line) => line.before !== undefined && line.after !== undefined && line.before !== line.after,
   );
+  const cancellations = impact.changes.filter(
+    ({ proposed }) => stored.safeParse(proposed).data?.cancelled,
+  );
   return (
     <div className="correction-proposal-preview">
       {impact.conflicts.length > 0 ? (
@@ -219,6 +227,7 @@ export function PreviewDetails({
         </>
       ) : (
         <>
+          {cancellations.length > 0 && <p>会計{cancellations.length}件を取り消します。</p>}
           <section>
             <h3>未精算額への影響</h3>
             {changedBalances.length || otherBalances.length ? (
@@ -272,6 +281,7 @@ export function PreviewDetails({
                 return (
                   <li key={change.purchase_id}>
                     <strong>{change.merchant || "店舗名なし"}</strong>
+                    {next?.cancelled && <span>取消</span>}
                     <span>
                       {formatYen(change.before_yen)} → {formatYen(change.after_yen)}
                     </span>

@@ -422,6 +422,7 @@ pub enum CorrectionBlock {
     UnknownPayer,
     ReplacementDate,
     EffectiveBurden,
+    CancellationUnavailable,
 }
 
 impl CorrectionBlock {
@@ -432,6 +433,7 @@ impl CorrectionBlock {
             Self::UnknownPayer => "unknown_payer",
             Self::ReplacementDate => "replacement_date",
             Self::EffectiveBurden => "effective_burden",
+            Self::CancellationUnavailable => "cancellation_unavailable",
         }
     }
 
@@ -444,6 +446,7 @@ impl CorrectionBlock {
                 "旧形式で計上した会計は置換できません。帳簿の「会計の訂正」で利用できる変更を確認してください。"
             }
             Self::UnknownPayer => "支払元を確定してから訂正してください。",
+            Self::CancellationUnavailable => "締め済みまたは統合後の会計は取り消せません。",
             Self::EffectiveBurden => {
                 "負担割合を変更できません。会計の合計が0円でないこと、負担額が変わること、家計簿の現メンバーを指定していることを確認してください。"
             }
@@ -462,6 +465,9 @@ impl CorrectionBlock {
                 "This purchase has legacy accounting records and cannot be replaced. Check the available changes in the purchase correction form in the ledger."
             }
             Self::UnknownPayer => "Choose a known payer before proposing a replacement.",
+            Self::CancellationUnavailable => {
+                "You cannot cancel a confirmed purchase in a closed period or one that contains merged purchases."
+            }
             Self::EffectiveBurden => {
                 "Check that the purchase has a non-zero total and that the active members and weights change the effective burden."
             }
@@ -557,6 +563,7 @@ pub(crate) fn selective_patch(
     proposed
         .get("webPatch")
         .or_else(|| proposed.get("mcpTimePatch"))
+        .or_else(|| proposed.get("mcpCancelPatch"))
         .map(|patch| serde_json::from_value(patch.clone()))
 }
 
@@ -718,14 +725,24 @@ async fn evaluate(
                 as_of,
             )
             .await
-            .map_err(map_patch_error)
             {
                 Ok(plan) => plan,
-                Err(TransactionError::Workflow(Exit::Failure(Error::Conflict))) => {
-                    summary.conflicts.push(conflict(&row, "invalid_proposal"));
+                Err(TransactionError::Workflow(
+                    crate::selective_purchase_correction::Error::CancellationUnavailable,
+                )) => {
+                    summary.conflicts.push(conflict(
+                        &row,
+                        CorrectionBlock::CancellationUnavailable.code(),
+                    ));
                     continue;
                 }
-                Err(error) => return Err(error),
+                Err(error) => match map_patch_error(error) {
+                    TransactionError::Workflow(Exit::Failure(Error::Conflict)) => {
+                        summary.conflicts.push(conflict(&row, "invalid_proposal"));
+                        continue;
+                    }
+                    error => return Err(error),
+                },
             };
             summary.changes.push(Change {
                 proposal_ids: vec![row.id],

@@ -36,6 +36,7 @@ pub enum McpPurchaseReviewAction {
     Confirm,
     Reject,
     Delete,
+    Reopen,
 }
 
 impl McpPurchaseReviewAction {
@@ -44,6 +45,7 @@ impl McpPurchaseReviewAction {
             Self::Confirm => "confirm",
             Self::Reject => "reject",
             Self::Delete => "delete",
+            Self::Reopen => "reopen",
         }
     }
 
@@ -52,6 +54,14 @@ impl McpPurchaseReviewAction {
             Self::Confirm => "確定",
             Self::Reject => "却下",
             Self::Delete => "削除（取り消し可能）",
+            Self::Reopen => "未確認に戻す",
+        }
+    }
+
+    fn accepts_current_state(self, status: &str, review: &str) -> bool {
+        match self {
+            Self::Reopen => matches!(review, "confirmed" | "rejected" | "deleted"),
+            _ => review == "pending" && status == "DRAFT",
         }
     }
 
@@ -62,6 +72,7 @@ impl McpPurchaseReviewAction {
             },
             Self::Reject => ReviewPurchaseDecision::Reject,
             Self::Delete => ReviewPurchaseDecision::Delete,
+            Self::Reopen => ReviewPurchaseDecision::Reopen,
         }
     }
 }
@@ -344,7 +355,7 @@ pub async fn preview(
             }
             let preview_id = Uuid::new_v4();
             let (household_name, purchases) =
-                load_review_rows(conn, actor.household_id, &targets).await?;
+                load_review_rows(conn, actor.household_id, request.action, &targets).await?;
             let total_yen = total(&purchases)?;
             let impact = match conn
                 .transaction::<(), TxError, _>(async |conn| {
@@ -444,7 +455,7 @@ pub async fn execute(
                 .map_err(rejected)?
         };
         let (household_name, rows) = load_review_rows(
-            conn, request.actor.household_id, &targets,
+            conn, request.actor.household_id, request.action, &targets,
         ).await?;
         if preview.purchases != rows || preview.total_yen != request.total_yen || preview.total_yen != total(&rows)?
             || preview.summary != request.summary || preview.summary != render_summary(&preview)
@@ -497,6 +508,87 @@ async fn authorize_review(
     Ok(joined_at)
 }
 
+#[derive(QueryableByName, Serialize)]
+pub struct ReopenablePurchase {
+    #[diesel(sql_type = SqlUuid)]
+    pub purchase_id: Uuid,
+    #[diesel(sql_type = BigInt)]
+    pub revision: i64,
+    #[diesel(sql_type = Text)]
+    pub merchant: String,
+    #[diesel(sql_type = Timestamptz)]
+    pub occurred_at: DateTime<Utc>,
+    #[diesel(sql_type = Text)]
+    pub review_status: String,
+    #[diesel(sql_type = BigInt)]
+    pub amount_yen: i64,
+}
+
+#[derive(Serialize)]
+pub struct ReopenablePage {
+    pub purchases: Vec<ReopenablePurchase>,
+    pub next_cursor: Option<Uuid>,
+}
+
+pub async fn list_reopenable(
+    pool: &PgPool,
+    actor: ReviewActor,
+    after: Option<Uuid>,
+    limit: u8,
+) -> Result<ReopenablePage, McpReviewError> {
+    let limit = usize::from(limit);
+    if !(1..=INLINE_REVIEW_PURCHASES).contains(&limit) {
+        return Err(McpReviewError::InvalidInput);
+    }
+    with_serializable_transaction(pool, move |conn| {
+        Box::pin(async move {
+            authorize_review(conn, actor).await?;
+            let mut rows = sql_query(
+                "WITH page AS (
+                    SELECT p.id, p.revision, p.merchant, p.occurred_at, p.review_status
+                    FROM purchases p
+                    WHERE p.household_id = $1 AND ($3 IS NULL OR p.id < $3)
+                      AND p.review_status IN ('confirmed', 'rejected', 'deleted')
+                      AND purchase_review_can_reopen(
+                          $1, p.id, p.revision, $2, p.review_status
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM accounting_periods a
+                          WHERE a.household_id = $1 AND a.status = 'CLOSED'
+                            AND a.period_start >= date_trunc(
+                                'month', p.occurred_at AT TIME ZONE 'Asia/Tokyo'
+                            )::date
+                      )
+                    ORDER BY p.id DESC LIMIT $4
+                 )
+                 SELECT p.id AS purchase_id, p.revision, p.merchant, p.occurred_at,
+                        p.review_status, COALESCE(items.amount_yen, 0)::bigint AS amount_yen
+                 FROM page p
+                 LEFT JOIN LATERAL (
+                     SELECT sum(amount_yen) AS amount_yen
+                     FROM purchase_items WHERE household_id = $1 AND purchase_id = p.id
+                 ) items ON true
+                 ORDER BY p.id DESC",
+            )
+            .bind::<SqlUuid, _>(actor.household_id)
+            .bind::<SqlUuid, _>(actor.member_id)
+            .bind::<Nullable<SqlUuid>, _>(after)
+            .bind::<BigInt, _>((limit + 1) as i64)
+            .load::<ReopenablePurchase>(conn)
+            .await?;
+            let has_more = rows.len() > limit;
+            rows.truncate(limit);
+            let next_cursor = rows.last().filter(|_| has_more).map(|row| row.purchase_id);
+            Ok(ReopenablePage {
+                purchases: rows,
+                next_cursor,
+            })
+        })
+    })
+    .await
+    .map_err(map_error)
+}
+
 #[derive(QueryableByName)]
 struct DisplayName {
     #[diesel(sql_type = Text)]
@@ -506,6 +598,7 @@ struct DisplayName {
 async fn load_review_rows(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
+    action: McpPurchaseReviewAction,
     targets: &[ReviewTarget],
 ) -> Result<(String, Vec<ReviewRow>), TxError> {
     let household_name = sql_query("SELECT name FROM households WHERE id = $1")
@@ -557,8 +650,7 @@ async fn load_review_rows(
         .map(
             |((id, revision, merchant, occurred_at, status, review), target)| {
                 if (id, revision) != (target.purchase_id, target.revision)
-                    || review != "pending"
-                    || status != "DRAFT"
+                    || !action.accepts_current_state(&status, &review)
                 {
                     return Err(rejected(McpReviewError::ConflictingPreview));
                 }

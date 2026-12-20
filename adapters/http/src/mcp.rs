@@ -54,7 +54,7 @@ mod timestamp_corrections;
 #[path = "mcp_transfer_revisions.rs"]
 mod transfer_revisions;
 #[path = "mcp_update_purchase.rs"]
-mod update_purchase_tool;
+pub(crate) mod update_purchase_tool;
 
 struct Horse {
     schema: horse_graphql_api::Schema,

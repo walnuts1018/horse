@@ -312,11 +312,39 @@ async fn preview_and_apply_preserve_revisions_and_reject_mixed_stale_batches() {
     assert_eq!(category_sum(month(1), month(2)).await, 0);
     assert_eq!(category_sum(month(2), month(3)).await, 1302);
 
-    let cancellation = patch_proposal(5, "cancel-recorded", json!({"cancel":true})).await;
+    let cancellation_input =
+        || cross_context_postgres::mcp_purchase_correction_proposals::CorrectionProposalInput {
+            household_id: actor.household_id,
+            actor_id: actor.member_id,
+            purchase_id: purchase_a,
+            expected_revision: 5,
+            idempotency_key: "cancel-recorded".into(),
+            reason: "Duplicate confirmed purchase".into(),
+            proposed: json!({"mcpCancelPatch":{"cancel":true}}),
+            member_ids: vec![],
+            category_ids: vec![],
+            item_ids: vec![],
+        };
+    let cancellation = cross_context_postgres::mcp_purchase_correction_proposals::record(
+        &pool,
+        cancellation_input(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        cross_context_postgres::mcp_purchase_correction_proposals::record(
+            &pool,
+            cancellation_input(),
+        )
+        .await
+        .unwrap(),
+        cancellation,
+    );
     let mut request = json!({"household_id":actor.household_id,"proposal_ids":[cancellation]});
     let preview = run_mcp(PREVIEW, request.clone()).await.unwrap();
     assert_eq!(preview["changes"][0]["before_yen"], 1302);
     assert_eq!(preview["changes"][0]["after_yen"], 0);
+    assert_eq!(preview["changes"][0]["proposed"]["cancelled"], true);
     assert_ne!(preview["settlement_before"], preview["settlement_after"]);
     assert_eq!(category_sum(month(2), month(3)).await, 1302);
     request["preview_id"] = preview["preview_id"].clone();
