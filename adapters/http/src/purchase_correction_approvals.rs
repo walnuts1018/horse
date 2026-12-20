@@ -104,7 +104,7 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
             LIST => {
                 properties.insert("limit".into(), json!({"type":"integer","minimum":1,"maximum":MAX_PROPOSALS}));
                 properties.insert("after".into(), json!({"type":"string","format":"uuid"}));
-                "List unapplied correction proposals for recorded purchases, including stale versions. No changes are made."
+                "List unapplied correction proposals for recorded purchases, excluding those made obsolete by a purchase merge. No changes are made."
             }
             PREVIEW | APPLY => {
                 properties.insert("proposal_ids".into(), json!({

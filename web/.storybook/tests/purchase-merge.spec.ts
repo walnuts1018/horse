@@ -40,6 +40,7 @@ test("統合先を選び、精算と既存の訂正案への影響を確認し�
   await dialog.getByLabel("統合先").selectOption("two");
   await dialog.getByRole("button", { name: "統合内容を確認" }).click();
   await expect(dialog.getByText("精算額は変わりません。", { exact: false })).toBeVisible();
+  await expect(dialog.getByText(/300.*2品目/)).toBeVisible();
   await expect(dialog.getByText("既存の訂正提案1件", { exact: false })).toBeVisible();
   expect(submitted).toBe(false);
   await dialog.getByRole("button", { name: "統合する" }).click();

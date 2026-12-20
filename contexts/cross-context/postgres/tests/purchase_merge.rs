@@ -4,13 +4,28 @@ use bookkeeping_postgres::settlement_query::live_outstanding;
 use chrono::{TimeZone, Utc};
 use cross_context_postgres::{
     create_purchase_workflow::find_mcp_purchase_registration,
+    purchase_correction_approvals::{Actor, list},
     purchase_merge::{MergeCommand, MergeError, PurchaseVersion, apply, merged_into, preview},
 };
-use diesel::{ExpressionMethods, QueryDsl, QueryableByName, sql_query, sql_types::Uuid as SqlUuid};
+use diesel::{
+    ExpressionMethods, QueryDsl, QueryableByName, sql_query,
+    sql_types::{Jsonb, Uuid as SqlUuid},
+};
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use horse_postgres_common::schema::public::{evidence_links, purchase_items, purchases};
 use horse_test_infra::{TestPostgres, apply_migrations};
+use serde_json::{Value, json};
 use uuid::Uuid;
+
+#[derive(QueryableByName)]
+struct ProposalHistory {
+    #[diesel(sql_type = Jsonb)]
+    history: Value,
+}
+
+const READ_PROPOSAL_HISTORY: &str = "
+    SELECT jsonb_agg(to_jsonb(q) ORDER BY q.id) AS history
+    FROM mcp_purchase_correction_proposals q";
 
 #[tokio::test]
 async fn merge_preserves_settlement_item_and_evidence_identity_under_revision_checks() {
@@ -23,7 +38,7 @@ async fn merge_preserves_settlement_item_and_evidence_identity_under_revision_ch
     let (household, actor, member, destination, source, evidence) =
         (u(1), u(2), u(3), u(0x10), u(0x11), u(0x31));
     let mut conn = pool.get().await.unwrap();
-    conn.batch_execute(r"
+    conn.batch_execute(r#"
         INSERT INTO households(id, name)
         VALUES ('00000000-0000-0000-0000-000000000001', 'Test');
         INSERT INTO members(id, oidc_subject, display_name)
@@ -60,15 +75,35 @@ async fn merge_preserves_settlement_item_and_evidence_identity_under_revision_ch
         INSERT INTO idempotency_records(household_id,operation,key,request_fingerprint,resource_kind,resource_id)
         VALUES ('00000000-0000-0000-0000-000000000001','mcp.create_purchase_draft','source-key',
                 decode(repeat('a',64),'hex'),'purchase','00000000-0000-0000-0000-000000000011');
+        UPDATE purchases SET revision = 2 WHERE id = '00000000-0000-0000-0000-000000000011';
         INSERT INTO mcp_purchase_correction_proposals(id,household_id,purchase_id,proposed_by,base_revision,
-                  idempotency_key,reason,previous,proposed)
-        VALUES ('00000000-0000-0000-0000-000000000040','00000000-0000-0000-0000-000000000001',
-                '00000000-0000-0000-0000-000000000011','00000000-0000-0000-0000-000000000002',1,
-                'correction-key','Fixture','{}','{}');
-    ").await.unwrap();
+                   idempotency_key,reason,previous,proposed,approval)
+        SELECT fixture.id::uuid, p.household_id, p.id, p.created_by, fixture.base_revision,
+               fixture.id, 'Fixture', '{}', fixture.proposed::jsonb, fixture.approval::jsonb
+        FROM (VALUES
+            ('00000000-0000-0000-0000-000000000040', '00000000-0000-0000-0000-000000000011', 2, '{}', NULL),
+            ('00000000-0000-0000-0000-000000000041', '00000000-0000-0000-0000-000000000011', 1, '{}', NULL),
+            ('00000000-0000-0000-0000-000000000042', '00000000-0000-0000-0000-000000000010', 1, '{}', NULL),
+            ('00000000-0000-0000-0000-000000000043', '00000000-0000-0000-0000-000000000010', 1, '{"webPatch":{}}', NULL),
+            ('00000000-0000-0000-0000-000000000044', '00000000-0000-0000-0000-000000000010', 1, '{}', '{}')
+        ) AS fixture(id, purchase_id, base_revision, proposed, approval)
+        JOIN purchases p ON p.id = fixture.purchase_id::uuid;
+    "#).await.unwrap();
     let now = Utc.with_ymd_and_hms(2026, 6, 2, 0, 0, 0).unwrap();
     let before = live_outstanding(&mut conn, household, now).await.unwrap();
+    let history = sql_query(READ_PROPOSAL_HISTORY)
+        .get_result::<ProposalHistory>(&mut *conn)
+        .await
+        .unwrap()
+        .history;
     drop(conn);
+
+    let reviewer = Actor {
+        household_id: household,
+        member_id: actor,
+    };
+    let proposals = list(&pool, reviewer, 10, None).await.unwrap();
+    assert_eq!(proposals.proposals.len(), 3);
 
     let command = MergeCommand {
         household_id: household,
@@ -79,7 +114,7 @@ async fn merge_preserves_settlement_item_and_evidence_identity_under_revision_ch
         },
         sources: vec![PurchaseVersion {
             purchase_id: source,
-            revision: 1,
+            revision: 2,
         }],
         occurred_at: Some(Utc.with_ymd_and_hms(2026, 5, 2, 2, 0, 0).unwrap()),
     };
@@ -92,7 +127,7 @@ async fn merge_preserves_settlement_item_and_evidence_identity_under_revision_ch
     assert_eq!(plan.member_amounts, BTreeMap::from([(member, 1000)]));
     assert_eq!(plan.item_count, 3);
     assert_eq!(plan.evidence_count, 1);
-    assert_eq!(plan.affected_proposal_ids, [u(0x40)]);
+    assert_eq!(plan.affected_proposal_ids, [u(0x40), u(0x41), u(0x42)]);
 
     let mut altered = plan.clone();
     altered.total_yen = 0;
@@ -177,6 +212,30 @@ async fn merge_preserves_settlement_item_and_evidence_identity_under_revision_ch
         live_outstanding(&mut conn, household, now).await.unwrap(),
         before
     );
+    assert_eq!(
+        sql_query(READ_PROPOSAL_HISTORY)
+            .get_result::<ProposalHistory>(&mut *conn)
+            .await
+            .unwrap()
+            .history,
+        history
+    );
+    sql_query(
+        "INSERT INTO mcp_purchase_correction_proposals(id, household_id, purchase_id, proposed_by,
+            base_revision, idempotency_key, reason, previous, proposed)
+         SELECT $2, household_id, id, created_by, revision, 'after-merge', 'New correction', '{}', '{}'
+         FROM purchases WHERE id = $1",
+    )
+    .bind::<SqlUuid, _>(destination)
+    .bind::<SqlUuid, _>(u(0x45))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
     drop(conn);
+    let remaining = list(&pool, reviewer, 10, None).await.unwrap();
+    let remaining = serde_json::to_value(remaining.proposals).unwrap();
+    assert_eq!(remaining.as_array().unwrap().len(), 1);
+    assert_eq!(remaining[0]["id"], json!(u(0x45)));
+    assert_eq!(remaining[0]["status"], "pending");
     postgres.terminate().await.unwrap();
 }

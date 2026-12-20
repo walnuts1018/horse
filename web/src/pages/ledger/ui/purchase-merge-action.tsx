@@ -181,7 +181,7 @@ export function PurchaseMergeAction({
             {execution.expected.affected_proposal_ids.length > 0 && (
               <p>
                 既存の訂正提案{execution.expected.affected_proposal_ids.length}
-                件は、統合後に適用できなくなります。
+                件は確認一覧から外れます。履歴には残ります。
               </p>
             )}
           </div>

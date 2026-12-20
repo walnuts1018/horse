@@ -22,6 +22,20 @@ const MAX_PURCHASES: usize = 50;
 const MAX_ITEMS: i64 = 5_000;
 type TxError = TransactionError<MergeError>;
 
+// A merge changes the purchase revision without applying the suggestion. Use the committed
+// merge history so earlier merges retire the same suggestions without rewriting their records.
+pub(crate) const UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE: &str = "
+    q.approval IS NULL AND NOT (q.proposed ? 'webPatch')
+    AND NOT EXISTS (
+        SELECT 1 FROM purchase_merge_sources s
+        WHERE s.household_id = q.household_id AND s.source_id = q.purchase_id
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM purchase_merges m
+        WHERE m.household_id = q.household_id AND m.destination_id = q.purchase_id
+          AND m.destination_revision > q.base_revision
+    )";
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PurchaseVersion {
     pub purchase_id: Uuid,
@@ -492,12 +506,12 @@ async fn load_preview(
     {
         return Err(reject(MergeError::InvalidAmounts));
     }
-    let affected_proposal_ids = sql_query(
-        "SELECT proposal.id FROM mcp_purchase_correction_proposals proposal
-         JOIN purchases p ON p.household_id = proposal.household_id AND p.id = proposal.purchase_id
-         WHERE p.household_id = $1 AND p.id = ANY($2) AND p.revision = proposal.base_revision
-         ORDER BY proposal.id LIMIT 1001",
-    )
+    let affected_proposal_ids = sql_query(format!(
+        "SELECT q.id FROM mcp_purchase_correction_proposals q
+         WHERE q.household_id = $1 AND q.purchase_id = ANY($2)
+           AND {UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE}
+         ORDER BY q.id LIMIT 1001"
+    ))
     .bind::<SqlUuid, _>(household)
     .bind::<Array<SqlUuid>, _>(&ids)
     .load::<Id>(conn)

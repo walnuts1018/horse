@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::purchase_merge::UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE;
+
 pub const MAX_PROPOSALS: usize = 100;
 const MAX_ACTIVE_PREVIEWS: i64 = 10;
 
@@ -249,7 +251,8 @@ pub async fn list(
             authorize_actor(conn, actor).await?;
             let mut rows = sql_query(format!(
                 "{SELECT_PROPOSALS}
-             AND q.approval IS NULL AND NOT (q.proposed ? 'webPatch') AND ($2::uuid IS NULL OR q.id > $2)
+             AND {UNAPPLIED_SHARED_PROPOSAL_OUTSIDE_MERGE}
+             AND ($2::uuid IS NULL OR q.id > $2)
              ORDER BY q.id LIMIT $3"
             ))
             .bind::<SqlUuid, _>(actor.household_id)

@@ -187,8 +187,36 @@ pub(crate) struct Execution {
 }
 
 #[derive(Serialize)]
+struct PreviewTotals {
+    purchase_count: usize,
+    item_count: i64,
+    total_yen: i64,
+}
+
+#[derive(Serialize)]
 struct PreviewResult {
+    settlement_changes: bool,
+    affected_proposal_count: usize,
+    before: PreviewTotals,
+    after: PreviewTotals,
     execution_arguments: Execution,
+}
+
+impl From<Execution> for PreviewResult {
+    fn from(execution: Execution) -> Self {
+        let totals = |purchase_count| PreviewTotals {
+            purchase_count,
+            item_count: execution.expected.item_count,
+            total_yen: execution.expected.total_yen,
+        };
+        Self {
+            settlement_changes: false,
+            affected_proposal_count: execution.expected.affected_proposal_ids.len(),
+            before: totals(execution.selection.sources.len() + 1),
+            after: totals(1),
+            execution_arguments: execution,
+        }
+    }
 }
 
 async fn preview(
@@ -200,14 +228,13 @@ async fn preview(
     let expected = PreviewProof::from(purchase_merge::preview(pool, command.clone()).await?);
     let selection = Selection::from(command);
     let summary = expected.summary(&selection);
-    Ok(PreviewResult {
-        execution_arguments: Execution {
-            selection,
-            expected,
-            idempotency_key: Uuid::now_v7().to_string(),
-            summary,
-        },
-    })
+    let execution = Execution {
+        selection,
+        expected,
+        idempotency_key: Uuid::now_v7().to_string(),
+        summary,
+    };
+    Ok(execution.into())
 }
 
 async fn apply(
@@ -249,7 +276,7 @@ pub(super) fn tools() -> impl Iterator<Item = Tool> {
         let is_preview = name == PREVIEW;
         let (description, schema) = if is_preview {
             (
-                "Preview a merge of 2 to 50 confirmed purchases representing one checkout. Same household, merchant, Tokyo calendar date, and known payer are required. Existing financial adjustments and conflicting evidence links are not merged. The preview includes affected correction suggestions, item count and unchanging amounts. Show the preview to the user before applying.",
+                "Preview a merge of 2 to 50 confirmed purchases representing one checkout. Same household, merchant, Tokyo calendar date, and known payer are required. Existing financial adjustments and conflicting evidence links are not merged. The preview shows purchase count, item count and total before and after, whether settlement changes, and how many correction suggestions will leave the review queue. Show the preview to the user before applying.",
                 selection.clone(),
             )
         } else {
@@ -285,6 +312,13 @@ fn member(households: &[HouseholdContext], household_id: Uuid) -> Result<Uuid, E
         .ok_or_else(|| tool_error(MergeError::NotFound))
 }
 
+#[derive(Serialize)]
+struct McpPreviewResult {
+    operation: &'static str,
+    #[serde(flatten)]
+    preview: PreviewResult,
+}
+
 pub(super) async fn execute(
     pool: &PgPool,
     households: &[HouseholdContext],
@@ -297,7 +331,10 @@ pub(super) async fn execute(
             serde_json::from_value(input).map_err(|_| tool_error(MergeError::InvalidSelection))?;
         let actor_id = member(households, input.household_id().map_err(tool_error)?)?;
         let view = preview(pool, actor_id, input).await.map_err(tool_error)?;
-        json!({"operation": APPLY, "settlement_changes": false, "affected_proposal_count": view.execution_arguments.expected.affected_proposal_ids.len(), "execution_arguments": view.execution_arguments})
+        json!(McpPreviewResult {
+            operation: APPLY,
+            preview: view,
+        })
     } else {
         let input: Execution =
             serde_json::from_value(input).map_err(|_| tool_error(MergeError::InvalidSelection))?;
@@ -445,6 +482,30 @@ mod tests {
         assert_ne!(selection.destination.purchase_id, first.to_string());
         let proof = PreviewProof::from(expected.clone());
         assert!(proof.summary(&selection).contains("1 existing correction"));
-        assert_eq!(proof.expected(&command).unwrap(), expected);
+        let summary = proof.summary(&selection);
+        let preview = json!(McpPreviewResult {
+            operation: APPLY,
+            preview: Execution {
+                selection,
+                expected: proof,
+                idempotency_key: "same-key".into(),
+                summary,
+            }
+            .into(),
+        });
+        assert_eq!(preview["operation"], APPLY);
+        assert_eq!(preview["settlement_changes"], false);
+        assert_eq!(preview["affected_proposal_count"], 1);
+        assert_eq!(
+            preview["before"],
+            json!({"purchase_count": 2, "item_count": 2, "total_yen": 300})
+        );
+        assert_eq!(
+            preview["after"],
+            json!({"purchase_count": 1, "item_count": 2, "total_yen": 300})
+        );
+        let arguments: Execution =
+            serde_json::from_value(preview["execution_arguments"].clone()).unwrap();
+        assert_eq!(arguments.expected.expected(&command).unwrap(), expected);
     }
 }
