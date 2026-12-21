@@ -20,3 +20,6 @@ jobs:
           - run: mise run web:relay:validate
           - run: mise run web:check
           - run: mise run web:test
+          - run: mise run fsd:check
+          - run: mise run web:format:graphql:check
+          - run: mise run web:build
