@@ -264,6 +264,11 @@ div.filterDialog {
   min-block-size: 44px;
 }
 
+.disclosure span[data-empty],
+.filterButtons button[data-empty] {
+  visibility: hidden;
+}
+
 .filterDetails {
   grid-column: 1 / -1;
   min-inline-size: 0;
@@ -404,6 +409,6 @@ div.filterDialog {
 @media (width <= 360px) {
   .monthPresets {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

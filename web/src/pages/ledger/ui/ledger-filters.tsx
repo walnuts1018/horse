@@ -321,7 +321,9 @@ export function LedgerFilters({
             >
               <SlidersHorizontal size={16} aria-hidden="true" />
               絞り込み
-              {activeFilters.length > 0 && <span aria-hidden="true">{activeFilters.length}</span>}
+              <span aria-hidden="true" data-empty={activeFilters.length === 0 || undefined}>
+                {activeFilters.length}
+              </span>
             </Dialog.Trigger>
             <Dialog.Portal>
               <Dialog.Backdrop className="dialog-backdrop" />
@@ -368,22 +370,17 @@ export function LedgerFilters({
                             type="button"
                             aria-pressed={activeMonthPreset === key}
                             onClick={() => {
-                              stageFilters(getLedgerMonthPresetRange(key));
+                              stageFilters(
+                                activeMonthPreset === key
+                                  ? { fromMonth: "", toMonth: "" }
+                                  : getLedgerMonthPresetRange(key),
+                              );
                               setCustomPeriodOpen(false);
                             }}
                           >
                             {label}
                           </button>
                         ))}
-                        {(draft.fromMonth || draft.toMonth) && (
-                          <button
-                            type="button"
-                            className="text-button"
-                            onClick={() => stageFilters({ fromMonth: "", toMonth: "" })}
-                          >
-                            期間指定なし
-                          </button>
-                        )}
                       </fieldset>
                       <details
                         className={styles.filterDetails}
@@ -535,7 +532,7 @@ export function LedgerFilters({
                             <legend>{viewMode === "items" ? "品目額" : "会計額"}</legend>
                             {viewMode === "purchases" && (
                               <label className={`${styles.field} ${styles.amountBasis}`}>
-                                <span>会計額の基準</span>
+                                <span className={styles.modeLabel}>会計額の基準</span>
                                 <select
                                   value={draft.amountBasis ?? ""}
                                   onChange={(event) =>
@@ -753,19 +750,21 @@ export function LedgerFilters({
                   <div className={styles.filterActions}>
                     {rangeError && <output id={rangeErrorId}>{rangeError}</output>}
                     <div className={styles.filterButtons}>
-                      {(activeFilters.length > 0 || Object.keys(filterEdits).length > 0) && (
-                        <button
-                          className="text-button"
-                          type="button"
-                          onClick={() => {
-                            setFilterEdits({ ...defaultLedgerFilters, search: filters.search });
-                            setCustomPeriodOpen(false);
-                            setAdvancedOpen(false);
-                          }}
-                        >
-                          条件をリセット
-                        </button>
-                      )}
+                      <button
+                        className="text-button"
+                        type="button"
+                        data-empty={
+                          (activeFilters.length === 0 && Object.keys(filterEdits).length === 0) ||
+                          undefined
+                        }
+                        onClick={() => {
+                          setFilterEdits({ ...defaultLedgerFilters, search: filters.search });
+                          setCustomPeriodOpen(false);
+                          setAdvancedOpen(false);
+                        }}
+                      >
+                        条件をリセット
+                      </button>
                       <button
                         className="button button-primary"
                         type="submit"
