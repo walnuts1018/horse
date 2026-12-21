@@ -75,7 +75,8 @@ test("接続先の取得とコピーが失敗したとき、その場で復帰�
   await popup.getByRole("button", { name: "再試行" }).press("Enter");
   const url = popup.getByRole("textbox", { name: "MCP URL" });
   await expect(url).toBeFocused();
-  const heightBefore = (await popup.boundingBox())?.height;
+  const readLayoutHeight = () => popup.evaluate((element) => getComputedStyle(element).height);
+  const heightBefore = await readLayoutHeight();
   await popup.getByRole("button", { name: "コピー" }).click();
   await expect(url).toBeFocused();
   const selection = await url.evaluate((element) => {
@@ -85,5 +86,5 @@ test("接続先の取得とコピーが失敗したとき、その場で復帰�
   const length = (await url.inputValue()).length;
   expect(selection).toEqual([0, length, length]);
   await expect(popup.getByRole("status")).toHaveText("選択したURLをコピーしてください");
-  expect((await popup.boundingBox())?.height).toBe(heightBefore);
+  expect(await readLayoutHeight()).toBe(heightBefore);
 });
