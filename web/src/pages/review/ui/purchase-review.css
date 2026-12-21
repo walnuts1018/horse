@@ -67,7 +67,7 @@
   font-size: 0.875rem;
 }
 
-.review-queue-state output {
+output.review-queue-state {
   font-weight: 600;
 }
 

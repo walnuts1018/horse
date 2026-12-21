@@ -310,36 +310,7 @@ export function PurchaseReviewQueueView({
         disabled={undoBusy || queueBusy || dirty}
         onRestore={reopen}
       />
-      <ReviewRecovery
-        title="削除済み"
-        entries={deleted
-          .filter(
-            (purchase) =>
-              purchase.status === "DRAFT" &&
-              purchase.reviewStatus === "DELETED" &&
-              !restored.has(recoveryKey({ purchase, expectedRevision: purchase.revision })),
-          )
-          .map((purchase) => ({ purchase, expectedRevision: purchase.revision }))}
-        disabled={undoBusy || queueBusy || dirty}
-        onRestore={reopen}
-        error={deletedError}
-        onRetry={refresh}
-        onMore={deletedHasNext ? deletedLoadMore : undefined}
-        loadingMore={deletedLoadingMore}
-      />
-      <div className="review-queue-state">
-        {active && <output>未確認 {remaining}件</output>}
-        <ReviewImpactDialog householdId={household.id} />
-        {active && (
-          <ReviewBatch
-            household={household}
-            purchases={pending}
-            disabled={Boolean(refreshError) || dirty || undoBusy || queueBusy || awaitingSave}
-            onConflict={refresh}
-            onApplied={(rows) => markHandled(rows, `${rows.length}件を確定しました`)}
-          />
-        )}
-      </div>
+      {active && <output className="review-queue-state">未確認 {remaining}件</output>}
       {!active ? (
         <h2 ref={heading} tabIndex={-1}>
           {refreshError
@@ -396,6 +367,35 @@ export function PurchaseReviewQueueView({
           </article>
         </>
       )}
+      <ReviewRecovery
+        title="削除済み"
+        entries={deleted
+          .filter(
+            (purchase) =>
+              purchase.status === "DRAFT" &&
+              purchase.reviewStatus === "DELETED" &&
+              !restored.has(recoveryKey({ purchase, expectedRevision: purchase.revision })),
+          )
+          .map((purchase) => ({ purchase, expectedRevision: purchase.revision }))}
+        disabled={undoBusy || queueBusy || dirty}
+        onRestore={reopen}
+        error={deletedError}
+        onRetry={refresh}
+        onMore={deletedHasNext ? deletedLoadMore : undefined}
+        loadingMore={deletedLoadingMore}
+      />
+      <div className="review-queue-state">
+        <ReviewImpactDialog householdId={household.id} />
+        {active && (
+          <ReviewBatch
+            household={household}
+            purchases={pending}
+            disabled={Boolean(refreshError) || dirty || undoBusy || queueBusy || awaitingSave}
+            onConflict={refresh}
+            onApplied={(rows) => markHandled(rows, `${rows.length}件を確定しました`)}
+          />
+        )}
+      </div>
     </>
   );
 }
