@@ -90,8 +90,8 @@ test("会計ごとに異なる項目を編集し、確認後にまとめて訂�
   );
   const selection = page.getByRole("button", { name: "まとめて選択", exact: true });
   await selection.tap();
-  await page.getByRole("checkbox", { name: "駅前スーパーの購入を選択" }).check();
-  await page.getByRole("checkbox", { name: "ドラッグストアの購入を選択" }).check();
+  await page.getByRole("checkbox", { name: /^駅前スーパー・.+を選択$/ }).check();
+  await page.getByRole("checkbox", { name: /^ドラッグストア・.+を選択$/ }).check();
   await page.getByRole("button", { name: "項目をまとめて訂正" }).click();
   const dialog = page.getByRole("dialog", { name: "会計の一括訂正" });
   await dialog.getByLabel("編集する会計").selectOption("story-purchase-b");

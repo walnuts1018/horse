@@ -63,8 +63,8 @@ test("複数の確定済み会計は新しい時刻を比較してから一括�
   const selection = page.getByRole("button", { name: "まとめて選択", exact: true });
   await expect(selection).toBeVisible();
   await selection.tap();
-  await page.getByRole("checkbox", { name: "駅前スーパーの購入を選択" }).check();
-  await page.getByRole("checkbox", { name: "ドラッグストアの購入を選択" }).check();
+  await page.getByRole("checkbox", { name: /^駅前スーパー・.+を選択$/ }).check();
+  await page.getByRole("checkbox", { name: /^ドラッグストア・.+を選択$/ }).check();
   await page.getByRole("button", { name: "時刻をまとめて訂正" }).click();
   const dialog = page.getByRole("alertdialog", { name: "時刻をまとめて訂正" });
   await dialog.locator("input[type=time]").first().fill("10:20");
