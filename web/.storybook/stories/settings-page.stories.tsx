@@ -242,8 +242,13 @@ export const MembersWithAuthUuid: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole("button", { name: /^脱退$/ })).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "オーナーを移譲" })).toBeVisible();
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "花子のその他の操作" }));
+    await expect(body.getByRole("menuitem", { name: "家計簿から脱退" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(canvas.getByRole("button", { name: "太郎のその他の操作" }));
+    await expect(body.getByRole("menuitem", { name: "オーナーを移譲" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
   },
 };
 
@@ -282,12 +287,14 @@ export const CatalogParent: Story = {
     const dialogSurface = within(canvasElement.ownerDocument.body);
     const canvas = within(canvasElement);
     const trigger = await canvas.findByRole("button", {
-      name: "最上位のおやつの上位カテゴリを変更",
+      name: "最上位のおやつの操作",
     });
-    await expect(
-      canvas.getByRole("button", { name: "日用品のおやつの上位カテゴリを変更" }),
-    ).toBeVisible();
-    await userEvent.click(trigger);
+    await expect(canvas.getByRole("button", { name: "日用品のおやつの操作" })).toBeVisible();
+    const open = async () => {
+      await userEvent.click(trigger);
+      await userEvent.click(dialogSurface.getByRole("menuitem", { name: /^上位カテゴリを変更$/ }));
+    };
+    await open();
     const dialog = within(await dialogSurface.findByRole("alertdialog"));
     const parent = await dialog.findByRole("combobox", { name: "上位カテゴリ" });
     await waitFor(() => expect(parent).toBeEnabled());
@@ -298,7 +305,7 @@ export const CatalogParent: Story = {
     await expect(save).toBeEnabled();
     await userEvent.click(save);
     await expect(await canvas.findByText("上位カテゴリを保存しました")).toBeVisible();
-    await userEvent.click(trigger);
+    await open();
     const reopened = within(await dialogSurface.findByRole("alertdialog"));
     await waitFor(() =>
       expect(reopened.getByRole("combobox", { name: "上位カテゴリ" })).toHaveValue(

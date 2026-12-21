@@ -61,13 +61,13 @@ export function SettingsDataSection({
         <div className={`panel-heading ${styles.panelHeading}`}>
           <h2 id="export-heading">書き出し</h2>
         </div>
-        <div className={styles.dataActions}>{exportButtons}</div>
+        <div className={styles.exportActions}>{exportButtons}</div>
       </section>
       <section className={`panel ${styles.settingsSection}`} aria-labelledby="delete-heading">
         <div className={`panel-heading ${styles.panelHeading}`}>
           <h2 id="delete-heading">削除</h2>
         </div>
-        <div className={styles.dataActions}>
+        <div className={styles.deleteActions}>
           <button
             type="button"
             className="button button-danger-outline"

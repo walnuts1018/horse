@@ -36,6 +36,11 @@ function toWeights(entries: ReadonlyArray<{ memberId: string; weight: number }>)
   return Object.fromEntries(entries.map(({ memberId, weight }) => [memberId, String(weight)]));
 }
 
+function allocationWeight(value: string) {
+  const text = value.normalize("NFKC").trim();
+  return /^[0-9]*$/.test(text) ? Number(text) : Number.NaN;
+}
+
 function sameRatio(
   allocations: ReadonlyArray<{ memberId: string; weight: number }>,
   original: Weights,
@@ -110,7 +115,7 @@ export function ManageDefaultAllocationSection({
   const weights = draft ?? original;
   const allocations = household.members.map(({ id }) => ({
     memberId: id,
-    weight: Number(weights[id] ?? "0"),
+    weight: allocationWeight(weights[id] ?? ""),
   }));
   const valid =
     allocations.some(({ weight }) => weight > 0) &&
@@ -134,6 +139,7 @@ export function ManageDefaultAllocationSection({
             : !changed
               ? "負担割合に変更がありません。"
               : "";
+  const dateLocked = draft !== null && target === null;
 
   const reset = () => {
     setDraft(null);
@@ -202,11 +208,13 @@ export function ManageDefaultAllocationSection({
               type="date"
               value={date}
               min={isOwner && !target ? today : undefined}
+              className={styles.allocationDate}
               onChange={(event) => {
                 setDate(event.target.value);
                 setLoaded(null);
               }}
               disabled={saving || (draft !== null && !target)}
+              aria-describedby={draft !== null && !target ? saveHintId : undefined}
               required
             />
           </label>
@@ -215,20 +223,23 @@ export function ManageDefaultAllocationSection({
           {household.members.map((member) => (
             <label key={member.id}>
               <span>{member.displayName}</span>
-              <div className="number-field">
+              <span className={"number-field " + styles.allocationWeightField}>
                 <input
                   inputMode="numeric"
+                  placeholder="0"
                   value={ready || draft !== null ? (weights[member.id] ?? "0") : ""}
                   disabled={!isOwner || !ready || saving}
-                  onChange={(event) =>
-                    setDraft({
-                      ...weights,
-                      [member.id]: event.target.value.replace(/\D/g, "").slice(0, 10),
-                    })
+                  aria-invalid={
+                    draft !== null &&
+                    !(
+                      allocationWeight(weights[member.id] ?? "") >= 0 &&
+                      allocationWeight(weights[member.id] ?? "") <= 2147483647
+                    )
                   }
+                  onChange={(event) => setDraft({ ...weights, [member.id]: event.target.value })}
                 />
-                <small>比</small>
-              </div>
+                <small aria-hidden="true">比</small>
+              </span>
             </label>
           ))}
         </div>
@@ -260,26 +271,25 @@ export function ManageDefaultAllocationSection({
         )}
         {isOwner && (
           <small id={saveHintId} className={styles.actionHint}>
-            {saveHint}
+            {saveHint || (dateLocked ? "日付を選び直すには、変更を破棄してください。" : "")}
           </small>
         )}
       </form>
-      {enabled && (
-        <AllocationHistory
-          householdId={household.id}
-          revision={historyRevision}
-          canManage={isOwner && !saving && draft === null && target === null}
-          onEdit={(row) => {
-            setLoaded(null);
-            setTarget(row);
-            setDate(row.effectiveFrom);
-            formDate.current?.focus();
-          }}
-          onCancel={setCancelling}
-        />
-      )}
+      <AllocationHistory
+        householdId={household.id}
+        enabled={enabled}
+        revision={historyRevision}
+        canManage={isOwner && !saving && draft === null && target === null}
+        onEdit={(row) => {
+          setLoaded(null);
+          setTarget(row);
+          setDate(row.effectiveFrom);
+          formDate.current?.focus();
+        }}
+        onCancel={setCancelling}
+      />
       <ConfirmDialog
-        open={cancelling !== null}
+        open={enabled && cancelling !== null}
         onOpenChange={(open) => {
           if (!open && !saving) setCancelling(null);
         }}
@@ -304,12 +314,14 @@ export function ManageDefaultAllocationSection({
 
 function AllocationHistory({
   householdId,
+  enabled,
   revision,
   canManage,
   onEdit,
   onCancel,
 }: {
   householdId: string;
+  enabled: boolean;
   revision: number;
   canManage: boolean;
   onEdit: (row: HistoryRow) => void;
@@ -328,7 +340,7 @@ function AllocationHistory({
   } | null>(null);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (!opened) return;
+    if (!enabled || !opened) return;
     let active = true;
     void Promise.all([
       readMemberAllocationHistory(householdId),
@@ -344,7 +356,7 @@ function AllocationHistory({
     return () => {
       active = false;
     };
-  }, [householdId, opened, retry, revision]);
+  }, [enabled, householdId, opened, retry, revision]);
   const result = load?.revision === revision && load.attempt === retry ? load.result : null;
 
   return (
@@ -380,12 +392,13 @@ function AllocationHistory({
                 <ul>
                   {allocations.map(({ memberId, memberName, weight }) => (
                     <li key={memberId}>
-                      {memberName} {weight}
+                      <span>{memberName}</span>
+                      <strong>{weight}</strong>
                     </li>
                   ))}
                 </ul>
                 {scheduled && (
-                  <div className={styles.settingsSave}>
+                  <div className={styles.historyActions}>
                     <span>適用予定</span>
                     {canManage && (
                       <>

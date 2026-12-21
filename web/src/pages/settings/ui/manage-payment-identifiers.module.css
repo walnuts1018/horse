@@ -21,14 +21,9 @@
   min-block-size: 44px;
 }
 
-.summary,
-.form,
-.form label {
+.summary {
   display: grid;
   gap: 4px;
-}
-
-.summary {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
@@ -36,36 +31,4 @@
 .summary span {
   color: var(--muted);
   font-size: 0.875rem;
-}
-
-.form {
-  gap: 12px;
-  padding-block-start: 12px;
-}
-
-.form :is(input, select) {
-  inline-size: 100%;
-  min-block-size: 44px;
-  min-inline-size: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  padding-inline: 12px;
-  color: var(--ink);
-  background: var(--paper);
-  font-size: 1rem;
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.actionHint {
-  grid-column: 1 / -1;
-}
-
-.actions button {
-  min-block-size: 44px;
 }
