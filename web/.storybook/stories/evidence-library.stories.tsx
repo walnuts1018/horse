@@ -311,7 +311,7 @@ export const RegisterExternalReference: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(canvas.getByRole("button", { name: "メモ・リンクを追加" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "メモ・リンクを追加" }));
     const dialog = within(await page.findByRole("dialog", { name: "メモ・リンクを追加" }));
     await userEvent.selectOptions(dialog.getByLabelText("形式"), "external_reference");
     await userEvent.selectOptions(dialog.getByLabelText("種別"), "order");
@@ -319,7 +319,7 @@ export const RegisterExternalReference: Story = {
     await userEvent.type(dialog.getByLabelText("参照元"), "購入履歴");
     await userEvent.type(dialog.getByLabelText("参照番号・識別子"), "注文123");
     await userEvent.click(dialog.getByRole("button", { name: "登録する" }));
-    const detail = within(canvas.getByRole("region", { name: "添付の詳細" }));
+    const detail = within(await canvas.findByRole("region", { name: "添付の詳細" }));
     await expect(await detail.findByRole("heading", { name: "配送先のメモ" })).toBeVisible();
     await expect(await detail.findByText("購入履歴 注文123")).toBeVisible();
     await userEvent.click(detail.getByRole("button", { name: "会計に添付" }));
@@ -387,7 +387,7 @@ export const EditMemosTogether: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(canvas.getByRole("button", { name: "メモを一括編集" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "メモを一括編集" }));
     const dialog = within(await page.findByRole("dialog", { name: "添付のメモを一括編集" }));
     await userEvent.click(await dialog.findByRole("checkbox", { name: /買い物のメモ/ }));
     await userEvent.click(dialog.getByRole("checkbox", { name: /領収書のメモ/ }));
