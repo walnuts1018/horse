@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import {
   applyCorrectionProposals,
+  PurchaseTimeInput,
   previewCorrectionProposals,
   previewItemMetadataChanges,
   type CorrectionPreview,
@@ -128,14 +129,6 @@ export function CorrectRecordedPurchaseForm({
   const amount = draft.amount ?? (baseline ? String(baseline.totalYen) : "");
   const originalPayer = baseline ? payerValue(baseline.payer) : "unknown";
   const payer = draft.payer ?? originalPayer;
-  const clean =
-    draft.amount === undefined &&
-    draft.payer === undefined &&
-    draft.weights === undefined &&
-    draft.reason === "" &&
-    !itemToCancel &&
-    Object.values(detail).every((value) => value === undefined) &&
-    Object.values(metadata).every((value) => value === undefined);
   const { changes, issue } = baseline
     ? correctionChanges(baseline, { amount, payer, weights: draft.weights })
     : { changes: null, issue: undefined };
@@ -150,12 +143,22 @@ export function CorrectRecordedPurchaseForm({
         : "合計・支払元・負担割合のいずれかを変更してください。";
   const reason = draft.reason.trim();
   const canSubmit = !pending && !stale && Boolean(changes) && Boolean(reason);
-  const detailChanges =
-    detailBaseline && baseline
-      ? metadataMode
-        ? correctionItemMetadataChanges(detailBaseline, metadata)
-        : correctionDetailChanges(detailBaseline, baseline.payer, detail)
+  const changedDetails =
+    editable && baseline
+      ? correctionDetailChanges(editable, baseline.payer, detail)
       : { patch: null };
+  const changedMetadata = editable
+    ? correctionItemMetadataChanges(editable, metadata)
+    : { patch: null };
+  const detailChanges = metadataMode ? changedMetadata : changedDetails;
+  const editedEffective =
+    (draft.amount !== undefined || draft.payer !== undefined || draft.weights !== undefined) &&
+    Boolean(changes || issue);
+  const clean =
+    !editedEffective &&
+    reason === "" &&
+    !itemToCancel &&
+    ![changedDetails, changedMetadata].some(({ patch, issue: validation }) => patch || validation);
   const detailHint = stale
     ? "会計が更新されました。閉じて最新の内容を開き直してください。"
     : (detailChanges.issue ??
@@ -353,69 +356,6 @@ export function CorrectRecordedPurchaseForm({
               </Dialog.Close>
             )}
           </header>
-          {(cancellableItems.length > 0 || (cancellationClosed && purchase.items.length > 0)) &&
-            !discard &&
-            !confirmation &&
-            !detailConfirmation && (
-              <details
-                className={`${styles.itemSection} ${styles.itemCancellation}`}
-                open={Boolean(itemToCancel) || undefined}
-              >
-                <summary>品目を取り消す</summary>
-                {cancellationClosed ? (
-                  <p>{closedItemCancellation}</p>
-                ) : (
-                  <form
-                    className={styles.form}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      if (cancellationItem)
-                        void prepareDetails({ cancelItemId: cancellationItem.id });
-                    }}
-                  >
-                    <label>
-                      取り消す品目
-                      <select
-                        value={itemToCancel}
-                        required
-                        disabled={pending || stale}
-                        onChange={(event) => {
-                          onDirty();
-                          setError("");
-                          setItemToCancel(event.currentTarget.value);
-                        }}
-                      >
-                        <option value="">選択してください</option>
-                        {cancellableItems.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name} · {formatYen(item.amountYen)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      取消理由
-                      <textarea
-                        required
-                        rows={2}
-                        maxLength={500}
-                        value={draft.reason}
-                        disabled={pending || stale}
-                        onChange={(event) => change({ reason: event.currentTarget.value })}
-                      />
-                    </label>
-                    {error && cancellationItem && <InlineError message={error} />}
-                    <button
-                      type="submit"
-                      className="button button-soft"
-                      disabled={pending || stale}
-                    >
-                      取消内容を確認
-                    </button>
-                  </form>
-                )}
-              </details>
-            )}
           {editable && timeOnly && !discard && !confirmation && !detailConfirmation && (
             <fieldset className={styles.allocations} disabled={pending || stale}>
               <legend>訂正する内容</legend>
@@ -527,20 +467,21 @@ export function CorrectRecordedPurchaseForm({
               }}
             >
               {timeOnly && !metadataMode ? (
-                <label>
-                  時刻
-                  <input
-                    type="time"
-                    step={1}
+                <fieldset
+                  className={styles.detailFields}
+                  disabled={pending || stale}
+                  aria-label="時刻の訂正"
+                >
+                  <PurchaseTimeInput
+                    label="時刻"
                     value={detail.time ?? recordedDateFields(detailBaseline).time}
-                    disabled={pending || stale}
-                    onChange={(event) => {
+                    onChange={(time) => {
                       onDirty();
                       setError("");
-                      setDetail({ time: event.currentTarget.value });
+                      setDetail({ time });
                     }}
                   />
-                </label>
+                </fieldset>
               ) : (
                 <RecordedCorrectionFields
                   allowItemReplacement={!metadataMode}
@@ -828,6 +769,69 @@ export function CorrectRecordedPurchaseForm({
           ) : (
             <output>現在の会計を読み込み中…</output>
           )}
+          {(cancellableItems.length > 0 || (cancellationClosed && purchase.items.length > 0)) &&
+            !discard &&
+            !confirmation &&
+            !detailConfirmation && (
+              <details
+                className={`${styles.itemSection} ${styles.itemCancellation}`}
+                open={Boolean(itemToCancel) || undefined}
+              >
+                <summary>品目を取り消す</summary>
+                {cancellationClosed ? (
+                  <p>{closedItemCancellation}</p>
+                ) : (
+                  <form
+                    className={styles.form}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (cancellationItem)
+                        void prepareDetails({ cancelItemId: cancellationItem.id });
+                    }}
+                  >
+                    <label>
+                      取り消す品目
+                      <select
+                        value={itemToCancel}
+                        required
+                        disabled={pending || stale}
+                        onChange={(event) => {
+                          onDirty();
+                          setError("");
+                          setItemToCancel(event.currentTarget.value);
+                        }}
+                      >
+                        <option value="">選択してください</option>
+                        {cancellableItems.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name} · {formatYen(item.amountYen)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      取消理由
+                      <textarea
+                        required
+                        rows={2}
+                        maxLength={500}
+                        value={draft.reason}
+                        disabled={pending || stale}
+                        onChange={(event) => change({ reason: event.currentTarget.value })}
+                      />
+                    </label>
+                    {error && cancellationItem && <InlineError message={error} />}
+                    <button
+                      type="submit"
+                      className="button button-soft"
+                      disabled={pending || stale}
+                    >
+                      取消内容を確認
+                    </button>
+                  </form>
+                )}
+              </details>
+            )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
