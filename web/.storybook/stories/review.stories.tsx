@@ -434,7 +434,8 @@ export const ExcludeStatementLine: Story = {
     const occurredAt = "2026-12-12T05:00:00Z";
     const linkedId = "00000000-0000-0000-0000-000000000083";
     const purchaseId = "00000000-0000-0000-0000-000000000084";
-    const linkedVersion = `${linkedId}:${purchaseId}`;
+    let linkedVersion = `${linkedId}:${purchaseId}`;
+    let updatedBeforeUnlink = false;
     const linkedMerchant = "中央薬局";
     const observation = () => {
       const entries = [
@@ -525,6 +526,11 @@ export const ExcludeStatementLine: Story = {
               input.purchase_id !== purchaseId ||
               input.expected_version !== linkedVersion
             ) {
+              return new Response(null, { status: 409 });
+            }
+            if (!updatedBeforeUnlink) {
+              updatedBeforeUnlink = true;
+              linkedVersion += ":2";
               return new Response(null, { status: 409 });
             }
             linked = false;

@@ -37,6 +37,7 @@ export function ReviewedObservations({
   const endpoint = "/purchases/observation-review/" + encodeURIComponent(householdId);
   const [target, setTarget] = useState<Observation | null>(null);
   const resultsRegion = useRef<HTMLElement>(null);
+  const resultFeedback = useRef<HTMLDivElement>(null);
   const unlinkButton = useRef<HTMLButtonElement>(null);
   const focusResults = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -112,8 +113,12 @@ export function ReviewedObservations({
       {!result.isPending && !result.isError && observations.length === 0 && (
         <p>該当する明細がありません。</p>
       )}
-      {notice && <output>{notice}</output>}
-      {saveError && !target && <InlineError message={saveError} />}
+      {(notice || (saveError && !target)) && (
+        <div ref={resultFeedback} tabIndex={-1}>
+          {notice && <output>{notice}</output>}
+          {saveError && !target && <InlineError message={saveError} />}
+        </div>
+      )}
       {observations.map((entry) => (
         <div className="ledger-entry observation-entry" key={entry.observation_id}>
           <div className="purchase-description">
@@ -172,7 +177,7 @@ export function ReviewedObservations({
         cancelDisabled={saving}
         finalFocus={() =>
           focusResults.current || !unlinkButton.current?.isConnected
-            ? resultsRegion.current
+            ? (resultFeedback.current ?? resultsRegion.current)
             : unlinkButton.current
         }
         onConfirm={() => void unlink()}
