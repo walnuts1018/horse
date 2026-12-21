@@ -14,7 +14,7 @@ test("会計の訂正は現在値から始まり、理由だけ・元に戻し�
   );
   await expect(dialog.getByRole("spinbutton", { name: "花子", exact: true })).toHaveValue("100");
   await expect(dialog.getByRole("spinbutton", { name: "太郎", exact: true })).toHaveValue("0");
-  expect(await trigger.boundingBox()).toEqual(before);
+  expect(await page.locator('button[aria-label="会計を訂正"]').boundingBox()).toEqual(before);
 
   const next = dialog.getByRole("button", { name: "確認", exact: true });
   await dialog.getByLabel("訂正理由").fill("領収書に合わせる");

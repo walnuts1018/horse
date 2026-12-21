@@ -25,7 +25,12 @@ export function LedgerItemBurden({
   usesMemberBurden: boolean;
   recorded?: boolean;
 }) {
-  if (!usesMemberBurden) {
+  const shares = item.memberAllocations ?? [];
+  const totalWeight = shares.reduce((sum, { weight }) => sum + weight, 0);
+  if (totalWeight <= 0) {
+    if (usesMemberBurden) {
+      return item.amountYen === 0 ? null : <span className="ledger-item-burden">負担未設定</span>;
+    }
     if (!item.allocations.length) return null;
     return (
       <span className="ledger-item-burden">
@@ -36,12 +41,6 @@ export function LedgerItemBurden({
           .join(" / ")}
       </span>
     );
-  }
-
-  const shares = item.memberAllocations ?? [];
-  const totalWeight = shares.reduce((sum, { weight }) => sum + weight, 0);
-  if (totalWeight <= 0) {
-    return item.amountYen === 0 ? null : <span className="ledger-item-burden">負担未設定</span>;
   }
 
   return (

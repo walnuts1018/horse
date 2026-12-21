@@ -264,7 +264,10 @@ async fn purchase_filters_match_web_and_preserve_cursor_and_empty_results() {
     let filtered = &node["filtered"]["edges"][0];
     assert_eq!(whole["items"].as_array().unwrap().len(), 2);
     assert_eq!(node["filtered"]["totalItemCount"], 1);
-    assert_eq!(filtered["matchingItems"], json!([{"name":"Tea","amountYen":500}]));
+    assert_eq!(
+        filtered["matchingItems"],
+        json!([{"name":"Tea","amountYen":500}])
+    );
     assert_eq!(filtered["node"]["items"], filtered["matchingItems"]);
     assert_eq!(filtered["node"]["id"], whole["id"]);
     assert_eq!(filtered["node"]["totalYen"], whole["totalYen"]);

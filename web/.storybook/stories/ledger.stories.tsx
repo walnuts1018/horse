@@ -108,30 +108,32 @@ function recordedPurchases(variables: Parameters<typeof householdGraphql.Purchas
     cursor: "recorded-middle",
     node: { ...first.node, id: "recorded-middle", merchant: "八百屋" },
   };
+  const edges = [first, middle, last].map((edge) => {
+    const items = edge.node.items.map((item) => ({
+      ...item,
+      id: edge.node.id + "-item",
+      memberAllocations: [{ memberId: storyViewerId, weight: 1, amountYen: item.amountYen }],
+    }));
+    return {
+      ...edge,
+      ...(variables.itemMode === true && { matchingItems: items }),
+      node: {
+        ...edge.node,
+        paymentAllocations: [],
+        reviewStatus: "CONFIRMED",
+        payer: { kind: "SHARED", memberId: null },
+        items,
+      },
+    };
+  });
   return {
     purchases: {
       ...result.purchases,
-      totalCount: 3,
-      edges: [first, middle, last].map((edge) => ({
-        ...edge,
-        node: {
-          ...edge.node,
-          paymentAllocations: [],
-          reviewStatus: "CONFIRMED",
-          payer: { kind: "SHARED", memberId: null },
-          items: edge.node.items.map((item) => ({
-            ...item,
-            id: edge.node.id + "-item",
-            memberAllocations: [
-              {
-                memberId: storyHousehold.members[0]?.id,
-                weight: 1,
-                amountYen: item.amountYen,
-              },
-            ],
-          })),
-        },
-      })),
+      totalCount: edges.length,
+      ...(variables.itemMode === true && {
+        totalItemCount: edges.reduce((count, edge) => count + edge.node.items.length, 0),
+      }),
+      edges,
     },
   };
 }
