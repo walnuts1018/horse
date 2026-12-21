@@ -28,7 +28,7 @@
   padding-block: 0.4rem;
 }
 
-.correction-proposal-actions > span,
+.correction-proposal-actions > output,
 .correction-proposal-row small {
   color: var(--muted);
   font-size: 0.875rem;
@@ -70,7 +70,7 @@
   cursor: pointer;
 }
 
-.correction-proposal-row-heading > label > span,
+.correction-proposal-row-name,
 .correction-proposal-changes li,
 .correction-proposal-conflicts li {
   display: grid;

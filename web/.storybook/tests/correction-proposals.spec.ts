@@ -5,7 +5,7 @@ test("競合中は適用せず、選び直した訂正の金額と精算への�
     "/iframe.html?id=" + encodeURIComponent("画面-訂正提案--corrections") + "&viewMode=story",
   );
   const replaced = page.getByRole("listitem").filter({ hasText: "新しい提案に差し替え済み" });
-  await expect(replaced.getByRole("checkbox")).toBeDisabled();
+  await expect(replaced.getByRole("checkbox")).toHaveCount(0);
   await replaced.getByRole("button", { name: "駅の売店の訂正提案を取り下げる" }).click();
   const withdrawal = page.getByRole("alertdialog", { name: "訂正提案を取り下げる" });
   await withdrawal.getByRole("button", { name: "取り下げる" }).click();
@@ -48,6 +48,7 @@ test("競合中は適用せず、選び直した訂正の金額と精算への�
   await preview.getByRole("button", { name: "適用する" }).click();
   await expect(page.getByText("1件の訂正を適用しました。")).toBeVisible();
   await expect(page.getByText("適用済み", { exact: false })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "訂正提案" })).toBeFocused();
 
   const stale = page.getByRole("listitem").filter({ hasText: "会計が更新済み" });
   const withdraw = stale.getByRole("button", { name: "駅前の店の訂正提案を取り下げる" });
