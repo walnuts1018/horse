@@ -1,5 +1,5 @@
-import { Search } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Search, Timer, X } from "lucide-react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { parseLedgerSearch } from "../model/ledger-search";
 
@@ -35,6 +35,8 @@ export const LedgerSearchInput = memo(function LedgerSearchInput({
     : searchInput.source === search || localNavigation
       ? searchInput.value
       : search;
+  const pendingId = useId();
+  const searchField = useRef<HTMLInputElement>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSearch = useRef<string | null>(null);
   const submittedSearch = useRef<string | null>(null);
@@ -88,36 +90,67 @@ export const LedgerSearchInput = memo(function LedgerSearchInput({
     searchTimer.current = setTimeout(flushSearch, 300);
   };
 
+  const drafting = parseLedgerSearch({ search: searchDraft }).search !== search;
+  const canClear = Boolean(searchDraft || search);
+  const clearSearch = () => {
+    searchComposing.current = false;
+    pendingSearch.current = null;
+    setSearchInput((current) => ({ ...current, value: "" }));
+    flushSearch("");
+    searchField.current?.focus();
+  };
+  const Icon = drafting ? Timer : Search;
   return (
-    <label className={`input-with-icon ${styles.search}`}>
-      <Search size={16} aria-hidden="true" />
-      <input
-        value={searchDraft}
-        onChange={(event) => changeSearch(event.target.value)}
-        onCompositionStart={() => {
-          searchComposing.current = true;
-          if (searchTimer.current) clearTimeout(searchTimer.current);
-          searchTimer.current = null;
-          pendingSearch.current = null;
-        }}
-        onCompositionEnd={(event) => {
-          if (!searchComposing.current) return;
-          searchComposing.current = false;
-          changeSearch(event.currentTarget.value);
-        }}
-        onBlur={() => flushSearch()}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !searchComposing.current && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            flushSearch(event.currentTarget.value);
-          }
-        }}
-        type="search"
-        name="search"
-        autoComplete="off"
-        placeholder="店名・品名"
-        aria-label="店名・品名で検索"
-      />
-    </label>
+    <div className={styles.search}>
+      <label className={`input-with-icon ${styles.searchField}`}>
+        <Icon size={16} aria-hidden="true" />
+        <input
+          ref={searchField}
+          aria-describedby={drafting ? pendingId : undefined}
+          value={searchDraft}
+          onChange={(event) => changeSearch(event.target.value)}
+          onCompositionStart={() => {
+            searchComposing.current = true;
+            if (searchTimer.current) clearTimeout(searchTimer.current);
+            searchTimer.current = null;
+            pendingSearch.current = null;
+          }}
+          onCompositionEnd={(event) => {
+            if (!searchComposing.current) return;
+            searchComposing.current = false;
+            changeSearch(event.currentTarget.value);
+          }}
+          onBlur={() => flushSearch()}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !searchComposing.current &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              flushSearch(event.currentTarget.value);
+            }
+          }}
+          type="search"
+          name="search"
+          autoComplete="off"
+          placeholder="店名・品名"
+          aria-label="店名・品名で検索"
+        />
+      </label>
+      {canClear && (
+        <button
+          className={styles.clearSearch}
+          type="button"
+          aria-label="検索をクリア"
+          onClick={clearSearch}
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      )}
+      <span id={pendingId} className={styles.modeLabel}>
+        {drafting ? (search ? `「${search}」の検索結果を表示中` : "検索前の一覧を表示中") : ""}
+      </span>
+    </div>
   );
 });

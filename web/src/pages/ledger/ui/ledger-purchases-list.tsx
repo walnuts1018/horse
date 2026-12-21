@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { LedgerSearch } from "../model/ledger-search";
+import type { LedgerSelectionProps } from "../model/ledger-selection-mode";
 
 import { categoryOptions } from "../../../entities/household";
 import { useHouseholdPurchases, usePurchaseById } from "../../../entities/purchase";
@@ -9,7 +10,6 @@ import { errorMessage, formatTokyoDateTimeLocal, formatYen } from "../../../shar
 import { InlineError, useConfirm } from "../../../shared/ui";
 import { reviewPurchase } from "../api/review-purchase";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
-import { purchaseSelectionAction, type LedgerSelectionProps } from "../model/ledger-selection-mode";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
 import { getRemainingRefundAmount } from "../model/purchase-correction";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
@@ -29,9 +29,18 @@ import styles from "./ledger-search.module.css";
 
 type PurchaseQueryState = ReturnType<typeof useHouseholdPurchases>;
 
+function canEditPendingPurchase({ payer, status, reviewStatus }: Purchase) {
+  return payer != null && status === "DRAFT" && reviewStatus === "PENDING";
+}
+
+function canEditLegacyPurchase({ payer, reviewStatus }: Purchase) {
+  return !payer && reviewStatus !== "REJECTED";
+}
+
 export function LedgerPurchasesList({
   household,
   purchases,
+  visibleSelectablePurchaseIds,
   filters,
   onFiltersChange,
   onClearFilters,
@@ -60,6 +69,7 @@ export function LedgerPurchasesList({
 }: {
   household: Household;
   purchases: Purchase[];
+  visibleSelectablePurchaseIds: string[];
   filters: LedgerSearch;
   onFiltersChange: (updates: Partial<LedgerSearch>) => void;
   onClearFilters: () => void;
@@ -259,16 +269,6 @@ export function LedgerPurchasesList({
 
   const { pending: bulkPending, selectedItems, toggleSelection } = ledgerItemBulkEdit;
   const selectingPurchases = selectionMode?.kind === "purchases";
-  const selectedPurchaseAction = purchases.find(({ id }) =>
-    purchaseBulkEdit.selectedPurchases.has(id),
-  );
-  const selectedAction = selectedPurchaseAction
-    ? purchaseSelectionAction(selectedPurchaseAction)
-    : null;
-  const visibleSelectablePurchaseIds = purchases.flatMap((purchase) => {
-    const action = purchaseSelectionAction(purchase);
-    return action && (!selectedAction || action === selectedAction) ? [purchase.id] : [];
-  });
   const selectablePurchaseIds = new Set(visibleSelectablePurchaseIds);
   const selectingItems = selectionMode?.kind === "items";
   const renderPurchase = (purchase: Purchase, detached = false) => (
@@ -311,37 +311,39 @@ export function LedgerPurchasesList({
               <div className="ledger-purchase-detail-heading">
                 <h3>{purchase.effectiveSettlement ? "登録時の品目" : "品目"}</h3>
                 {purchase.origin === "AI" && <small>AI入力</small>}
-              </div>
-              <PurchaseOriginalAllocation purchase={purchase} members={household.members} />
-              {purchase.payer &&
-                purchase.status === "DRAFT" &&
-                purchase.reviewStatus === "PENDING" &&
-                (editingPending === purchase.id ? (
-                  <EditPendingPurchaseForm
-                    key={purchase.id}
-                    household={household}
-                    purchase={purchase}
-                    linkedItems={
-                      new Set(purchaseEvidence.flatMap(({ itemId }) => (itemId ? [itemId] : [])))
-                    }
-                    onDirty={() => setEditingRecordedDirty(true)}
-                    onCancel={() => void discardRecordedEdit()}
-                    onSaved={async () => {
-                      setEditingRecordedDirty(false);
-                      setEditingPending(null);
-                      await refresh();
-                    }}
-                  />
-                ) : (
+                {((canEditPendingPurchase(purchase) && editingPending !== purchase.id) ||
+                  (canEditLegacyPurchase(purchase) && editing !== purchase.id)) && (
                   <button
-                    className="text-button"
+                    className="text-button ledger-detail-edit"
                     type="button"
                     disabled={memoEditingId !== null}
-                    onClick={() => setEditingPending(purchase.id)}
+                    onClick={() => {
+                      if (canEditPendingPurchase(purchase)) setEditingPending(purchase.id);
+                      else startEditing(purchase);
+                    }}
                   >
                     買い物を編集
                   </button>
-                ))}
+                )}
+              </div>
+              <PurchaseOriginalAllocation purchase={purchase} members={household.members} />
+              {canEditPendingPurchase(purchase) && editingPending === purchase.id && (
+                <EditPendingPurchaseForm
+                  key={purchase.id}
+                  household={household}
+                  purchase={purchase}
+                  linkedItems={
+                    new Set(purchaseEvidence.flatMap(({ itemId }) => (itemId ? [itemId] : [])))
+                  }
+                  onDirty={() => setEditingRecordedDirty(true)}
+                  onCancel={() => void discardRecordedEdit()}
+                  onSaved={async () => {
+                    setEditingRecordedDirty(false);
+                    setEditingPending(null);
+                    await refresh();
+                  }}
+                />
+              )}
               {editing === purchase.id && purchaseDraft ? (
                 <PurchaseEditForm
                   purchase={purchase}
@@ -369,15 +371,6 @@ export function LedgerPurchasesList({
                     ))}
                   </div>
                 </PurchaseEditForm>
-              ) : !purchase.payer && purchase.reviewStatus !== "REJECTED" ? (
-                <button
-                  className="text-button"
-                  type="button"
-                  disabled={memoEditingId !== null}
-                  onClick={() => startEditing(purchase)}
-                >
-                  買い物を編集
-                </button>
               ) : null}
               {purchase.payer && purchase.reviewStatus === "CONFIRMED" && (
                 <CorrectRecordedPurchaseForm
@@ -396,29 +389,6 @@ export function LedgerPurchasesList({
                     setEditingRecordedDirty(false);
                     setAdjusting(null);
                     await refresh();
-                  }}
-                />
-              )}
-              {!selectionMode && (
-                <PurchaseRemovalAction
-                  householdId={household.id}
-                  purchase={purchase}
-                  disabled={
-                    memoEditingId !== null ||
-                    adjusting !== null ||
-                    editingPending !== null ||
-                    editing !== null
-                  }
-                  onRemoved={(restoreRevision) => {
-                    setRemoval({
-                      purchaseId: purchase.id,
-                      householdId: household.id,
-                      restoreRevision,
-                      restoreKey: makeIdempotencyKey(),
-                    });
-                    setRemovalError("");
-                    onFiltersChange({ purchaseId: "" });
-                    void refreshAfterRemoval();
                   }}
                 />
               )}
@@ -643,6 +613,29 @@ export function LedgerPurchasesList({
                 </button>
               </section>
             )}
+          {!selectionMode && (
+            <PurchaseRemovalAction
+              householdId={household.id}
+              purchase={purchase}
+              disabled={
+                memoEditingId !== null ||
+                adjusting !== null ||
+                editingPending !== null ||
+                editing !== null
+              }
+              onRemoved={(restoreRevision) => {
+                setRemoval({
+                  purchaseId: purchase.id,
+                  householdId: household.id,
+                  restoreRevision,
+                  restoreKey: makeIdempotencyKey(),
+                });
+                setRemovalError("");
+                onFiltersChange({ purchaseId: "" });
+                void refreshAfterRemoval();
+              }}
+            />
+          )}
         </div>
       )}
     </div>
@@ -691,19 +684,6 @@ export function LedgerPurchasesList({
             </button>
           )}
         </section>
-      )}
-      {!selectingItems && (selectingPurchases || visibleSelectablePurchaseIds.length > 0) && (
-        <LedgerSelectionControls
-          active={selectingPurchases}
-          count={purchaseBulkEdit.selectedCount}
-          unit="件"
-          range={selectionMode?.range ?? false}
-          rangeAvailable={visibleSelectablePurchaseIds.length > 1}
-          busy={purchaseBulkEdit.pending || bulkPending}
-          onToggle={() => onSelectionModeChange(selectingPurchases ? null : { kind: "purchases" })}
-          onToggleRange={onSelectionRangeChange}
-          onClear={purchaseBulkEdit.clearSelection}
-        />
       )}
       {!reviewComplete && linkedPurchase.loading && <output>会計を読み込んでいます</output>}
       {!reviewComplete && linkedPurchase.unavailable && (

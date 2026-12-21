@@ -160,7 +160,7 @@ export function PurchaseRemovalAction({
   const amount =
     confirmation?.kind === "recorded" ? confirmation.preview.changes[0]?.before_yen : undefined;
   return (
-    <>
+    <div className="ledger-detail-removal">
       <button
         type="button"
         className="text-button"
@@ -196,6 +196,6 @@ export function PurchaseRemovalAction({
           <SettlementImpact preview={confirmation.preview} />
         )}
       </ConfirmDialog>
-    </>
+    </div>
   );
 }

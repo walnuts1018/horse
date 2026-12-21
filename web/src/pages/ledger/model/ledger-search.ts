@@ -136,9 +136,12 @@ function monthValue(value: unknown): string {
   return value;
 }
 
-function amountValue(value: unknown): string {
-  if (typeof value !== "string" || !/^\d{1,12}$/.test(value)) return "";
-  return String(Number(value));
+export function parseLedgerAmount(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.normalize("NFKC").trim().replace(/^¥ */u, "").replace(/ *円$/u, "");
+  if (!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/u.test(text)) return "";
+  const digits = text.replaceAll(",", "");
+  return digits.length <= 12 ? String(Number(digits)) : "";
 }
 
 function isEnumKey<K extends string>(labels: Record<K, string>, value: string): value is K {
@@ -154,8 +157,8 @@ export function parseLedgerSearch(search: Record<string, unknown>): LedgerSearch
   let toMonth = monthValue(search.toMonth);
   if (fromMonth && toMonth && fromMonth > toMonth) toMonth = "";
 
-  const minimumAmount = amountValue(search.minimumAmount);
-  let maximumAmount = amountValue(search.maximumAmount);
+  const minimumAmount = parseLedgerAmount(search.minimumAmount);
+  let maximumAmount = parseLedgerAmount(search.maximumAmount);
   if (minimumAmount && maximumAmount && Number(minimumAmount) > Number(maximumAmount))
     maximumAmount = "";
 
