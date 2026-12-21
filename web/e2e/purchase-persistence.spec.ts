@@ -995,6 +995,59 @@ test("帳簿の品目数は全ページの一致件数を示し、負担は品�
     );
   }
 
+  const { purchases: saved } = await graphql(
+    request,
+    `
+      query ($filter: PurchaseFilter!) {
+        purchases(filter: $filter, first: 1) {
+          edges {
+            node {
+              items {
+                name
+                memberAllocations {
+                  memberId
+                  weight
+                  amountYen
+                }
+              }
+            }
+          }
+        }
+      }
+    `,
+    z.object({
+      purchases: z.object({
+        edges: z.array(
+          z.object({
+            node: z.object({
+              items: z.array(
+                z.object({
+                  name: z.string(),
+                  memberAllocations: z.array(
+                    z.object({
+                      memberId: z.string(),
+                      weight: z.number(),
+                      amountYen: z.number(),
+                    }),
+                  ),
+                }),
+              ),
+            }),
+          }),
+        ),
+      }),
+    }),
+    { filter: { householdId } },
+  );
+  const savedSample = saved.edges[0]?.node.items.find(({ name }) => name === "試供品");
+  expect(savedSample?.memberAllocations).toHaveLength(2);
+  expect(savedSample?.memberAllocations).toEqual(
+    expect.arrayContaining([
+      { memberId: owner.id, weight: 1, amountYen: 0 },
+      { memberId: partner.id, weight: 1, amountYen: 0 },
+    ]),
+  );
+
   await page.goto(`/households/${householdId}/ledger?viewMode=items`);
   const summary = page.locator(".ledger-selection-controls").getByText("104品目", { exact: true });
   await expect(summary).toBeVisible();
@@ -1024,5 +1077,10 @@ test("帳簿の品目数は全ページの一致件数を示し、負担は品�
   await expect(page.getByText("緑茶", { exact: true })).toBeVisible();
   const details = page.locator(".expanded-item").filter({ hasText: "豆腐101" });
   await expect(details).toContainText(/E2E Tester 33\.3%（[¥￥]100）/);
-  await expect(page.locator(".expanded-item").filter({ hasText: "試供品" })).not.toContainText("%");
+  const sample = page.locator(".expanded-item").filter({ hasText: "試供品" });
+  await expect(sample.getByText(/^[¥￥]0$/)).toHaveCount(1);
+  const sampleBurden = sample.locator(".ledger-item-burden");
+  await expect(sampleBurden).toContainText("E2E Tester 50%");
+  await expect(sampleBurden).toContainText("E2E Partner 50%");
+  await expect(sampleBurden).not.toContainText(/[¥￥]0/);
 });
