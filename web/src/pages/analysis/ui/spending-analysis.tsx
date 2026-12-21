@@ -1,17 +1,18 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { useId, type CSSProperties, type ReactNode } from "react";
+import { useId, useState, type CSSProperties, type ReactNode, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
 import { categoryOptions } from "../../../entities/household";
-import { formatYen } from "../../../shared/lib";
+import { formatYen, japanMonth } from "../../../shared/lib";
 import {
   expenseShare,
   monthLabel,
   shiftSpendingMonth,
   spendingLedgerSearch,
+  spendingMonth,
   spendingMonths,
   spendingSeries,
   type SpendingRow,
@@ -41,9 +42,9 @@ export function SpendingAnalysis({
   month,
   includePending,
   onSelection,
-  headerAction,
+  footerAction,
   children,
-}: Controls & { headerAction?: ReactNode; children: ReactNode }) {
+}: Controls & { footerAction?: ReactNode; children: ReactNode }) {
   const previous = shiftSpendingMonth(month, -1);
   const following = shiftSpendingMonth(month, 1);
   const changeMonth = (next: string) => onSelection({ month: next, includePending });
@@ -51,12 +52,10 @@ export function SpendingAnalysis({
   return (
     <div className="spending-analysis">
       <header className="spending-heading">
-        <div className="spending-heading-title">
-          <h1>分析</h1>
-          {headerAction}
-        </div>
+        <h1>分析</h1>
         <div className="spending-controls">
-          <div className="spending-month" aria-label="表示する月">
+          <fieldset className="spending-month">
+            <legend>表示する月</legend>
             <button
               className="icon-button"
               type="button"
@@ -68,7 +67,7 @@ export function SpendingAnalysis({
             >
               <ChevronLeft size={20} aria-hidden="true" />
             </button>
-            <strong aria-live="polite">{monthLabel(month)}</strong>
+            <SpendingMonthPicker month={month} onChange={changeMonth} />
             <button
               className="icon-button"
               type="button"
@@ -80,7 +79,7 @@ export function SpendingAnalysis({
             >
               <ChevronRight size={20} aria-hidden="true" />
             </button>
-          </div>
+          </fieldset>
           <fieldset className="spending-scope" aria-label="確認状態">
             <button
               type="button"
@@ -104,7 +103,98 @@ export function SpendingAnalysis({
         </div>
       </header>
       {children}
+      {footerAction && <div className="spending-footer">{footerAction}</div>}
     </div>
+  );
+}
+
+const calendarMonths = Array.from({ length: 12 }, (_, index) => index + 1);
+
+function SpendingMonthPicker({
+  month,
+  onChange,
+}: {
+  month: string;
+  onChange: (month: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const monthInput = useId();
+  function apply(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const year = fields.get("year");
+    const monthNumber = fields.get("month");
+    if (typeof year !== "string" || typeof monthNumber !== "string") return;
+    const selection = spendingMonth(
+      `${year.normalize("NFKC").trim()}-${monthNumber.padStart(2, "0")}`,
+    );
+    if (!selection) return;
+    setOpen(false);
+    if (selection !== month) onChange(selection);
+  }
+  return (
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger
+        className="spending-current-month"
+        aria-label={`表示する月を選ぶ（${monthLabel(month)}）`}
+      >
+        <span aria-live="polite">{monthLabel(month)}</span>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="dialog-backdrop" />
+        <Dialog.Popup className="dialog-popup spending-month-dialog">
+          <div className="dialog-header">
+            <Dialog.Title>表示する月を選ぶ</Dialog.Title>
+            <Dialog.Close className="icon-button" aria-label="閉じる">
+              <X size={20} aria-hidden="true" />
+            </Dialog.Close>
+          </div>
+          {open && (
+            <form className="dialog-form" onSubmit={apply}>
+              <div className="spending-month-fields">
+                <label>
+                  年
+                  <input
+                    name="year"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    defaultValue={month.slice(0, 4)}
+                    pattern="[1-9１-９][0-9０-９]{3}"
+                    required
+                  />
+                </label>
+                <div>
+                  <label htmlFor={monthInput}>月</label>
+                  <select
+                    id={monthInput}
+                    name="month"
+                    defaultValue={String(Number(month.slice(5)))}
+                  >
+                    {calendarMonths.map((value) => (
+                      <option key={value} value={value}>
+                        {value}月
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="confirm-dialog-actions">
+                <Dialog.Close
+                  type="button"
+                  className="button button-soft"
+                  onClick={() => onChange(japanMonth(new Date()))}
+                >
+                  今月
+                </Dialog.Close>
+                <button type="submit" className="button button-primary">
+                  表示
+                </button>
+              </div>
+            </form>
+          )}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -133,7 +223,12 @@ export function SpendingCharts({
       ? (labels.get(row.categoryId) ?? row.categoryName)
       : row.categoryName,
   }));
-  const series = spendingSeries(months ?? spendingMonths(month), labeledRows, colors);
+  const series = spendingSeries(
+    months ?? spendingMonths(month),
+    labeledRows,
+    colors,
+    categories?.map(({ id }) => id),
+  );
   const selected = series.find((row) => row.month === month);
   const titleId = useId();
   if (!selected) return null;
@@ -160,7 +255,10 @@ export function SpendingCharts({
         )}
         <div className="spending-month-breakdown">
           <Donut householdId={householdId} data={selected} includePending={includePending} />
-          <div className="spending-legend-preview">
+          <div
+            className="spending-legend-preview"
+            data-count={Math.min(5, selected.categories.length)}
+          >
             {selected.categories.length > 0 ? (
               <CategoryLinks
                 householdId={householdId}
@@ -171,17 +269,19 @@ export function SpendingCharts({
             ) : (
               <p className="spending-empty spending-legend-empty">この月の支出はありません</p>
             )}
-            <Dialog.Root>
-              <Dialog.Trigger className="text-button spending-category-trigger">
-                すべてのカテゴリ
-                <ChevronRight size={16} aria-hidden="true" />
-              </Dialog.Trigger>
-              <CategoryPopup
-                householdId={householdId}
-                includePending={includePending}
-                data={selected}
-              />
-            </Dialog.Root>
+            {selected.categories.length > 2 && (
+              <Dialog.Root>
+                <Dialog.Trigger className="text-button spending-category-trigger">
+                  すべてのカテゴリ
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Dialog.Trigger>
+                <CategoryPopup
+                  householdId={householdId}
+                  includePending={includePending}
+                  data={selected}
+                />
+              </Dialog.Root>
+            )}
           </div>
         </div>
       </section>
@@ -232,8 +332,10 @@ function CategoryLinks({
                 <>
                   <strong>{formatYen(row.expenseYen)}</strong>
                   <span>{expenseShare(row.expenseYen, data.expenseYen)}</span>
-                  {!summary && row.refundYen > 0 && (
-                    <small>マイナス {formatYen(-row.refundYen)}</small>
+                  {row.refundYen > 0 && (
+                    <small className={summary ? "spending-legend-refund" : undefined}>
+                      マイナス {formatYen(-row.refundYen)}
+                    </small>
                   )}
                 </>
               )}

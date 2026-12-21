@@ -98,7 +98,7 @@ function HouseholdAnalysis() {
       month={month}
       includePending={includePending}
       onSelection={changeSelection}
-      headerAction={
+      footerAction={
         <SpendingAuditExport
           key={household.id}
           householdId={household.id}

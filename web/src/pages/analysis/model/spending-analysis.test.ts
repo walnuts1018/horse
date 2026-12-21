@@ -9,6 +9,15 @@ import {
   spendingSeries,
 } from "./spending-analysis";
 
+const row = (period: string, categoryId: string, expenseYen: number) => ({
+  period,
+  categoryId,
+  categoryName: categoryId,
+  amountYen: expenseYen,
+  expenseYen,
+  refundYen: 0,
+});
+
 describe("支出分析", () => {
   it("年をまたいで月を移動し、不正な月を受け付けない", () => {
     expect(shiftSpendingMonth("2026-12", 1)).toBe("2027-01");
@@ -53,6 +62,22 @@ describe("支出分析", () => {
     expect(expenseShare(2499, 2500)).toBe("99.9%超");
     expect(expenseShare(2500, 2500)).toBe("100%");
     expect(expenseShare(0, 0)).toBe("—");
+  });
+
+  it("表示期間で金額順位が変わっても、カテゴリの色は変わらない", () => {
+    const rows = [
+      row("2026-10", "food", 100),
+      row("2026-10", "rent", 5),
+      row("2026-11", "food", 7),
+      row("2026-11", "rent", 10),
+    ];
+    const colorFor = (period: string, id: string) =>
+      spendingSeries([period], rows, { food: 4 }, ["food", "rent"])[0]?.categories.find(
+        ({ key }) => key === id,
+      )?.color;
+    expect(colorFor("2026-10", "food")).toBe(4);
+    expect(colorFor("2026-11", "food")).toBe(4);
+    expect(colorFor("2026-10", "rent")).toBe(colorFor("2026-11", "rent"));
   });
 
   it("帳簿へ集計の月・カテゴリ・確認状態を渡す", () => {
