@@ -70,7 +70,7 @@ test("入出金の絞り込みを0件から解除でき、登録済みの条件�
   await expect(history.getByText("条件に一致する履歴はありません")).toBeVisible();
   await history.getByRole("button", { name: "絞り込みを解除" }).click();
   await expect(history.getByRole("combobox", { name: "入出金の種類で絞り込む" })).toBeFocused();
-  await expect(history.getByText("精算送金", { exact: true })).toBeVisible();
+  await expect(history.getByRole("listitem").filter({ hasText: "精算送金" }).first()).toBeVisible();
 });
 
 test("旧入金の再試行は既存の記録にだけ送信する", async ({ page }) => {
