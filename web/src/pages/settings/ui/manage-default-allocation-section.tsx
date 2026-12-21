@@ -422,7 +422,8 @@ function AllocationHistory({
       active = false;
     };
   }, [enabled, householdId, retry, revision]);
-  const result = load?.revision === revision && load.attempt === retry ? load.result : null;
+  const result = load?.result ?? null;
+  const updating = load?.revision !== revision || load.attempt !== retry;
 
   const scheduledRows =
     result && "rows" in result
@@ -456,6 +457,7 @@ function AllocationHistory({
                   type="button"
                   className="text-button"
                   aria-label={row.effectiveFrom + "の適用予定を編集"}
+                  disabled={updating}
                   onClick={(event) => onEdit(row, event.currentTarget)}
                 >
                   編集
@@ -464,6 +466,7 @@ function AllocationHistory({
                   type="button"
                   className="text-button"
                   aria-label={row.effectiveFrom + "の適用予定を取り消す"}
+                  disabled={updating}
                   onClick={() => onCancel(row)}
                 >
                   取り消す

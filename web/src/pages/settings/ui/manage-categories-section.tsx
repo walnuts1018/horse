@@ -245,6 +245,7 @@ function CategorySettingsRow({
   onArchive,
 }: {
   category: Category;
+  parentContext?: string | null;
   color?: ChartColor;
   disabled: boolean;
   onOpen: (editor: Editor) => void;
