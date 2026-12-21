@@ -78,31 +78,31 @@ test("月を一つの条件として解除し、残りの条件へキーボー�
   await expect(trigger).toBeFocused();
 });
 
+function layoutBox(element: HTMLElement | SVGElement) {
+  if (!(element instanceof HTMLElement)) throw new TypeError("Expected an HTML element");
+  return { left: element.offsetLeft, width: element.offsetWidth };
+}
+
 test("狭い画面で期間を選び直しても適用ボタンと検索欄が動かない", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto("/iframe.html?id=pages-ledger-filters--purchases&viewMode=story");
   const trigger = page.getByRole("button", { name: "絞り込み", exact: true });
   const search = page.getByRole("searchbox", { name: "店名・品名で検索" });
-  const initialSearchWidth = await search.evaluate((element) => element.offsetWidth);
+  const initialSearchWidth = (await search.evaluate(layoutBox)).width;
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "絞り込み" });
   const apply = dialog.getByRole("button", { name: "適用" });
-  const initialApplyBox = await apply.evaluate((element) => [
-    element.offsetLeft,
-    element.offsetWidth,
-  ]);
+  const initialApplyBox = await apply.evaluate(layoutBox);
   const month = dialog.getByRole("button", { name: "今月", exact: true });
   await month.click();
   await expect(month).toHaveAttribute("aria-pressed", "true");
   await expect(dialog.getByRole("button", { name: "条件をリセット" })).toBeVisible();
-  expect(await apply.evaluate((element) => [element.offsetLeft, element.offsetWidth])).toEqual(
-    initialApplyBox,
-  );
+  expect(await apply.evaluate(layoutBox)).toEqual(initialApplyBox);
   await month.click();
   await expect(month).toHaveAttribute("aria-pressed", "false");
   await expect(dialog.getByRole("button", { name: "条件をリセット" })).toBeHidden();
   await month.click();
   await apply.click();
   await expect(page.getByRole("button", { name: /^期間: .*を解除$/ })).toBeVisible();
-  expect(await search.evaluate((element) => element.offsetWidth)).toBe(initialSearchWidth);
+  expect((await search.evaluate(layoutBox)).width).toBe(initialSearchWidth);
 });
