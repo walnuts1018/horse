@@ -607,6 +607,58 @@ test("精算で贈与を記録し、贈与の取引として保存する", async
   await expect(page.getByText("送金を記録しました", { exact: true })).toBeVisible();
 });
 
+test("貼り付けた品目を確認し、既存の品目に追記して記録する", async ({ page, request, baseURL }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const householdId = await createAuthenticatedHousehold(page, request, baseURL!, "貼り付け確認");
+  await page.goto(`/households/${householdId}`);
+  await page.getByRole("link", { name: "買い物を追加" }).click();
+  await page.getByRole("combobox", { name: "店名" }).fill("テストの商店");
+  await page.getByLabel("品名", { exact: true }).fill("食パン");
+  await page.getByLabel("金額", { exact: true }).fill("230");
+  await page.getByRole("button", { name: "品目を追加", exact: true }).click();
+
+  const openPaste = page.getByRole("button", { name: "品目を貼り付け" });
+  await openPaste.click();
+  const dialog = page.getByRole("dialog", { name: "品目を貼り付け" });
+  const source = dialog.getByRole("textbox", { name: "コピーした表" });
+  await expect(source).toBeFocused();
+  await source.fill("品名\t金額\t備考\n値引き\t−￥４０円\tクーポン\n試供品\t不明\t");
+  await expect(dialog.getByText("行3・列2: 金額は整数円で入力")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "1品目を追加" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(openPaste).toBeFocused();
+
+  await openPaste.click();
+  await source.fill("品名\t金額\t備考\n値引き\t−￥４０円\tクーポン\n試供品\t0\t");
+  const add = dialog.getByRole("button", { name: "2品目を追加" });
+  await expect(add).toBeDisabled();
+  await dialog.getByRole("button", { name: "列3を除外" }).click();
+  await expect(add).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await add.click();
+  await expect(dialog).toBeHidden();
+
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/graphql") &&
+      String(response.request().postDataJSON()?.query).includes(
+        "mutation CreateAndPostPurchaseMutation",
+      ),
+  );
+  await page.getByRole("button", { name: "記録する" }).click();
+  const response = await saved;
+  expect((await response.json()).data.createAndPostPurchase.__typename).toBe(
+    "CreateAndPostPurchaseSuccess",
+  );
+  const input = response.request().postDataJSON().variables.input;
+  expect(input.items).toMatchObject([
+    { name: "食パン", amountYen: 230 },
+    { name: "値引き", amountYen: -40 },
+    { name: "試供品", amountYen: 0 },
+  ]);
+});
+
 test("支払い方法がない新しい家計簿で、共用口座払いの買い物を記録する", async ({
   page,
   request,
@@ -665,6 +717,37 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   await page.getByLabel("金額", { exact: true }).first().fill("30");
   await page.getByRole("button", { name: "金額の正負を切り替える", exact: true }).click();
   await page.getByRole("button", { name: "品目を追加" }).click();
+  const bread = page.getByRole("textbox", { name: "金額", exact: true }).nth(1);
+  const discount = page.getByRole("textbox", { name: "金額", exact: true }).nth(2);
+  const undo = page.getByRole("button", { name: "元に戻す", exact: true });
+  const redo = page.getByRole("button", { name: "やり直す", exact: true });
+  const total = page.locator(".composer-bottom .total-label");
+  await bread.fill("");
+  await bread.pressSequentially("235");
+  await expect(total).toContainText("205");
+  await undo.click();
+  await expect(bread).toHaveValue("230");
+  await expect(discount).toHaveValue("-30");
+  await expect(total).toContainText("200");
+  await redo.click();
+  await expect(bread).toHaveValue("235");
+  await expect(discount).toHaveValue("-30");
+  await expect(total).toContainText("205");
+  await bread.press("End");
+  await bread.press("Backspace");
+  await expect(bread).toHaveValue("23");
+  await bread.press("Control+z");
+  await expect(bread).toHaveValue("235");
+  const breadName = page.getByLabel("品名", { exact: true }).nth(1);
+  await breadName.press("End");
+  await breadName.press("Backspace");
+  await expect(breadName).toHaveValue("食パ");
+  await breadName.press("Control+z");
+  await expect(breadName).toHaveValue("食パン");
+  await undo.click();
+  await expect(bread).toHaveValue("230");
+  await expect(discount).toHaveValue("-30");
+  await expect(total).toContainText("200");
   await page.getByRole("button", { name: /値引きの負担割合/ }).click();
   await page.getByRole("button", { name: "円額を指定" }).click();
   await page.getByLabel("E2E Testerの負担額", { exact: true }).fill("0");
