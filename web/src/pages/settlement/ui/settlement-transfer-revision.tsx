@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { SettlementActivityEntry } from "../model/settlement-activity";
 
@@ -48,6 +48,10 @@ export function SettlementTransferRevision({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
+  const reloadButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (conflict) reloadButton.current?.focus();
+  }, [conflict]);
   const attempt = useRef<{ body: string; key: string } | null>(null);
   const parsedAmount = parseSettlementYen(amount);
   const timestamp = occurred === initialTime ? entry.occurredAt : parseTokyoDateTimeLocal(occurred);
@@ -288,6 +292,7 @@ export function SettlementTransferRevision({
         )}
         {conflict && (
           <button
+            ref={reloadButton}
             className="button button-soft"
             type="button"
             onClick={() => {

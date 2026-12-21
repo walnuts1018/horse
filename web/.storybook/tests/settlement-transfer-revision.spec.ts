@@ -37,3 +37,29 @@ test("精算履歴から入金を訂正し、取消も明示操作で行える",
   await expect(cancel).toBeHidden();
   expect(submitted[1]).toMatchObject({ action: "cancel", replacement: null });
 });
+
+test("入出金の訂正が競合したら古い版を保存せず履歴へ戻る", async ({ page }) => {
+  let submitted = 0;
+  await page.route("**/transfers/*/revision", async (route) => {
+    submitted += 1;
+    await route.fulfill({ status: 409, json: { error: "revision conflict" } });
+  });
+  await page.goto(
+    "/iframe.html?id=" + encodeURIComponent("画面-精算--balances") + "&viewMode=story",
+  );
+  const edit = page.getByRole("button", { name: "共用への入金を編集" });
+  await edit.click();
+  const dialog = page.getByRole("alertdialog", { name: "入出金を編集" });
+  await dialog.getByLabel("金額（円）").fill("2400");
+  await dialog.getByLabel("変更の理由").fill("明細と照合");
+  await dialog.getByRole("button", { name: "変更を確認" }).click();
+  const save = dialog.getByRole("button", { name: "保存", exact: true });
+  await save.click();
+  await expect(save).toBeDisabled();
+  const reload = dialog.getByRole("button", { name: "履歴を更新" });
+  await expect(reload).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(edit).toBeFocused();
+  expect(submitted).toBe(1);
+});
