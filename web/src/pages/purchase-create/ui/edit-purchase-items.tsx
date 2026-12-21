@@ -49,10 +49,6 @@ import { PurchaseItemsGrid } from "./purchase-items-grid";
 
 import styles from "./edit-purchase-items.module.css";
 
-type UndoGroup =
-  | { kind: "allocation"; key: string; timer: number }
-  | { kind: "field"; key: string; initialValue: string; previous: PurchaseEditHistory };
-
 const emptyPurchaseAllocationData: PurchaseAllocationData = {
   rules: [],
   conceptIdsByVariant: new Map(),
@@ -105,7 +101,7 @@ export function EditPurchaseItems({
 }) {
   const [draft, setDraft] = useState(value);
   const draftRef = useRef(draft);
-  const undoGroup = useRef<UndoGroup | null>(null);
+  const allocationUndoGroup = useRef<{ key: string; timer: number } | null>(null);
   const onChangeRef = useRef(onChange);
   const selectedProductVariantId = draft.selectedProductVariantId;
   const historyRef = useRef<PurchaseEditHistory>(emptyPurchaseEditHistory());
@@ -178,11 +174,9 @@ export function EditPurchaseItems({
     },
     [allocationData, defaultAllocations, merchant],
   );
-  const clearUndoGroup = useCallback(() => {
-    if (undoGroup.current?.kind === "allocation") {
-      window.clearTimeout(undoGroup.current.timer);
-    }
-    undoGroup.current = null;
+  const clearAllocationUndoGroup = useCallback(() => {
+    if (allocationUndoGroup.current) window.clearTimeout(allocationUndoGroup.current.timer);
+    allocationUndoGroup.current = null;
   }, []);
   const isEnabledCategory = useCallback(
     (id: string | null | undefined): id is string =>
@@ -222,14 +216,14 @@ export function EditPurchaseItems({
     onHistoryAvailabilityChange({ undo: historyRef.current.past.length > 0, redo: false });
   }, [onHistoryAvailabilityChange]);
   const update = useCallback(
-    (next: PurchaseItemsValue, preserveRedo = false, preserveUndoGroup = false) => {
-      if (!preserveUndoGroup) clearUndoGroup();
+    (next: PurchaseItemsValue, preserveRedo = false, preserveAllocationGroup = false) => {
+      if (!preserveAllocationGroup) clearAllocationUndoGroup();
       if (!preserveRedo) invalidateRedo();
       draftRef.current = next;
       setDraft(next);
       onChangeRef.current(next);
     },
-    [clearUndoGroup, invalidateRedo],
+    [clearAllocationUndoGroup, invalidateRedo],
   );
   const patchDraft = useCallback(
     (patch: Partial<PurchaseItemsValue>) => update({ ...draftRef.current, ...patch }),
@@ -282,46 +276,28 @@ export function EditPurchaseItems({
   );
   const recordUndo = useCallback(
     (snapshot: PurchaseEditSnapshot) => {
-      clearUndoGroup();
+      clearAllocationUndoGroup();
       updateHistory(recordPurchaseEdit(historyRef.current, snapshot));
     },
-    [clearUndoGroup, updateHistory],
+    [clearAllocationUndoGroup, updateHistory],
   );
   const recordAllocationUndo = useCallback(
     (key: string, snapshot: PurchaseEditSnapshot) => {
-      const group = undoGroup.current;
-      if (group?.kind !== "allocation" || group.key !== key) {
-        clearUndoGroup();
+      const group = allocationUndoGroup.current;
+      if (!group || group.key !== key) {
+        clearAllocationUndoGroup();
         updateHistory(recordPurchaseEdit(historyRef.current, snapshot));
       } else {
         window.clearTimeout(group.timer);
       }
-      undoGroup.current = {
-        kind: "allocation",
+      allocationUndoGroup.current = {
         key,
         timer: window.setTimeout(() => {
-          undoGroup.current = null;
+          allocationUndoGroup.current = null;
         }, 1000),
       };
     },
-    [clearUndoGroup, updateHistory],
-  );
-  const recordFieldUndo = useCallback(
-    (key: string, snapshot: PurchaseEditSnapshot, before: string, after: string) => {
-      const group = undoGroup.current;
-      if (group?.kind === "field" && group.key === key) {
-        if (after === group.initialValue) {
-          clearUndoGroup();
-          updateHistory(group.previous);
-        }
-        return;
-      }
-      clearUndoGroup();
-      const previous = historyRef.current;
-      undoGroup.current = { kind: "field", key, initialValue: before, previous };
-      updateHistory(recordPurchaseEdit(previous, snapshot));
-    },
-    [clearUndoGroup, updateHistory],
+    [clearAllocationUndoGroup, updateHistory],
   );
   const { addItem, onItemGridKey, patchItem, removeItem } = usePurchaseItemRows({
     draft,
@@ -332,7 +308,6 @@ export function EditPurchaseItems({
     markDirty,
     recordUndo,
     recordAllocationUndo,
-    recordFieldUndo,
     setCopiedPrices,
     setCategoryManuallySelected,
     setInvalidEntryField,
@@ -370,11 +345,17 @@ export function EditPurchaseItems({
     },
     [addItem, composing],
   );
-  const { onPaste: pasteRows, ...pasteReview } = usePurchaseItemPaste({
+  const {
+    pasteReview,
+    setPasteReview,
+    onPaste: pasteRows,
+    addPastedItems,
+    updateInvalidRow: updatePasteInvalidRow,
+    replaceRawText: replacePasteRawText,
+  } = usePurchaseItemPaste({
     draft,
     effectiveCategoryId,
     categoryManuallySelected,
-    categories: enabledCategories,
     history,
     isEnabledCategory,
     markDirty,
@@ -388,18 +369,18 @@ export function EditPurchaseItems({
     replaceItems,
     recordUndo: () => recordUndo({ items: draftRef.current.items }),
     recordAllocationUndo: (key) => recordAllocationUndo(key, { items: draftRef.current.items }),
-    clearAllocationUndoGroup: clearUndoGroup,
+    clearAllocationUndoGroup,
   });
   const { setBulkAllocation } = bulkEdit;
   const reset = useCallback(() => {
     const empty = emptyPurchaseItemsValue();
     setCategoryManuallySelected(false);
-    clearUndoGroup();
+    clearAllocationUndoGroup();
     updateHistory(emptyPurchaseEditHistory());
     update(empty);
-  }, [clearUndoGroup, updateHistory, update]);
+  }, [clearAllocationUndoGroup, updateHistory, update]);
   const undo = useCallback(() => {
-    clearUndoGroup();
+    clearAllocationUndoGroup();
     setBulkAllocation(null);
     const transition = undoPurchaseEdit(historyRef.current, {
       items: draftRef.current.items,
@@ -422,7 +403,7 @@ export function EditPurchaseItems({
     );
     return transition.snapshot;
   }, [
-    clearUndoGroup,
+    clearAllocationUndoGroup,
     markDirty,
     updateHistory,
     update,
@@ -431,7 +412,7 @@ export function EditPurchaseItems({
     setBulkAllocation,
   ]);
   const redo = useCallback(() => {
-    clearUndoGroup();
+    clearAllocationUndoGroup();
     setBulkAllocation(null);
     const transition = redoPurchaseEdit(historyRef.current, {
       items: draftRef.current.items,
@@ -454,7 +435,7 @@ export function EditPurchaseItems({
     );
     return transition.snapshot;
   }, [
-    clearUndoGroup,
+    clearAllocationUndoGroup,
     markDirty,
     updateHistory,
     update,
@@ -578,7 +559,7 @@ export function EditPurchaseItems({
     }),
     [reset, undo, redo, invalidateRedo, copy, prepareForSubmit],
   );
-  useEffect(() => () => clearUndoGroup(), [clearUndoGroup]);
+  useEffect(() => () => clearAllocationUndoGroup(), [clearAllocationUndoGroup]);
 
   const {
     selectedItems,
@@ -601,7 +582,6 @@ export function EditPurchaseItems({
         </h2>
         <div className={styles.selectionHeadingActions}>
           {itemActions}
-          <PurchaseItemPasteReview {...pasteReview} />
           {draft.items.length > 0 && (
             <button
               className={`button button-soft ${styles.mobileSelectionToggle}`}
@@ -695,6 +675,15 @@ export function EditPurchaseItems({
         onAdd={addItem}
         invalidEntryField={invalidEntryField}
       />
+      {pasteReview && (
+        <PurchaseItemPasteReview
+          review={pasteReview}
+          onClose={() => setPasteReview(null)}
+          onRawTextChange={replacePasteRawText}
+          onInvalidRowChange={updatePasteInvalidRow}
+          onAdd={addPastedItems}
+        />
+      )}
       {selectedItems.length > 0 && (
         <div className={styles.bulkActions} aria-label="選択した品目の一括操作">
           <span className={styles.selectionCount}>{selectedItems.length}品目を選択中</span>
@@ -748,7 +737,6 @@ export function EditPurchaseItems({
         onKeyDown={onItemGridKey}
         onSelectionChange={changeSelection}
         onPatch={patchItem}
-        onTextEditEnd={clearUndoGroup}
         onRemove={removeItem}
       />
     </>

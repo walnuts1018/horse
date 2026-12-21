@@ -20,11 +20,10 @@ import { parseSettlementYen } from "./settlement-view";
 type FundingDraft = {
   memberId: string;
   amount: string;
-  description: string;
   date: string | null;
 };
 
-const emptyDraft: FundingDraft = { memberId: "", amount: "", description: "", date: null };
+const emptyDraft: FundingDraft = { memberId: "", amount: "", date: null };
 
 export function useSettlementFunding({
   household,
@@ -168,7 +167,6 @@ export function useSettlementFunding({
       return;
     }
     const idempotencyKey = makeIdempotencyKey();
-    const description = draft.description.trim();
     await send(
       {
         idempotencyKey,
@@ -178,7 +176,6 @@ export function useSettlementFunding({
           amountYen,
           occurredAt: date === currentDate ? now : occurredAt,
           idempotencyKey,
-          ...(description ? { description } : {}),
         },
       },
       true,
@@ -194,12 +191,10 @@ export function useSettlementFunding({
     }
   };
 
-  const hasUnsavedFunding = Boolean(
-    draft.amount || draft.memberId || draft.date || draft.description,
-  );
+  const hasUnsavedFunding = Boolean(draft.amount || draft.memberId || draft.date);
   const openSuggestedDeposit = (id: string, amount: number, trigger: HTMLButtonElement) => {
     if (!isOpen || pendingFunding[id] || inFlight.current) return;
-    if (hasUnsavedFunding && memberId !== id) return;
+    if (hasUnsavedFunding && draft.memberId !== id) return;
     entryTrigger.current = trigger;
     if (!hasUnsavedFunding) patchDraft({ memberId: id, amount: String(amount), date: null });
     setEntryOpen(true);
@@ -213,7 +208,6 @@ export function useSettlementFunding({
     maxDate: today,
     memberId,
     amount: draft.amount,
-    description: draft.description,
     entryOpen,
     entryError,
     canSubmit: formIssue === null,

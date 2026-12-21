@@ -210,19 +210,6 @@
     padding-block-end: 0.5rem;
   }
 
-  :global([data-purchase-header]) .heading {
-    display: contents;
-  }
-
-  :global([data-purchase-header]) .heading > div:first-child,
-  :global([data-purchase-header]) .headingActions:empty {
-    display: none;
-  }
-
-  :global([data-purchase-header]) .headingActions {
-    justify-content: flex-end;
-  }
-
   .headingActions button {
     min-height: 44px;
   }

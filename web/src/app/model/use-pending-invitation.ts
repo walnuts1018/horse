@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import type { UnsavedChangesRegistry } from "../household-route-context";
 
@@ -70,7 +70,6 @@ export function usePendingInvitation({
     getServerPendingInvitationSnapshot,
   );
   const [acceptingInvitation, setAcceptingInvitation] = useState(false);
-  const acceptingInvitationRef = useRef(false);
   const confirm = useConfirm();
 
   useEffect(() => {
@@ -85,41 +84,42 @@ export function usePendingInvitation({
   }, []);
 
   const dismissPendingInvitation = useCallback(() => {
-    if (acceptingInvitationRef.current) return;
     clearPendingInvitation();
   }, []);
 
   const acceptInvitation = useCallback(async () => {
-    if (!pendingInvitation || acceptingInvitationRef.current) return;
-    acceptingInvitationRef.current = true;
+    if (!pendingInvitation || acceptingInvitation) return;
+    const dirtyIds = unsavedChangesRegistry.getDirtyIds();
+    const hadUnsavedChanges = dirtyIds.length > 0;
+    if (
+      hadUnsavedChanges &&
+      !(await confirm({
+        title: "未保存の変更を破棄して招待を受け入れますか？",
+        confirmLabel: "受け入れる",
+        tone: "danger",
+      }))
+    )
+      return;
+    if (hadUnsavedChanges) unsavedChangesRegistry.clearAll();
+    setAcceptingInvitation(true);
     try {
-      const dirtyIds = unsavedChangesRegistry.getDirtyIds();
-      const hadUnsavedChanges = dirtyIds.length > 0;
-      if (
-        hadUnsavedChanges &&
-        !(await confirm({
-          title: "未保存の変更を破棄して招待を受け入れますか？",
-          confirmLabel: "受け入れる",
-          tone: "danger",
-        }))
-      )
-        return;
-      if (hadUnsavedChanges) unsavedChangesRegistry.clearAll();
-      setAcceptingInvitation(true);
-      try {
-        const household = await acceptHouseholdInvitation({ token: pendingInvitation });
-        clearPendingInvitation();
-        onAccepted(household);
-      } catch (reason) {
-        for (const id of dirtyIds) unsavedChangesRegistry.report(id, true);
-        showNotice(errorMessage(reason), "error");
-      } finally {
-        setAcceptingInvitation(false);
-      }
+      const household = await acceptHouseholdInvitation({ token: pendingInvitation });
+      clearPendingInvitation();
+      onAccepted(household);
+    } catch (reason) {
+      for (const id of dirtyIds) unsavedChangesRegistry.report(id, true);
+      showNotice(errorMessage(reason), "error");
     } finally {
-      acceptingInvitationRef.current = false;
+      setAcceptingInvitation(false);
     }
-  }, [pendingInvitation, unsavedChangesRegistry, onAccepted, showNotice, confirm]);
+  }, [
+    pendingInvitation,
+    acceptingInvitation,
+    unsavedChangesRegistry,
+    onAccepted,
+    showNotice,
+    confirm,
+  ]);
 
   return {
     pendingInvitation,

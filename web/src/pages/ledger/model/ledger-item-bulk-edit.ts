@@ -7,7 +7,7 @@ import {
   type BulkUpdatePurchaseItemsMutation$variables,
 } from "../../../entities/purchase";
 import { errorMessage } from "../../../shared/lib";
-import { ledgerItemSelectionModes } from "./ledger-item-selection";
+import { selectableLedgerItemIds } from "./ledger-item-selection";
 
 type LedgerItemBulkPatch = BulkUpdatePurchaseItemsMutation$variables["input"]["patch"];
 
@@ -29,7 +29,6 @@ type LedgerItemBulkSessionState = {
   householdId: string;
   undo: LedgerItemBulkUndo | null;
   error: string;
-  outcome?: string;
 };
 
 const EMPTY_SELECTION_IDS = new Set<string>();
@@ -66,14 +65,13 @@ export function useLedgerItemBulkEdit({
     selection.scope === selectionScope
       ? selection
       : { scope: selectionScope, ids: EMPTY_SELECTION_IDS, anchor: null };
-  const selectionModes = ledgerItemSelectionModes(purchases);
-  const selectedItems = new Set([...currentSelection.ids].filter((id) => selectionModes.has(id)));
-  const selectedRecordedItems = purchases.flatMap((purchase) =>
-    purchase.items
-      .filter(({ id }) => selectedItems.has(id) && selectionModes.get(id) === "recorded")
-      .map((item) => ({ purchase, item })),
+  const selectableItemIds = selectableLedgerItemIds(purchases);
+  const selectedItems = new Set(
+    [...currentSelection.ids].filter((id) => selectableItemIds.has(id)),
   );
-  const canApply = selectedRecordedItems.length === 0;
+  const canApply = !purchases.some(
+    ({ payer, items }) => Boolean(payer) && items.some(({ id }) => selectedItems.has(id)),
+  );
   const [session, setSession] = useState<LedgerItemBulkSessionState>(() =>
     createBulkSession(householdId),
   );
@@ -114,7 +112,7 @@ export function useLedgerItemBulkEdit({
     id: string,
     shiftKey: boolean,
   ) => {
-    if (!selectionModes.has(id)) return;
+    if (!selectableItemIds.has(id)) return;
     const anchorIndex =
       shiftKey && currentSelection.anchor?.context === context
         ? visibleIds.indexOf(currentSelection.anchor.id)
@@ -127,8 +125,8 @@ export function useLedgerItemBulkEdit({
             Math.max(anchorIndex, targetIndex) + 1,
           )
         : null;
-    const selectableRange = range?.filter((targetId) => selectionModes.has(targetId)) ?? null;
-    const additions = (selectableRange ?? [id]).filter((targetId) => !selectedItems.has(targetId));
+    const selectableRange = range?.filter((targetId) => selectableItemIds.has(targetId)) ?? null;
+    const additions = selectableRange?.filter((targetId) => !selectedItems.has(targetId)) ?? [];
     if (selectedItems.size + additions.length > 100) {
       patchSession({ error: "一括操作は100品目までです" });
       return;
@@ -281,22 +279,6 @@ export function useLedgerItemBulkEdit({
 
   return {
     selectedItems,
-    selectionModes,
-    selectedRecordedItems,
-    onRecordedItemsSaved: async (count: number) => {
-      clearSelection();
-      patchSession({ undo: null, error: "", outcome: `${count}品目のカテゴリを変更しました。` });
-      try {
-        await refresh();
-      } catch (cause) {
-        patchSession({
-          error: `変更は保存されましたが、一覧を更新できませんでした。 ${errorMessage(cause)}`,
-        });
-      }
-    },
-    refresh,
-    outcome: currentSession.outcome,
-    setPending,
     canApply,
     selectedCount: selectedItems.size,
     toggleSelection,
@@ -309,7 +291,7 @@ export function useLedgerItemBulkEdit({
       setName("");
       setTags([]);
       setTagsActive(false);
-      patchSession({ error: "", outcome: undefined });
+      patchSession({ error: "" });
     },
     category,
     setCategory,

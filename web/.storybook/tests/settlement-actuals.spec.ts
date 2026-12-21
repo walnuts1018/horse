@@ -11,25 +11,6 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   await expect(page.getByText("月別の内訳", { exact: true })).toHaveCount(0);
 
   const history = page.getByRole("region", { name: "入出金履歴" });
-  const kind = history.getByRole("combobox", { name: "入出金の種類で絞り込む" });
-  await expect(kind).toHaveValue("");
-  const fits = await kind.evaluate((select: HTMLSelectElement) => {
-    const style = getComputedStyle(select);
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    if (!context) return false;
-    context.font = style.font;
-    const label = select.selectedOptions[0]?.textContent ?? "";
-    return (
-      context.measureText(label).width <=
-      select.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd)
-    );
-  });
-  expect(fits).toBe(true);
-  const loans = page.getByRole("region", { name: "貸付残高" });
-  const [loanPanel, historyPanel] = await Promise.all([loans.boundingBox(), history.boundingBox()]);
-  if (!loanPanel || !historyPanel) throw new Error("Settlement panels are not visible");
-  expect(historyPanel.y - loanPanel.y - loanPanel.height).toBeGreaterThanOrEqual(12);
   const december = history.getByRole("region", { name: "2026年12月" });
   await expect(december.getByText("共用への入金", { exact: true })).toBeVisible();
   await expect(
@@ -130,10 +111,6 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
   await page.goto(
     `/iframe.html?id=${encodeURIComponent("画面-精算--member-transfer")}&viewMode=story`,
   );
-  const recordLoan = page.getByRole("button", { name: "貸付を記録", exact: true });
-  await expect(page.getByText("貸付はまだありません", { exact: true })).toBeVisible();
-  await expect(recordLoan).toHaveCount(1);
-  await expect(recordLoan).toBeEnabled();
   await page.getByRole("button", { name: "送金を記録", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "送金を記録", exact: true });
   const form = dialog.locator(".settlement-transfer-entry-form");
@@ -151,14 +128,9 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
   await expect(to).toHaveValue("story-hanako");
   await date.fill("2026-12-10");
   await amount.fill("680");
-  const description = form.getByRole("textbox", { name: "摘要" });
-  await description.fill("送金の下書き");
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(recordLoan).toBeDisabled();
-  await expect(recordLoan).toHaveAccessibleDescription("入力中の送金を再開してください。");
-  await page.getByRole("button", { name: "送金の入力を再開", exact: true }).click();
-  await expect(description).toHaveValue("送金の下書き");
+  await page.getByRole("button", { name: "送金を記録", exact: true }).click();
   await expect(date).toHaveValue("2026-12-10");
   await expect(amount).toHaveValue("680");
   await expect(submit).toBeEnabled();
@@ -167,9 +139,9 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
   await expect(page.getByText("送金を記録しました", { exact: true })).toBeVisible();
 });
 
-test("確定分の共用入金を記録し、失敗後もメモを保つ", async ({ page }) => {
+test("確定分の共用入金を開き、確認して記録すると不足分だけ解消する", async ({ page }) => {
   await page.goto(
-    `/iframe.html?id=${encodeURIComponent("画面-精算--deposit-memo-retry")}&viewMode=story`,
+    `/iframe.html?id=${encodeURIComponent("画面-精算--suggested-deposit")}&viewMode=story`,
   );
   const outstanding = page.getByRole("region", { name: "現在の未精算額" });
   await expect(outstanding.getByText(/太郎が共用口座へ.*￥500/)).toBeVisible({
@@ -182,40 +154,11 @@ test("確定分の共用入金を記録し、失敗後もメモを保つ", async
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(page.viewportSize()?.width ?? 320);
-  const memo = dialog.getByRole("textbox", { name: "メモ" });
-  await memo.fill(" 12月分を入金 ");
-  const record = dialog.getByRole("button", { name: "入金を記録" });
-  await record.click();
-  await expect(dialog.getByText("入金を記録できませんでした。")).toBeVisible();
-  await expect(memo).toHaveValue(" 12月分を入金 ");
-  await record.click();
-  await expect(dialog).toBeHidden();
-  const queued = page.getByRole("list", { name: "未送信の入金" });
-  await expect(queued.getByText("12月分を入金")).toBeVisible();
-  await queued.getByRole("button", { name: "入金を再試行" }).click();
+  await dialog.getByRole("button", { name: "入金を記録" }).click();
   await expect(outstanding.getByText("確定分の入金は不要です。")).toBeVisible();
   await expect(outstanding.getByText("共用口座の残り（記録上）")).toBeVisible();
   await outstanding.getByText("立替・過入金の差額").click();
   await expect(outstanding.getByRole("listitem").filter({ hasText: "花子" })).toContainText(
     "￥500",
   );
-});
-
-test("メモだけの入金を1人家計簿の入金案から再開する", async ({ page }) => {
-  await page.goto(
-    `/iframe.html?id=${encodeURIComponent("画面-精算--single-member-deposit")}&viewMode=story`,
-  );
-  const deposits = page.getByRole("region", { name: "共用への入金" });
-  const dialog = page.getByRole("dialog", { name: "共用への入金" });
-  await deposits.getByRole("button", { name: "別の入金を記録" }).click();
-  const memo = dialog.getByRole("textbox", { name: "メモ" });
-  await memo.fill("次の入金");
-  await dialog.getByRole("button", { name: "閉じる" }).click();
-  await expect(dialog).toBeHidden();
-  await page.getByRole("button", { name: "太郎の入金を記録" }).click();
-  await expect(memo).toHaveValue("次の入金");
-  await dialog.getByRole("button", { name: "閉じる" }).click();
-  await expect(dialog).toBeHidden();
-  await deposits.getByRole("button", { name: "入金の入力を再開" }).click();
-  await expect(memo).toHaveValue("次の入金");
 });

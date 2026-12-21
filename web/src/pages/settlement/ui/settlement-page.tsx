@@ -109,13 +109,6 @@ export function SettlementPage({
       : loanState.hasPendingRepayment
         ? "先に未送信の返済を再試行してください。"
         : "";
-  const recordLoanBlocked =
-    transferBlocked ||
-    (transfer.hasPendingTransfer
-      ? "先に未送信の送金を再試行してください。"
-      : transfer.hasUnsavedTransfer && transfer.transferKind !== "LOAN"
-        ? "入力中の送金を再開してください。"
-        : "");
   return (
     <>
       <div className="page-heading">
@@ -157,7 +150,7 @@ export function SettlementPage({
               aria-describedby={transferBlocked ? transferHintId : undefined}
             >
               <Plus size={16} aria-hidden="true" />
-              {transfer.hasUnsavedTransfer ? "送金の入力を再開" : "送金を記録"}
+              送金を記録
             </Dialog.Trigger>
             {transferBlocked && (
               <small id={transferHintId} className="settlement-action-hint">
@@ -241,10 +234,11 @@ export function SettlementPage({
         household={household}
         intentScope={intentScope}
         refreshSignal={loanState.refreshSignal}
-        pending={pending}
-        recordLoanBlocked={recordLoanBlocked}
+        canRecordLoan={!hasPendingTransfer}
         canManageRepayments={!transfer.pendingTransfer}
-        onRecordLoan={transfer.prepareLoan}
+        onRecordLoan={() => {
+          transfer.prepareLoan();
+        }}
         onPendingIntentChange={loanState.setHasPendingRepayment}
         onRecorded={loanState.onRepaymentRecorded}
         onUnsavedChanges={loanState.setHasUnsavedRepayment}

@@ -6,7 +6,6 @@ import {
   AlertCircle,
   BookOpen,
   CloudUpload,
-  ChevronLeft,
   ChevronRight,
   ClipboardCheck,
   Ellipsis,
@@ -494,8 +493,6 @@ export function App() {
     </>
   );
 
-  const hasPurchaseHeader = page === "new" || page === "draft";
-
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -504,29 +501,10 @@ export function App() {
       {isMobileViewport !== true && (
         <aside className="sidebar desktop-sidebar">{sidebarContent}</aside>
       )}
-      <main
-        className="main-area"
-        id="main-content"
-        ref={mainContentRef}
-        tabIndex={-1}
-        data-purchase-header={hasPurchaseHeader || undefined}
-      >
+      <main className="main-area" id="main-content" ref={mainContentRef} tabIndex={-1}>
         <header className="topbar">
-          {hasPurchaseHeader && (
-            <button
-              className="icon-button topbar-purchase-back"
-              type="button"
-              aria-label="戻る"
-              onClick={onBackFromPurchase}
-            >
-              <ChevronLeft size={20} aria-hidden />
-            </button>
-          )}
           <div className="crumb">
-            <b className={hasPurchaseHeader ? "topbar-purchase-desktop-title" : undefined}>
-              {pageTitle(page)}
-            </b>
-            {hasPurchaseHeader && <h1 className="topbar-purchase-title">{pageTitle(page)}</h1>}
+            <b>{pageTitle(page)}</b>
           </div>
           <div className="topbar-actions">
             {syncLabel &&
@@ -560,25 +538,16 @@ export function App() {
         )}
         {pendingInvitation && (
           <section className="invitation-prompt" aria-label="家計簿への招待">
-            <output>
-              {acceptingInvitation
-                ? "家計簿に参加中です。"
-                : "家計簿への招待が届いています。参加しますか？"}
-            </output>
+            <p>家計簿への招待が届いています。参加しますか？</p>
             <button
               className="button button-primary"
               type="button"
-              aria-disabled={acceptingInvitation}
+              disabled={acceptingInvitation}
               onClick={() => void acceptInvitation()}
             >
-              招待を受け入れる
+              {acceptingInvitation ? "参加中" : "招待を受け入れる"}
             </button>
-            <button
-              className="text-button"
-              type="button"
-              disabled={acceptingInvitation}
-              onClick={dismissPendingInvitation}
-            >
+            <button className="text-button" type="button" onClick={dismissPendingInvitation}>
               閉じる
             </button>
           </section>

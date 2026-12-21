@@ -10,7 +10,7 @@ import {
 } from "../../src/pages/settlement/model/pending-ledger-mutations";
 import { isRecord } from "../../src/shared/lib";
 import { mockStoryApi, storyHousehold, storyViewerId, StorySurface } from "./fixtures";
-import { householdGraphql, pageConnection } from "./household-data";
+import { householdGraphql } from "./household-data";
 
 const rejectedRepaymentAmount = 1200;
 const correctedRepaymentAmount = 600;
@@ -60,8 +60,6 @@ const meta = {
     Object.defineProperty(globalThis, "EventSource", { value: FixtureEventSource, writable: true });
     let netYen = 600;
     let depositYen = 0;
-    let pendingDeposit: string | undefined;
-    let rejectedDeposit = false;
     let holdReply: Promise<void> | undefined;
     let resumeReply: (() => void) | undefined;
     const receiveBalance = (event: Event) => {
@@ -108,9 +106,6 @@ const meta = {
         ...graphql,
         ...(parameters.live && { SettlementQuery: liveSettlement }),
         ...(parameters.recordTransfer && { SettlementRecordTransferMutation: recordTransfer }),
-        ...(parameters.noLoans && {
-          LoanBalancesQuery: () => ({ loanBalances: pageConnection([]) }),
-        }),
         ...(parameters.recordDeposit && { SettlementRecordSharedDepositMutation: recordDeposit }),
         ...(parameters.suggestedDeposit && {
           SettlementQuery: (variables: Record<string, unknown>) => {
@@ -138,29 +133,6 @@ const meta = {
               typeof input.amountYen !== "number"
             ) {
               throw new Error("Expected a numeric shared deposit amount");
-            }
-            if (parameters.retryDepositMemo) {
-              if (!("description" in input) || input.description !== "12月分を入金") {
-                throw new Error("Expected the shared deposit memo");
-              }
-              if (!rejectedDeposit) {
-                rejectedDeposit = true;
-                return {
-                  recordSharedDeposit: {
-                    __typename: "RecordFundingUserError",
-                    code: "BAD_INPUT",
-                    message: "入金を記録できませんでした。",
-                  },
-                };
-              }
-              const payload = JSON.stringify(input);
-              if (pendingDeposit === undefined) {
-                pendingDeposit = payload;
-                throw new Error("入金の結果を取得できませんでした。");
-              }
-              if (pendingDeposit !== payload) {
-                throw new Error("Expected the same input and idempotency key when retrying");
-              }
             }
             depositYen += input.amountYen;
             return recordDeposit(variables);
@@ -228,7 +200,7 @@ const recordTransfer = fn(() => ({
 
 export const MemberTransfer: Story = {
   args: { household: { ...storyHousehold, id: "story-member-transfer", accounts: [] } },
-  parameters: { recordTransfer: true, noLoans: true },
+  parameters: { recordTransfer: true },
 };
 
 export const LiveBalances: Story = { parameters: { live: true } };
@@ -383,11 +355,6 @@ export const SuggestedDeposit: Story = {
   parameters: { suggestedDeposit: true },
 };
 
-export const DepositMemoRetry: Story = {
-  parameters: { suggestedDeposit: true, retryDepositMemo: true },
-  args: { household: { ...storyHousehold, id: "story-deposit-memo-retry" } },
-};
-
 export const RepaymentRejected: Story = {
   parameters: { rejectRepaymentOnce: true },
   args: { household: { ...storyHousehold, id: "story-repayment-rejected" } },
@@ -422,16 +389,5 @@ export const SearchActivity: Story = {
     await userEvent.click(filters.getByRole("button", { name: "適用" }));
     await expect(await history.findByText("共用口座", { exact: true })).toBeVisible();
     await expect(history.queryByText("精算送金", { selector: "b" })).not.toBeInTheDocument();
-  },
-};
-
-export const SingleMemberDeposit: Story = {
-  parameters: { suggestedDeposit: true },
-  args: {
-    household: {
-      ...storyHousehold,
-      id: "story-single-member-deposit",
-      members: storyHousehold.members.filter(({ id }) => id === "story-taro"),
-    },
   },
 };

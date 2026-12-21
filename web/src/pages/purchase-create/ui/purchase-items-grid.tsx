@@ -4,7 +4,6 @@ import { useRef, type KeyboardEvent, type RefObject } from "react";
 import type { CategoryOption } from "../../../entities/household";
 import type { Household } from "../../../shared/api";
 import type { PurchaseDraftItem } from "../../../shared/lib";
-import type { PurchaseItemTextField } from "../model/use-purchase-item-rows";
 
 import {
   invalidPurchaseItemField,
@@ -34,7 +33,6 @@ export function PurchaseItemsGrid({
   onKeyDown,
   onSelectionChange,
   onPatch,
-  onTextEditEnd,
   onRemove,
 }: {
   items: PurchaseDraftItem[];
@@ -57,17 +55,10 @@ export function PurchaseItemsGrid({
     column: "name" | "amount",
   ) => void;
   onSelectionChange: (key: string, shiftKey: boolean) => void;
-  onPatch: (
-    key: string,
-    patch: Partial<PurchaseDraftItem>,
-    editingField?: PurchaseItemTextField,
-  ) => void;
-  onTextEditEnd: () => void;
+  onPatch: (key: string, patch: Partial<PurchaseDraftItem>) => void;
   onRemove: (key: string) => void;
 }) {
   const selectionShiftKey = useRef(false);
-  const editField = (key: string, field: PurchaseItemTextField, value: string) =>
-    onPatch(key, { [field]: value }, field);
 
   return (
     <>
@@ -124,8 +115,7 @@ export function PurchaseItemsGrid({
                   data-grid-row={index}
                   data-grid-column="name"
                   value={item.name}
-                  onChange={(event) => editField(item.key, "name", event.target.value)}
-                  onBlur={onTextEditEnd}
+                  onChange={(event) => onPatch(item.key, { name: event.target.value })}
                   onKeyDown={(event) => onKeyDown(event, index, "name")}
                 />
                 <div className="yen-input">
@@ -148,9 +138,8 @@ export function PurchaseItemsGrid({
                     inputMode="numeric"
                     value={item.amount}
                     onChange={(event) =>
-                      editField(item.key, "amount", normalizeYenDigits(event.target.value))
+                      onPatch(item.key, { amount: normalizeYenDigits(event.target.value) })
                     }
-                    onBlur={onTextEditEnd}
                     onKeyDown={(event) => onKeyDown(event, index, "amount")}
                   />
                 </div>
@@ -207,8 +196,7 @@ export function PurchaseItemsGrid({
                   <input
                     aria-label={`${item.name}の数量`}
                     value={item.quantity ?? ""}
-                    onChange={(event) => editField(item.key, "quantity", event.target.value)}
-                    onBlur={onTextEditEnd}
+                    onChange={(event) => onPatch(item.key, { quantity: event.target.value })}
                     placeholder="1、1/2"
                   />
                 </label>
@@ -217,8 +205,7 @@ export function PurchaseItemsGrid({
                   <input
                     aria-label={`${item.name}の数量単位`}
                     value={item.quantityUnit ?? ""}
-                    onChange={(event) => editField(item.key, "quantityUnit", event.target.value)}
-                    onBlur={onTextEditEnd}
+                    onChange={(event) => onPatch(item.key, { quantityUnit: event.target.value })}
                     placeholder="個、g、ml"
                     maxLength={32}
                   />

@@ -52,7 +52,16 @@ export function HomePage({
         </RetryBoundary>
       </section>
       <section className="home-recent" aria-labelledby="recent-purchases">
-        <h2 id="recent-purchases">最近の買い物</h2>
+        <div className="section-heading">
+          <h2 id="recent-purchases">最近の買い物</h2>
+          <Link
+            className="text-button"
+            to="/households/$householdId/ledger"
+            params={{ householdId: household.id }}
+          >
+            すべて見る <ChevronRight size={15} aria-hidden="true" />
+          </Link>
+        </div>
         <RetryBoundary
           key={household.id}
           className="home-recent-status"
@@ -72,7 +81,7 @@ function HomeMetricsPlaceholder() {
   return (
     <output className="home-metrics-placeholder" aria-label="今月の集計を取得中">
       <span className="home-metric">
-        <span>未確認</span>
+        <span>未確認の買い物</span>
         <strong>—</strong>
       </span>
       <span className="home-metric">
@@ -132,7 +141,7 @@ function HomeMetrics({ householdId }: { householdId: string }) {
         params={{ householdId }}
         search={{ tab: "purchases" }}
       >
-        <span>未確認</span>
+        <span>未確認の買い物</span>
         <strong>{dashboard.pendingPurchases.totalCount}件</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </Link>
@@ -142,7 +151,7 @@ function HomeMetrics({ householdId }: { householdId: string }) {
         params={{ householdId }}
         search={{ month: currentMonth }}
       >
-        <span>今月の支出</span>
+        <span>{Number(currentMonth.slice(5))}月の支出</span>
         <strong>{formatYen(monthTotal)}</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </Link>
@@ -153,20 +162,11 @@ function HomeMetrics({ householdId }: { householdId: string }) {
 function RecentPurchases({ householdId }: { householdId: string }) {
   const { purchases } = useHouseholdPurchases(householdId, 8);
   return purchases.length ? (
-    <>
-      <Link
-        className="text-button home-recent-all"
-        to="/households/$householdId/ledger"
-        params={{ householdId }}
-      >
-        すべて見る <ChevronRight size={15} aria-hidden="true" />
-      </Link>
-      <div className="panel recent-panel">
-        {purchases.slice(0, 8).map((purchase) => (
-          <PurchaseRow key={purchase.id} householdId={householdId} purchase={purchase} />
-        ))}
-      </div>
-    </>
+    <div className="panel recent-panel">
+      {purchases.slice(0, 8).map((purchase) => (
+        <PurchaseRow key={purchase.id} householdId={householdId} purchase={purchase} />
+      ))}
+    </div>
   ) : (
     <p className="panel home-recent-status">買い物はまだありません</p>
   );

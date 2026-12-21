@@ -12,8 +12,6 @@ import type { PurchaseItemsValue } from "./purchase-items";
 
 import { invalidPurchaseItemField, purchaseItemSchema } from "./purchase-item-input";
 
-export type PurchaseItemTextField = "name" | "amount" | "quantity" | "quantityUnit";
-
 type MutableRef<T> = { current: T };
 
 export function usePurchaseItemRows({
@@ -25,7 +23,6 @@ export function usePurchaseItemRows({
   markDirty,
   recordUndo,
   recordAllocationUndo,
-  recordFieldUndo,
   setCopiedPrices,
   setCategoryManuallySelected,
   setInvalidEntryField,
@@ -38,17 +35,11 @@ export function usePurchaseItemRows({
   draft: PurchaseItemsValue;
   draftRef: MutableRef<PurchaseItemsValue>;
   effectiveCategoryId: string;
-  update: (next: PurchaseItemsValue, preserveRedo?: boolean, preserveUndoGroup?: boolean) => void;
+  update: (next: PurchaseItemsValue) => void;
   replaceItems: (items: PurchaseDraftItem[]) => void;
   markDirty: () => void;
   recordUndo: (snapshot: PurchaseEditSnapshot) => void;
   recordAllocationUndo: (key: string, snapshot: PurchaseEditSnapshot) => void;
-  recordFieldUndo: (
-    key: string,
-    snapshot: PurchaseEditSnapshot,
-    before: string,
-    after: string,
-  ) => void;
   setCopiedPrices: Dispatch<SetStateAction<Map<string, { amount: string; occurredAt: string }>>>;
   setCategoryManuallySelected: (selected: boolean) => void;
   setInvalidEntryField: (field: "name" | "amount" | null) => void;
@@ -163,9 +154,8 @@ export function usePurchaseItemRows({
   );
 
   const patchItem = useCallback(
-    (key: string, patch: Partial<PurchaseDraftItem>, editingField?: PurchaseItemTextField) => {
-      const current = draftRef.current;
-      const currentItem = current.items.find((item) => item.key === key);
+    (key: string, patch: Partial<PurchaseDraftItem>) => {
+      const currentItem = draft.items.find((item) => item.key === key);
       if (!currentItem) return;
       const allocationChanged =
         (patch.allocations !== undefined &&
@@ -173,22 +163,10 @@ export function usePurchaseItemRows({
         (Object.hasOwn(patch, "memberAllocations") &&
           JSON.stringify(patch.memberAllocations) !==
             JSON.stringify(currentItem.memberAllocations));
-      const snapshot = { items: current.items };
-      if (editingField) {
-        const before = currentItem[editingField] ?? "";
-        const after = patch[editingField] ?? "";
-        if (before === after) return;
-        recordFieldUndo(`item:${key}:${editingField}`, snapshot, before, after);
-      } else if (allocationChanged) {
-        recordAllocationUndo(key, snapshot);
-      } else if (
-        (patch.amount !== undefined && patch.amount !== currentItem.amount) ||
-        (patch.categoryId !== undefined && patch.categoryId !== currentItem.categoryId)
-      ) {
-        recordUndo(snapshot);
-      } else {
-        return;
-      }
+      const categoryChanged =
+        patch.categoryId !== undefined && patch.categoryId !== currentItem.categoryId;
+      if (allocationChanged) recordAllocationUndo(key, { items: draft.items });
+      else if (categoryChanged) recordUndo({ items: draft.items });
       markDirty();
       if (patch.amount !== undefined) {
         setCopiedPrices((current) => {
@@ -198,24 +176,12 @@ export function usePurchaseItemRows({
           return next;
         });
       }
-      update(
-        {
-          ...current,
-          items: current.items.map((item) => (item.key === key ? { ...item, ...patch } : item)),
-        },
-        Boolean(editingField),
-        Boolean(editingField),
-      );
+      update({
+        ...draftRef.current,
+        items: draft.items.map((item) => (item.key === key ? { ...item, ...patch } : item)),
+      });
     },
-    [
-      draftRef,
-      recordAllocationUndo,
-      recordFieldUndo,
-      recordUndo,
-      markDirty,
-      setCopiedPrices,
-      update,
-    ],
+    [draft.items, draftRef, recordAllocationUndo, recordUndo, markDirty, setCopiedPrices, update],
   );
 
   const removeItem = useCallback(

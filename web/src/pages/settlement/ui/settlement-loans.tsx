@@ -1,5 +1,5 @@
 import { ArrowLeftRight } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import {
   makeIdempotencyKey,
@@ -30,8 +30,7 @@ export function SettlementLoans({
   household,
   intentScope,
   refreshSignal,
-  pending: settlementPending,
-  recordLoanBlocked,
+  canRecordLoan,
   canManageRepayments,
   onRecordLoan,
   onPendingIntentChange,
@@ -41,8 +40,7 @@ export function SettlementLoans({
   household: Household;
   intentScope: SettlementIntentScope;
   refreshSignal: number;
-  pending: boolean;
-  recordLoanBlocked: string;
+  canRecordLoan: boolean;
   canManageRepayments: boolean;
   onRecordLoan: () => void;
   onPendingIntentChange: (pending: boolean) => void;
@@ -250,8 +248,6 @@ export function SettlementLoans({
   const memberName = (memberId: string, fallback: string) =>
     household.members.find((member) => member.id === memberId)?.displayName ?? fallback;
 
-  const recordLoanHintId = useId();
-
   // 貸付がなくても、2名以上の世帯なら「貸付を記録」から作成を始められるようにする。
   if (
     !loans.length &&
@@ -266,24 +262,18 @@ export function SettlementLoans({
   }
 
   return (
-    <section className="panel loan-panel" aria-labelledby="settlement-loan-title">
+    <section className="panel loan-panel">
       <div className="panel-heading">
-        <h2 id="settlement-loan-title">貸付残高</h2>
+        <h2>貸付残高</h2>
         <button
           className="button button-soft"
           type="button"
-          disabled={settlementPending || Boolean(recordLoanBlocked)}
-          aria-describedby={recordLoanBlocked ? recordLoanHintId : undefined}
+          disabled={!canRecordLoan}
           onClick={onRecordLoan}
         >
           貸付を記録
         </button>
       </div>
-      {recordLoanBlocked && (
-        <small id={recordLoanHintId} className="settlement-action-hint">
-          {recordLoanBlocked}
-        </small>
-      )}
       {error && !(selectedLoan || pendingIntent) && <InlineError message={error} />}
       {success && !(selectedLoan || pendingIntent) && (
         <output className="settlement-confirmation">{success}</output>
@@ -331,6 +321,8 @@ export function SettlementLoans({
         <EmptyState
           icon={<ArrowLeftRight aria-hidden="true" />}
           title="貸付はまだありません"
+          action="貸付を記録"
+          onClick={onRecordLoan}
           compact
         />
       )}

@@ -125,17 +125,15 @@
 }
 
 .spending-donut {
-  display: grid;
-  width: 100%;
-  min-inline-size: 0;
-  justify-items: center;
-  gap: 0.35rem;
+  position: relative;
+  width: clamp(10rem, 54vw, 15rem);
+  max-width: 100%;
+  aspect-ratio: 1;
 }
 
 .spending-donut svg {
   display: block;
-  width: clamp(10rem, 54vw, 15rem);
-  max-width: 100%;
+  width: 100%;
 }
 
 .spending-donut svg circle {
@@ -153,9 +151,12 @@
 }
 
 .spending-donut-total {
+  position: absolute;
+  inset: 21%;
   display: grid;
+  align-content: center;
   justify-items: center;
-  gap: 0.1rem;
+  gap: 0.15rem;
   text-align: center;
   pointer-events: none;
   font-variant-numeric: tabular-nums;
@@ -167,7 +168,7 @@
 }
 
 .spending-donut-total strong {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-size: clamp(1rem, 5vw, 1.5rem);
   line-height: 1.15;
 }
@@ -204,7 +205,6 @@
 .spending-legend-summary .spending-category {
   block-size: 100%;
   min-block-size: 0;
-  padding-block: 0.35rem;
 }
 
 .spending-legend-summary .spending-category-name {
@@ -231,7 +231,7 @@
 
 .spending-category {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) max-content auto;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto;
   min-height: 48px;
   align-items: center;
   gap: 0.45rem;
@@ -252,19 +252,24 @@
 
 .spending-category-values {
   display: grid;
-  grid-template-columns: max-content;
-  gap: 0.05rem;
-  justify-items: end;
-  line-height: 1.2;
+  min-width: 0;
+  max-inline-size: 8.5rem;
+  grid-template-columns: minmax(0, auto) auto;
+  gap: 0.12rem 0.4rem;
+  place-items: baseline end;
   font-variant-numeric: tabular-nums;
   text-align: end;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .spending-category-values span,
 .spending-category-values small {
   color: var(--muted);
   font-size: 0.75rem;
+}
+
+.spending-category-values small {
+  grid-column: 1 / -1;
 }
 
 .spending-swatch {
@@ -421,6 +426,10 @@
 
   .spending-totals {
     text-align: start;
+  }
+
+  .spending-category-values {
+    max-inline-size: 6.5rem;
   }
 }
 

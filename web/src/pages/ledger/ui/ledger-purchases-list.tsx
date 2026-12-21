@@ -9,6 +9,7 @@ import { errorMessage, formatTokyoDateTimeLocal, formatYen } from "../../../shar
 import { InlineError, useConfirm } from "../../../shared/ui";
 import { reviewPurchase } from "../api/review-purchase";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
+import { canSelectLedgerItems } from "../model/ledger-item-selection";
 import { purchaseSelectionAction, type LedgerSelectionProps } from "../model/ledger-selection-mode";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
 import { getRemainingRefundAmount } from "../model/purchase-correction";
@@ -479,17 +480,14 @@ export function LedgerPurchasesList({
               {!selectingPurchases &&
                 editing !== purchase.id &&
                 (selectingItems ||
-                  purchase.items.some(({ id }) => ledgerItemBulkEdit.selectionModes.has(id))) && (
+                  (canSelectLedgerItems(purchase) && purchase.items.length > 0)) && (
                   <LedgerSelectionControls
                     active={selectingItems}
                     count={ledgerItemBulkEdit.selectedCount}
                     unit="品目"
                     label="品目をまとめて選択"
                     range={selectionMode?.range ?? false}
-                    rangeAvailable={
-                      purchase.items.filter(({ id }) => ledgerItemBulkEdit.selectionModes.has(id))
-                        .length > 1
-                    }
+                    rangeAvailable={purchase.items.length > 1}
                     busy={bulkPending || purchaseBulkEdit.pending}
                     onToggle={() =>
                       onSelectionModeChange(
@@ -507,7 +505,7 @@ export function LedgerPurchasesList({
                     key={item.id}
                     data-selecting={selectingItems || undefined}
                   >
-                    {selectingItems && ledgerItemBulkEdit.selectionModes.has(item.id) && (
+                    {selectingItems && canSelectLedgerItems(purchase) && (
                       <label className="ledger-item-select-control">
                         <input
                           type="checkbox"

@@ -65,12 +65,6 @@ export type CorrectionPreview = z.infer<typeof preview>;
 
 export const CORRECTION_BATCH_LIMIT = 100;
 
-export class CorrectionPreviewConflict extends Error {
-  constructor() {
-    super("提案が更新されたか、確認の期限が切れました。変更内容を確認し直してください。");
-  }
-}
-
 async function request(
   path: "list" | "preview" | "apply" | "withdraw" | "draft-times",
   payload: unknown,
@@ -103,7 +97,9 @@ async function request(
       );
     }
     if (response.status === 409) {
-      throw new CorrectionPreviewConflict();
+      throw new Error(
+        "提案が更新されたか、確認の期限が切れました。変更内容を確認し直してください。",
+      );
     }
     if (response.status === 403) {
       throw new Error("ページを開き直してから再試行してください。");

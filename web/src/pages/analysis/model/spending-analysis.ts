@@ -102,7 +102,5 @@ const percent = new Intl.NumberFormat("ja-JP", { style: "percent", maximumFracti
 export function expenseShare(amount: number, total: number) {
   if (!total) return "—";
   const ratio = amount / total;
-  if (ratio > 0 && ratio < 0.001) return "0.1%未満";
-  if (amount < total && ratio > 0.999) return "99.9%超";
-  return percent.format(ratio);
+  return ratio > 0 && ratio < 0.001 ? "0.1%未満" : percent.format(ratio);
 }
