@@ -15,8 +15,12 @@ test("金額順に確定し、次の取引へ進んだあと元に戻せる", as
   );
   await page.getByRole("button", { name: "確定", exact: true }).click();
   await expect(page.getByRole("heading", { name: "駅前店" })).toBeFocused();
-  await page.getByText("確認を取り消す (1件)").click();
-  await page.getByRole("button", { name: "未確認に戻す" }).click();
+  const recovery = page.getByText("確認を取り消す (1件)", { exact: true });
+  expect((await recovery.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await recovery.click();
+  const restore = page.getByRole("button", { name: "未確認に戻す" });
+  await expect(restore).toHaveAccessibleDescription(/中央市場/);
+  await restore.click();
   await expect(first).toBeVisible();
 });
 
@@ -337,11 +341,17 @@ test("除外した明細は除外済みに残り、照合を解除した明細�
   await page.getByRole("button", { name: "照合済み", exact: true }).click();
   const matched = page.getByRole("region", { name: "照合済み" });
   await expect(matched.getByText("照合先: 会計の中央薬局")).toBeVisible();
-  await matched.getByRole("button", { name: "未照合に戻す" }).click();
+  const openUnlink = matched.getByRole("button", { name: "未照合に戻す" });
+  await openUnlink.click();
   const unlink = page.getByRole("alertdialog", { name: "この明細を未照合に戻しますか？" });
+  await page.keyboard.press("Escape");
+  await expect(unlink).toBeHidden();
+  await expect(openUnlink).toBeFocused();
+  await openUnlink.click();
   await unlink.getByRole("button", { name: "未照合に戻す" }).click();
   await expect(unlink).toBeHidden();
   await expect(matched.getByText("該当する明細がありません。")).toBeVisible();
+  await expect(matched).toBeFocused();
   await expect(matched.getByText("中央薬局", { exact: true })).toHaveCount(0);
 
   await unmatched.click();
