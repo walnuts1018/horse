@@ -335,6 +335,7 @@ function PurchaseCreatePageContent({
     input?.scrollIntoView({ block: "center" });
   }, [fieldError]);
   const [sharing, setSharing] = useState(false);
+  const [showShareReason, setShowShareReason] = useState(false);
   const shareDraft = async () => {
     if (!onShareDraft || sharing) return;
     setSharing(true);
@@ -435,23 +436,7 @@ function PurchaseCreatePageContent({
           </button>
           <h1>{sharedDraft ? "共有下書き" : "買い物を追加"}</h1>
         </div>
-        <div className={styles.headingActions}>
-          {!sharedDraft && onShareDraft && (
-            <button
-              type="button"
-              className="button button-soft"
-              aria-describedby={hasDraftContent ? undefined : "purchase-share-reason"}
-              disabled={sharing || !hasDraftContent}
-              onClick={() => void shareDraft()}
-            >
-              {sharing ? "共有中" : "共有する"}
-            </button>
-          )}
-          {!sharedDraft && onShareDraft && !hasDraftContent && (
-            <small id="purchase-share-reason">内容を入力すると共有できます。</small>
-          )}
-          {sharedSync?.status === "saving" && <output>同期中</output>}
-        </div>
+        {sharedSync?.status === "saving" && <output>同期中</output>}
       </div>
       {sharedSync?.status === "conflict" && sharedSync.serverDraft && (
         <section className={`panel ${styles.sharedConflict}`} aria-live="polite">
@@ -489,12 +474,6 @@ function PurchaseCreatePageContent({
           merchant={merchant}
           recentMerchants={recentMerchants}
           onMerchantChange={updateMerchant}
-        />
-        <PurchaseDuplicateCandidatesDialog
-          householdId={household.id}
-          date={allocationDate}
-          merchant={merchant}
-          amount={itemTotal >= 0 ? itemTotal : undefined}
         />
       </div>
       <PurchaseItemsComposer
@@ -679,6 +658,38 @@ function PurchaseCreatePageContent({
           </button>
         )}
       </PurchaseItemsComposer>
+      <div className={styles.secondaryActions}>
+        <PurchaseDuplicateCandidatesDialog
+          householdId={household.id}
+          date={allocationDate}
+          merchant={merchant}
+          amount={itemTotal >= 0 ? itemTotal : undefined}
+        />
+        {!sharedDraft && onShareDraft && (
+          <button
+            type="button"
+            className="button button-soft"
+            aria-disabled={!hasDraftContent || undefined}
+            aria-describedby={
+              !hasDraftContent && showShareReason ? "purchase-share-reason" : undefined
+            }
+            disabled={sharing}
+            onClick={() => {
+              if (!hasDraftContent) {
+                setShowShareReason(true);
+                return;
+              }
+              setShowShareReason(false);
+              void shareDraft();
+            }}
+          >
+            {sharing ? "共有中" : "共有する"}
+          </button>
+        )}
+        {!sharedDraft && onShareDraft && !hasDraftContent && showShareReason && (
+          <output id="purchase-share-reason">内容を入力すると共有できます。</output>
+        )}
+      </div>
       {householdOutbox.length > 0 && (
         <section className={`panel purchase-outbox ${styles.outbox}`}>
           <div className={`panel-heading ${styles.outboxHeading}`}>

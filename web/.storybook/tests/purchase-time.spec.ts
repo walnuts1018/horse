@@ -6,6 +6,9 @@ for (const clear of [false, true]) {
     async ({ page }) => {
       const story = encodeURIComponent("画面-買い物を追加--time-entry");
       await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+      const item = (await page.getByLabel("品名", { exact: true }).boundingBox())!;
+      const duplicates = (await page.getByRole("button", { name: "重複を確認" }).boundingBox())!;
+      expect(duplicates.y).toBeGreaterThanOrEqual(item.y + item.height);
       await page.getByRole("button", { name: /^購入日時/ }).click();
       const day = page.getByLabel("日付", { exact: true });
       const time = page.getByLabel("時刻（任意）", { exact: true });
