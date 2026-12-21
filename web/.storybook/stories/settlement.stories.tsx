@@ -29,7 +29,7 @@ const meta = {
   ],
   beforeEach: ({ parameters }) => {
     const graphql = Array.isArray(parameters.settlementBalances)
-      ? withBalances(parameters.settlementBalances)
+      ? withBalances(parameters.settlementBalances, parameters.pendingComparison === true)
       : householdGraphql;
     let rejectedRepaymentKey: string | undefined;
     const savedEventSource = globalThis.EventSource;
@@ -313,7 +313,7 @@ export const PastMonth: Story = {
   },
 };
 
-const withBalances = (amounts: readonly number[]) => ({
+const withBalances = (amounts: readonly number[], pendingComparison: boolean) => ({
   ...householdGraphql,
   SettlementQuery: (variables: Record<string, unknown>) => {
     const { settlement } = householdGraphql.SettlementQuery(variables);
@@ -332,10 +332,17 @@ const withBalances = (amounts: readonly number[]) => ({
           ...settlement.actuals,
           members,
           sharedCarryYen: members.reduce((sum, { netYen }) => sum + netYen, 0),
+          unknownPayerYen: pendingComparison ? 1_200 : 0,
         },
         lines,
         ...("pendingPreview" in settlement && {
-          pendingPreview: { lines, differences: [] },
+          pendingPreview: {
+            lines,
+            differences:
+              pendingComparison && members[1]
+                ? [{ memberId: members[1].memberId, amountDueDifferenceYen: 400 }]
+                : [],
+          },
         }),
       },
     };
@@ -369,6 +376,7 @@ export const Mixed: Story = {
 
 export const PendingPurchases: Story = {
   name: "未確認の差額",
+  parameters: { settlementBalances: [-200, 500], pendingComparison: true },
   globals: { viewport: { value: "mobile", isRotated: false } },
   play: async ({ canvas }) => {
     const link = await canvas.findByRole("link", { name: "確認待ちの会計を見る" });

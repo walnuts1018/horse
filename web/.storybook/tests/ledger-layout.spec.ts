@@ -42,7 +42,10 @@ test("会計を開閉しても合計と操作位置が動かず、負担の名�
   expect(await headingParts()).toEqual(collapsed);
 
   await page.getByRole("button", { name: "品目", exact: true }).click();
-  const itemButton = page.getByRole("button", { name: "牛乳の会計を開く" });
+  const itemButton = page
+    .locator(".ledger-item-row")
+    .filter({ hasText: "合成カフェ" })
+    .getByRole("button", { name: "牛乳の会計を開く" });
   await expect(itemButton).toBeVisible();
   const [item, amount, chevron] = await Promise.all([
     itemButton.locator("strong").boundingBox(),

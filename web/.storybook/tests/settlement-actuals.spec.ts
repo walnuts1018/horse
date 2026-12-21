@@ -40,6 +40,37 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   await expect(december.getByText("精算送金")).toBeVisible();
 });
 
+test("入金額と未確認分を比較でき、直接送金の残りの入金先も確認できる", async ({ page }) => {
+  await page.goto(
+    `/iframe.html?id=${encodeURIComponent("画面-精算--pending-purchases")}&viewMode=story`,
+  );
+  const outstanding = page.getByRole("region", { name: "現在の未精算額" });
+  const plan = outstanding.getByRole("list", { name: "共用口座への入金の目安" });
+  await expect(plan).toBeVisible({ timeout: 15_000 });
+  await expect(plan).toContainText("太郎が共用口座へ入金");
+  await expect(plan).toContainText(/確定分.*￥500/);
+  await expect(plan).toContainText(/未確認分を含む.*￥900/);
+  await expect(
+    outstanding.getByRole("link", { name: "支払い元が未確認の会計 精算対象外" }),
+  ).toHaveAttribute("href", expect.stringContaining("payerFilter=UNKNOWN"));
+  await expect(outstanding.getByText(/共用口座の不足/)).toBeVisible();
+  await expect(outstanding.getByRole("list", { name: "入金に代わる送金先と金額" })).toBeHidden();
+  await outstanding.getByText("個人へ直接送金する場合").click();
+  const alternate = outstanding.getByRole("list", { name: "入金に代わる送金先と金額" });
+  await expect(alternate.getByRole("listitem")).toHaveText([
+    "太郎から花子へ￥200",
+    "太郎から共用口座へ￥300",
+  ]);
+  await expect(outstanding.getByRole("listitem").filter({ hasText: "花子" })).toHaveCount(1);
+  await outstanding.getByText("負担より多く支払った額").click();
+  await expect(outstanding.getByRole("listitem").filter({ hasText: /^花子/ })).toContainText(
+    "￥200",
+  );
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(page.viewportSize()?.width ?? 320);
+});
+
 test("入出金の絞り込みを0件から解除でき、登録済みの条件はダイアログを閉じても残る", async ({
   page,
 }) => {
@@ -203,7 +234,9 @@ test("確定分の共用入金を記録し、失敗後もメモを保つ", async
     `/iframe.html?id=${encodeURIComponent("画面-精算--deposit-memo-retry")}&viewMode=story`,
   );
   const outstanding = page.getByRole("region", { name: "現在の未精算額" });
-  await expect(outstanding.getByText(/太郎が共用口座へ.*￥500/)).toBeVisible({
+  await expect(
+    outstanding.getByRole("listitem").filter({ hasText: "太郎が共用口座へ入金" }),
+  ).toContainText("￥500", {
     timeout: 15_000,
   });
   await outstanding.getByRole("button", { name: "太郎の入金を記録" }).click();
@@ -226,7 +259,7 @@ test("確定分の共用入金を記録し、失敗後もメモを保つ", async
   await queued.getByRole("button", { name: "入金を再試行" }).click();
   await expect(outstanding.getByText("確定分の入金は不要です。")).toBeVisible();
   await expect(outstanding.getByText("共用口座の残り（記録上）")).toBeVisible();
-  await outstanding.getByText("精算の内訳・別の送金方法").click();
+  await outstanding.getByText("負担より多く支払った額").click();
   await expect(outstanding.getByRole("listitem").filter({ hasText: "花子" })).toContainText(
     "￥500",
   );

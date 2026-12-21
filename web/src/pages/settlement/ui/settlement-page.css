@@ -52,7 +52,7 @@
 .settlement-deposit-plan {
   display: grid;
   gap: 0.25rem;
-  margin: 0.5rem 0 0.75rem;
+  margin: 0.75rem 0 0;
   padding: 0;
   list-style: none;
 }
@@ -60,58 +60,155 @@
 .settlement-deposit-plan li {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  padding-block: 0.625rem;
+  align-items: end;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding-block: 0.5rem;
 }
 
-.settlement-deposit-plan li + li,
-.settlement-credit-detail {
+.settlement-deposit-plan li + li {
   border-block-start: 1px solid var(--line);
 }
 
-.settlement-plan-amount {
-  margin: 0;
+.settlement-plan-deposit {
+  min-inline-size: 0;
+}
+
+.settlement-plan-title {
+  margin: 0 0 0.5rem;
+  color: var(--ink);
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: 650;
   overflow-wrap: anywhere;
 }
 
-.settlement-plan-amount b {
-  color: var(--accent-dark);
-  font-size: 1.25rem;
+.settlement-plan-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1.5rem;
+  margin: 0;
 }
 
-.settlement-plan-outlook {
+.settlement-plan-amounts dt {
   color: var(--muted);
-  font-size: 0.8125rem;
-  display: block;
-  margin-block-start: 0.15rem;
+  font-size: 0.75rem;
 }
 
-.settlement-deposit-plan button,
-.settlement-credit-detail summary {
+.settlement-plan-amounts dd {
+  margin: 0;
+  color: var(--accent-dark);
+  font-family: var(--font-amount);
+  font-size: clamp(1.5rem, 4.5vw, 2rem);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.settlement-plan-amounts .settlement-plan-outlook dd {
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.settlement-deposit-plan button {
   min-block-size: 44px;
 }
 
-.settlement-credit-detail {
-  margin-block-start: 0.75rem;
+.settlement-reference-amounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.25rem 1.25rem;
+  margin: 0.875rem 0 0;
+  padding: 0.25rem 0.875rem;
+  border-radius: 0.5rem;
+  background: var(--surface-tint);
+  font-size: 0.8125rem;
 }
 
-.settlement-credit-detail summary {
-  padding-block: 0.75rem;
+.settlement-reference-amounts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.625rem;
+  min-block-size: 44px;
+}
+
+.settlement-reference-amounts dt {
   color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.settlement-reference-amounts dt a {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-block-size: 44px;
+  color: var(--accent-dark);
+  text-decoration: none;
+}
+
+.settlement-reference-amounts dt a span {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.settlement-reference-amounts dt small {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.settlement-reference-amounts dd {
+  max-inline-size: min(10rem, 38vw);
+  margin: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.settlement-summary-details {
+  display: grid;
+  gap: 0;
+  margin-block-start: 0.875rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.settlement-summary-details details + details {
+  border-block-start: 1px solid var(--line);
+}
+
+.settlement-summary-details summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 44px;
+  color: var(--ink);
   font-size: 0.875rem;
   cursor: pointer;
+  list-style: none;
 }
 
-.settlement-unallocated {
-  width: fit-content;
-  border-radius: 0.25rem;
-  padding-inline: 0.25rem;
-  background: var(--warning-bg);
-  color: var(--ink);
-  font-weight: 600;
+.settlement-summary-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.settlement-summary-details details[open] > summary svg {
+  rotate: 180deg;
+}
+
+.settlement-summary-detail {
+  padding-block-end: 0.5rem;
+}
+
+.settlement-summary-detail p {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 
 .settlement-members,
@@ -853,16 +950,6 @@ details[open] > .settlement-disclosure-row > svg {
   font-size: 0.875rem;
 }
 
-.settlement-excluded dt small {
-  font-size: inherit;
-  font-weight: 400;
-  white-space: nowrap;
-}
-
-.settlement-excluded dt small::before {
-  content: " · ";
-}
-
 @media (width <= 26rem) {
   .settlement-activity-heading > .settlement-activity-controls {
     display: grid;
@@ -887,19 +974,4 @@ details[open] > .settlement-disclosure-row > svg {
     overflow-wrap: anywhere;
     white-space: normal;
   }
-}
-
-.settlement-credit-detail h3 {
-  margin: 0.5rem 0 0.2rem;
-  font-size: 0.875rem;
-}
-
-.settlement-credit-detail h3:first-of-type {
-  margin-block-start: 0;
-}
-
-.settlement-activity-end {
-  min-block-size: 1px;
-  color: var(--muted);
-  font-size: 0.875rem;
 }
