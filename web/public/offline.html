@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="horse-offline-generation" content="v12" />
+    <meta name="horse-offline-generation" content="v13" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f0f2f4" />
     <title>オフライン | horse</title>
@@ -100,6 +100,32 @@
         align-items: center;
         gap: 0.5rem;
       }
+      .offline-recovery {
+        gap: 0.5rem;
+        margin-block-start: 1rem;
+      }
+      .offline-recovery :is(a, button) {
+        box-sizing: border-box;
+        display: grid;
+        min-block-size: 3rem;
+        place-items: center;
+        margin: 0;
+        padding: 0.5rem 1rem;
+        text-align: center;
+      }
+      .offline-recovery #open-draft,
+      .offline-recovery:has(#open-draft:not([hidden])) #return-online[data-offline] {
+        background: #e6ebf1;
+        color: #1d3557;
+      }
+      .offline-recovery:has(#return-online[data-offline]) #open-draft {
+        background: #1d3557;
+        color: white;
+      }
+      .offline-recovery :is(a, button):focus-visible {
+        outline: 2px solid #1d3557;
+        outline-offset: 2px;
+      }
       #offline-status {
         min-height: 1.5rem;
       }
@@ -110,7 +136,6 @@
       <img src="/icons/horse-192.png" width="64" height="64" alt="" />
       <h1 id="offline-title">家計簿</h1>
       <p id="offline-message" role="status"></p>
-      <a id="open-draft" href="/" hidden>買い物を記録</a>
       <section id="offline-editor" hidden>
         <form id="draft-form" hidden>
           <label>店舗<input name="merchant" autocomplete="organization" /></label>
@@ -142,8 +167,9 @@
           </button>
         </div>
       </section>
-      <div class="offline-actions">
+      <div class="offline-actions offline-recovery">
         <button id="return-online" type="button" aria-describedby="offline-connection">再試行</button>
+        <a id="open-draft" href="/" hidden>買い物を記録</a>
         <span id="offline-connection" role="status" hidden></span>
       </div>
     </main>

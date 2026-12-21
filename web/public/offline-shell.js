@@ -1,4 +1,4 @@
-// horse-offline-generation: v12
+// horse-offline-generation: v13
 const scopeStorageKey = "horse:offline-draft-scope:v1";
 const databaseName = "horse-browser-data";
 const databaseVersion = 4;
@@ -328,6 +328,7 @@ function connectReturnLink() {
   const connection = document.querySelector("#offline-connection");
   retry.addEventListener("click", () => location.reload());
   const update = () => {
+    retry.toggleAttribute("data-offline", !navigator.onLine);
     retry.textContent = navigator.onLine ? "アプリに戻る" : "再試行";
     connection.textContent = navigator.onLine ? "オンラインに戻りました。" : "オフライン";
     connection.hidden = false;
