@@ -682,7 +682,8 @@ async function start() {
             );
             return false;
           }
-          lastSavedDraft = nextDraft;
+          // 保存後も画面では品目配列を編集するため、競合判定には編集前のコピーを保持する。
+          lastSavedDraft = structuredClone(nextDraft);
           return true;
         } finally {
           activeWrite = undefined;
