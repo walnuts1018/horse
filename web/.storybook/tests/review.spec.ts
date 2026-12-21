@@ -5,6 +5,11 @@ test("金額順に確定し、次の取引へ進んだあと元に戻せる", as
   const first = page.getByRole("heading", { name: "中央市場" });
   await expect(first).toBeVisible();
   await expect(page.getByRole("region", { name: "レシート・添付" })).toHaveCount(0);
+  const confirm = page.getByRole("button", { name: "確定", exact: true });
+  const batch = page.getByRole("button", { name: /件を一括確定/ });
+  const confirmBox = (await confirm.boundingBox())!;
+  const batchBox = (await batch.boundingBox())!;
+  expect(batchBox.y).toBeGreaterThanOrEqual(confirmBox.y + confirmBox.height);
   expect(await page.locator("html").evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()!.width,
   );
