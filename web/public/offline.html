@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="horse-offline-generation" content="v14" />
+    <meta name="horse-offline-generation" content="v15" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f5f6f7" />
     <title>オフライン | horse</title>
@@ -33,14 +33,25 @@
           padding: 1rem 0;
         }
       }
-      img {
-        width: 4rem;
-        height: 4rem;
-        border-radius: 1rem;
+      .offline-heading {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        margin-block-end: 1.25rem;
+      }
+      .offline-heading img {
+        flex: none;
+        inline-size: 2.75rem;
+        block-size: 2.75rem;
+        border-radius: 0.625rem;
       }
       h1 {
-        margin: 1rem 0 1.5rem;
+        margin: 0;
         font-size: 1.5rem;
+        overflow-wrap: anywhere;
+      }
+      #offline-message:empty {
+        display: none;
       }
       a {
         display: inline-block;
@@ -57,10 +68,83 @@
         display: grid;
         gap: 1rem;
       }
+      form {
+        gap: 0.75rem;
+      }
+      #draft-items:not(:empty) {
+        display: grid;
+        gap: 0.625rem;
+      }
+      #draft-items:empty {
+        display: none;
+      }
       fieldset {
-        padding: 1rem;
+        position: relative;
+        box-sizing: border-box;
+        min-inline-size: 0;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+        margin: 0;
+        gap: 0.625rem;
+        padding: 0.5rem 0.625rem 0.625rem;
         border: 1px solid #c5cec8;
-        border-radius: 0.75rem;
+        border-radius: 0.625rem;
+      }
+      legend {
+        padding-inline: 0.25rem;
+        color: #495663;
+        font-size: 0.875rem;
+      }
+      fieldset > label:first-of-type,
+      fieldset .offline-field-error {
+        grid-column: 1 / -1;
+      }
+      [data-remove-item] {
+        justify-self: end;
+        min-inline-size: 44px;
+        padding-inline: 0.5rem;
+        background: transparent;
+        color: #795043;
+        font-size: 0.875rem;
+      }
+      #add-item {
+        justify-self: start;
+      }
+      #offline-logout {
+        justify-self: start;
+        background: transparent;
+        color: #495663;
+        font-size: 0.875rem;
+      }
+      #draft-total {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding-block: 0.75rem 0.375rem;
+        border-block-start: 1px solid #c5cec8;
+      }
+      #draft-total-value {
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+      .draft-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: end;
+        gap: 0.5rem;
+      }
+      .draft-actions button:not([hidden]) {
+        flex: 1 1 auto;
+      }
+      @media (width >= 600px) {
+        fieldset {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 13rem) auto;
+          align-items: end;
+        }
+        fieldset > label:first-of-type {
+          grid-column: auto;
+        }
       }
       label,
       .offline-field {
@@ -151,14 +235,19 @@
         outline-offset: 2px;
       }
       #offline-status {
-        min-height: 1.5rem;
+        display: block;
+        min-block-size: 1.5rem;
+        color: #495663;
+        font-size: 0.875rem;
       }
     </style>
   </head>
   <body>
     <main>
-      <img src="/icons/horse-192.png" width="64" height="64" alt="" />
-      <h1 id="offline-title">家計簿</h1>
+      <header class="offline-heading">
+        <img src="/icons/horse-192.png" width="44" height="44" alt="" />
+        <h1 id="offline-title">家計簿</h1>
+      </header>
       <p id="offline-message" role="status"></p>
       <section id="offline-editor" hidden>
         <form id="draft-form" hidden>
@@ -168,7 +257,7 @@
             ><input name="includeTime" type="checkbox" />時刻を指定</label
           >
           <div id="draft-items"></div>
-          <label>品目<input name="itemName" /></label>
+          <label>品目名<input name="itemName" /></label>
           <label>金額<input name="itemAmount" inputmode="numeric" /></label>
           <button id="add-item" class="secondary" type="button">品目を追加</button>
           <div class="offline-field" id="payer-field" hidden>
@@ -179,8 +268,14 @@
             <label for="offline-payment-account">支払い元</label>
             <select id="offline-payment-account" name="paymentAccountId"></select>
           </div>
-          <button id="save-draft" class="secondary" type="submit">下書きを保存</button>
-          <button id="queue-purchase" type="submit" hidden>送信待ちに追加</button>
+          <div id="draft-total">
+            <span>合計</span>
+            <strong id="draft-total-value">—</strong>
+          </div>
+          <div class="draft-actions">
+            <button id="queue-purchase" type="submit" hidden>送信待ちに追加</button>
+            <button id="save-draft" class="secondary" type="submit">下書きを保存</button>
+          </div>
           <output id="offline-status" aria-live="polite"></output>
         </form>
         <output id="outbox-status" aria-live="polite"></output>

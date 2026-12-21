@@ -85,7 +85,7 @@ export function HomePage({
           className="home-metrics-error"
           message="今月の集計を取得できませんでした"
         >
-          <Suspense fallback={<HomeMetricsPlaceholder />}>
+          <Suspense fallback={<HomeMetricsPlaceholder currentMonth={currentMonth} />}>
             <HomeMetrics
               householdId={household.id}
               currentMonth={currentMonth}
@@ -111,15 +111,17 @@ export function HomePage({
   );
 }
 
-function HomeMetricsPlaceholder() {
+const spendingMonthLabel = (month: string) => `${Number(month.slice(5))}月の支出`;
+
+function HomeMetricsPlaceholder({ currentMonth }: { currentMonth: string }) {
   return (
     <output className="home-metrics-placeholder" aria-label="今月の集計を取得中">
       <span className="home-metric">
-        <span>未確認</span>
+        <span>{spendingMonthLabel(currentMonth)}</span>
         <strong>—</strong>
       </span>
-      <span className="home-metric">
-        <span>今月の支出</span>
+      <span className="home-metric home-review-metric">
+        <span>確認待ち</span>
         <strong>—</strong>
       </span>
     </output>
@@ -152,28 +154,35 @@ function HomeMetrics({
       .filter((entry) => entry.period === currentMonth)
       .map((entry) => entry.amountYen),
   );
+  const pendingCount = dashboard.pendingPurchases.totalCount;
   return (
     <>
-      <Link
-        className="home-metric"
-        to="/households/$householdId/review"
-        params={{ householdId }}
-        search={{ tab: "purchases" }}
-      >
-        <span>未確認</span>
-        <strong>{countFormat.format(dashboard.pendingPurchases.totalCount)}件</strong>
-        <ChevronRight size={16} aria-hidden="true" />
-      </Link>
       <Link
         className="home-metric"
         to="/households/$householdId/analysis"
         params={{ householdId }}
         search={{ month: currentMonth }}
       >
-        <span>今月の支出</span>
+        <span>{spendingMonthLabel(currentMonth)}</span>
         <strong>{formatYen(monthTotal)}</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </Link>
+      {pendingCount > 0 ? (
+        <Link
+          className="home-metric home-review-metric"
+          to="/households/$householdId/review"
+          params={{ householdId }}
+          search={{ tab: "purchases" }}
+        >
+          <span>確認待ち</span>
+          <strong>{countFormat.format(pendingCount)}件</strong>
+          <ChevronRight size={16} aria-hidden="true" />
+        </Link>
+      ) : (
+        <div className="home-metric home-review-metric">
+          <span>確認待ちなし</span>
+        </div>
+      )}
     </>
   );
 }
@@ -190,11 +199,11 @@ function RecentPurchases({
     <>
       <Link
         className="text-button home-recent-all"
-        aria-label="帳簿ですべて見る"
+        aria-label="帳簿へ"
         to="/households/$householdId/ledger"
         params={{ householdId }}
       >
-        すべて見る <ChevronRight size={15} aria-hidden="true" />
+        帳簿へ <ChevronRight size={15} aria-hidden="true" />
       </Link>
       <ul className="panel recent-panel">
         {purchases.slice(0, 8).map((purchase) => (
@@ -205,7 +214,7 @@ function RecentPurchases({
       </ul>
     </>
   ) : (
-    <p className="panel home-recent-status">買い物はまだありません</p>
+    <p className="home-recent-status">買い物はまだありません</p>
   );
 }
 
@@ -245,11 +254,7 @@ function PurchaseRow({
     .map((item) => item.name)
     .join("、");
   const extraItemCount = Math.max(0, remainingItems.length - 2);
-  const summary = [
-    merchant ? "" : "店名なし",
-    itemSummary,
-    extraItemCount > 0 ? `ほか${extraItemCount}品` : "",
-  ]
+  const summary = [itemSummary, extraItemCount > 0 ? `ほか${extraItemCount}品` : ""]
     .filter(Boolean)
     .join(" ");
   const occurredAt = new Date(purchase.occurredAt);
@@ -264,12 +269,12 @@ function PurchaseRow({
     >
       <div className="purchase-description">
         <b>{merchant || firstItem?.name || "買い物"}</b>
-        {purchase.reviewStatus === "PENDING" && <small className="purchase-state">未確認</small>}
         {summary && <span>{summary}</span>}
       </div>
       <div className="purchase-meta">
         <b>{formatYen(purchase.totalYen)}</b>
         <time dateTime={purchase.occurredAt}>{dateFormat.format(occurredAt)}</time>
+        {purchase.reviewStatus === "PENDING" && <small className="purchase-state">未確認</small>}
       </div>
     </Link>
   );

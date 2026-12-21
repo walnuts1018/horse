@@ -84,7 +84,7 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   const category = page.getByPlaceholder("カテゴリ名", { exact: true });
   await expect(category).toBeVisible();
 
-  const dock = page.getByRole("navigation", { name: "モバイルメニュー" });
+  const dock = page.getByRole("navigation", { name: "主な画面" });
   await expect(dock.getByRole("link")).toHaveText(["ホーム", "確認", "帳簿", "精算"]);
   await expect(dock.locator("[aria-current=page]")).toHaveCount(0);
   const dockPositions = await navPositions(dock);
@@ -365,7 +365,7 @@ test("招待への参加中は閉じたり二重送信したりできない", as
   await page.goto(`/households/${original}#invite=fixture-pending-invitation`);
   const invitation = page.getByRole("region", { name: "家計簿への招待" });
   const close = invitation.getByRole("button", { name: "閉じる" });
-  const accept = invitation.getByRole("button", { name: "招待を受け入れる" });
+  const accept = invitation.getByRole("button", { name: "参加する" });
   await accept.focus();
   await page.keyboard.press("Enter");
   await started.promise;

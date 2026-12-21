@@ -23,9 +23,9 @@ export function HorseSignIn({
         </div>
         <h1>Horse</h1>
         <a className="button button-primary button-wide" href={loginHref}>
-          ログイン <ChevronRight size={18} aria-hidden="true" />
+          {pendingInvitation ? "ログインして招待を確認" : "ログイン"}
+          <ChevronRight size={18} aria-hidden="true" />
         </a>
-        {pendingInvitation && <p>ログイン後に招待を確認できます</p>}
         {error && (
           <p className="inline-error" role="alert">
             {error}
@@ -78,6 +78,41 @@ export function HouseholdSelection({
       setPending(false);
     }
   };
+  const hasHouseholds = households.length > 0;
+  const creationForm = (
+    <form className={styles.creation} onSubmit={create} noValidate>
+      <div className={styles.formRow}>
+        <label htmlFor={nameId}>家計簿名</label>
+        <input
+          ref={inputRef}
+          id={nameId}
+          name="householdName"
+          autoComplete="off"
+          value={name}
+          onChange={(event) => {
+            setName(event.currentTarget.value);
+            setNameError("");
+            setCreationError("");
+          }}
+          aria-invalid={!!nameError}
+          aria-describedby={nameError ? `${nameId}-error` : undefined}
+          readOnly={pending}
+          required
+        />
+        <button className="button button-primary" type="submit" aria-disabled={pending}>
+          {pending ? "家計簿を作成中…" : "家計簿を作成"} <Plus size={16} aria-hidden="true" />
+        </button>
+      </div>
+      <div aria-live="polite">
+        {nameError && (
+          <p id={`${nameId}-error`} className="inline-error">
+            {nameError}
+          </p>
+        )}
+        {creationError && <p className="inline-error">{creationError}</p>}
+      </div>
+    </form>
+  );
   return (
     <section className="welcome-panel">
       <h1 className={styles.heading}>
@@ -109,42 +144,21 @@ export function HouseholdSelection({
           ))}
         </ul>
       )}
-      <form className={styles.creation} onSubmit={create} noValidate>
-        <div className={styles.formRow}>
-          <label htmlFor={nameId}>家計簿名</label>
-          <input
-            ref={inputRef}
-            id={nameId}
-            name="householdName"
-            autoComplete="off"
-            value={name}
-            onChange={(event) => {
-              setName(event.currentTarget.value);
-              setNameError("");
-              setCreationError("");
-            }}
-            aria-invalid={!!nameError}
-            aria-describedby={nameError ? `${nameId}-error` : undefined}
-            readOnly={pending}
-            required
-          />
-          <button
-            className={households.length > 0 ? "button button-outline" : "button button-primary"}
-            type="submit"
+      {hasHouseholds ? (
+        <details className={styles.createDisclosure}>
+          <summary
             aria-disabled={pending}
+            onClick={(event) => {
+              if (inFlight.current) event.preventDefault();
+            }}
           >
-            {pending ? "家計簿を作成中…" : "家計簿を作成"} <Plus size={16} aria-hidden="true" />
-          </button>
-        </div>
-        <div aria-live="polite">
-          {nameError && (
-            <p id={`${nameId}-error`} className="inline-error">
-              {nameError}
-            </p>
-          )}
-          {creationError && <p className="inline-error">{creationError}</p>}
-        </div>
-      </form>
+            家計簿を追加
+          </summary>
+          {creationForm}
+        </details>
+      ) : (
+        creationForm
+      )}
     </section>
   );
 }
