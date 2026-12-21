@@ -525,7 +525,11 @@ test("有効期間の変更は新しく発行する招待にだけ適用され�
 
   await create.click();
   await expiry.selectOption("30");
-  await expect(rows.first().locator("time")).toHaveAttribute("datetime", previousExpiry!);
+  const backgroundLinks = page.getByRole("region", {
+    name: "使える招待リンク",
+    includeHidden: true,
+  });
+  await expect(backgroundLinks.locator("time")).toHaveAttribute("datetime", previousExpiry!);
   await issue.click();
   await expect(rows).toHaveCount(2);
 
