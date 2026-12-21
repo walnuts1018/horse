@@ -49,10 +49,12 @@ function FilterStory({
   initialFilters,
   searchCommitDelay = 0,
   cancelFirstSearch = false,
+  showAppliedSearch = false,
 }: {
   initialFilters: LedgerSearch;
   searchCommitDelay?: number;
   cancelFirstSearch?: boolean;
+  showAppliedSearch?: boolean;
 }) {
   const [filters, setFilters] = useState(initialFilters);
   const [filtersReset, setFiltersReset] = useState(0);
@@ -85,7 +87,7 @@ function FilterStory({
           setFilters((current) => ({ ...current, recordMode: "purchases", viewMode }))
         }
       />
-      {(searchCommitDelay > 0 || cancelFirstSearch) && (
+      {(searchCommitDelay > 0 || cancelFirstSearch || showAppliedSearch) && (
         <output aria-label="適用した検索語">{filters.search}</output>
       )}
     </div>
@@ -103,6 +105,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Purchases: Story = {};
+
+export const ImeSearch: Story = { args: { showAppliedSearch: true } };
 
 export const DelayedSearch: Story = {
   args: { initialFilters: { ...defaultLedgerSearch, search: "米" }, searchCommitDelay: 150 },
