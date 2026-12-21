@@ -423,18 +423,20 @@ function ReviewRecovery({
   onMore?: () => void;
   loadingMore?: boolean;
 }) {
+  const rowId = useId();
   if (entries.length === 0 && !error && !onMore) return null;
   return (
-    <details>
+    <details className="review-recovery">
       <summary>{onMore ? title : `${title} (${entries.length}件)`}</summary>
       {entries.map((entry) => (
         <div key={recoveryKey(entry)} className="review-overview">
-          <span>
+          <span id={`${rowId}-${entry.purchase.id}`}>
             {entry.purchase.merchant || "店名なし"} · {formatYen(entry.purchase.totalYen)}
           </span>
           <button
             className="button button-soft"
             type="button"
+            aria-describedby={`${rowId}-${entry.purchase.id}`}
             disabled={disabled}
             onClick={() => void onRestore(entry)}
           >

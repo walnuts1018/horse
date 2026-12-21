@@ -326,7 +326,7 @@ test("除外した明細は除外済みに残り、照合を解除した明細�
   await exclusion.getByLabel("除外の理由").fill("購入対象外");
   await exclusion.getByRole("button", { name: "除外する", exact: true }).click();
   await expect(exclusion).toBeHidden();
-  await expect(page.getByText("一致候補がありません")).toBeVisible();
+  await expect(page.getByText("未照合の明細はありません")).toBeVisible();
   await page.getByRole("button", { name: "除外済み", exact: true }).click();
   const ignored = page.getByRole("region", { name: "除外済み" });
   await expect(ignored.getByText("駅前書店", { exact: true })).toBeVisible();
