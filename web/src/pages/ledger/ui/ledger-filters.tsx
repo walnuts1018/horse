@@ -101,7 +101,7 @@ export function LedgerFilters({
       (next ?? disclosureButton.current)?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [disclosureButton, filters]);
+  });
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filterEdits, setFilterEdits] = useState<Partial<LedgerSearch>>({});
@@ -692,7 +692,7 @@ export function LedgerFilters({
                   removed: label,
                   nearby: [
                     ...activeFilters.slice(index + 1),
-                    ...activeFilters.slice(0, index).reverse(),
+                    ...activeFilters.slice(0, index).toReversed(),
                   ].map((entry) => entry.label),
                 };
                 onFiltersChange(updates);
