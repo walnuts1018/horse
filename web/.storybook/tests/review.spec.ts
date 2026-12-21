@@ -4,6 +4,7 @@ test("金額順に確定し、次の取引へ進んだあと元に戻せる", as
   await page.goto("/iframe.html?id=" + encodeURIComponent("画面-確認--mobile") + "&viewMode=story");
   const first = page.getByRole("heading", { name: "中央市場" });
   await expect(first).toBeVisible();
+  await expect(page.getByRole("region", { name: "レシート・添付" })).toHaveCount(0);
   expect(await page.locator("html").evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()!.width,
   );

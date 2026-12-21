@@ -520,6 +520,8 @@ function PurchaseReviewCard({
     // 更新された添付一覧にメモがない場合も、編集中の文章は閉じるまで残す。
     displayedEvidence.splice(memoEditor.index, 0, ...memoEditor.entries);
   }
+  const showEvidence =
+    displayedEvidence.length > 0 || (purchase.hasEvidence && !attachments.isSuccess);
   const stale = conflict === purchase.revision;
   const decisionHintId = useId();
   const missingPayer = !canConfirmPurchase(purchase);
@@ -589,53 +591,52 @@ function PurchaseReviewCard({
   return (
     <>
       <div className="review-workbench">
-        <section className="review-section" aria-label="レシート・添付">
-          <h3>レシート・添付</h3>
-          {attachments.isError && <InlineError message="添付を取得できませんでした。" />}
-          {attachments.isError && (
-            <button
-              className="button button-soft"
-              type="button"
-              onClick={() => void attachments.refetch()}
-            >
-              再試行
-            </button>
-          )}
-          {purchase.hasEvidence && attachments.isPending && <output>読み込み中…</output>}
-          {(!purchase.hasEvidence || (attachments.isSuccess && !evidence.length)) && (
-            <p className="review-section-placeholder">添付なし</p>
-          )}
-          <ReviewEvidence
-            entries={displayedEvidence}
-            items={purchase.items}
-            memoActions={{
-              editingId: memoEditor?.id ?? null,
-              disabled: blocked || editing || submitting || stale,
-              onEditingChange: (id) => {
-                setMemoEditor(
-                  id === null
-                    ? null
-                    : {
-                        id,
-                        index: evidence.findIndex(({ documentId }) => documentId === id),
-                        entries: evidence.filter(({ documentId }) => documentId === id),
-                      },
-                );
-                reportDirty(id !== null);
-              },
-              onSaved: async (id, memo) => {
-                await queryClient.cancelQueries({ queryKey: evidenceKey, exact: true });
-                queryClient.setQueryData<readonly PurchaseEvidence[]>(evidenceKey, (current) =>
-                  current?.map((entry) => (entry.documentId === id ? { ...entry, memo } : entry)),
-                );
-              },
-              readLatest: async (id) => {
-                const result = await attachments.refetch({ throwOnError: true });
-                return result.data?.find(({ documentId }) => documentId === id)?.memo ?? null;
-              },
-            }}
-          />
-        </section>
+        {showEvidence && (
+          <section className="review-section" aria-label="レシート・添付">
+            <h3>レシート・添付</h3>
+            {attachments.isError && <InlineError message="添付を取得できませんでした。" />}
+            {attachments.isError && (
+              <button
+                className="button button-soft"
+                type="button"
+                onClick={() => void attachments.refetch()}
+              >
+                再試行
+              </button>
+            )}
+            {purchase.hasEvidence && attachments.isPending && <output>読み込み中…</output>}
+            <ReviewEvidence
+              entries={displayedEvidence}
+              items={purchase.items}
+              memoActions={{
+                editingId: memoEditor?.id ?? null,
+                disabled: blocked || editing || submitting || stale,
+                onEditingChange: (id) => {
+                  setMemoEditor(
+                    id === null
+                      ? null
+                      : {
+                          id,
+                          index: evidence.findIndex(({ documentId }) => documentId === id),
+                          entries: evidence.filter(({ documentId }) => documentId === id),
+                        },
+                  );
+                  reportDirty(id !== null);
+                },
+                onSaved: async (id, memo) => {
+                  await queryClient.cancelQueries({ queryKey: evidenceKey, exact: true });
+                  queryClient.setQueryData<readonly PurchaseEvidence[]>(evidenceKey, (current) =>
+                    current?.map((entry) => (entry.documentId === id ? { ...entry, memo } : entry)),
+                  );
+                },
+                readLatest: async (id) => {
+                  const result = await attachments.refetch({ throwOnError: true });
+                  return result.data?.find(({ documentId }) => documentId === id)?.memo ?? null;
+                },
+              }}
+            />
+          </section>
+        )}
         <section className="review-section" aria-label="取引の内容">
           <div className="review-section-heading">
             <h3>
