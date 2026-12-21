@@ -90,9 +90,7 @@ function McpConnectionDetails() {
   if (!url) {
     return (
       <div className="home-mcp-status">
-        <output>
-          {url === undefined ? "接続先を確認しています" : "MCP URLを取得できませんでした"}
-        </output>
+        <output>{url === undefined ? "接続先を取得中…" : "MCP URLを取得できませんでした"}</output>
         {(attempt > 0 || url === null) && (
           <button
             type="button"
@@ -115,15 +113,20 @@ function McpConnectionDetails() {
   return (
     <>
       <Dialog.Description className="confirm-dialog-description">
-        AIアプリの「MCPサーバーを追加」でURLを貼り付け、ZITADELでログインして接続を許可します。
+        AIアプリにMCPサーバーを追加し、ログインして連携を許可します。
       </Dialog.Description>
       <div className="home-mcp-copy">
         <label className="field">
           <span>MCP URL</span>
           <input ref={urlInput} type="text" value={url} readOnly />
         </label>
-        <button type="button" className="button button-soft" onClick={() => void copy(url)}>
-          <Copy size={15} aria-hidden="true" /> コピー
+        <button
+          type="button"
+          className="button button-soft"
+          aria-label="MCP URLをコピー"
+          onClick={() => void copy(url)}
+        >
+          <Copy size={17} aria-hidden="true" /> <span>コピー</span>
         </button>
       </div>
       <output className="home-mcp-feedback">{message}</output>

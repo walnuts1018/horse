@@ -40,21 +40,30 @@ test("オフラインで品目を訂正し、入力を失わず一度だけ送�
 
   await page.context().setOffline(true);
   await page.goto(`/households/${householdId}/new?offline=1`);
+  await page.getByRole("textbox", { name: "店舗", exact: true }).press("Enter");
+  await expect(page.locator("#offline-status")).toHaveText("保存しました");
+  await expect(page.getByRole("button", { name: "送信待ちに追加" })).toBeVisible();
   await page.getByRole("button", { name: "品目 1 を削除" }).focus();
   await page.keyboard.press("Enter");
-  const remaining = page.getByRole("textbox", { name: "商品名", exact: true });
+  const remaining = page
+    .locator("#draft-items")
+    .getByRole("textbox", { name: "品目名", exact: true });
   await expect(remaining).toBeFocused();
   await expect(remaining).toHaveValue("お茶");
 
-  await page.getByRole("textbox", { name: "品目", exact: true }).fill("りんご");
+  const total = page.locator("#draft-total-value");
+  await expect(total).toHaveText("150円");
+  await page.locator('[name="itemName"]').fill("りんご");
   await page.getByRole("button", { name: "品目を追加", exact: true }).click();
   const amount = page.locator('[name="itemAmount"]');
   await expect(amount).toBeFocused();
   await expect(amount).toHaveAttribute("aria-invalid", "true");
   await expect(remaining).toHaveCount(1);
+  await expect(total).toHaveText("—");
   await amount.fill("180");
   await amount.press("Enter");
   await expect(remaining).toHaveCount(2);
+  await expect(total).toHaveText("330円");
 
   await page.getByRole("button", { name: "送信待ちに追加" }).focus();
   await page.keyboard.press("Enter");

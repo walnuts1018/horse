@@ -295,8 +295,8 @@ export function App() {
   const compactSyncLabel = !outbox.online
     ? "オフライン"
     : failedOutboxCount > 0
-      ? "送信失敗"
-      : "送信待ち";
+      ? `送信失敗 ${failedOutboxCount}`
+      : `送信待ち ${pendingOutboxCount}`;
   const syncPillContent = (
     <>
       <SyncIcon size={16} aria-hidden="true" />
@@ -520,6 +520,9 @@ export function App() {
   );
 
   const hasPurchaseHeader = page === "new" || page === "draft";
+  const currentPageTitle = activeHousehold || hasPurchaseHeader ? pageTitle(page) : "家計簿";
+  const desktopContext =
+    page !== "home" && activeHousehold ? activeHousehold.name : currentPageTitle;
 
   return (
     <div className="app-shell">
@@ -548,10 +551,14 @@ export function App() {
             </button>
           )}
           <div className="crumb">
-            <b className={hasPurchaseHeader ? "topbar-purchase-desktop-title" : undefined}>
-              {pageTitle(page)}
+            <b className="topbar-desktop-context" title={desktopContext}>
+              {desktopContext}
             </b>
-            {hasPurchaseHeader && <h1 className="topbar-purchase-title">{pageTitle(page)}</h1>}
+            {hasPurchaseHeader ? (
+              <h1 className="topbar-purchase-title">{currentPageTitle}</h1>
+            ) : (
+              <b className="topbar-mobile-context">{currentPageTitle}</b>
+            )}
           </div>
           <div className="topbar-actions">
             {syncLabel &&
@@ -585,29 +592,26 @@ export function App() {
         )}
         {pendingInvitation && (
           <section className="invitation-prompt" aria-label="家計簿への招待">
-            <output>
-              {acceptingInvitation
-                ? "家計簿に参加中です。"
-                : "家計簿への招待が届いています。参加しますか？"}
-            </output>
+            <strong>家計簿への招待</strong>
             <button
               className="button button-primary"
               type="button"
               aria-disabled={acceptingInvitation}
               onClick={() => void acceptInvitation()}
             >
-              招待を受け入れる
+              {acceptingInvitation ? "参加中…" : "参加する"}
             </button>
             <button
-              className="text-button"
+              className="icon-button invitation-dismiss"
               type="button"
+              aria-label="閉じる"
               disabled={acceptingInvitation}
               onClick={() => {
                 dismissPendingInvitation();
                 focusMainContent();
               }}
             >
-              閉じる
+              <X size={18} aria-hidden="true" />
             </button>
           </section>
         )}
@@ -651,7 +655,7 @@ export function App() {
       </main>
       {notice && <Notice message={notice.message} kind={notice.kind} />}
       {isMobileViewport === true && (
-        <nav className="mobile-dock" aria-label="モバイルメニュー">
+        <nav className="mobile-dock" aria-label="主な画面">
           {activeHousehold &&
             householdId &&
             dockItems.map((item) => {
