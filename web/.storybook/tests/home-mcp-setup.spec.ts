@@ -49,7 +49,7 @@ test("異なる公開元を指すMCP URLは案内しない", async ({ page }) =>
   );
   await page.getByRole("button", { name: "AIアプリと連携" }).click();
   const popup = page.getByRole("dialog", { name: "AIアプリと連携" });
-  await expect(popup.getByRole("status")).toHaveText("MCP URLを取得できませんでした");
+  await expect(popup.getByRole("status")).toHaveText("接続先を取得できませんでした");
   await expect(popup.getByRole("textbox")).toHaveCount(0);
 });
 
@@ -70,7 +70,7 @@ test("接続先の取得とコピーが失敗したとき、その場で復帰�
   );
   await page.getByRole("button", { name: "AIアプリと連携" }).click();
   const popup = page.getByRole("dialog", { name: "AIアプリと連携" });
-  await expect(popup.getByRole("status")).toHaveText("MCP URLを取得できませんでした");
+  await expect(popup.getByRole("status")).toHaveText("接続先を取得できませんでした");
   metadataAvailable = true;
   await popup.getByRole("button", { name: "再試行" }).press("Enter");
   const url = popup.getByRole("textbox", { name: "MCP URL" });
