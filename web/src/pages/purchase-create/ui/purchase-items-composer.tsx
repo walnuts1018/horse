@@ -51,6 +51,8 @@ export function PurchaseItemsComposer({
   children: ReactNode;
   details: ReactNode;
 }) {
+  const hasAmounts =
+    value.items.length > 0 || (value.itemName.trim() !== "" && /^-?\d+$/.test(value.itemAmount));
   return (
     <>
       <section className={`panel item-entry-panel ${classNames.items}`}>
@@ -80,7 +82,7 @@ export function PurchaseItemsComposer({
       {details}
       <div className={`composer-bottom ${classNames.bottom}`}>
         <div className="total-label">
-          合計 <strong>{formatYen(itemTotal)}</strong>
+          合計 <strong>{hasAmounts ? formatYen(itemTotal) : "—"}</strong>
         </div>
         <div className="composer-actions">{children}</div>
       </div>

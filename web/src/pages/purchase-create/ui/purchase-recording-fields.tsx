@@ -41,6 +41,7 @@ export function MemberAllocationEditor({
   const mismatchId = useId();
   const editableAmounts = amounts.filter((_, index) => !itemOverrides?.[index]?.length);
   const editableTotal = editableAmounts.reduce((sum, amount) => sum + amount, 0);
+  const zeroAmounts = amounts.every((amount) => amount === 0);
   const shares = sumPurchaseMemberYen(amounts, effective, itemOverrides);
   const displayedShares = members.flatMap(({ id, displayName }) =>
     shares.has(id) ? [{ id, displayName, yen: formatYen(shares.get(id)) }] : [],
@@ -73,11 +74,11 @@ export function MemberAllocationEditor({
       <Popover.Trigger
         type="button"
         className={`allocation-chip ${styles.trigger}`}
-        aria-label={`${title} (${summary || defaultLabel})`}
+        aria-label={`${title} (${zeroAmounts ? defaultLabel : summary || defaultLabel})`}
         disabled={!members.length}
       >
         <span className={styles.summary}>
-          {displayedShares.length
+          {displayedShares.length && !zeroAmounts
             ? displayedShares.map(({ id, displayName, yen }) => (
                 <span className={styles.share} key={id}>
                   <span>{displayName}</span> <b>{yen}</b>

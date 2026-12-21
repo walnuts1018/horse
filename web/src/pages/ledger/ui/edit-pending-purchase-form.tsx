@@ -115,14 +115,18 @@ export function EditPendingPurchaseForm({
   household,
   purchase,
   linkedItems,
+  payerFirst = false,
   onDirty,
   onCancel,
+  onPendingChange,
   onSaved,
 }: {
   household: Household;
   purchase: Purchase;
   linkedItems: Set<string>;
+  payerFirst?: boolean;
   onDirty: () => void;
+  onPendingChange?: (pending: boolean) => void;
   onCancel: () => void;
   onSaved: () => Promise<void> | void;
 }) {
@@ -198,6 +202,7 @@ export function EditPendingPurchaseForm({
     }
     saving.current = true;
     setPending(true);
+    onPendingChange?.(true);
     try {
       await editPendingPurchase({ ...payload, idempotencyKey: lastAttempt.current.key });
       await onSaved();
@@ -206,11 +211,33 @@ export function EditPendingPurchaseForm({
     } finally {
       saving.current = false;
       setPending(false);
+      onPendingChange?.(false);
     }
   };
+  const payerField = (
+    <label>
+      支払元
+      <select
+        name="payer"
+        aria-label="支払元"
+        value={payerId}
+        onChange={(event) => setPayerId(event.currentTarget.value)}
+      >
+        <option value="">未確認</option>
+        {formerPayer && <option value={original.payerId}>登録時の支払者（退会済み）</option>}
+        {household.members.map((member) => (
+          <option key={member.id} value={member.id}>
+            {member.displayName}
+          </option>
+        ))}
+        <option value="shared">共用</option>
+      </select>
+    </label>
+  );
   return (
     <form className="panel ledger-evidence-panel" onSubmit={save} onInput={onDirty}>
       <div className="purchase-review-buttons">
+        {payerFirst && payerField}
         <label>
           店名
           <input
@@ -228,24 +255,15 @@ export function EditPendingPurchaseForm({
             onChange={(event) => setDay(event.currentTarget.value)}
           />
         </label>
-        <PurchaseTimeInput label="購入時刻（任意）" value={time} onChange={setTime} />
-        <label>
-          支払元
-          <select
-            aria-label="支払元"
-            value={payerId}
-            onChange={(event) => setPayerId(event.currentTarget.value)}
-          >
-            <option value="">未確認</option>
-            {formerPayer && <option value={original.payerId}>登録時の支払者（退会済み）</option>}
-            {household.members.map((member) => (
-              <option key={member.id} value={member.id}>
-                {member.displayName}
-              </option>
-            ))}
-            <option value="shared">共用</option>
-          </select>
-        </label>
+        <PurchaseTimeInput
+          label="購入時刻（任意）"
+          value={time}
+          onChange={(nextTime) => {
+            onDirty();
+            setTime(nextTime);
+          }}
+        />
+        {!payerFirst && payerField}
       </div>
       <div className="purchase-edit-items">
         {edits.map(({ row, burden }, index) => {
@@ -362,7 +380,7 @@ export function EditPendingPurchaseForm({
         })}
       </div>
       {error && <InlineError message={error} />}
-      <div className="purchase-review-buttons">
+      <div className="purchase-review-buttons review-edit-actions">
         <button
           className="button button-soft"
           type="button"

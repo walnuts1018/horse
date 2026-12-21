@@ -84,7 +84,7 @@ export function ReviewBatch({
   return (
     <div className="review-batch">
       <button
-        className="button button-soft"
+        className="text-button review-secondary-action"
         type="button"
         disabled={submitting || disabled || eligible.length < 2}
         onClick={() => void request()}
@@ -106,14 +106,14 @@ export function ReviewBatch({
               : ""
         }
         confirmLabel={submitting ? "保存中…" : "確定する"}
-        cancelLabel="戻る"
+        cancelLabel="キャンセル"
         confirmDisabled={Boolean(stale) || disabled || submitting || !impact}
         cancelDisabled={submitting}
         onConfirm={() => void apply()}
       >
         {impact && (
           <>
-            <h3>現在の未精算額</h3>
+            <h3>確定前 → 確定後</h3>
             <dl>
               {impact.lines.map(({ memberId, beforeYen, afterYen }) => (
                 <div key={memberId}>

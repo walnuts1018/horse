@@ -1,4 +1,6 @@
+import { Menu } from "@base-ui/react/menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Ellipsis, Pencil, X } from "lucide-react";
 import {
   startTransition,
   useEffect,
@@ -18,7 +20,7 @@ import {
   type PurchaseEvidence,
 } from "../../../shared/api";
 import { errorMessage, formatYen } from "../../../shared/lib";
-import { ConfirmDialog, InlineError } from "../../../shared/ui";
+import { ConfirmDialog, EditSurface, InlineError } from "../../../shared/ui";
 import {
   canConfirmPurchase,
   isLocallyHandled,
@@ -45,7 +47,9 @@ type EditorOptions = {
   onDirty: () => void;
   onCancel: () => void;
   onSaved: () => void;
+  onPendingChange?: (pending: boolean) => void;
   linkedItems: Set<string>;
+  payerFirst?: boolean;
 };
 export function ReviewPage({ children, tabs }: { children: ReactNode; tabs: ReactNode }) {
   return (
@@ -183,6 +187,7 @@ export function PurchaseReviewQueueView({
   const [handled, setHandled] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [notice, setNotice] = useState("");
   const [undo, setUndo] = useState<UndoReceipt[]>([]);
+  const [lastUndo, setLastUndo] = useState<string>();
   const [restored, setRestored] = useState<ReadonlySet<string>>(new Set());
   const restorationKeys = useRef(new Map<string, string>());
   const [undoBusy, setUndoBusy] = useState(false);
@@ -239,6 +244,11 @@ export function PurchaseReviewQueueView({
       return revisions;
     });
     const ids = new Set(rows.map(({ id }) => id));
+    setLastUndo(
+      decision !== "DELETE" && rows.length === 1 && rows[0]?.status === "DRAFT"
+        ? rows[0].id
+        : undefined,
+    );
     setUndo((current) => [
       ...(decision === "DELETE"
         ? []
@@ -271,6 +281,8 @@ export function PurchaseReviewQueueView({
       setRestored((current) => new Set([...current, key]));
       restorationKeys.current.delete(key);
       setNotice("未確認に戻しました");
+      setLastUndo(undefined);
+      setFocusRequest((current) => current + 1);
       refresh();
     } catch (error) {
       if (error instanceof MutationUserError && error.code === "CONFLICT") {
@@ -303,13 +315,25 @@ export function PurchaseReviewQueueView({
           </button>
         </div>
       )}
-      {notice && <output aria-live="polite">{notice}</output>}
-      <ReviewRecovery
-        title="確認を取り消す"
-        entries={visibleUndo}
-        disabled={undoBusy || queueBusy || dirty}
-        onRestore={reopen}
-      />
+      {notice && (
+        <div className="review-feedback">
+          <output aria-live="polite">{notice}</output>
+          {visibleUndo
+            .filter(({ purchase }) => purchase.id === lastUndo)
+            .map((receipt) => (
+              <button
+                className="text-button"
+                key={recoveryKey(receipt)}
+                type="button"
+                aria-label={`${receipt.purchase.merchant || "店名なし"}の取引を未確認に戻す`}
+                disabled={undoBusy || queueBusy || dirty}
+                onClick={() => void reopen(receipt)}
+              >
+                元に戻す
+              </button>
+            ))}
+        </div>
+      )}
       {active && <output className="review-queue-state">未確認 {remaining}件</output>}
       {!active ? (
         <h2 ref={heading} tabIndex={-1}>
@@ -320,53 +344,69 @@ export function PurchaseReviewQueueView({
               : "未確認の取引はありません"}
         </h2>
       ) : (
-        <>
-          <article className="review-card panel" aria-labelledby={transactionTitleId}>
-            <header className="review-card-heading">
-              <div>
-                <h2 id={transactionTitleId} ref={heading} tabIndex={-1}>
-                  {active.merchant || "店名なし"}
-                </h2>
-                <p>{purchaseOccurredAtLabel(active.occurredAt, active.datePrecision)}</p>
-              </div>
-              <strong className="review-card-amount">{formatYen(active.totalYen)}</strong>
-            </header>
-            <PurchaseReviewCard
-              key={active.id}
-              household={household}
-              purchase={active}
-              readAttachments={readAttachments}
-              renderEditor={renderEditor}
-              review={review}
-              dirty={dirty}
-              reportDirty={(value) => {
-                if (value) setReviewed(active);
-                reportDirty(value);
-              }}
-              blocked={undoBusy || awaitingSave || (dirty && !selected)}
-              reportBusy={setQueueBusy}
-              onSaved={() => {
-                setReviewed(active);
-                setAwaitingRevision({ id: active.id, revision: active.revision });
-                reportDirty(false);
-                refresh();
-              }}
-              onConflict={refresh}
-              onDecision={(decision) =>
-                markHandled(
-                  [active],
-                  {
-                    CONFIRM: "確定しました",
-                    REJECT: "却下しました",
-                    DELETE: "削除しました",
-                  }[decision],
-                  decision,
-                )
-              }
-            />
-          </article>
-        </>
+        <article className="review-card panel" aria-labelledby={transactionTitleId}>
+          <header className="review-card-heading">
+            <div>
+              <h2 id={transactionTitleId} ref={heading} tabIndex={-1}>
+                {active.merchant || "店名なし"}
+              </h2>
+              <p>{purchaseOccurredAtLabel(active.occurredAt, active.datePrecision)}</p>
+            </div>
+            <strong className="review-card-amount">{formatYen(active.totalYen)}</strong>
+          </header>
+          <PurchaseReviewCard
+            key={active.id}
+            household={household}
+            purchase={active}
+            readAttachments={readAttachments}
+            renderEditor={renderEditor}
+            review={review}
+            dirty={dirty}
+            reportDirty={(value) => {
+              if (value) setReviewed(active);
+              reportDirty(value);
+            }}
+            blocked={undoBusy || awaitingSave || (dirty && !selected)}
+            reportBusy={setQueueBusy}
+            onSaved={() => {
+              setReviewed(active);
+              setAwaitingRevision({ id: active.id, revision: active.revision });
+              reportDirty(false);
+              refresh();
+            }}
+            onConflict={refresh}
+            onDecision={(decision) =>
+              markHandled(
+                [active],
+                {
+                  CONFIRM: "確定しました",
+                  REJECT: "却下しました",
+                  DELETE: "削除しました",
+                }[decision],
+                decision,
+              )
+            }
+          />
+        </article>
       )}
+      {active && (
+        <div className="review-queue-tools">
+          <ReviewBatch
+            household={household}
+            purchases={pending}
+            disabled={Boolean(refreshError) || dirty || undoBusy || queueBusy || awaitingSave}
+            onConflict={refresh}
+            onApplied={(rows) => markHandled(rows, `${rows.length}件を確定しました`)}
+          />
+          <ReviewImpactDialog householdId={household.id} />
+        </div>
+      )}
+      <ReviewRecovery
+        title="確認履歴"
+        entries={visibleUndo.filter(({ purchase }) => purchase.id !== lastUndo)}
+        disabled={undoBusy || queueBusy || dirty}
+        onRestore={reopen}
+      />
       <ReviewRecovery
         title="削除済み"
         entries={deleted
@@ -384,18 +424,6 @@ export function PurchaseReviewQueueView({
         onMore={deletedHasNext ? deletedLoadMore : undefined}
         loadingMore={deletedLoadingMore}
       />
-      <div className="review-queue-state">
-        <ReviewImpactDialog householdId={household.id} />
-        {active && (
-          <ReviewBatch
-            household={household}
-            purchases={pending}
-            disabled={Boolean(refreshError) || dirty || undoBusy || queueBusy || awaitingSave}
-            onConflict={refresh}
-            onApplied={(rows) => markHandled(rows, `${rows.length}件を確定しました`)}
-          />
-        )}
-      </div>
     </>
   );
 }
@@ -432,6 +460,9 @@ function ReviewRecovery({
         <div key={recoveryKey(entry)} className="review-overview">
           <span id={`${rowId}-${entry.purchase.id}`}>
             {entry.purchase.merchant || "店名なし"} · {formatYen(entry.purchase.totalYen)}
+            <small>
+              {purchaseOccurredAtLabel(entry.purchase.occurredAt, entry.purchase.datePrecision)}
+            </small>
           </span>
           <button
             className="button button-soft"
@@ -496,6 +527,13 @@ function PurchaseReviewCard({
 }) {
   const [dialog, setDialog] = useState<Decision | null>(null);
   const [editing, setEditing] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [discardEdit, setDiscardEdit] = useState(false);
+  const [editPayerFirst, setEditPayerFirst] = useState(false);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const decisionTrigger = useRef<HTMLButtonElement>(null);
+  const openEditors = useRef<HTMLDivElement>(null);
+  const editorTitle = useRef<HTMLHeadingElement>(null);
   const [memoEditor, setMemoEditor] = useState<{
     id: string;
     index: number;
@@ -525,23 +563,25 @@ function PurchaseReviewCard({
   const showEvidence =
     displayedEvidence.length > 0 || (purchase.hasEvidence && !attachments.isSuccess);
   const stale = conflict === purchase.revision;
-  const decisionHintId = useId();
   const missingPayer = !canConfirmPurchase(purchase);
   const editAvailable = Boolean(purchase.payer) || (purchase.status === "DRAFT" && missingPayer);
-  const decisionHint =
-    !submitting && !stale && !error
-      ? memoEditor
-        ? "メモを保存するか、編集を取り消してください。"
-        : editing || dirty
-          ? "編集を保存するか、取り消してください。"
-          : blocked
-            ? "取引を更新しています…"
-            : missingPayer && editAvailable
-              ? "編集から支払元を選ぶと確定できます。"
-              : missingPayer
-                ? "支払元が未確認のため、確定できません。"
-                : ""
-      : "";
+  const attachmentsPending = purchase.hasEvidence && !attachments.isSuccess;
+  const editDisabled = submitting || memoEditor !== null || stale || blocked || attachmentsPending;
+  const decisionDisabled = blocked || submitting || stale;
+  const startEditing = (payerFirst: boolean) => {
+    setEditPayerFirst(payerFirst);
+    setEditing(true);
+  };
+  const closeEditor = () => {
+    setDiscardEdit(false);
+    reportDirty(false);
+    setEditing(false);
+  };
+  const requestEditorClose = () => {
+    if (editSaving) return;
+    if (dirty) setDiscardEdit(true);
+    else closeEditor();
+  };
   const submit = async (decision: Decision) => {
     if (
       busy.current ||
@@ -642,99 +682,161 @@ function PurchaseReviewCard({
         <section className="review-section" aria-label="取引の内容">
           <div className="review-section-heading">
             <h3>
-              <span>支払元</span> {payerLabel || "未確認"}
+              <span>支払い元</span> {payerLabel || "未確認"}
             </h3>
-            {editAvailable && !editing && (
+            {editAvailable && !missingPayer && (
               <button
-                className="button button-soft"
+                ref={editTrigger}
+                className="button icon-button review-edit-trigger"
                 type="button"
-                disabled={
-                  submitting ||
-                  memoEditor !== null ||
-                  stale ||
-                  blocked ||
-                  (purchase.hasEvidence && !attachments.isSuccess)
-                }
-                onClick={() => setEditing(true)}
+                aria-label="会計を編集"
+                title="会計を編集"
+                disabled={editDisabled}
+                onClick={() => startEditing(false)}
               >
-                {purchase.hasEvidence && attachments.isPending ? "添付を読み込み中…" : "編集"}
+                <Pencil size={17} aria-hidden />
               </button>
             )}
           </div>
-          {editing ? (
-            renderEditor({
-              purchase,
-              linkedItems,
-              onDirty: () => reportDirty(true),
-              onCancel: () => {
-                reportDirty(false);
-                setEditing(false);
-              },
-              onSaved: () => {
-                onSaved();
-                setEditing(false);
-              },
-            })
-          ) : (
-            <ul className="review-allocation">
-              {purchase.items.map((item) => (
-                <li key={item.id}>
-                  <div className="review-item-line">
-                    <strong>{item.name}</strong>
-                    <span>{formatYen(item.amountYen)}</span>
-                  </div>
-                  <div className="review-item-members">
-                    {(item.memberAllocations ?? []).map(({ memberId, amountYen }) => (
-                      <span key={memberId}>
-                        {household.members.find(({ id }) => id === memberId)?.displayName ??
-                          "退会済み"}{" "}
-                        {formatYen(amountYen)}
-                      </span>
-                    ))}
-                  </div>
-                </li>
-              ))}
-            </ul>
+          <ul className="review-allocation">
+            {purchase.items.map((item) => (
+              <li key={item.id}>
+                <div className="review-item-line">
+                  <strong>{item.name}</strong>
+                  <span>{formatYen(item.amountYen)}</span>
+                </div>
+                <div className="review-item-members">
+                  {item.amountYen !== 0 && !item.memberAllocations?.length && (
+                    <span className="review-missing">負担未設定</span>
+                  )}
+                  {(item.memberAllocations ?? []).map(({ memberId, amountYen }) => (
+                    <span key={memberId}>
+                      {household.members.find(({ id }) => id === memberId)?.displayName ??
+                        "退会済み"}{" "}
+                      {formatYen(amountYen)}
+                    </span>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+      {memoEditor === null && (
+        <footer className="review-decision">
+          {error && <InlineError message={error} />}
+          {blocked && !error && <output>取引を更新中…</output>}
+          {missingPayer && !editAvailable && !blocked && (
+            <p className="review-missing">支払い元が未確認です</p>
           )}
-          <footer className="review-decision">
-            {error && <InlineError message={error} />}
-            {decisionHint && (
-              <p id={decisionHintId} className="review-section-placeholder">
-                {decisionHint}
-              </p>
-            )}
-            <div className="review-actions">
-              <button
-                className="button button-soft"
+          <div className="review-actions">
+            <Menu.Root>
+              <Menu.Trigger
+                ref={decisionTrigger}
+                className="button icon-button"
                 type="button"
-                disabled={blocked || submitting || editing || dirty || stale}
-                onClick={() => setDialog("REJECT")}
+                aria-label="確認のその他の操作"
+                title="確認のその他の操作"
+                disabled={decisionDisabled || dirty}
               >
-                却下
+                <Ellipsis size={20} aria-hidden />
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner className="floating-positioner" align="start" sideOffset={6}>
+                  <Menu.Popup className="household-menu review-decision-menu">
+                    <Menu.Item onClick={() => setDialog("REJECT")}>却下</Menu.Item>
+                    {purchase.status === "DRAFT" && (
+                      <Menu.Item onClick={() => setDialog("DELETE")}>削除</Menu.Item>
+                    )}
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+            {missingPayer && editAvailable ? (
+              <button
+                ref={editTrigger}
+                className="button button-primary"
+                type="button"
+                disabled={editDisabled}
+                onClick={() => startEditing(true)}
+              >
+                {attachmentsPending ? "添付を取得中…" : "支払い元を選ぶ"}
               </button>
-              {purchase.status === "DRAFT" && (
-                <button
-                  className="button button-soft"
-                  type="button"
-                  disabled={blocked || submitting || editing || dirty || stale}
-                  onClick={() => setDialog("DELETE")}
-                >
-                  削除
-                </button>
-              )}
+            ) : (
               <button
                 className="button button-primary"
                 type="button"
-                aria-describedby={decisionHint ? decisionHintId : undefined}
-                disabled={blocked || submitting || editing || dirty || stale || missingPayer}
+                disabled={decisionDisabled || dirty || missingPayer}
                 onClick={() => void submit("CONFIRM")}
               >
                 {submitting ? "保存中…" : "確定"}
               </button>
+            )}
+          </div>
+        </footer>
+      )}
+      <EditSurface.Root
+        open={editing}
+        disablePointerDismissal={editSaving || dirty}
+        onOpenChange={(open, event) => {
+          if (open) return;
+          if (editSaving || dirty) event.cancel();
+          requestEditorClose();
+        }}
+      >
+        <EditSurface.Portal>
+          <EditSurface.Backdrop className="dialog-backdrop" />
+          <EditSurface.Popup
+            className="review-edit-popup"
+            initialFocus={(method) =>
+              editPayerFirst && method === "keyboard"
+                ? (openEditors.current?.querySelector<HTMLSelectElement>('select[name="payer"]') ??
+                  editorTitle.current)
+                : editorTitle.current
+            }
+            finalFocus={() => editTrigger.current}
+          >
+            <header className="dialog-header">
+              <EditSurface.Title ref={editorTitle} tabIndex={-1}>
+                {editPayerFirst ? "支払い元を選ぶ" : "会計を編集"}
+              </EditSurface.Title>
+              <EditSurface.Close
+                className="button icon-button"
+                aria-label="閉じる"
+                disabled={editSaving}
+              >
+                <X size={18} aria-hidden />
+              </EditSurface.Close>
+            </header>
+            <div ref={openEditors} className="review-edit-form">
+              {renderEditor({
+                purchase,
+                linkedItems,
+                payerFirst: editPayerFirst,
+                onDirty: () => reportDirty(true),
+                onCancel: requestEditorClose,
+                onPendingChange: setEditSaving,
+                onSaved: () => {
+                  onSaved();
+                  closeEditor();
+                },
+              })}
             </div>
-          </footer>
-        </section>
-      </div>
+            <ConfirmDialog
+              open={discardEdit}
+              onOpenChange={(open) => {
+                if (!open) setDiscardEdit(false);
+              }}
+              title="編集内容を破棄しますか？"
+              description=""
+              cancelLabel="編集を続ける"
+              confirmLabel="破棄する"
+              tone="danger"
+              onConfirm={closeEditor}
+            />
+          </EditSurface.Popup>
+        </EditSurface.Portal>
+      </EditSurface.Root>
       <ConfirmDialog
         open={dialog !== null}
         onOpenChange={(open) => {
@@ -742,7 +844,8 @@ function PurchaseReviewCard({
         }}
         title={dialog === "DELETE" ? "この取引を削除しますか？" : "この取引を却下しますか？"}
         description={purchase.status === "DRAFT" ? "" : "この画面から元に戻せません。"}
-        cancelLabel="戻る"
+        cancelLabel="キャンセル"
+        finalFocus={() => decisionTrigger.current}
         confirmLabel={dialog === "DELETE" ? "削除する" : "却下する"}
         tone="danger"
         confirmDisabled={blocked || submitting || editing || dirty || stale}

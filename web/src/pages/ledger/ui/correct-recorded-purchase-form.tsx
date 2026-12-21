@@ -1,4 +1,3 @@
-import { Dialog } from "@base-ui/react/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -12,7 +11,7 @@ import {
 } from "../../../entities/purchase";
 import { makeIdempotencyKey, type Household, type Purchase } from "../../../shared/api";
 import { errorMessage, formatYen, MAX_YEN } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
+import { EditSurface as Dialog, InlineError } from "../../../shared/ui";
 import {
   correctRecordedPurchase,
   createCorrectionDraft,
@@ -316,8 +315,9 @@ export function CorrectRecordedPurchaseForm({
     <Dialog.Root
       open={open}
       disablePointerDismissal={pending || !clean}
-      onOpenChange={(next) => {
+      onOpenChange={(next, event) => {
         if (!next) {
+          if (pending || !clean || discard || confirmation || detailConfirmation) event.cancel();
           requestClose();
           return;
         }
