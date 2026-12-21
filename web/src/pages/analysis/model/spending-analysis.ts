@@ -1,3 +1,5 @@
+import { categoryColors } from "../../../shared/api";
+
 export type SpendingRow = {
   period: string;
   categoryId: string | null | undefined;
@@ -72,6 +74,7 @@ export function spendingSeries(
   months: readonly string[],
   rows: readonly SpendingRow[],
   colors: Readonly<Record<string, number>> = {},
+  knownCategoryIds: readonly string[] = [],
 ) {
   const byMonth = new Map(months.map((month) => [month, new Map<string, SpendingRow>()]));
   const categoryTotals = new Map<string, number>();
@@ -86,11 +89,25 @@ export function spendingSeries(
   const keysBySize = Array.from(categoryTotals.entries());
   keysBySize.sort(([a, av], [b, bv]) => bv - av || a.localeCompare(b));
   const categoryOrder = new Map(keysBySize.map(([key], index) => [key, index]));
+  const stableColorOrder = new Map(
+    knownCategoryIds
+      .toSorted((left, right) => left.localeCompare(right))
+      .map((id, index) => [id, index]),
+  );
+  const defaultColor = (key: string) => {
+    const position = stableColorOrder.get(key);
+    if (position !== undefined) return position % categoryColors.length;
+    const code = Array.from(key).reduce(
+      (index, char) => (index * 31 + (char.codePointAt(0) ?? 0)) % categoryColors.length,
+      0,
+    );
+    return code;
+  };
   return Array.from(byMonth, ([month, entries]) => {
     const categories: SpendingCategory[] = Array.from(entries, ([key, row]) => ({
       ...row,
       key,
-      color: colors[key] ?? (categoryOrder.get(key) ?? 0) % 6,
+      color: colors[key] ?? defaultColor(key),
     }));
     categories.sort((a, b) => (categoryOrder.get(a.key) ?? 0) - (categoryOrder.get(b.key) ?? 0));
     return { month, categories, ...categories.reduce(add, zero) };

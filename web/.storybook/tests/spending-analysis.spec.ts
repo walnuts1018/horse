@@ -9,6 +9,7 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
   );
   const food = page.getByRole("link", { name: /^食費/ });
   await expect(food).toContainText("75%");
+  await expect(food).toContainText("マイナス");
   await expect(food).toHaveAttribute(
     "href",
     /fromMonth=2027-01.*categoryFilter=food.*spendingScope=CONFIRMED/,
@@ -57,4 +58,12 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
   await expect(refund).not.toContainText("—");
   await page.getByRole("button", { name: "翌月", exact: true }).click();
   await expect(page.getByText("2027年1月", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "表示する月を選ぶ（2027年1月）" }).click();
+  const picker = page.getByRole("dialog", { name: "表示する月を選ぶ" });
+  await picker.getByRole("textbox", { name: "年" }).fill("２０２６");
+  await picker.getByRole("combobox", { name: "月" }).selectOption("12");
+  await picker.getByRole("button", { name: "表示", exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(page.getByRole("button", { name: "表示する月を選ぶ（2026年12月）" })).toBeFocused();
 });

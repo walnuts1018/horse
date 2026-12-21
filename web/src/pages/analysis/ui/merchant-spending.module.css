@@ -1,4 +1,6 @@
 .panel > summary {
+  min-block-size: 44px;
+  align-content: center;
   font-weight: 700;
   cursor: pointer;
 }

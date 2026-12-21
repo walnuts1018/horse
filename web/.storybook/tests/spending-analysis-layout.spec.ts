@@ -60,6 +60,7 @@ test("凡例の件数が変わってもグラフが移動しない", async ({ pa
   await page.keyboard.press("Escape");
   await selectPrevious.click();
   await expect(page.getByText("この月の支出はありません")).toBeVisible();
+  await expect(page.getByRole("button", { name: "すべてのカテゴリ" })).toHaveCount(0);
   expect(await chartPositions()).toEqual(initialPositions);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     width,
