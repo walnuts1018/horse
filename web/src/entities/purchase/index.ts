@@ -47,6 +47,7 @@ export {
   applyCorrectionProposals,
   CORRECTION_BATCH_LIMIT,
   correctionEffectiveBurden,
+  CorrectionPreviewConflict,
   draftTimeCorrections,
   listCorrectionProposals,
   previewCorrectionProposals,

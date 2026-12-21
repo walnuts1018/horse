@@ -829,6 +829,11 @@ a {
   color: var(--ink);
 }
 
+.topbar-purchase-title,
+.topbar-purchase-back {
+  display: none;
+}
+
 .topbar-actions {
   margin-left: auto;
   display: flex;
@@ -895,6 +900,11 @@ a {
   background: var(--paper);
   color: var(--ink);
   font-size: 14px;
+}
+
+.invitation-prompt button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Page Layout & Common Containers */
@@ -1396,6 +1406,25 @@ a {
 
   .topbar .crumb {
     grid-area: 1 / 2;
+  }
+
+  .topbar-purchase-desktop-title {
+    display: none;
+  }
+
+  .topbar-purchase-title {
+    display: block;
+    margin: 0;
+    color: var(--ink);
+    font: inherit;
+    font-weight: 600;
+  }
+
+  .topbar-purchase-back {
+    display: grid;
+    grid-area: 1 / 1;
+    place-items: center;
+    justify-self: start;
   }
 
   .topbar-actions {

@@ -213,7 +213,7 @@ export async function createCorrectionBatchDraft(input: {
     throw new Error("訂正内容のデータ量が多すぎます。会計を分けてください。");
   if (!response.ok) {
     const failure = draftBatchError.safeParse(payload).data;
-    if (failure) return { kind: "error" as const, ...failure };
+    if (failure) return { kind: "error" as const, ...failure, conflict: response.status === 409 };
     throw new Error("訂正内容を確認できませんでした。");
   }
   return { kind: "prepared" as const, proposals: draftBatch.parse(payload).proposals };

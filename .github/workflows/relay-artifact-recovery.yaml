@@ -14,12 +14,4 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
       - run: mise run web:install
-      - run: mise run web:relay && mise run web:relay:validate
-      - name: Export five generated artifacts
-        run: |
-          cd web/src/shared/api/__generated__
-          for name in PurchaseSummaryFields PurchaseByIdQuery PurchaseListFragment PurchasePaginationQuery PurchaseHistoryQuery; do
-            printf 'HORSE_RELAY_BEGIN %s %s\n' "$name" "$(git hash-object "$name.graphql.ts")"
-            base64 -w 128 "$name.graphql.ts"
-            printf 'HORSE_RELAY_END %s\n' "$name"
-          done
+      - run: mise run web:relay:validate

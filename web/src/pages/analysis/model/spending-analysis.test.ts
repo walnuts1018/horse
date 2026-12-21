@@ -50,6 +50,8 @@ describe("支出分析", () => {
     expect(month).toMatchObject({ expenseYen: 150, refundYen: 50, amountYen: 100 });
     expect(month?.categories.map((category) => category.key)).toEqual(["__uncategorized", "zero"]);
     expect(expenseShare(1, 2500)).toBe("0.1%未満");
+    expect(expenseShare(2499, 2500)).toBe("99.9%超");
+    expect(expenseShare(2500, 2500)).toBe("100%");
     expect(expenseShare(0, 0)).toBe("—");
   });
 

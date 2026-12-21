@@ -729,6 +729,36 @@
   }
 }
 
+@media (width <= 480px) {
+  .item-edit-row > input {
+    grid-column: 1 / 3;
+  }
+
+  .item-edit-row > .row-remove {
+    grid-row: 1;
+  }
+
+  .item-edit-row > .yen-input {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .item-edit-row .yen-input .purchase-amount-sign {
+    flex-basis: 44px;
+    min-height: 44px;
+    border-inline-end: 1px solid var(--line);
+  }
+
+  .item-edit-row select,
+  .item-edit-row > .allocation-chip {
+    grid-row: 3;
+  }
+
+  .item-edit-row > .allocation-chip {
+    grid-column: 2 / -1;
+  }
+}
+
 .app-shell .page-content .allocation-chip {
   min-width: 0;
   width: 100%;
