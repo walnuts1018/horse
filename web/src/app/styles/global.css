@@ -897,6 +897,11 @@ a {
   font-size: 14px;
 }
 
+.invitation-prompt button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* Page Layout & Common Containers */
 .page-content {
   --page-gutter: clamp(16px, 3vw, 36px);

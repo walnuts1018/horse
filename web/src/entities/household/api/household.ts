@@ -98,6 +98,7 @@ export function acceptHouseholdInvitation(
             }
             resolve({ id: result.result.id, name: result.result.name });
             return;
+          case "AcceptHouseholdInvitationUserError":
           case "MutationError":
             reject(
               new MutationUserError(

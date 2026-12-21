@@ -27,6 +27,22 @@ type Story = StoryObj<typeof meta>;
 export const Overview: Story = {};
 
 export const Mobile: Story = {
+  args: {
+    household: {
+      ...storyHousehold,
+      name: "家族みんなで使っている暮らしと旅行と日々の買い物を記録する家計簿",
+    },
+  },
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        HomeDashboardQuery: ({ from }) => ({
+          pendingPurchases: { totalCount: 17 },
+          monthlyCategorySpending: [{ period: from, amountYen: 987_654_321 }],
+        }),
+      },
+    }),
   globals: { viewport: { value: "mobile", isRotated: false } },
 };
 
