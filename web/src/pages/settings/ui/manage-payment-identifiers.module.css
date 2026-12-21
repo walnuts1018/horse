@@ -18,6 +18,7 @@
 
 .record button {
   flex: none;
+  min-inline-size: 44px;
   min-block-size: 44px;
 }
 

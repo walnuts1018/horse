@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Plus } from "lucide-react";
+import { ArrowRight, Pencil, Plus } from "lucide-react";
 import { useRef, useState, type SubmitEvent } from "react";
 
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
@@ -139,20 +139,26 @@ export function ManageMerchantAliases({
         </div>
       ) : (
         <>
-          {aliases.data.length > 0 && (
+          {aliases.data.length === 0 ? (
+            <p className={styles.settingsEmpty}>登録された別表記はありません</p>
+          ) : (
             <ul className={css.aliases} aria-label="登録済みの別表記">
               {aliases.data.map((entry) => (
                 <li key={entry.alias_name}>
                   <div className={css.names}>
-                    <span>{entry.alias_name}</span>
-                    <ArrowRight size={16} aria-label="集計名" />
                     <strong>{entry.display_name}</strong>
+                    <span className={css.aliasName}>
+                      <ArrowRight size={14} aria-hidden="true" />
+                      別表記:
+                      {entry.alias_name}
+                    </span>
                   </div>
                   <div className={css.actions}>
                     <button
                       type="button"
-                      className="text-button"
+                      className="button icon-button"
                       aria-label={entry.alias_name + "の集計名を編集"}
+                      title="集計名を編集"
                       disabled={pending}
                       onClick={(event) => {
                         editorTrigger.current = event.currentTarget;
@@ -164,7 +170,7 @@ export function ManageMerchantAliases({
                         setOpen(true);
                       }}
                     >
-                      編集
+                      <Pencil size={16} aria-hidden="true" />
                     </button>
                   </div>
                 </li>
@@ -187,17 +193,24 @@ export function ManageMerchantAliases({
                 onSubmit={submit}
                 data-unsaved-id="merchant-aliases"
               >
-                <label>
-                  別表記
-                  <input
-                    ref={aliasInput}
-                    value={aliasName}
-                    maxLength={200}
-                    required
-                    readOnly={editing !== null || pending}
-                    onChange={(event) => setAliasName(event.currentTarget.value)}
-                  />
-                </label>
+                {editing ? (
+                  <div className={css.staticAlias}>
+                    <span>別表記</span>
+                    <strong>{editing.alias_name}</strong>
+                  </div>
+                ) : (
+                  <label>
+                    別表記
+                    <input
+                      ref={aliasInput}
+                      value={aliasName}
+                      maxLength={200}
+                      required
+                      readOnly={pending}
+                      onChange={(event) => setAliasName(event.currentTarget.value)}
+                    />
+                  </label>
+                )}
                 <label>
                   集計名
                   <input

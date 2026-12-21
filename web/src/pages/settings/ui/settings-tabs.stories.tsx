@@ -2,19 +2,24 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { Tabs } from "@base-ui/react/tabs";
 
+import type { SettingsTab } from "../model/settings-navigation";
+
 import { SettingsTabs } from "./settings-tabs";
+
+function SettingsTabsStory({ activeTab }: { activeTab: SettingsTab }) {
+  return (
+    <Tabs.Root value={activeTab}>
+      <SettingsTabs />
+    </Tabs.Root>
+  );
+}
 
 const meta = {
   title: "Pages/Settings/Tabs",
-  component: SettingsTabs,
+  component: SettingsTabsStory,
   args: { activeTab: "accounts" },
-  render: (args) => (
-    <Tabs.Root value={args.activeTab}>
-      <SettingsTabs activeTab={args.activeTab} />
-    </Tabs.Root>
-  ),
   parameters: { layout: "padded" },
-} satisfies Meta<typeof SettingsTabs>;
+} satisfies Meta<typeof SettingsTabsStory>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

@@ -259,8 +259,8 @@ export const AllocationHistory: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByText("負担割合の履歴", { exact: true }));
-    await expect(await canvas.findByText("2026-11-20")).toBeVisible();
-    await expect(canvas.getByText("2026-12-15")).toBeVisible();
+    await expect(canvasElement.querySelector(`time[datetime="2026-11-20"]`)).toBeVisible();
+    await expect(canvasElement.querySelector(`time[datetime="2026-12-15"]`)).toBeVisible();
   },
 };
 
@@ -275,7 +275,7 @@ export const DeleteConfirmation: Story = {
     await expect(within(dialog).getByRole("link", { name: "JSONを書き出す" })).toHaveAttribute(
       "download",
     );
-    await expect(within(dialog).getByRole("link", { name: "添付ファイルを開く" })).toBeVisible();
+    await expect(within(dialog).getByRole("link", { name: "添付ファイルを確認" })).toBeVisible();
   },
 };
 
