@@ -1,4 +1,5 @@
-import { Plus } from "lucide-react";
+import { Dialog } from "@base-ui/react/dialog";
+import { Copy, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage, formatTokyoDateTimeLocal } from "../../../shared/lib";
@@ -9,6 +10,7 @@ import {
   revokeHouseholdInvitation,
   type HouseholdInvitation,
 } from "../api/household-invitations";
+import { SettingsEditorDialog } from "./settings-editor-dialog";
 
 import invitationStyles from "./manage-household-invitations.module.css";
 import styles from "./settings-page.module.css";
@@ -39,8 +41,16 @@ export function ManageHouseholdInvitations({
   const [issued, setIssued] = useState<{ invitation: HouseholdInvitation; link: string } | null>(
     null,
   );
+  const [issueOpen, setIssueOpen] = useState(false);
+  const expiryInput = useRef<HTMLSelectElement>(null);
+  const issueSucceeded = useRef(false);
+  const closeIssue = () => {
+    setIssueOpen(false);
+    setIssueError("");
+    setExpiresInDays("7");
+    onInvitationFormSaved();
+  };
   const titleId = useId();
-  const formTitleId = useId();
   const issuedTitleId = useId();
   const expiryId = useId();
   const [expiresInDays, setExpiresInDays] = useState("7");
@@ -117,14 +127,14 @@ export function ManageHouseholdInvitations({
     try {
       const expiresAt = new Date(Date.now() + Number(expiresInDays) * 86_400_000).toISOString();
       const created = await createHouseholdInvitation({ householdId, expiresAt });
-      onInvitationFormSaved();
+      issueSucceeded.current = true;
+      closeIssue();
       setIssued({
         invitation: created.invitation,
         link: `${window.location.origin}/#invite=${encodeURIComponent(created.token)}`,
       });
       void refreshInvitations();
       onNotice("招待を発行しました", "success");
-      requestAnimationFrame(() => copyButton.current?.focus());
     } catch (reason) {
       setIssueError(errorMessage(reason));
     } finally {
@@ -163,6 +173,13 @@ export function ManageHouseholdInvitations({
       ? [issued.invitation, ...invitations]
       : invitations;
 
+  const activeInvitations = listedInvitations.filter(
+    (invitation) => invitation.__typename === "PendingHouseholdInvitation",
+  );
+  const pastInvitations = listedInvitations.filter(
+    (invitation) => invitation.__typename !== "PendingHouseholdInvitation",
+  );
+
   const copyInvitation = async (link: string) => {
     try {
       await navigator.clipboard.writeText(link);
@@ -181,41 +198,65 @@ export function ManageHouseholdInvitations({
       hidden={hidden}
     >
       <div className={`panel-heading ${styles.panelHeading}`}>
-        <h2 id={titleId}>招待</h2>
+        <h2 id={titleId}>招待リンク</h2>
+        <button
+          ref={issueButton}
+          type="button"
+          className="button button-soft"
+          disabled={disabled}
+          onClick={() => {
+            issueSucceeded.current = false;
+            setIssueOpen(true);
+          }}
+        >
+          <Plus size={16} aria-hidden="true" />
+          新規発行
+        </button>
       </div>
-      <form
-        className={invitationStyles.issueForm}
-        aria-labelledby={formTitleId}
-        data-unsaved-id="create-invitation"
-        onSubmit={(event) => void issueInvitation(event)}
-      >
-        <h3 id={formTitleId}>新しい招待リンク</h3>
-        {issueError && <InlineError message={issueError} />}
-        <div className={styles.memberActionForm}>
-          <div className={styles.memberActionField}>
-            <label htmlFor={expiryId}>有効期間</label>
-            <select
-              id={expiryId}
-              value={expiresInDays}
-              disabled={disabled}
-              onChange={(event) => setExpiresInDays(event.target.value)}
-            >
-              <option value="1">1日</option>
-              <option value="7">7日</option>
-              <option value="30">30日</option>
-            </select>
-          </div>
-          <button
-            ref={issueButton}
-            type="submit"
-            className="button button-primary"
-            disabled={disabled || operation === "issue"}
+      {issueOpen && !hidden && (
+        <SettingsEditorDialog
+          title="新しい招待リンク"
+          initialFocus={expiryInput}
+          finalFocus={() =>
+            issueSucceeded.current
+              ? (copyButton.current ?? issueButton.current)
+              : issueButton.current
+          }
+          pending={operation === "issue"}
+          onDismiss={closeIssue}
+        >
+          <form
+            className={styles.settingsEditor}
+            aria-label="新しい招待リンク"
+            data-unsaved-id="create-invitation"
+            onSubmit={(event) => void issueInvitation(event)}
           >
-            {operation !== "issue" && <Plus size={15} aria-hidden="true" />}
-            {operation === "issue" ? "発行中…" : "招待リンクを発行"}
-          </button>
-        </div>
-      </form>
+            <label htmlFor={expiryId}>
+              有効期間
+              <select
+                ref={expiryInput}
+                id={expiryId}
+                value={expiresInDays}
+                disabled={disabled}
+                onChange={(event) => setExpiresInDays(event.target.value)}
+              >
+                <option value="1">1日</option>
+                <option value="7">7日</option>
+                <option value="30">30日</option>
+              </select>
+            </label>
+            {issueError && <InlineError message={issueError} />}
+            <div className={styles.settingsEditorActions}>
+              <Dialog.Close type="button" className="button button-soft" disabled={disabled}>
+                キャンセル
+              </Dialog.Close>
+              <button type="submit" className="button button-primary" disabled={disabled}>
+                {operation === "issue" ? "発行中…" : "招待リンクを発行"}
+              </button>
+            </div>
+          </form>
+        </SettingsEditorDialog>
+      )}
       {loadState === "loading" && listedInvitations.length === 0 && (
         <output className={invitationStyles.invitationLoading}>招待リンクを読み込み中…</output>
       )}
@@ -231,54 +272,36 @@ export function ManageHouseholdInvitations({
           </button>
         </div>
       )}
-      {(listedInvitations.length > 0 || invitationsHasNextPage) && (
-        <section className={invitationStyles.issuedLinks} aria-labelledby={issuedTitleId}>
-          <h3 id={issuedTitleId}>発行済みの招待リンク</h3>
+      {activeInvitations.length > 0 ? (
+        <section aria-labelledby={issuedTitleId} className={invitationStyles.issuedLinks}>
+          <h3 id={issuedTitleId}>使える招待リンク</h3>
           <ul className={invitationStyles.issuedRows}>
-            {listedInvitations.map((invitation) => {
-              const pending = invitation.__typename === "PendingHouseholdInvitation";
-              const shareable =
-                pending && issued?.invitation.id === invitation.id ? issued.link : null;
+            {activeInvitations.map((invitation) => {
+              const shareable = issued?.invitation.id === invitation.id ? issued.link : null;
               return (
                 <li className={invitationStyles.issuedEntry} key={invitation.id}>
-                  <div className={`${styles.settingRow} ${invitationStyles.issuedSummary}`}>
-                    <div className={`pool-avatar ${styles.poolAvatar}`} aria-hidden="true">
-                      招
-                    </div>
+                  <div className={invitationStyles.issuedSummary}>
                     <div>
-                      <b>
-                        <time dateTime={invitation.expiresAt}>
-                          {invitationExpiry(invitation.expiresAt)}
-                        </time>
-                        まで
-                      </b>
-                      <small>
-                        {invitation.__typename === "AcceptedHouseholdInvitation"
-                          ? "参加済み"
-                          : invitation.__typename === "RevokedHouseholdInvitation"
-                            ? "無効"
-                            : invitation.__typename === "ExpiredHouseholdInvitation"
-                              ? "期限切れ"
-                              : "未使用"}
-                      </small>
+                      <span>有効期限</span>
+                      <time dateTime={invitation.expiresAt}>
+                        {invitationExpiry(invitation.expiresAt)}
+                      </time>
                     </div>
-                    {pending && (
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={disabled}
-                        onClick={(event) => {
-                          revokeButton.current = event.currentTarget;
-                          setRevokeError("");
-                          setRevokeTarget(invitation);
-                        }}
-                      >
-                        無効にする
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={disabled}
+                      onClick={(event) => {
+                        revokeButton.current = event.currentTarget;
+                        setRevokeError("");
+                        setRevokeTarget(invitation);
+                      }}
+                    >
+                      無効にする
+                    </button>
                   </div>
                   {shareable && (
-                    <div className={`${styles.invitationIssued} ${invitationStyles.shareableLink}`}>
+                    <div className={invitationStyles.shareableLink}>
                       <input
                         ref={copyInput}
                         aria-label="招待リンク"
@@ -289,11 +312,13 @@ export function ManageHouseholdInvitations({
                       <button
                         ref={copyButton}
                         type="button"
-                        className="button button-soft"
+                        className="button icon-button"
+                        aria-label="リンクをコピー"
+                        title="リンクをコピー"
                         disabled={disabled}
                         onClick={() => void copyInvitation(shareable)}
                       >
-                        リンクをコピー
+                        <Copy size={18} aria-hidden="true" />
                       </button>
                     </div>
                   )}
@@ -301,17 +326,45 @@ export function ManageHouseholdInvitations({
               );
             })}
           </ul>
-          {invitationsHasNextPage && (
-            <button
-              className="text-button"
-              type="button"
-              disabled={invitationsPageLoading}
-              onClick={() => void loadMoreInvitations()}
-            >
-              {invitationsPageLoading ? "読み込み中" : "さらに表示"}
-            </button>
-          )}
         </section>
+      ) : loadState === "ready" && !invitationsHasNextPage ? (
+        <p className={styles.settingsEmpty}>使える招待リンクはありません</p>
+      ) : null}
+      {pastInvitations.length > 0 && (
+        <details className={styles.settingsHistory}>
+          <summary>招待の履歴</summary>
+          <ul className={invitationStyles.issuedRows}>
+            {pastInvitations.map((invitation) => (
+              <li className={invitationStyles.issuedEntry} key={invitation.id}>
+                <div className={invitationStyles.issuedSummary}>
+                  <div>
+                    <span>有効期限</span>
+                    <time dateTime={invitation.expiresAt}>
+                      {invitationExpiry(invitation.expiresAt)}
+                    </time>
+                  </div>
+                  <span>
+                    {invitation.__typename === "AcceptedHouseholdInvitation"
+                      ? "参加済み"
+                      : invitation.__typename === "RevokedHouseholdInvitation"
+                        ? "無効"
+                        : "期限切れ"}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {invitationsHasNextPage && (
+        <button
+          className="text-button"
+          type="button"
+          disabled={invitationsPageLoading}
+          onClick={() => void loadMoreInvitations()}
+        >
+          {invitationsPageLoading ? "読み込み中" : "さらに表示"}
+        </button>
       )}
       <ConfirmDialog
         open={!hidden && revokeTarget !== null}

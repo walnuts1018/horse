@@ -216,30 +216,27 @@ test("設定で変更した家計簿名がメニューとホームに反映さ�
   await expect(nav.getByRole("link")).toHaveText(expectedLinks);
   const homePositions = await navPositions(nav);
   await nav.getByRole("link", { name: "設定", exact: true }).click();
-  const input = page.getByRole("textbox", { name: "家計簿名", exact: true });
-  const rename = page.getByRole("button", { name: "名前を変更", exact: true });
-  await expect(input).toHaveValue(originalName);
+  const rename = page.getByRole("button", { name: "家計簿名を変更", exact: true });
+  const editor = page.getByRole("dialog", { name: "家計簿名を変更", exact: true });
+  const input = editor.getByRole("textbox", { name: "家計簿名", exact: true });
+  const save = editor.getByRole("button", { name: "保存", exact: true });
+  await expect(page.getByRole("textbox", { name: "家計簿名", exact: true })).toHaveCount(0);
   await expect.poll(() => navPositions(nav)).toEqual(homePositions);
-  const membersTab = page.getByRole("tab", { name: "メンバー", exact: true });
-  const categoryTab = page.getByRole("tab", { name: "カテゴリ", exact: true });
-  const discard = page.getByRole("alertdialog", { name: "未保存の変更を破棄しますか？" });
-  await input.fill("設定内に残す下書き");
-  await categoryTab.click();
-  await expect(categoryTab).toHaveAttribute("aria-selected", "true");
-  await expect(discard).toHaveCount(0);
-  await page.goBack();
-  await expect(membersTab).toHaveAttribute("aria-selected", "true");
-  await expect(input).toHaveValue("設定内に残す下書き");
-  await nav.getByRole("link", { name: "ホーム", exact: true }).click();
-  await expect(discard).toBeVisible();
-  await discard.getByRole("button", { name: "破棄する" }).click();
-  await expect(page.getByRole("heading", { name: originalName })).toBeVisible();
-  await nav.getByRole("link", { name: "設定", exact: true }).click();
+  await rename.click();
   await expect(input).toHaveValue(originalName);
+  await expect(input).toBeFocused();
+  await expect(save).toBeDisabled();
   await input.fill("家".repeat(41));
-  await expect(rename).toBeDisabled();
-  await expect(page.getByText("家計簿名が長すぎます")).toBeVisible();
-  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(save).toBeDisabled();
+  await expect(editor.getByText("家計簿名が長すぎます")).toBeVisible();
+  await editor.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await expect(rename).toBeFocused();
+  await rename.click();
+  await expect(input).toHaveValue(originalName);
+  await input.fill("保存しない名前");
+  await page.keyboard.press("Escape");
+  await expect(rename).toBeFocused();
+  await rename.click();
   await expect(input).toHaveValue(originalName);
   await input.fill(`  ${updatedName}  `);
   const saved = page.waitForResponse(
@@ -247,9 +244,10 @@ test("設定で変更した家計簿名がメニューとホームに反映さ�
       response.url().endsWith("/graphql") &&
       String(response.request().postDataJSON()?.query).includes("mutation RenameHouseholdMutation"),
   );
-  await rename.click();
+  await save.click();
   expect((await (await saved).json()).data.renameHousehold.name).toBe(updatedName);
-  await expect(input).toHaveValue(updatedName);
+  await expect(editor).toHaveCount(0);
+  await expect(rename).toBeFocused();
   await openHouseholdMenu(page, updatedName);
   await expect(page.getByRole("menu").getByRole("menuitem", { name: updatedName })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -508,8 +506,11 @@ test("有効期間の変更は新しく発行する招待にだけ適用され�
   const form = page.getByRole("form", { name: "新しい招待リンク" });
   const expiry = form.getByRole("combobox", { name: "有効期間" });
   const issue = form.getByRole("button", { name: "招待リンクを発行" });
-  const issued = page.getByRole("region", { name: "発行済みの招待リンク" });
+  const issued = page.getByRole("region", { name: "使える招待リンク" });
   const rows = issued.getByRole("listitem");
+  const create = page.getByRole("button", { name: "新規発行" });
+  await expect(expiry).toHaveCount(0);
+  await create.click();
   await expiry.selectOption("1");
   await issue.click();
 
@@ -522,6 +523,7 @@ test("有効期間の変更は新しく発行する招待にだけ適用され�
   await expect(rows.first().getByRole("textbox", { name: "招待リンク" })).toHaveValue(issuedLink);
   await expect(rows.first().locator("time")).toHaveAttribute("datetime", previousExpiry!);
 
+  await create.click();
   await expiry.selectOption("30");
   await expect(rows.first().locator("time")).toHaveAttribute("datetime", previousExpiry!);
   await issue.click();
@@ -537,6 +539,9 @@ test("有効期間の変更は新しく発行する招待にだけ適用され�
 
   await old.getByRole("button", { name: "無効にする", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "無効にする" }).click();
-  await expect(old.getByRole("button", { name: "無効にする", exact: true })).toHaveCount(0);
+  await expect(old).toHaveCount(0);
+  await page.getByText("招待の履歴", { exact: true }).click();
+  const history = page.locator("details").filter({ hasText: "招待の履歴" });
+  await expect(history.getByText("無効", { exact: true })).toBeVisible();
   await expect(newest.getByRole("button", { name: "リンクをコピー" })).toBeVisible();
 });

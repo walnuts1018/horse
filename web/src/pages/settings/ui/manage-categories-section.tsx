@@ -72,7 +72,21 @@ export function ManageCategoriesSection({
   const options = categoryOptions(categories);
   const selectedOption = options.find((option) => option.id === editor?.id);
   const formID = editor ? "category:" + editor.kind + ":" + editor.id : null;
-  const active = options.filter((category) => !category.archived);
+  const parents = categoryParentOptions(categories);
+  const activePaths = new Map(parents.map(({ id, label }) => [id, label] as const));
+  const active = options
+    .filter((category) => !category.archived)
+    .toSorted((a, b) =>
+      (activePaths.get(a.id) ?? a.label).localeCompare(activePaths.get(b.id) ?? b.label, "ja"),
+    );
+  const [query, setQuery] = useState("");
+  const term = query.trim().normalize("NFKC").toLocaleLowerCase("ja");
+  const displayed = active.filter((category) =>
+    (activePaths.get(category.id) ?? category.label)
+      .normalize("NFKC")
+      .toLocaleLowerCase("ja")
+      .includes(term),
+  );
   const archived = options.filter((category) => category.archived);
   const addDisclosure = useRef<HTMLElement>(null);
   const close = () => {
@@ -89,7 +103,6 @@ export function ManageCategoriesSection({
     <section className={"panel " + styles.settingsSection} hidden={hidden}>
       <div className={"panel-heading " + styles.panelHeading}>
         <h2>カテゴリ</h2>
-        <span className="count-badge">{active.length}</span>
       </div>
       <details className={styles.categoryAdd}>
         <summary ref={addDisclosure}>カテゴリを追加</summary>
@@ -112,7 +125,7 @@ export function ManageCategoriesSection({
             上位カテゴリ
             <select name="parentId" disabled={disabled}>
               <option value="">なし</option>
-              {categoryParentOptions(categories).map(({ id, label }) => (
+              {parents.map(({ id, label }) => (
                 <option key={id} value={id}>
                   {label}
                 </option>
@@ -124,12 +137,31 @@ export function ManageCategoriesSection({
           </button>
         </form>
       </details>
-      {active.length > 0 && (
+      {(active.length >= 10 || query !== "") && (
+        <input
+          type="search"
+          className={styles.settingsSearch}
+          aria-label="使用中のカテゴリを検索"
+          placeholder="使用中のカテゴリを検索"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
+      )}
+      {active.length === 0 ? (
+        <p className={styles.settingsEmpty}>使用中のカテゴリはありません</p>
+      ) : displayed.length === 0 ? (
+        <p className={styles.settingsEmpty}>一致するカテゴリはありません</p>
+      ) : null}
+      {displayed.length > 0 && (
         <ul className={styles.categoryList} aria-label="使用中のカテゴリ">
-          {active.map((category) => (
+          {displayed.map((category) => (
             <CategorySettingsRow
               key={category.id}
               category={category}
+              parentContext={
+                category.parentContext ??
+                (category.parentId ? (activePaths.get(category.parentId) ?? null) : null)
+              }
               color={colorsResult.data?.[category.id]}
               disabled={disabled}
               onOpen={open}
@@ -140,7 +172,7 @@ export function ManageCategoriesSection({
       )}
       {archived.length > 0 && (
         <details className={styles.settingsHistory}>
-          <summary>非表示のカテゴリ ({archived.length})</summary>
+          <summary>非表示のカテゴリ</summary>
           <ul className={styles.categoryList} aria-label="非表示のカテゴリ">
             {archived.map((category) => (
               <CategorySettingsRow
@@ -206,6 +238,7 @@ export function ManageCategoriesSection({
 
 function CategorySettingsRow({
   category,
+  parentContext = category.parentContext,
   color,
   disabled,
   onOpen,
@@ -229,7 +262,7 @@ function CategorySettingsRow({
         />
         <div>
           <strong>{category.name}</strong>
-          {category.parentContext && <small>{category.parentContext}</small>}
+          {parentContext && <small>{parentContext}</small>}
         </div>
       </div>
       <Menu.Root>

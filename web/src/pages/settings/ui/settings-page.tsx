@@ -86,7 +86,7 @@ export function SettingsPage({
         <h1>設定</h1>
         {householdSwitcher}
       </div>
-      <SettingsTabs activeTab={activeTab} isOwner={isOwner} />
+      <SettingsTabs isOwner={isOwner} />
       <Tabs.Panel value="accounts" keepMounted className={styles.settingsLayout}>
         {isOwner && (
           <ManagePaymentIdentifiers
@@ -148,9 +148,9 @@ export function SettingsPage({
       <Tabs.Panel value="data" className={styles.settingsLayout}>
         <SettingsDataSection
           householdId={household.id}
+          householdName={household.name}
           isOwner={isOwner}
           onDeleted={onLeave}
-          onNotice={onNotice}
         />
       </Tabs.Panel>
       <Tabs.Panel

@@ -1,4 +1,5 @@
-import { Check } from "lucide-react";
+import { Dialog } from "@base-ui/react/dialog";
+import { Plus } from "lucide-react";
 import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 
 import {
@@ -7,11 +8,12 @@ import {
   type Household,
 } from "../../../shared/api";
 import { errorMessage, formatTokyoDateTimeLocal } from "../../../shared/lib";
-import { ConfirmDialog } from "../../../shared/ui";
+import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
   changeAllocationSchedule,
   readScheduledAllocations,
 } from "../api/member-allocation-defaults";
+import { SettingsEditorDialog } from "./settings-editor-dialog";
 
 import styles from "./settings-page.module.css";
 
@@ -74,15 +76,21 @@ export function ManageDefaultAllocationSection({
 }) {
   const [today] = useState(() => formatTokyoDateTimeLocal(new Date().toISOString()).slice(0, 10));
   const [date, setDate] = useState(today);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [target, setTarget] = useState<HistoryRow | null>(null);
   const [cancelling, setCancelling] = useState<HistoryRow | null>(null);
   const [loaded, setLoaded] = useState<LoadedAllocation | null>(null);
+  const [current, setCurrent] = useState<{ revision: number; weights: Weights } | null>(null);
   const [draft, setDraft] = useState<Weights | null>(null);
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [historyRevision, setHistoryRevision] = useState(0);
   const running = useRef(false);
   const formDate = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const editorTrigger = useRef<HTMLElement>(null);
+  const currentWeights = current?.revision === historyRevision ? current.weights : null;
 
   useEffect(() => {
     if (!date || !enabled || target) return;
@@ -90,7 +98,10 @@ export function ManageDefaultAllocationSection({
     const lookup = { householdId: household.id, date, attempt: retry, revision: historyRevision };
     void readMemberAllocationDefaults(lookup.householdId, lookup.date).then(
       (weights) => {
-        if (active) setLoaded({ ...lookup, result: { weights: toWeights(weights) } });
+        if (!active) return;
+        const result = { weights: toWeights(weights) };
+        setLoaded({ ...lookup, result });
+        if (lookup.date === today) setCurrent({ revision: lookup.revision, ...result });
       },
       (error: unknown) => {
         if (active) setLoaded({ ...lookup, result: { error: errorMessage(error) } });
@@ -99,7 +110,7 @@ export function ManageDefaultAllocationSection({
     return () => {
       active = false;
     };
-  }, [date, enabled, household.id, retry, target, historyRevision]);
+  }, [date, enabled, household.id, retry, target, historyRevision, today]);
 
   const activeLoad =
     loaded?.householdId === household.id &&
@@ -135,13 +146,12 @@ export function ManageDefaultAllocationSection({
         : !ready
           ? "標準の負担割合を読み込み中です。"
           : !valid
-            ? "0〜2,147,483,647を入力し、少なくとも1人を1以上にしてください。"
-            : !changed
-              ? "負担割合に変更がありません。"
-              : "";
-  const dateLocked = draft !== null && target === null;
+            ? "整数で入力し、少なくとも1人を1以上にしてください。"
+            : "";
 
   const reset = () => {
+    setEditorOpen(false);
+    setSaveError("");
     setDraft(null);
     setTarget(null);
     setDate(today);
@@ -154,6 +164,7 @@ export function ManageDefaultAllocationSection({
     if (!isOwner || running.current) return;
     running.current = true;
     setSaving(true);
+    setSaveError("");
     onPendingChange(true);
     try {
       await changeAllocationSchedule(household.id, action);
@@ -167,9 +178,7 @@ export function ManageDefaultAllocationSection({
         "success",
       );
     } catch (cause) {
-      onNotice(errorMessage(cause), "error");
-      setCancelling(null);
-      setHistoryRevision((revision) => revision + 1);
+      setSaveError(errorMessage(cause));
     } finally {
       running.current = false;
       setSaving(false);
@@ -196,97 +205,152 @@ export function ManageDefaultAllocationSection({
   return (
     <section className={"panel " + styles.settingsSection} id="default-allocation-settings">
       <div className={"panel-heading " + styles.panelHeading}>
-        <h2>標準の負担割合</h2>
-        {target && <span>{target.effectiveFrom}の設定を編集</span>}
+        <h2>既定の負担割合</h2>
+        {isOwner && (
+          <button
+            type="button"
+            ref={addButton}
+            className="button button-soft"
+            disabled={saving}
+            onClick={(event) => {
+              editorTrigger.current = event.currentTarget;
+              setEditorOpen(true);
+            }}
+          >
+            <Plus size={16} aria-hidden="true" />
+            割合を変更
+          </button>
+        )}
       </div>
-      <form data-unsaved-id={FORM_ID} onSubmit={submit}>
-        <div className={styles.allocationSettings}>
-          <label>
-            <span>適用開始日</span>
-            <input
-              ref={formDate}
-              type="date"
-              value={date}
-              min={isOwner && !target ? today : undefined}
-              className={styles.allocationDate}
-              onChange={(event) => {
-                setDate(event.target.value);
-                setLoaded(null);
-              }}
-              disabled={saving || (draft !== null && !target)}
-              aria-describedby={draft !== null && !target ? saveHintId : undefined}
-              required
-            />
-          </label>
+      {currentWeights ? (
+        Object.values(currentWeights).some((weight) => Number(weight) > 0) ? (
+          <dl className={styles.currentAllocation}>
+            {household.members.map(({ id, displayName }) => (
+              <div key={id}>
+                <dt>{displayName}</dt>
+                <dd>{Number(currentWeights[id] ?? 0).toLocaleString("ja-JP")}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className={styles.settingsEmpty}>既定の負担割合はありません</p>
+        )
+      ) : loadError && !editorOpen ? (
+        <div className={styles.dataActions}>
+          <p role="alert">{loadError}</p>
+          <button
+            type="button"
+            className="button button-soft"
+            onClick={() => setRetry((n) => n + 1)}
+          >
+            再試行
+          </button>
         </div>
-        <div className={styles.allocationSettings} aria-busy={!ready && !loadError && !!date}>
-          {household.members.map((member) => (
-            <label key={member.id}>
-              <span>{member.displayName}</span>
-              <span className={"number-field " + styles.allocationWeightField}>
+      ) : !editorOpen ? (
+        <output>読み込み中…</output>
+      ) : null}
+      {enabled && isOwner && editorOpen && (
+        <SettingsEditorDialog
+          title={target ? "適用予定を編集" : "既定の負担割合を変更"}
+          initialFocus={formDate}
+          finalFocus={() =>
+            editorTrigger.current?.isConnected ? editorTrigger.current : addButton.current
+          }
+          pending={saving}
+          onDismiss={reset}
+        >
+          <form data-unsaved-id={FORM_ID} onSubmit={submit}>
+            <div className={styles.allocationSettings}>
+              <label>
+                <span>適用開始日</span>
                 <input
-                  inputMode="numeric"
-                  placeholder="0"
-                  value={ready || draft !== null ? (weights[member.id] ?? "0") : ""}
-                  disabled={!isOwner || !ready || saving}
-                  aria-invalid={
-                    draft !== null &&
-                    !(
-                      allocationWeight(weights[member.id] ?? "") >= 0 &&
-                      allocationWeight(weights[member.id] ?? "") <= 2147483647
-                    )
-                  }
-                  onChange={(event) => setDraft({ ...weights, [member.id]: event.target.value })}
+                  ref={formDate}
+                  type="date"
+                  value={date}
+                  min={target ? undefined : today}
+                  className={styles.allocationDate}
+                  onChange={(event) => {
+                    setDate(event.target.value);
+                    setLoaded(null);
+                  }}
+                  disabled={saving}
+                  required
                 />
-                <small aria-hidden="true">比</small>
-              </span>
-            </label>
-          ))}
-        </div>
-        {loadError && (
-          <div className={styles.settingsSave}>
-            <span role="alert">{loadError}</span>
-            <button type="button" className="button" onClick={() => setRetry((count) => count + 1)}>
-              再読み込み
-            </button>
-          </div>
-        )}
-        {isOwner && (
-          <div className={styles.settingsSave}>
-            {(draft || target) && (
-              <button type="button" className="button" disabled={saving} onClick={reset}>
-                変更を破棄
-              </button>
+              </label>
+            </div>
+            <div className={styles.allocationSettings} aria-busy={!ready && !loadError && !!date}>
+              {household.members.map((member) => (
+                <label key={member.id}>
+                  <span>{member.displayName}</span>
+                  <span className={"number-field " + styles.allocationWeightField}>
+                    <input
+                      inputMode="numeric"
+                      placeholder="0"
+                      value={ready || draft !== null ? (weights[member.id] ?? "0") : ""}
+                      disabled={!ready || saving}
+                      aria-invalid={
+                        draft !== null &&
+                        !(
+                          allocationWeight(weights[member.id] ?? "") >= 0 &&
+                          allocationWeight(weights[member.id] ?? "") <= 2147483647
+                        )
+                      }
+                      onChange={(event) =>
+                        setDraft({ ...weights, [member.id]: event.target.value })
+                      }
+                    />
+                    <small aria-hidden="true">比</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {loadError && (
+              <div className={styles.settingsSave}>
+                <span role="alert">{loadError}</span>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setRetry((count) => count + 1)}
+                >
+                  再読み込み
+                </button>
+              </div>
             )}
-            <button
-              className={"button button-primary " + styles.settingsSaveButton}
-              type="submit"
-              disabled={!ready || !valid || !validDate || !changed || saving}
-              aria-describedby={saveHint ? saveHintId : undefined}
-            >
-              <Check size={16} />
-              {saving ? "保存中…" : target ? "変更を保存" : "新しい割合を追加"}
-            </button>
-          </div>
-        )}
-        {isOwner && (
-          <small id={saveHintId} className={styles.actionHint}>
-            {saveHint || (dateLocked ? "日付を選び直すには、変更を破棄してください。" : "")}
-          </small>
-        )}
-      </form>
+            {saveError && <InlineError message={saveError} />}
+            <div className={styles.settingsEditorActions}>
+              <Dialog.Close type="button" className="button button-soft" disabled={saving}>
+                キャンセル
+              </Dialog.Close>
+              <button
+                className="button button-primary"
+                type="submit"
+                disabled={!ready || !valid || !validDate || !changed || saving}
+                aria-describedby={saveHint ? saveHintId : undefined}
+              >
+                {saving ? "保存中…" : target || date === today ? "保存" : "予約する"}
+              </button>
+            </div>
+            <small id={saveHintId} className={styles.actionHint}>
+              {saveHint}
+            </small>
+          </form>
+        </SettingsEditorDialog>
+      )}
       <AllocationHistory
         householdId={household.id}
         enabled={enabled}
         revision={historyRevision}
-        canManage={isOwner && !saving && draft === null && target === null}
-        onEdit={(row) => {
-          setLoaded(null);
+        canManage={isOwner}
+        onEdit={(row, trigger) => {
+          editorTrigger.current = trigger;
           setTarget(row);
           setDate(row.effectiveFrom);
-          formDate.current?.focus();
+          setEditorOpen(true);
         }}
-        onCancel={setCancelling}
+        onCancel={(row) => {
+          setSaveError("");
+          setCancelling(row);
+        }}
       />
       <ConfirmDialog
         open={enabled && cancelling !== null}
@@ -307,7 +371,9 @@ export function ManageDefaultAllocationSection({
         onConfirm={() => {
           if (cancelling) void update({ action: "cancel", ...scheduleTarget(cancelling) });
         }}
-      />
+      >
+        {saveError && <InlineError message={saveError} />}
+      </ConfirmDialog>
     </section>
   );
 }
@@ -324,10 +390,9 @@ function AllocationHistory({
   enabled: boolean;
   revision: number;
   canManage: boolean;
-  onEdit: (row: HistoryRow) => void;
+  onEdit: (row: HistoryRow, trigger: HTMLButtonElement) => void;
   onCancel: (row: HistoryRow) => void;
 }) {
-  const [opened, setOpened] = useState(false);
   const [load, setLoad] = useState<{
     revision: number;
     attempt: number;
@@ -340,7 +405,7 @@ function AllocationHistory({
   } | null>(null);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (!enabled || !opened) return;
+    if (!enabled) return;
     let active = true;
     void Promise.all([
       readMemberAllocationHistory(householdId),
@@ -356,79 +421,90 @@ function AllocationHistory({
     return () => {
       active = false;
     };
-  }, [enabled, householdId, opened, retry, revision]);
+  }, [enabled, householdId, retry, revision]);
   const result = load?.revision === revision && load.attempt === retry ? load.result : null;
 
+  const scheduledRows =
+    result && "rows" in result
+      ? result.rows.filter((row) =>
+          result.scheduled.some(
+            (entry) =>
+              entry.effective_from === row.effectiveFrom && entry.version === String(row.version),
+          ),
+        )
+      : [];
+  const historyRows =
+    result && "rows" in result ? result.rows.filter((row) => !scheduledRows.includes(row)) : [];
+
+  function renderRows(rows: History, scheduled: boolean) {
+    return (
+      <ul className={styles.historyRows}>
+        {rows.map((row) => (
+          <li key={row.version}>
+            <time dateTime={row.effectiveFrom}>{row.effectiveFrom.replaceAll("-", "/")}</time>
+            <ul>
+              {row.allocations.map(({ memberId, memberName, weight }) => (
+                <li key={memberId}>
+                  <span>{memberName}</span>
+                  <strong>{weight.toLocaleString("ja-JP")}</strong>
+                </li>
+              ))}
+            </ul>
+            {scheduled && canManage && (
+              <div className={styles.historyActions}>
+                <button
+                  type="button"
+                  className="text-button"
+                  aria-label={row.effectiveFrom + "の適用予定を編集"}
+                  onClick={(event) => onEdit(row, event.currentTarget)}
+                >
+                  編集
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  aria-label={row.effectiveFrom + "の適用予定を取り消す"}
+                  onClick={() => onCancel(row)}
+                >
+                  取り消す
+                </button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  if (!result) return null;
+  if ("error" in result) {
+    return (
+      <div className={styles.dataActions}>
+        <p role="alert">{result.error}</p>
+        <button
+          type="button"
+          className="button button-soft"
+          onClick={() => setRetry((count) => count + 1)}
+        >
+          履歴を再読み込み
+        </button>
+      </div>
+    );
+  }
   return (
-    <details
-      className={styles.settingsHistory}
-      onToggle={(event) => setOpened(event.currentTarget.open)}
-    >
-      <summary>負担割合の履歴</summary>
-      {!result ? (
-        <output>読み込み中…</output>
-      ) : "error" in result ? (
-        <div className={styles.dataActions}>
-          <p role="alert">{result.error}</p>
-          <button
-            type="button"
-            className="button button-soft"
-            onClick={() => setRetry((count) => count + 1)}
-          >
-            再試行
-          </button>
-        </div>
-      ) : result.rows.length ? (
-        <ul className={styles.historyRows}>
-          {result.rows.map((row) => {
-            const { effectiveFrom, version, allocations } = row;
-            const scheduled = result.scheduled.some(
-              (entry) =>
-                entry.effective_from === effectiveFrom && entry.version === String(version),
-            );
-            return (
-              <li key={version}>
-                <time dateTime={effectiveFrom}>{effectiveFrom}</time>
-                <ul>
-                  {allocations.map(({ memberId, memberName, weight }) => (
-                    <li key={memberId}>
-                      <span>{memberName}</span>
-                      <strong>{weight}</strong>
-                    </li>
-                  ))}
-                </ul>
-                {scheduled && (
-                  <div className={styles.historyActions}>
-                    <span>適用予定</span>
-                    {canManage && (
-                      <>
-                        <button
-                          type="button"
-                          className="text-button"
-                          aria-label={effectiveFrom + "の適用予定を編集"}
-                          onClick={() => onEdit(row)}
-                        >
-                          編集
-                        </button>
-                        <button
-                          type="button"
-                          className="text-button"
-                          aria-label={effectiveFrom + "の適用予定を取り消す"}
-                          onClick={() => onCancel(row)}
-                        >
-                          取り消す
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p>履歴なし</p>
+    <div className={styles.allocationSchedule}>
+      {scheduledRows.length > 0 && (
+        <section>
+          <h3>適用予定</h3>
+          {renderRows(scheduledRows, true)}
+        </section>
       )}
-    </details>
+      {historyRows.length > 0 && (
+        <details className={styles.settingsHistory}>
+          <summary>負担割合の履歴</summary>
+          {renderRows(historyRows, false)}
+        </details>
+      )}
+    </div>
   );
 }

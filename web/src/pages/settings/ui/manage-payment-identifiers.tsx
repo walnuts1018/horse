@@ -1,4 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { Pencil, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
@@ -138,7 +139,7 @@ export function ManagePaymentIdentifiers({
   return (
     <section className={`panel ${settingsStyles.settingsSection}`} hidden={hidden}>
       <div className={`panel-heading ${settingsStyles.panelHeading}`}>
-        <h2>決済ラベル</h2>
+        <h2>決済手段</h2>
         <button
           ref={addButton}
           className="button button-soft"
@@ -150,6 +151,7 @@ export function ManagePaymentIdentifiers({
             setDraft({ label: "", payer: unknown, usedByMemberId: "" });
           }}
         >
+          <Plus size={16} aria-hidden="true" />
           追加
         </button>
       </div>
@@ -170,6 +172,9 @@ export function ManagePaymentIdentifiers({
       ) : records === null ? (
         <LoadingState label="決済ラベルを読み込んでいます" compact />
       ) : null}
+      {records?.length === 0 && (
+        <p className={settingsStyles.settingsEmpty}>登録された決済手段はありません</p>
+      )}
       {(records ?? []).length > 0 && (
         <ul className={styles.list}>
           {records?.map((record) => (
@@ -180,9 +185,10 @@ export function ManagePaymentIdentifiers({
                 {record.usedByMemberId && <span>利用者: {name(record.usedByMemberId)}</span>}
               </div>
               <button
-                className="text-button"
+                className="button icon-button"
                 type="button"
                 aria-label={`${record.label}を編集`}
+                title="決済手段を編集"
                 disabled={pending}
                 onClick={(event) => {
                   trigger.current = event.currentTarget;
@@ -195,7 +201,7 @@ export function ManagePaymentIdentifiers({
                   });
                 }}
               >
-                編集
+                <Pencil size={16} aria-hidden="true" />
               </button>
             </li>
           ))}
