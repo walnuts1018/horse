@@ -100,6 +100,7 @@ test("狭い画面で期間を選び直しても適用ボタンと検索欄が�
   );
   await month.click();
   await expect(month).toHaveAttribute("aria-pressed", "false");
+  await expect(dialog.getByRole("button", { name: "条件をリセット" })).toBeHidden();
   await month.click();
   await apply.click();
   await expect(page.getByRole("button", { name: /^期間: .*を解除$/ })).toBeVisible();

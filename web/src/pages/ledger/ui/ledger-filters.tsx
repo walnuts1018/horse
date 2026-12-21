@@ -128,6 +128,13 @@ export function LedgerFilters({
   const filterCountId = useId();
   const dialogTitle = useRef<HTMLHeadingElement>(null);
   const draft = { ...filters, ...filterEdits };
+  const draftValues: Record<string, string | undefined> = draft;
+  const hasDraftFilters = Object.entries(defaultLedgerFilters).some(([key, baseline]) => {
+    if (key === "search") return false;
+    return key === "amountBasis" || key === "merchantFilter"
+      ? draftValues[key] !== baseline
+      : (draftValues[key] ?? "") !== baseline;
+  });
   const selectableTags = tags.filter(({ id, archived }) => !archived || id === draft.tagFilter);
   const stageFilters = (updates: Partial<LedgerSearch>) =>
     setFilterEdits((current) => ({ ...current, ...updates }));
@@ -753,10 +760,7 @@ export function LedgerFilters({
                       <button
                         className="text-button"
                         type="button"
-                        data-empty={
-                          (activeFilters.length === 0 && Object.keys(filterEdits).length === 0) ||
-                          undefined
-                        }
+                        data-empty={!hasDraftFilters || undefined}
                         onClick={() => {
                           setFilterEdits({ ...defaultLedgerFilters, search: filters.search });
                           setCustomPeriodOpen(false);

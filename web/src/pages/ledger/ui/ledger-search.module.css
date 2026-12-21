@@ -125,7 +125,7 @@
 
 .disclosure span {
   display: inline-grid;
-  min-width: 19px;
+  inline-size: 24px;
   height: 19px;
   padding-inline: 4px;
   place-items: center;
@@ -133,6 +133,7 @@
   background: var(--accent-wash);
   color: var(--accent-dark);
   font: 650 11px var(--font-amount);
+  font-variant-numeric: tabular-nums;
 }
 
 div.filterDialog {
