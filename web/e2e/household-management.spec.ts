@@ -363,7 +363,7 @@ test("招待への参加中は閉じたり二重送信したりできない", as
   await page.goto(`/households/${original}#invite=fixture-pending-invitation`);
   const invitation = page.getByRole("region", { name: "家計簿への招待" });
   const close = invitation.getByRole("button", { name: "閉じる" });
-  const accept = invitation.getByRole("button", { name: "参加する" });
+  const accept = invitation.getByRole("button", { name: /^(参加する|参加中…)$/ });
   await accept.focus();
   await page.keyboard.press("Enter");
   await started.promise;
@@ -371,16 +371,14 @@ test("招待への参加中は閉じたり二重送信したりできない", as
     await expect(close).toBeDisabled();
     await expect(accept).toBeDisabled();
     await expect(accept).toBeFocused();
-    await expect(invitation.getByRole("status")).toHaveText("家計簿に参加中です。");
+    await expect(accept).toHaveAccessibleName("参加中…");
     await page.keyboard.press("Enter");
     await expect(invitation).toBeVisible();
     await expect(page).toHaveURL(`/households/${original}`);
   } finally {
     release.resolve();
   }
-  await expect(invitation.getByRole("status")).toHaveText(
-    "家計簿への招待が届いています。参加しますか？",
-  );
+  await expect(accept).toHaveAccessibleName("参加する");
   await expect(close).toBeEnabled();
   await expect(accept).toBeEnabled();
   await expect(page.getByText("招待を受け入れられませんでした。", { exact: true })).toBeVisible();
@@ -525,7 +523,11 @@ test("有効期間の変更は新しく発行する招待にだけ適用され�
 
   await create.click();
   await expiry.selectOption("30");
-  await expect(rows.first().locator("time")).toHaveAttribute("datetime", previousExpiry!);
+  const backgroundLinks = page.getByRole("region", {
+    name: "使える招待リンク",
+    includeHidden: true,
+  });
+  await expect(backgroundLinks.locator("time")).toHaveAttribute("datetime", previousExpiry!);
   await issue.click();
   await expect(rows).toHaveCount(2);
 

@@ -120,16 +120,18 @@ export function SettingsMembersSection({
     event.preventDefault();
     if (renameHint || unchangedHouseholdName || !begin(true)) return;
     setRenameError("");
+    let saved = false;
     try {
       const renamed = await renameHousehold({ householdId, name: trimmedHouseholdName });
       onRenameCommitted?.(renamed.name);
-      closeRenameEditor();
+      saved = true;
       onNotice("家計簿名を変更しました", "success");
       await refresh();
     } catch (error) {
       setRenameError(error instanceof Error ? error.message : "家計簿名を変更できませんでした");
     } finally {
       finish();
+      if (saved) closeRenameEditor();
     }
   };
 

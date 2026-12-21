@@ -390,24 +390,16 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
     { id: createAndPostPurchase.result.id },
   );
   expect(new Date(savedPurchase.occurredAt).toISOString()).toBe(occurredAt.toISOString());
-  const filtersButton = page.getByRole("button", {
-    name: "絞り込み",
-    exact: true,
-    includeHidden: true,
-  });
+  const filtersButton = page.getByRole("button", { name: "絞り込み", exact: true });
   await expect(page.getByLabel("開始月")).toBeHidden();
   await filtersButton.click();
-  await page.getByRole("button", { name: "今月", exact: true }).click();
-  await expect(filtersButton).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("button", { name: "今月", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await page
-    .getByRole("dialog", { name: "絞り込み" })
-    .getByRole("button", { name: "適用" })
-    .click();
-  await expect(page.getByRole("dialog", { name: "絞り込み" })).toBeHidden();
+  const filtersDialog = page.getByRole("dialog", { name: "絞り込み" });
+  await expect(filtersDialog).toBeVisible();
+  const thisMonth = filtersDialog.getByRole("button", { name: "今月", exact: true });
+  await thisMonth.click();
+  await expect(thisMonth).toHaveAttribute("aria-pressed", "true");
+  await filtersDialog.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(filtersDialog).toBeHidden();
   await page.getByRole("button", { name: /^期間: .*を解除$/ }).click();
   await page.getByRole("button", { name: "品目", exact: true }).click();
   await expect(page.getByText("青りんご", { exact: true })).toBeVisible();
@@ -507,7 +499,7 @@ test("ホームの月支出から分析へ移り、カテゴリ別の帳簿を�
     "品目",
   ]);
   await expect(
-    page.getByRole("button", { name: `期間: ${currentTokyoMonth}を解除`, exact: true }),
+    page.getByRole("button", { name: `期間: ${year}年${Number(month)}月を解除`, exact: true }),
   ).toBeVisible();
   await expect(page.getByText("当月のE2E店舗", { exact: true })).toBeVisible();
   await expect(page.getByText("先月だけのE2E店舗", { exact: true })).toHaveCount(0);
