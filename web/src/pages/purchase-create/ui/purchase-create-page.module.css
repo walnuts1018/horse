@@ -210,16 +210,16 @@
     padding-block-end: 0.5rem;
   }
 
-  :global([data-purchase-header]) .heading {
+  [data-purchase-header] .heading {
     display: contents;
   }
 
-  :global([data-purchase-header]) .heading > div:first-child,
-  :global([data-purchase-header]) .headingActions:empty {
+  [data-purchase-header] .heading > div:first-child,
+  [data-purchase-header] .headingActions:empty {
     display: none;
   }
 
-  :global([data-purchase-header]) .headingActions {
+  [data-purchase-header] .headingActions {
     justify-content: flex-end;
   }
 

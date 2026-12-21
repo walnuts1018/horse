@@ -30,7 +30,6 @@
   color: var(--ink);
   font-family: ui-monospace, monospace;
   font-size: 16px;
-  resize: vertical;
   tab-size: 8;
 }
 
