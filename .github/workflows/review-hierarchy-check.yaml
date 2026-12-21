@@ -1,0 +1,23 @@
+name: Check review panel hierarchy
+
+on:
+  push:
+    branches:
+      - ci/review-actions-hierarchy-2030
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+      - run: mise run web:install
+      - run: mise run web:relay:validate web:lint web:format:check web:check
+      - run: mise run ui:install
+      - run: mise run ui:storybook
