@@ -191,9 +191,9 @@ export function usePurchaseItemRows({
       }
       markDirty();
       if (patch.amount !== undefined) {
-        setCopiedPrices((current) => {
-          if (!current.has(key)) return current;
-          const next = new Map(current);
+        setCopiedPrices((prices) => {
+          if (!prices.has(key)) return prices;
+          const next = new Map(prices);
           next.delete(key);
           return next;
         });

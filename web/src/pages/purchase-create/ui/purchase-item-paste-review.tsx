@@ -91,18 +91,20 @@ export function PurchaseItemPasteReview({
               </div>
             )}
             {preview && preview.errors.length > 0 && (
-              <div role="status">
-                <ul className={styles.errors}>
+              <output>
+                <span className={styles.errors}>
                   {preview.errors.slice(0, previewLimit).map(({ row, column, message }) => (
-                    <li key={`${row}:${column}`}>
+                    <span key={`${row}:${column}`}>
                       行{row}・列{column + 1}: {message}
-                    </li>
+                    </span>
                   ))}
-                </ul>
+                </span>
                 {preview.errors.length > previewLimit && (
-                  <p className={styles.error}>ほか{preview.errors.length - previewLimit}箇所</p>
+                  <span className={styles.additionalErrors}>
+                    ほか{preview.errors.length - previewLimit}箇所
+                  </span>
                 )}
-              </div>
+              </output>
             )}
             <output className={styles.total}>
               {itemCount > 0 && (

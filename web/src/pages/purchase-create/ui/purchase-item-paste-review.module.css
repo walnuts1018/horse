@@ -35,15 +35,26 @@
 }
 
 .error,
-.errors {
+.errors,
+.additionalErrors {
   margin: 0;
   color: var(--danger);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
 
+.errors,
+.additionalErrors {
+  display: block;
+}
+
 .errors {
   padding-inline-start: 1.2em;
+}
+
+.errors > span {
+  display: list-item;
+  list-style: disc;
 }
 
 .extraColumn {

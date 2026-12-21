@@ -34,6 +34,10 @@ type Preview = {
   count: number;
 };
 
+function categoryKey(id: string | null) {
+  return id === null ? null : canonicalRelayId("Category", id);
+}
+
 function selectionKey(rows: Row[]) {
   return JSON.stringify(
     rows.map(({ purchase, item }) => [item.id, purchase.revision, item.revision]),
@@ -150,10 +154,10 @@ export function LedgerRecordedCategoryAction({
       if (prepared.kind === "error") {
         const failed =
           prepared.correctionIndex === null ? null : corrections[prepared.correctionIndex];
-        const purchase =
+        const failedPurchase =
           failed && rows.find(({ purchase }) => purchase.id === failed.purchaseId)?.purchase;
-        const message = purchase
-          ? `${formatTokyoDate(purchase.occurredAt)} ${purchase.merchant || "店名なし"}: ${prepared.error}`
+        const message = failedPurchase
+          ? `${formatTokyoDate(failedPurchase.occurredAt)} ${failedPurchase.merchant || "店名なし"}: ${prepared.error}`
           : prepared.error;
         if (prepared.conflict) {
           setError(message);
@@ -192,8 +196,6 @@ export function LedgerRecordedCategoryAction({
       ) {
         throw new Error("精算額が変わるため、カテゴリを一括変更できません。");
       }
-      const categoryKey = (id: string | null) =>
-        id === null ? null : canonicalRelayId("Category", id);
       const groups = result.changes.map((change) => {
         const group = byPurchase.get(change.purchase_id);
         const edits = group && previewItemMetadataChanges(change, group.edits);
@@ -202,7 +204,8 @@ export function LedgerRecordedCategoryAction({
           !edits ||
           edits.length !== group.edits.length ||
           edits.some(
-            ({ category }) => !category || categoryKey(category.after) !== categoryKey(categoryId),
+            ({ category: changeCategory }) =>
+              !changeCategory || categoryKey(changeCategory.after) !== categoryKey(categoryId),
           )
         ) {
           throw new Error("品目のカテゴリを確認できませんでした。帳簿を更新してください。");
