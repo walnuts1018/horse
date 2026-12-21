@@ -1,5 +1,5 @@
 import { ArrowRightLeft } from "lucide-react";
-import { useId, type SubmitEvent } from "react";
+import { useId, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
@@ -67,6 +67,9 @@ export function SettlementTransferForm({
   const fromId = useId();
   const toId = useId();
   const submitHintId = useId();
+  const [accountsOpen, setAccountsOpen] = useState(() =>
+    Boolean(transferPaymentAccountId || transferDestinationAccountId),
+  );
   const destinations = household.accounts.filter((account) => account.kind !== "CARD");
   const readOnly = pending || hasPendingTransfer;
   const submitReason =
@@ -143,40 +146,6 @@ export function SettlementTransferForm({
           </select>
         </div>
       </div>
-      {household.accounts.length > 0 && (
-        <label>
-          支払口座
-          <select
-            value={transferPaymentAccountId}
-            disabled={readOnly}
-            onChange={(event) => onPaymentAccountChange(event.currentTarget.value)}
-          >
-            <option value="">口座外</option>
-            {household.accounts.map((account) => (
-              <option value={account.id} key={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {destinations.length > 0 && (
-        <label>
-          入金口座
-          <select
-            value={transferDestinationAccountId}
-            disabled={readOnly}
-            onChange={(event) => onDestinationAccountChange(event.currentTarget.value)}
-          >
-            <option value="">口座外</option>
-            {destinations.map((account) => (
-              <option value={account.id} key={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
       <label>
         送金日
         <input
@@ -208,6 +177,49 @@ export function SettlementTransferForm({
           onChange={(event) => onDescriptionChange(event.target.value)}
         />
       </label>
+      {household.accounts.length > 0 && (
+        <details
+          className="transfer-account-options"
+          open={accountsOpen}
+          onToggle={(event) => setAccountsOpen(event.currentTarget.open)}
+        >
+          <summary>支払・入金口座</summary>
+          <div className="transfer-form transfer-account-fields">
+            <label>
+              支払口座
+              <select
+                value={transferPaymentAccountId}
+                disabled={readOnly}
+                onChange={(event) => onPaymentAccountChange(event.currentTarget.value)}
+              >
+                <option value="">口座外</option>
+                {household.accounts.map((account) => (
+                  <option value={account.id} key={account.id}>
+                    {account.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {destinations.length > 0 && (
+              <label>
+                入金口座
+                <select
+                  value={transferDestinationAccountId}
+                  disabled={readOnly}
+                  onChange={(event) => onDestinationAccountChange(event.currentTarget.value)}
+                >
+                  <option value="">口座外</option>
+                  {destinations.map((account) => (
+                    <option value={account.id} key={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        </details>
+      )}
       <button
         className="button button-primary"
         type="submit"

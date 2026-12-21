@@ -13,11 +13,12 @@ describe("settlementFundingDue", () => {
 });
 
 describe("parseSettlementYen", () => {
-  it("accepts whole yen with either digit width", () => {
-    expect(parseSettlementYen("１２５０")).toBe(1250);
-  });
+  it.each(["1250", "１２５０", "￥１，２５０円", "¥1,250", "1,250円"])(
+    "accepts a whole yen amount copied as %s",
+    (amount) => expect(parseSettlementYen(amount)).toBe(1250),
+  );
 
-  it.each(["1.5", "-100", "1e3", "1,20", "", "0", "1000000000001"])(
+  it.each(["1.5", "-100", "1e3", "1,20", "1 250", "￥1,20", "", "0", "1000000000001"])(
     "rejects %s without turning it into another amount",
     (amount) => expect(parseSettlementYen(amount)).toBeNull(),
   );

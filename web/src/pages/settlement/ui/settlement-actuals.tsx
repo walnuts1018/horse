@@ -45,6 +45,7 @@ function DirectionalAmount({ amountYen }: { amountYen: number }) {
 
 export function SettlementActuals({
   settlement,
+  loadError,
   householdId,
   sharedDestination,
   depositPlan,
@@ -53,6 +54,7 @@ export function SettlementActuals({
   onOpenDeposit,
 }: {
   settlement: SettlementWithEvidence | null;
+  loadError: string;
   householdId: string;
   sharedDestination: ReturnType<typeof sharedDepositDestination> | null;
   depositPlan: ReturnType<typeof settlementDepositPlan>;
@@ -72,6 +74,9 @@ export function SettlementActuals({
         <h2 id="settlement-now">現在の未精算額</h2>
         {!shared && directions?.isProposal && <span className="settlement-state">送金案</span>}
       </div>
+      {!settlement && !loadError && (
+        <output className="settlement-known-label settlement-loading">精算を集計しています…</output>
+      )}
       {outstanding && (
         <>
           {shared ? (
@@ -146,22 +151,26 @@ export function SettlementActuals({
               共用口座が複数あるため、入金先は自動で選びません。
             </p>
           )}
-          <dl className="settlement-breakdown">
-            <div>
-              <dt>
-                {outstanding.sharedCarryYen < 0
-                  ? "共用口座の不足（記録上）"
-                  : "共用口座の残り（記録上）"}
-              </dt>
-              <dd>{formatSettlementYen(Math.abs(outstanding.sharedCarryYen))}</dd>
-            </div>
-            {outstanding.unknownPayerYen > 0 && (
-              <div>
-                <dt className="settlement-unallocated">支払い元未確認（精算対象外）</dt>
-                <dd>{formatSettlementYen(outstanding.unknownPayerYen)}</dd>
-              </div>
-            )}
-          </dl>
+          {(sharedDestination !== "unrecorded" || hasUnconfirmed) && (
+            <dl className="settlement-breakdown">
+              {sharedDestination !== "unrecorded" && (
+                <div>
+                  <dt>
+                    {outstanding.sharedCarryYen < 0
+                      ? "共用口座の不足（記録上）"
+                      : "共用口座の残り（記録上）"}
+                  </dt>
+                  <dd>{formatSettlementYen(Math.abs(outstanding.sharedCarryYen))}</dd>
+                </div>
+              )}
+              {hasUnconfirmed && (
+                <div>
+                  <dt className="settlement-unallocated">支払い元未確認（精算対象外）</dt>
+                  <dd>{formatSettlementYen(outstanding.unknownPayerYen)}</dd>
+                </div>
+              )}
+            </dl>
+          )}
           {shared && !!directions?.personal.length && (
             <details className="settlement-credit-detail">
               <summary>個人に直接送る場合</summary>

@@ -3,26 +3,21 @@ import { useRef, useState } from "react";
 import type { SettlementActivityEntry } from "../model/settlement-activity";
 
 import { makeIdempotencyKey, type Household } from "../../../shared/api";
-import { errorMessage, formatTokyoDate, parseTokyoDateTimeLocal } from "../../../shared/lib";
+import {
+  errorMessage,
+  formatTokyoDate,
+  formatTokyoDateTimeLocal,
+  parseTokyoDateTimeLocal,
+} from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import { formatSettlementYen, parseSettlementYen } from "../model/settlement-view";
-
-const clock = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Tokyo",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-
-function localTime(iso: string) {
-  return `${formatTokyoDate(iso)}T${clock.format(new Date(iso))}`;
-}
 
 export function SettlementTransferRevision({
   household,
   entry,
   action,
   onClose,
+  onReload,
   onSaved,
   trigger,
 }: {
@@ -30,6 +25,7 @@ export function SettlementTransferRevision({
   entry: SettlementActivityEntry;
   action: "update" | "cancel";
   onClose: () => void;
+  onReload: () => void;
   onSaved: (action: "update" | "cancel") => void;
   trigger: HTMLElement;
 }) {
@@ -40,7 +36,7 @@ export function SettlementTransferRevision({
     : entry.kind === "GIFT"
       ? "gift"
       : "settlement_transfer";
-  const initialTime = localTime(entry.occurredAt);
+  const initialTime = formatTokyoDateTimeLocal(entry.occurredAt);
   const [kind, setKind] = useState(initialKind);
   const [from, setFrom] = useState(entry.fromMemberId);
   const [to, setTo] = useState(entry.toMemberId ?? "");
@@ -125,7 +121,10 @@ export function SettlementTransferRevision({
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status === 409 || response.status === 404) setConflict(true);
+        if (response.status === 409 || response.status === 404) {
+          setConflict(true);
+          throw new Error("入出金の記録が変わりました。履歴を更新してください。");
+        }
         throw new Error(
           typeof payload === "object" &&
             payload !== null &&
@@ -169,7 +168,7 @@ export function SettlementTransferRevision({
     <ConfirmDialog
       open
       title={cancelling ? "入出金の記録を取り消す" : "入出金を編集"}
-      description={original}
+      description={confirming && !cancelling ? "変更する内容を確認してください。" : original}
       tone={cancelling ? "danger" : "primary"}
       confirmLabel={
         pending ? "保存中…" : cancelling ? "記録を取り消す" : confirming ? "保存" : "変更を確認"
@@ -188,7 +187,14 @@ export function SettlementTransferRevision({
       <div className="dialog-form transfer-revision-fields">
         {confirming ? (
           <>
-            {!cancelling && <p>{next}</p>}
+            {!cancelling && (
+              <dl className="transfer-revision-values">
+                <dt>変更前</dt>
+                <dd>{original}</dd>
+                <dt>変更後</dt>
+                <dd>{next}</dd>
+              </dl>
+            )}
             {cancelling ? (
               <p>
                 {entry.kind === "REPAYMENT"
@@ -279,6 +285,18 @@ export function SettlementTransferRevision({
           <p className="settlement-action-hint" aria-live="polite">
             {hint}
           </p>
+        )}
+        {conflict && (
+          <button
+            className="button button-soft"
+            type="button"
+            onClick={() => {
+              onReload();
+              onClose();
+            }}
+          >
+            履歴を更新
+          </button>
         )}
       </div>
     </ConfirmDialog>

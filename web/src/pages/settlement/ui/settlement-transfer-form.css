@@ -2,6 +2,23 @@
   margin-block-start: 0.75rem;
 }
 
+.transfer-account-options {
+  grid-column: 1 / -1;
+  border-block: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.transfer-account-options > summary {
+  min-block-size: 44px;
+  align-content: center;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.transfer-account-fields {
+  padding-block-end: 0.75rem;
+}
+
 .transfer-kind {
   grid-column: 1 / -1;
   min-width: 0;

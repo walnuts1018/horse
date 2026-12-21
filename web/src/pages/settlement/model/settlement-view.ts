@@ -1,5 +1,7 @@
 import type { Settlement } from "../../../shared/api";
 
+import { MAX_YEN } from "../../../shared/lib";
+
 export function settlementTotalDue(settlement: Settlement | null): number {
   return settlementFundingDue(settlement?.lines ?? []);
 }
@@ -14,15 +16,15 @@ export function settlementPeriodLabel(period: string): string {
 
 export { formatYen as formatSettlementYen } from "../../../shared/lib";
 
-const maxYen = 1_000_000_000_000;
-
 export function normalizeSettlementYen(value: string): string {
-  return value.replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - "０".charCodeAt(0)));
+  const normalized = value.normalize("NFKC").trim();
+  const yen = /^¥?([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)円?$/.exec(normalized);
+  return yen?.[1] ? yen[1].replaceAll(",", "") : normalized;
 }
 
 export function parseSettlementYen(value: string): number | null {
   const digits = normalizeSettlementYen(value).trim();
   if (!/^\d+$/.test(digits)) return null;
   const amount = Number(digits);
-  return Number.isSafeInteger(amount) && amount > 0 && amount <= maxYen ? amount : null;
+  return Number.isSafeInteger(amount) && amount > 0 && amount <= MAX_YEN ? amount : null;
 }
