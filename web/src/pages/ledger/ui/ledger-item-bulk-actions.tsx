@@ -6,6 +6,7 @@ import type { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { categoryOptions } from "../../../entities/household";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import { LedgerProductVariantSelect } from "./ledger-product-variant-select";
+import { LedgerRecordedCategoryAction } from "./ledger-recorded-category-action";
 
 import styles from "./ledger-item-bulk-actions.module.css";
 
@@ -33,6 +34,26 @@ export function LedgerItemBulkActions({
 
   return (
     <>
+      {showSelectionControls && !edit.canApply && (
+        <section
+          className={`panel ledger-bulk-actions ${styles.bulkActions} ${styles.selectionPanel}`}
+          aria-label="選択品目の一括操作"
+        >
+          {edit.selectedRecordedItems.length === selectedCount ? (
+            <LedgerRecordedCategoryAction
+              household={household}
+              rows={edit.selectedRecordedItems}
+              disabled={disabled}
+              pending={pending}
+              setPending={edit.setPending}
+              onSaved={edit.onRecordedItemsSaved}
+              refresh={edit.refresh}
+            />
+          ) : (
+            <InlineError message="旧方式の品目と現在の品目は別々に選択してください。" />
+          )}
+        </section>
+      )}
       {showSelectionControls && selectedCount > 0 && edit.canApply && (
         <section
           className={`panel ledger-bulk-actions ${styles.bulkActions} ${styles.selectionPanel}`}
@@ -296,6 +317,7 @@ export function LedgerItemBulkActions({
           </button>
         </section>
       )}
+      {edit.outcome && <output>{edit.outcome}</output>}
       {edit.error && <InlineError message={edit.error} />}
     </>
   );

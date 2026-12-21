@@ -207,15 +207,61 @@ async fn cancelled_item_changes_its_exact_signed_burden_and_preserves_original_r
         preview
     );
 
-    let (args, preview) = approval(metadata(
-        purchase,
-        3,
-        "rename-and-recategorize",
-        json!([{
-            "item_id":meal, "name":"Ordered meal", "category_id":null,
-        }]),
-    ))
-    .await;
+    let category_batch = json!({
+        "household_id":household_id,
+        "idempotency_key":"category-only-batch",
+        "corrections":[
+            {"purchase_id":purchase,"expected_revision":3,"reason":"Correct category",
+             "item_metadata":[{"item_id":meal,"category_id":null}]},
+            {"purchase_id":Uuid::from_u128(5),"expected_revision":2,"reason":"Correct category",
+             "item_metadata":[{"item_id":Uuid::from_u128(0x16),"category_id":null}]}
+        ],
+    });
+    let proposal_count = async || {
+        let mut conn = pool.get().await.unwrap();
+        sql_query("SELECT count(*) AS count FROM mcp_purchase_correction_proposals")
+            .get_result::<Count>(&mut *conn)
+            .await
+            .unwrap()
+            .count
+    };
+    let before = proposal_count().await;
+    let rejected = propose_batch(&pool, &households, category_batch.as_object().cloned())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        rejected.data.unwrap(),
+        json!({"code":"item_metadata_category_unavailable","correction_index":1})
+    );
+    assert_eq!(proposal_count().await, before);
+
+    let request = serde_json::from_value(json!({
+        "householdId":crate::encode_relay_uuid("Household", household_id),
+        "idempotencyKey":Uuid::from_u128(0x61),
+        "reason":"Correct item metadata",
+        "corrections":[{
+            "purchaseId":crate::encode_relay_uuid("Purchase", purchase),
+            "expectedRevision":3,
+            "patch":{"itemMetadata":[{"id":crate::encode_relay_uuid("PurchaseItem", meal),
+                      "name":"Ordered meal","categoryId":null}]}
+        }]
+    }))
+    .unwrap();
+    let prepared = crate::purchase_correction_baseline::bulk_web(&pool, owner, request).await;
+    assert_eq!(prepared.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(prepared.into_body(), 4096)
+        .await
+        .unwrap();
+    let prepared: Value = serde_json::from_slice(&body).unwrap();
+    let mut args = json!({
+        "household_id":household_id,
+        "proposal_ids":[prepared["proposals"][0]["proposal_id"]],
+    });
+    let preview = invoke("preview_purchase_correction_proposals", args.clone())
+        .await
+        .unwrap();
+    assert!(preview["preview_id"].is_string(), "{preview}");
+    args["preview_id"] = preview["preview_id"].clone();
     assert_eq!(preview["changes"][0]["before_yen"], 900);
     assert_eq!(preview["changes"][0]["after_yen"], 900);
     assert_eq!(preview["settlement_before"], preview["settlement_after"]);

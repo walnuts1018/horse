@@ -7,7 +7,6 @@ import type { LedgerSelectionProps } from "../model/ledger-selection-mode";
 import { categoryOptions } from "../../../entities/household";
 import { formatYen } from "../../../shared/lib";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
-import { selectableLedgerItemIds } from "../model/ledger-item-selection";
 import { purchaseReviewLabel } from "../model/purchase-row-summary";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
 import { LedgerSelectionControls } from "./ledger-range-toggle";
@@ -67,8 +66,8 @@ export function LedgerItemsList({
     updateItemDraft,
   } = editor;
   const { pending: bulkPending, selectedItems, toggleSelection } = bulkEdit;
-  const selectableIds = selectableLedgerItemIds(purchases);
-  const visibleIds = [...selectableIds];
+  const selectableIds = bulkEdit.selectionModes;
+  const visibleIds = [...selectableIds.keys()];
   const selecting = selectionMode?.kind === "items";
   return (
     <section
