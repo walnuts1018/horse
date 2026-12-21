@@ -20,7 +20,7 @@ const tabs = ["purchases", "documents", "matches", "corrections"] as const;
 const tabLabels = {
   purchases: "取引",
   documents: "添付",
-  matches: "一致候補",
+  matches: "明細",
   corrections: "訂正",
 };
 

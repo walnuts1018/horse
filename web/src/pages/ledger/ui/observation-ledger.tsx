@@ -1,16 +1,19 @@
-import { BookOpen } from "lucide-react";
+import { BookOpen, ExternalLink } from "lucide-react";
 import { useState } from "react";
 
 import type { Household, UnmatchedObservation } from "../../../shared/api";
 import type { useUnmatchedObservations } from "../api/observation/use-unmatched-observations";
 
-import { formatYen } from "../../../shared/lib";
+import { formatTokyoDate, formatYen } from "../../../shared/lib";
 import { EmptyState, InlineError } from "../../../shared/ui";
+import { sourceLabels } from "../model/ledger-search";
 import { useObservationDirtyState } from "../model/observation-dirty";
 import { IgnoreObservationDialog } from "./ignore-observation-dialog";
 import { ObservationLinker } from "./observation-linker";
 
 import styles from "./ledger-search.module.css";
+
+const observationSourceLabels = { ...sourceLabels, UNKNOWN: "種別不明" };
 
 export function ObservationLedger({
   household,
@@ -53,19 +56,24 @@ export function ObservationLedger({
           )}
           {unmatched.observations.length === 0 ? (
             unmatched.error ? null : (
-              <EmptyState compact icon={<BookOpen />} title="一致候補がありません" />
+              <EmptyState compact icon={<BookOpen />} title="未照合の明細はありません" />
             )
           ) : (
             unmatched.observations.map((observation) => (
               <div
-                className="ledger-entry"
+                className="ledger-entry observation-entry"
                 key={`${observation.documentId}-${observation.sourceReference}`}
               >
-                <div className="merchant-icon">{observation.sourceKind.slice(0, 1)}</div>
                 <div className="purchase-description">
                   <b>{observation.merchant || "店舗未入力"}</b>
+                  {observation.occurredAt && (
+                    <time dateTime={observation.occurredAt}>
+                      {formatTokyoDate(observation.occurredAt)}
+                    </time>
+                  )}
                   <span>
-                    {observation.sourceKind} · {observation.sourceReference}
+                    {observationSourceLabels[observation.sourceKind]} ·{" "}
+                    {observation.sourceReference}
                     {observation.orderId ? ` · 注文 ${observation.orderId}` : ""}
                     {observation.transactionId ? ` · 取引 ${observation.transactionId}` : ""}
                   </span>
@@ -82,16 +90,20 @@ export function ObservationLedger({
                   {observation.__typename === "ConfirmedObservation" && (
                     <small>
                       {observation.purchase.merchant} ·{" "}
-                      {new Date(observation.purchase.occurredAt).toLocaleDateString("ja-JP")}
+                      <time dateTime={observation.purchase.occurredAt}>
+                        {formatTokyoDate(observation.purchase.occurredAt)}
+                      </time>
                     </small>
                   )}
                 </div>
                 <a
+                  className="text-button observation-attachment"
+                  aria-label="添付を別タブで開く"
                   href={`/documents/${encodeURIComponent(observation.documentId)}/content`}
                   target="_blank"
                   rel="noreferrer"
                 >
-                  ファイルを開く
+                  添付を開く <ExternalLink size={14} aria-hidden="true" />
                 </a>
                 {observation.__typename === "UnmatchedObservation" && !observation.ignored && (
                   <div className="observation-row-actions">
