@@ -1,9 +1,12 @@
+import { Dialog } from "@base-ui/react/dialog";
+import { Menu } from "@base-ui/react/menu";
+import { Ellipsis, Pencil } from "lucide-react";
 import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
 import { isValidHouseholdName } from "../../../entities/household";
-import { ConfirmDialog } from "../../../shared/ui";
+import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
   renameHouseholdMember,
   leaveHousehold,
@@ -11,6 +14,7 @@ import {
   renameHousehold,
   transferHouseholdOwner,
 } from "../api/household-members";
+import { SettingsEditorDialog } from "./settings-editor-dialog";
 
 import styles from "./settings-page.module.css";
 
@@ -48,8 +52,18 @@ export function SettingsMembersSection({
   const [nameDraft, setNameDraft] = useState(householdName);
   const [prevHouseholdName, setPrevHouseholdName] = useState(householdName);
   const [memberEdit, setMemberEdit] = useState<{ id: string; name: string } | null>(null);
+  const [editorError, setEditorError] = useState("");
+  const memberInput = useRef<HTMLInputElement>(null);
+  const memberTrigger = useRef<HTMLButtonElement>(null);
+  const menuTrigger = useRef<HTMLElement>(null);
+  const menuButtons = useRef(new Map<string, HTMLElement>());
+  const closeMemberEditor = () => {
+    setMemberEdit(null);
+    setEditorError("");
+    onFormClean("member-display-name");
+  };
   const [pendingConfirm, setPendingConfirm] = useState<
-    | { kind: "remove"; memberId: string }
+    | { kind: "remove"; memberId: string; displayName: string }
     | { kind: "leave" }
     | { kind: "transfer"; memberId: string; displayName: string }
     | null
@@ -60,6 +74,7 @@ export function SettingsMembersSection({
     setNameDraft(householdName);
   }
 
+  const householdNameHeading = useId();
   const renameHintId = useId();
   const memberHintId = useId();
   const invalidHouseholdName = !!nameDraft.trim() && !isValidHouseholdName(nameDraft);
@@ -118,18 +133,18 @@ export function SettingsMembersSection({
   const handleRenameMember = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!memberEdit || memberHint || unchangedMemberName || !begin(true)) return;
+    setEditorError("");
     try {
       await renameHouseholdMember({
         householdId,
         memberId: memberEdit.id,
         displayName: memberEdit.name.trim(),
       });
-      setMemberEdit(null);
-      onFormClean("member-display-name");
+      closeMemberEditor();
       onNotice("表示名を変更しました", "success");
       await refresh();
     } catch (error) {
-      onNotice(error instanceof Error ? error.message : "表示名を変更できませんでした", "error");
+      setEditorError(error instanceof Error ? error.message : "表示名を変更できませんでした");
     } finally {
       finish();
     }
@@ -181,16 +196,16 @@ export function SettingsMembersSection({
       {isOwner && (
         <div className={styles.householdRenameBlock}>
           <div className={`panel-heading ${styles.panelHeading}`}>
-            <h2>家計簿名</h2>
+            <h2 id={householdNameHeading}>家計簿名</h2>
           </div>
           <form
             className={styles.memberActionForm}
             data-unsaved-id="rename-household"
             onSubmit={(event) => void handleRename(event)}
           >
-            <label>
-              名前
+            <div className={styles.memberActionField}>
               <input
+                aria-labelledby={householdNameHeading}
                 value={nameDraft}
                 onChange={(event) => setNameDraft(event.currentTarget.value)}
                 disabled={disabled || pending}
@@ -198,7 +213,7 @@ export function SettingsMembersSection({
                 aria-describedby={!pending && renameHint ? renameHintId : undefined}
                 required
               />
-            </label>
+            </div>
             <div className={styles.memberActionButtons}>
               <button
                 type="submit"
@@ -222,12 +237,14 @@ export function SettingsMembersSection({
                 </button>
               )}
             </div>
-            <small
-              id={renameHintId}
-              className={invalidHouseholdName ? undefined : styles.actionHint}
-            >
-              {pending ? "" : renameHint}
-            </small>
+            {renameHint && !pending && (
+              <small
+                id={renameHintId}
+                className={invalidHouseholdName ? undefined : styles.actionHint}
+              >
+                {renameHint}
+              </small>
+            )}
           </form>
         </div>
       )}
@@ -235,110 +252,151 @@ export function SettingsMembersSection({
         <h2>メンバー</h2>
         <span className="count-badge">{members.length}</span>
       </div>
-      {members.map((member) => (
-        <div className={styles.settingRow} key={member.id}>
-          <div className="profile-avatar">{member.displayName.slice(0, 1)}</div>
-          <div className={styles.memberIdentity}>
-            <b>{member.displayName}</b>
-            <small>{member.role === "OWNER" ? "オーナー" : "メンバー"}</small>
-            {member.loginLinked === false && <small>ログイン未連携</small>}
-          </div>
-          <div className={styles.memberActions}>
-            {(isOwner || member.id === viewerId) && memberEdit === null && (
-              <button
-                className="button button-outline"
-                type="button"
-                aria-label={`${member.displayName}の表示名を変更`}
-                disabled={disabled || pending}
-                onClick={() => setMemberEdit({ id: member.id, name: member.displayName })}
-              >
-                表示名を変更
-              </button>
-            )}
-            {member.id === viewerId ? (
-              <button
-                className="button button-outline"
-                type="button"
-                disabled={disabled || pending}
-                onClick={() => setPendingConfirm({ kind: "leave" })}
-              >
-                脱退
-              </button>
-            ) : isOwner ? (
-              <>
-                {member.loginLinked === true && (
+      <ul className={styles.memberList}>
+        {members.map((member) => {
+          const own = member.id === viewerId;
+          return (
+            <li className={styles.memberRow} key={member.id}>
+              <div className={styles.memberSummary}>
+                <div className="profile-avatar" aria-hidden="true">
+                  {Array.from(member.displayName)[0]}
+                </div>
+                <div>
+                  <b>{member.displayName}</b>
+                  <small>
+                    {own ? "自分 · " : ""}
+                    {member.role === "OWNER" ? "オーナー" : "メンバー"}
+                    {member.loginLinked === false ? " · ログイン未連携" : ""}
+                  </small>
+                </div>
+              </div>
+              {(own || isOwner) && (
+                <div className={styles.memberButtons}>
                   <button
-                    className="button button-outline"
+                    className="button icon-button"
                     type="button"
+                    aria-label={member.displayName + "の表示名を変更"}
                     disabled={disabled || pending}
-                    onClick={() =>
-                      setPendingConfirm({
-                        kind: "transfer",
-                        memberId: member.id,
-                        displayName: member.displayName,
-                      })
-                    }
+                    onClick={(event) => {
+                      memberTrigger.current = event.currentTarget;
+                      setEditorError("");
+                      setMemberEdit({ id: member.id, name: member.displayName });
+                    }}
                   >
-                    オーナーを移譲
+                    <Pencil size={16} aria-hidden="true" />
                   </button>
-                )}
-                <button
-                  className="button button-danger-outline"
-                  type="button"
-                  disabled={disabled || pending}
-                  onClick={() => setPendingConfirm({ kind: "remove", memberId: member.id })}
-                >
-                  除名
-                </button>
-              </>
-            ) : null}
-          </div>
-          {memberEdit?.id === member.id && (
-            <form
-              className={styles.memberActionForm}
-              data-unsaved-id="member-display-name"
-              onSubmit={(event) => void handleRenameMember(event)}
-            >
-              <label>
-                表示名
-                <input
-                  value={memberEdit.name}
-                  onChange={(event) =>
-                    setMemberEdit({ id: member.id, name: event.currentTarget.value })
-                  }
-                  disabled={disabled || pending}
-                  aria-describedby={!pending && memberHint ? memberHintId : undefined}
-                  required
-                />
-              </label>
+                  <Menu.Root>
+                    <Menu.Trigger
+                      type="button"
+                      className="button icon-button"
+                      aria-label={member.displayName + "のその他の操作"}
+                      disabled={disabled || pending}
+                      ref={(element: HTMLElement | null) => {
+                        if (element) menuButtons.current.set(member.id, element);
+                        else menuButtons.current.delete(member.id);
+                      }}
+                    >
+                      <Ellipsis size={18} aria-hidden="true" />
+                    </Menu.Trigger>
+                    <Menu.Portal>
+                      <Menu.Positioner className="floating-positioner" align="end" sideOffset={6}>
+                        <Menu.Popup className={"household-menu " + styles.householdMenu}>
+                          {own ? (
+                            <Menu.Item
+                              onClick={() => {
+                                menuTrigger.current = menuButtons.current.get(member.id) ?? null;
+                                setPendingConfirm({ kind: "leave" });
+                              }}
+                            >
+                              家計簿から脱退
+                            </Menu.Item>
+                          ) : (
+                            <>
+                              {member.loginLinked === true && (
+                                <Menu.Item
+                                  onClick={() => {
+                                    menuTrigger.current =
+                                      menuButtons.current.get(member.id) ?? null;
+                                    setPendingConfirm({
+                                      kind: "transfer",
+                                      memberId: member.id,
+                                      displayName: member.displayName,
+                                    });
+                                  }}
+                                >
+                                  オーナーを移譲
+                                </Menu.Item>
+                              )}
+                              <Menu.Item
+                                onClick={() => {
+                                  menuTrigger.current = menuButtons.current.get(member.id) ?? null;
+                                  setPendingConfirm({
+                                    kind: "remove",
+                                    memberId: member.id,
+                                    displayName: member.displayName,
+                                  });
+                                }}
+                              >
+                                メンバーから除名
+                              </Menu.Item>
+                            </>
+                          )}
+                        </Menu.Popup>
+                      </Menu.Positioner>
+                    </Menu.Portal>
+                  </Menu.Root>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {memberEdit && !hidden && (
+        <SettingsEditorDialog
+          title="表示名を変更"
+          initialFocus={memberInput}
+          finalFocus={() => memberTrigger.current}
+          pending={pending}
+          onDismiss={closeMemberEditor}
+        >
+          <form
+            className={styles.settingsEditor}
+            data-unsaved-id="member-display-name"
+            onSubmit={(event) => void handleRenameMember(event)}
+          >
+            <label>
+              表示名
+              <input
+                ref={memberInput}
+                value={memberEdit.name}
+                onChange={(event) =>
+                  setMemberEdit({ id: memberEdit.id, name: event.currentTarget.value })
+                }
+                readOnly={disabled || pending}
+                aria-invalid={Boolean(memberHint)}
+                aria-describedby={memberHint ? memberHintId : undefined}
+                required
+              />
+            </label>
+            {memberHint && <small id={memberHintId}>{memberHint}</small>}
+            {editorError && <InlineError message={editorError} />}
+            <div className={styles.settingsEditorActions}>
+              <Dialog.Close type="button" className="button button-soft" disabled={pending}>
+                キャンセル
+              </Dialog.Close>
               <button
                 type="submit"
                 className="button button-primary"
                 disabled={disabled || pending || unchangedMemberName || Boolean(memberHint)}
-                aria-describedby={!pending && memberHint ? memberHintId : undefined}
               >
                 {pending ? "保存中…" : unchangedMemberName ? "変更なし" : "保存"}
               </button>
-              <button
-                type="button"
-                className="button button-outline"
-                disabled={pending}
-                onClick={() => {
-                  setMemberEdit(null);
-                  onFormClean("member-display-name");
-                }}
-              >
-                取消
-              </button>
-              <small id={memberHintId} className={styles.actionHint}>
-                {pending ? "" : memberHint}
-              </small>
-            </form>
-          )}
-        </div>
-      ))}
+            </div>
+          </form>
+        </SettingsEditorDialog>
+      )}
       <ConfirmDialog
-        open={pendingConfirm !== null}
+        open={!hidden && pendingConfirm !== null}
         onOpenChange={(open) => {
           if (!open) setPendingConfirm(null);
         }}
@@ -354,7 +412,9 @@ export function SettingsMembersSection({
             ? "この家計簿から脱退すると、再度招待されるまでアクセスできなくなります。"
             : pendingConfirm?.kind === "transfer"
               ? `${pendingConfirm.displayName}にオーナー権限を移譲します。`
-              : "このメンバーを家計簿から除名します。この操作は取り消せません。"
+              : pendingConfirm
+                ? `${pendingConfirm.displayName}を家計簿から除名します。`
+                : ""
         }
         confirmLabel={
           pendingConfirm?.kind === "leave"
@@ -366,6 +426,7 @@ export function SettingsMembersSection({
         tone={pendingConfirm?.kind === "transfer" ? "primary" : "danger"}
         confirmDisabled={disabled || pending}
         cancelDisabled={disabled || pending}
+        finalFocus={() => menuTrigger.current}
         onConfirm={() => {
           if (!pendingConfirm) return;
           if (pendingConfirm.kind === "leave") {

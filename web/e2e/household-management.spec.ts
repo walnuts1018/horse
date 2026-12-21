@@ -80,6 +80,7 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await page.goto(`/households/${id}/settings?tab=catalog`);
   const catalogTab = page.getByRole("tab", { name: "カテゴリ", exact: true });
   await expect(catalogTab).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
+  await page.getByText("カテゴリを追加", { exact: true }).click();
   const category = page.getByPlaceholder("カテゴリ名", { exact: true });
   await expect(category).toBeVisible();
 
@@ -215,7 +216,7 @@ test("設定で変更した家計簿名がメニューとホームに反映さ�
   await expect(nav.getByRole("link")).toHaveText(expectedLinks);
   const homePositions = await navPositions(nav);
   await nav.getByRole("link", { name: "設定", exact: true }).click();
-  const input = page.getByRole("textbox", { name: "名前", exact: true });
+  const input = page.getByRole("textbox", { name: "家計簿名", exact: true });
   const rename = page.getByRole("button", { name: "名前を変更", exact: true });
   await expect(input).toHaveValue(originalName);
   await expect.poll(() => navPositions(nav)).toEqual(homePositions);
@@ -515,6 +516,11 @@ test("有効期間の変更は新しく発行する招待にだけ適用され�
   await expect(rows).toHaveCount(1);
   const previousExpiry = await rows.first().locator("time").getAttribute("datetime");
   expect(previousExpiry).not.toBeNull();
+  const issuedLink = await rows.first().getByRole("textbox", { name: "招待リンク" }).inputValue();
+  await page.getByRole("tab", { name: "カテゴリ", exact: true }).click();
+  await page.getByRole("tab", { name: "メンバー", exact: true }).click();
+  await expect(rows.first().getByRole("textbox", { name: "招待リンク" })).toHaveValue(issuedLink);
+  await expect(rows.first().locator("time")).toHaveAttribute("datetime", previousExpiry!);
 
   await expiry.selectOption("30");
   await expect(rows.first().locator("time")).toHaveAttribute("datetime", previousExpiry!);
@@ -529,8 +535,8 @@ test("有効期間の変更は新しく発行する招待にだけ適用され�
   const newExpiry = await newest.locator("time").getAttribute("datetime");
   expect(Date.parse(newExpiry!) - Date.parse(previousExpiry!)).toBeGreaterThan(28 * 86_400_000);
 
-  await old.getByRole("button", { name: "失効", exact: true }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "失効する" }).click();
-  await expect(old.getByRole("button", { name: "失効", exact: true })).toHaveCount(0);
+  await old.getByRole("button", { name: "無効にする", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "無効にする" }).click();
+  await expect(old.getByRole("button", { name: "無効にする", exact: true })).toHaveCount(0);
   await expect(newest.getByRole("button", { name: "リンクをコピー" })).toBeVisible();
 });

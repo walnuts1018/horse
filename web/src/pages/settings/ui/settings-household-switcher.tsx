@@ -5,6 +5,8 @@ import { Check, ChevronDown, Plus } from "lucide-react";
 
 import type { Household } from "../../../shared/api";
 
+import styles from "./settings-page.module.css";
+
 type Choice = Pick<Household, "id" | "name">;
 
 export function SettingsHouseholdSwitcher({
@@ -32,7 +34,7 @@ export function SettingsHouseholdSwitcher({
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="floating-positioner" align="end" sideOffset={6}>
-          <Menu.Popup className="household-menu">
+          <Menu.Popup className={"household-menu " + styles.householdMenu}>
             {households.map((item) => (
               <Menu.Item
                 key={item.id}
@@ -40,7 +42,9 @@ export function SettingsHouseholdSwitcher({
                 aria-current={item.id === household.id ? "true" : undefined}
                 onClick={() => onSelect(item.id)}
               >
-                <span className="household-menu-label">{item.name}</span>
+                <span className={"household-menu-label " + styles.householdMenuLabel}>
+                  {item.name}
+                </span>
                 {item.id === household.id && <Check size={14} aria-hidden="true" />}
               </Menu.Item>
             ))}

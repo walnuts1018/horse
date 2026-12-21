@@ -1,8 +1,8 @@
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 
-import { errorMessage } from "../../../shared/lib";
-import { ConfirmDialog } from "../../../shared/ui";
+import { errorMessage, formatTokyoDateTimeLocal } from "../../../shared/lib";
+import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import {
   createHouseholdInvitation,
   readHouseholdInvitations,
@@ -12,6 +12,10 @@ import {
 
 import invitationStyles from "./manage-household-invitations.module.css";
 import styles from "./settings-page.module.css";
+
+function invitationExpiry(timestamp: string) {
+  return formatTokyoDateTimeLocal(timestamp).replaceAll("-", "/").replace("T", " ");
+}
 
 export function ManageHouseholdInvitations({
   householdId,
@@ -40,7 +44,21 @@ export function ManageHouseholdInvitations({
   const issuedTitleId = useId();
   const expiryId = useId();
   const [expiresInDays, setExpiresInDays] = useState("7");
-  const [revokeTargetId, setRevokeTargetId] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<HouseholdInvitation | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | { error: string }>("loading");
+  const [issueError, setIssueError] = useState("");
+  const [revokeError, setRevokeError] = useState("");
+  const [operation, setOperation] = useState<"issue" | "revoke" | null>(null);
+  const operationRef = useRef<"issue" | "revoke" | null>(null);
+  const copyInput = useRef<HTMLInputElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const revokeButton = useRef<HTMLButtonElement>(null);
+  const issueButton = useRef<HTMLButtonElement>(null);
+  const finishOperation = () => {
+    operationRef.current = null;
+    setOperation(null);
+    onPendingChange(false);
+  };
   const onNoticeRef = useRef(onNotice);
   const invitationsRequestSequence = useRef(0);
 
@@ -50,11 +68,18 @@ export function ManageHouseholdInvitations({
 
   const refreshInvitations = useCallback(async () => {
     const requestId = ++invitationsRequestSequence.current;
-    const page = await readHouseholdInvitations(householdId);
-    if (invitationsRequestSequence.current !== requestId) return;
-    setInvitations(page.invitations);
-    setInvitationsCursor(page.endCursor);
-    setInvitationsHasNextPage(page.hasNextPage);
+    setLoadState("loading");
+    try {
+      const page = await readHouseholdInvitations(householdId);
+      if (invitationsRequestSequence.current !== requestId) return;
+      setInvitations(page.invitations);
+      setInvitationsCursor(page.endCursor);
+      setInvitationsHasNextPage(page.hasNextPage);
+      setLoadState("ready");
+    } catch (reason) {
+      if (invitationsRequestSequence.current !== requestId) return;
+      setLoadState({ error: errorMessage(reason) });
+    }
   }, [householdId]);
 
   const loadMoreInvitations = async () => {
@@ -78,15 +103,16 @@ export function ManageHouseholdInvitations({
   useEffect(() => {
     if (hidden) return;
     queueMicrotask(() => {
-      setIssued(null);
-      void refreshInvitations().catch((reason) =>
-        onNoticeRef.current(errorMessage(reason), "error"),
-      );
+      void refreshInvitations();
     });
   }, [hidden, refreshInvitations]);
 
   const issueInvitation = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (disabled || operationRef.current) return;
+    operationRef.current = "issue";
+    setOperation("issue");
+    setIssueError("");
     onPendingChange(true);
     try {
       const expiresAt = new Date(Date.now() + Number(expiresInDays) * 86_400_000).toISOString();
@@ -96,27 +122,39 @@ export function ManageHouseholdInvitations({
         invitation: created.invitation,
         link: `${window.location.origin}/#invite=${encodeURIComponent(created.token)}`,
       });
-      await refreshInvitations();
+      void refreshInvitations();
       onNotice("招待を発行しました", "success");
+      requestAnimationFrame(() => copyButton.current?.focus());
     } catch (reason) {
-      onNotice(errorMessage(reason), "error");
+      setIssueError(errorMessage(reason));
     } finally {
-      onPendingChange(false);
+      finishOperation();
     }
   };
 
   const revokeInvitation = async (invitationId: string) => {
-    setRevokeTargetId(null);
+    if (disabled || operationRef.current) return;
+    operationRef.current = "revoke";
+    setOperation("revoke");
+    setRevokeError("");
     onPendingChange(true);
     try {
       await revokeHouseholdInvitation({ householdId, invitationId });
       setIssued((current) => (current?.invitation.id === invitationId ? null : current));
-      await refreshInvitations();
-      onNotice("招待を失効しました", "success");
+      setInvitations((current) =>
+        current.map((record) =>
+          record.id === invitationId
+            ? { ...record, __typename: "RevokedHouseholdInvitation" }
+            : record,
+        ),
+      );
+      setRevokeTarget(null);
+      void refreshInvitations();
+      onNotice("招待リンクを無効にしました", "success");
     } catch (reason) {
-      onNotice(errorMessage(reason), "error");
+      setRevokeError(errorMessage(reason));
     } finally {
-      onPendingChange(false);
+      finishOperation();
     }
   };
 
@@ -125,11 +163,15 @@ export function ManageHouseholdInvitations({
       ? [issued.invitation, ...invitations]
       : invitations;
 
-  const copyInvitation = (link: string) => {
-    void navigator.clipboard
-      .writeText(link)
-      .then(() => onNotice("招待リンクをコピーしました", "success"))
-      .catch(() => onNotice("招待リンクをコピーできませんでした", "error"));
+  const copyInvitation = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      onNotice("招待リンクをコピーしました", "success");
+    } catch {
+      copyInput.current?.focus();
+      copyInput.current?.select();
+      onNotice("自動でコピーできませんでした。選択したリンクをコピーしてください。", "error");
+    }
   };
 
   return (
@@ -148,6 +190,7 @@ export function ManageHouseholdInvitations({
         onSubmit={(event) => void issueInvitation(event)}
       >
         <h3 id={formTitleId}>新しい招待リンク</h3>
+        {issueError && <InlineError message={issueError} />}
         <div className={styles.memberActionForm}>
           <div className={styles.memberActionField}>
             <label htmlFor={expiryId}>有効期間</label>
@@ -162,12 +205,32 @@ export function ManageHouseholdInvitations({
               <option value="30">30日</option>
             </select>
           </div>
-          <button type="submit" className="button button-primary" disabled={disabled}>
-            <Plus size={15} aria-hidden="true" />
-            招待リンクを発行
+          <button
+            ref={issueButton}
+            type="submit"
+            className="button button-primary"
+            disabled={disabled || operation === "issue"}
+          >
+            {operation !== "issue" && <Plus size={15} aria-hidden="true" />}
+            {operation === "issue" ? "発行中…" : "招待リンクを発行"}
           </button>
         </div>
       </form>
+      {loadState === "loading" && listedInvitations.length === 0 && (
+        <output className={invitationStyles.invitationLoading}>招待リンクを読み込み中…</output>
+      )}
+      {typeof loadState === "object" && (
+        <div className={styles.dataActions}>
+          <InlineError message={loadState.error} />
+          <button
+            type="button"
+            className="button button-soft"
+            onClick={() => void refreshInvitations()}
+          >
+            招待一覧を再読み込み
+          </button>
+        </div>
+      )}
       {(listedInvitations.length > 0 || invitationsHasNextPage) && (
         <section className={invitationStyles.issuedLinks} aria-labelledby={issuedTitleId}>
           <h3 id={issuedTitleId}>発行済みの招待リンク</h3>
@@ -185,7 +248,7 @@ export function ManageHouseholdInvitations({
                     <div>
                       <b>
                         <time dateTime={invitation.expiresAt}>
-                          {new Date(invitation.expiresAt).toLocaleDateString("ja-JP")}
+                          {invitationExpiry(invitation.expiresAt)}
                         </time>
                         まで
                       </b>
@@ -193,7 +256,7 @@ export function ManageHouseholdInvitations({
                         {invitation.__typename === "AcceptedHouseholdInvitation"
                           ? "参加済み"
                           : invitation.__typename === "RevokedHouseholdInvitation"
-                            ? "失効"
+                            ? "無効"
                             : invitation.__typename === "ExpiredHouseholdInvitation"
                               ? "期限切れ"
                               : "未使用"}
@@ -204,20 +267,31 @@ export function ManageHouseholdInvitations({
                         type="button"
                         className="text-button"
                         disabled={disabled}
-                        onClick={() => setRevokeTargetId(invitation.id)}
+                        onClick={(event) => {
+                          revokeButton.current = event.currentTarget;
+                          setRevokeError("");
+                          setRevokeTarget(invitation);
+                        }}
                       >
-                        失効
+                        無効にする
                       </button>
                     )}
                   </div>
                   {shareable && (
                     <div className={`${styles.invitationIssued} ${invitationStyles.shareableLink}`}>
-                      <input aria-label="招待リンク" readOnly value={shareable} />
+                      <input
+                        ref={copyInput}
+                        aria-label="招待リンク"
+                        readOnly
+                        value={shareable}
+                        onFocus={(event) => event.currentTarget.select()}
+                      />
                       <button
+                        ref={copyButton}
                         type="button"
                         className="button button-soft"
                         disabled={disabled}
-                        onClick={() => copyInvitation(shareable)}
+                        onClick={() => void copyInvitation(shareable)}
                       >
                         リンクをコピー
                       </button>
@@ -240,20 +314,25 @@ export function ManageHouseholdInvitations({
         </section>
       )}
       <ConfirmDialog
-        open={revokeTargetId !== null}
+        open={!hidden && revokeTarget !== null}
         onOpenChange={(open) => {
-          if (!open) setRevokeTargetId(null);
+          if (!open && operationRef.current !== "revoke") setRevokeTarget(null);
         }}
-        title="招待を失効しますか？"
-        description="この招待リンクは無効になり、使用できなくなります。"
-        confirmLabel="失効する"
+        title="招待リンクを無効にしますか？"
+        description={revokeTarget ? `有効期限: ${invitationExpiry(revokeTarget.expiresAt)}` : ""}
+        confirmLabel={operation === "revoke" ? "無効化中…" : "無効にする"}
         tone="danger"
-        confirmDisabled={disabled}
-        cancelDisabled={disabled}
+        confirmDisabled={disabled || operation === "revoke"}
+        cancelDisabled={disabled || operation === "revoke"}
+        finalFocus={() =>
+          revokeButton.current?.isConnected ? revokeButton.current : issueButton.current
+        }
         onConfirm={() => {
-          if (revokeTargetId) void revokeInvitation(revokeTargetId);
+          if (revokeTarget) void revokeInvitation(revokeTarget.id);
         }}
-      />
+      >
+        {revokeError && <InlineError message={revokeError} />}
+      </ConfirmDialog>
     </section>
   );
 }

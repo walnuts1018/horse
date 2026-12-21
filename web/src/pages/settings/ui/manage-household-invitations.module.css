@@ -57,3 +57,14 @@
     inline-size: 100%;
   }
 }
+
+.invitationLoading {
+  display: block;
+  padding-block-start: 0.75rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.issuedSummary time {
+  font-variant-numeric: tabular-nums;
+}

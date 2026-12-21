@@ -175,6 +175,7 @@ export function SettingsPage({
         />
         {isOwner && (
           <ManageHouseholdInvitations
+            key={household.id}
             householdId={household.id}
             hidden={activeTab !== "members"}
             disabled={isPending("settings") || isPending("invitations")}
