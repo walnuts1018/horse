@@ -1,4 +1,4 @@
-.panel > summary {
+.disclosure {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -45,10 +45,10 @@
   background: var(--surface-tint);
 }
 
-.panel > summary::-webkit-details-marker {
+.disclosure::-webkit-details-marker {
   display: none;
 }
 
-.panel[open] > summary > svg {
+.panel[open] > .disclosure > svg {
   rotate: 180deg;
 }

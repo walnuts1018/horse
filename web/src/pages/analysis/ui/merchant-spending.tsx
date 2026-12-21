@@ -44,7 +44,7 @@ export function MerchantSpending({
       className={"spending-card " + css.panel}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary id={label}>
+      <summary id={label} className={css.disclosure}>
         店舗別
         <ChevronDown size={18} aria-hidden="true" />
       </summary>

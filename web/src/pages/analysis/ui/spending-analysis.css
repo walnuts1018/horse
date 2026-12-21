@@ -543,6 +543,8 @@
 
 .spending-legend-summary .spending-category-name {
   display: -webkit-box;
+  max-block-size: 2.4em;
+  overflow: hidden;
   overflow-wrap: anywhere;
   white-space: normal;
   line-height: 1.2;

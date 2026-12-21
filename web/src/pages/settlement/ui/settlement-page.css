@@ -846,8 +846,14 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 @media (width <= 26rem) {
+  .settlement-activity-heading > .settlement-activity-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    inline-size: 100%;
+  }
+
   .settlement-activity-controls select {
-    flex-basis: 0;
+    inline-size: 100%;
     min-inline-size: 0;
   }
 

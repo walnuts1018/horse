@@ -241,13 +241,11 @@ export function SpendingCharts({
         <div className="spending-card-heading">
           <h2 id={titleId}>カテゴリ別</h2>
           <div className="spending-totals spending-month-adjustments">
-            {selected.refundYen > 0 && (
+            {selected.expenseYen > 0 && selected.refundYen > 0 && (
               <>
-                {selected.expenseYen > 0 && (
-                  <span className="spending-refund">
-                    返金・値引き {formatYen(-selected.refundYen)}
-                  </span>
-                )}
+                <span className="spending-refund">
+                  返金・値引き {formatYen(-selected.refundYen)}
+                </span>
                 <b>差引 {formatYen(selected.amountYen)}</b>
               </>
             )}
@@ -384,18 +382,20 @@ function CategoryPopup({
         ) : (
           <>
             <p className="spending-month-detail">
-              <span>
-                支出 <b>{formatYen(data.expenseYen)}</b>
-              </span>
+              {data.expenseYen > 0 && (
+                <span>
+                  支出 <b>{formatYen(data.expenseYen)}</b>
+                </span>
+              )}
               {data.refundYen > 0 && (
-                <>
-                  <span>
-                    返金・値引き <b>{formatYen(-data.refundYen)}</b>
-                  </span>
-                  <span>
-                    差引 <b>{formatYen(data.amountYen)}</b>
-                  </span>
-                </>
+                <span>
+                  返金・値引き <b>{formatYen(-data.refundYen)}</b>
+                </span>
+              )}
+              {data.expenseYen > 0 && data.refundYen > 0 && (
+                <span>
+                  差引 <b>{formatYen(data.amountYen)}</b>
+                </span>
               )}
             </p>
             <CategoryLinks householdId={householdId} data={data} includePending={includePending} />

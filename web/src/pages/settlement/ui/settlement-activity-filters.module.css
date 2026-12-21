@@ -40,6 +40,7 @@
 
 .conditions {
   display: flex;
+  grid-column: 1 / -1;
   flex: 1 0 100%;
   flex-wrap: wrap;
   gap: 0.35rem;
