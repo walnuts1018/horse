@@ -284,7 +284,6 @@ export function LedgerFilters({
               <Dialog.Popup
                 className={`dialog-popup ${styles.filterDialog}`}
                 initialFocus={dialogTitle}
-                finalFocus={disclosureButton}
               >
                 <div className={styles.filterHeader}>
                   <Dialog.Title ref={dialogTitle} tabIndex={-1}>

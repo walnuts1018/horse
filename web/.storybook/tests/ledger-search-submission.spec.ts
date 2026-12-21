@@ -70,6 +70,8 @@ test("月を一つの条件として解除し、残りの条件へキーボー�
   await expect(period).toHaveCount(1);
   await period.press("Enter");
   await expect(category).toBeFocused();
+  await expect(page.getByRole("dialog", { includeHidden: true })).toHaveCount(0);
+  await expect(category).toBeFocused();
   await category.press("Enter");
   await expect(minimum).toBeFocused();
   await minimum.press("Enter");
