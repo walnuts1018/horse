@@ -4,34 +4,37 @@ test("前の検索語が反映される前に元の語へ戻しても最後の�
   await page.clock.install();
   await page.goto("/iframe.html?id=pages-ledger-filters--delayed-search&viewMode=story");
   const input = page.getByRole("searchbox", { name: "店名・品名で検索" });
-  const filters = page.getByRole("group", { name: "適用中の条件" });
-  const rice = filters.getByRole("button", { name: "検索: 米を解除" });
-  const bread = filters.getByRole("button", { name: "検索: パンを解除" });
-  await expect(rice).toBeVisible();
+  const submitted = page.getByRole("status", { name: "適用した検索語" });
+  await expect(submitted).toHaveText("米");
 
   await input.fill("パン");
   await input.press("Enter");
   await input.fill("米");
   await page.clock.runFor(180);
-  await expect(bread).toBeVisible();
+  await expect(submitted).toHaveText("パン");
+  await expect(input).toHaveAccessibleDescription("「パン」の検索結果を表示中");
   await expect(input).toHaveValue("米");
   await page.clock.runFor(400);
-  await expect(rice).toBeVisible();
+  await expect(submitted).toHaveText("米");
   await expect(input).toBeFocused();
 });
 
 test("取り消した検索と同じ語をEnterで再試行できる", async ({ page }) => {
   await page.goto("/iframe.html?id=pages-ledger-filters--cancelled-search&viewMode=story");
   const input = page.getByRole("searchbox", { name: "店名・品名で検索" });
-  const filters = page.getByRole("group", { name: "適用中の条件" });
-  await expect(filters.getByRole("button", { name: "検索: 米を解除" })).toBeVisible();
+  const submitted = page.getByRole("status", { name: "適用した検索語" });
+  await expect(submitted).toHaveText("米");
 
   await input.fill("パン");
   await input.press("Enter");
-  await expect(filters.getByRole("button", { name: "検索: 米を解除" })).toBeVisible();
+  await expect(submitted).toHaveText("米");
+  await expect(input).toHaveAccessibleDescription("「米」の検索結果を表示中");
   await expect(input).toHaveValue("パン");
   await input.press("Enter");
-  await expect(filters.getByRole("button", { name: "検索: パンを解除" })).toBeVisible();
+  await expect(submitted).toHaveText("パン");
+  await page.getByRole("button", { name: "検索をクリア" }).click();
+  await expect(submitted).toBeEmpty();
+  await expect(input).toBeEmpty();
   await expect(input).toBeFocused();
 });
 
@@ -49,4 +52,26 @@ test("店舗別の条件で0件になっても一覧からすべての条件を�
   await expect(filterButton).toBeFocused();
   await filterButton.click();
   await expect(page.getByRole("combobox", { name: "基準", exact: true })).toHaveValue("");
+});
+
+test("月を一つの条件として解除し、残りの条件へキーボードフォーカスを渡す", async ({ page }) => {
+  await page.goto("/iframe.html?id=pages-ledger-filters--purchases&viewMode=story");
+  const trigger = page.getByRole("button", { name: "絞り込み", exact: true });
+  await trigger.click();
+  const filter = page.getByRole("dialog", { name: "絞り込み" });
+  await filter.getByRole("button", { name: "今月" }).click();
+  await filter.getByRole("combobox", { name: "カテゴリ" }).selectOption("category-food");
+  await filter.getByLabel("下限", { exact: true }).fill("￥１，２８０");
+  await filter.getByRole("button", { name: "適用" }).click();
+  await expect(trigger).toHaveAccessibleDescription("3件の絞り込みを適用中");
+  const period = page.getByRole("button", { name: /^期間:/ });
+  const category = page.getByRole("button", { name: /^カテゴリ:/ });
+  const minimum = page.getByRole("button", { name: "最低額: 1280円を解除" });
+  await expect(period).toHaveCount(1);
+  await period.press("Enter");
+  await expect(category).toBeFocused();
+  await category.press("Enter");
+  await expect(minimum).toBeFocused();
+  await minimum.press("Enter");
+  await expect(trigger).toBeFocused();
 });

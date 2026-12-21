@@ -3,6 +3,8 @@ export function LedgerSelectionControls({
   count,
   unit,
   label = "まとめて選択",
+  summary,
+  showToggle = true,
   range,
   rangeAvailable,
   busy,
@@ -14,6 +16,8 @@ export function LedgerSelectionControls({
   count: number;
   unit: "件" | "品目";
   label?: string;
+  summary?: string;
+  showToggle?: boolean;
   range: boolean;
   rangeAvailable: boolean;
   busy: boolean;
@@ -22,21 +26,22 @@ export function LedgerSelectionControls({
   onClear: () => void;
 }) {
   return (
-    <div className="ledger-selection-controls">
-      {active && (
+    <div className="ledger-selection-controls" data-summary={summary !== undefined || undefined}>
+      {(active || summary !== undefined) && (
         <output>
-          {count}
-          {unit}を選択中
+          {active && !busy ? `${count}${unit}を選択中` : (summary ?? `${count}${unit}を選択中`)}
         </output>
       )}
-      <button
-        className="text-button ledger-selection-mode"
-        type="button"
-        disabled={busy}
-        onClick={onToggle}
-      >
-        {active ? "選択を終了" : label}
-      </button>
+      {showToggle && (
+        <button
+          className="text-button ledger-selection-mode"
+          type="button"
+          disabled={busy}
+          onClick={onToggle}
+        >
+          {active ? "選択を終了" : label}
+        </button>
+      )}
       {active && (rangeAvailable || count > 0) && (
         <div className="ledger-selection-options">
           {rangeAvailable && (

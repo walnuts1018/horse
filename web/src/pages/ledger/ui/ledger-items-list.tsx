@@ -5,22 +5,15 @@ import type { LedgerSearch } from "../model/ledger-search";
 import type { LedgerSelectionProps } from "../model/ledger-selection-mode";
 
 import { categoryOptions } from "../../../entities/household";
+import { purchaseOccurredAtLabel } from "../../../entities/purchase";
 import { formatYen } from "../../../shared/lib";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { purchaseReviewLabel } from "../model/purchase-row-summary";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
-import { LedgerSelectionControls } from "./ledger-range-toggle";
 import { PurchaseItemEditor } from "./purchase-item-editor";
 
 type LedgerItemBulkEditState = ReturnType<typeof useLedgerItemBulkEdit>;
 type PurchaseEditorState = ReturnType<typeof useLedgerPurchaseEditor>;
-
-const purchaseMonth = (occurredAt: string) =>
-  new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Tokyo",
-    year: "numeric",
-    month: "2-digit",
-  }).format(new Date(occurredAt));
 
 export function LedgerItemsList({
   household,
@@ -28,11 +21,12 @@ export function LedgerItemsList({
   editor,
   bulkEdit,
   selectionMode,
-  onSelectionModeChange,
-  onSelectionRangeChange,
   loadingMore,
   moreError,
   hasNextPage,
+  filtersActive,
+  onClearFilters,
+  onAdd,
   updateFilters,
   setHighlightedEvidenceItem,
 }: {
@@ -43,6 +37,9 @@ export function LedgerItemsList({
   loadingMore: boolean;
   moreError: string;
   hasNextPage: boolean;
+  filtersActive: boolean;
+  onClearFilters: () => void;
+  onAdd: () => void;
   updateFilters: (updates: Partial<LedgerSearch>) => void;
   setHighlightedEvidenceItem: (itemId: string | null) => void;
 } & LedgerSelectionProps) {
@@ -75,21 +72,19 @@ export function LedgerItemsList({
         filteredItems.length === 0 && itemCoverageComplete ? "ledger-list" : "panel ledger-list"
       }
     >
-      {(selecting || visibleIds.length > 0) && (
-        <LedgerSelectionControls
-          active={selecting}
-          count={bulkEdit.selectedCount}
-          unit="品目"
-          range={selectionMode?.range ?? false}
-          rangeAvailable={visibleIds.length > 1}
-          busy={bulkPending}
-          onToggle={() => onSelectionModeChange(selecting ? null : { kind: "items" })}
-          onToggleRange={onSelectionRangeChange}
-          onClear={bulkEdit.clearSelection}
-        />
-      )}
       {filteredItems.length === 0 && itemCoverageComplete ? (
-        <p className="ledger-empty">品目が見つかりません</p>
+        <div className="panel empty-state">
+          <p>品目が見つかりません</p>
+          {filtersActive ? (
+            <button className="button button-soft" type="button" onClick={onClearFilters}>
+              絞り込みを解除
+            </button>
+          ) : (
+            <button className="button button-primary" type="button" onClick={onAdd}>
+              買い物を追加
+            </button>
+          )}
+        </div>
       ) : filteredItems.length === 0 ? (
         <div className="skeleton-list">
           <i />
@@ -180,7 +175,8 @@ export function LedgerItemsList({
                   <div className="purchase-description">
                     <b>{item.name}</b>
                     <span>
-                      {purchase.merchant || "店舗未入力"} · {purchaseMonth(purchase.occurredAt)} ·{" "}
+                      {purchase.merchant || "店舗未入力"} ·{" "}
+                      {purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)} ·{" "}
                       {categories.find((category) => category.id === item.categoryId)?.label ??
                         "未分類"}
                       {item.allocations.length > 0 &&
@@ -192,7 +188,9 @@ export function LedgerItemsList({
                   </div>
                   <div className="purchase-meta">
                     <b>{formatYen(item.amountYen)}</b>
-                    <span>購入 {formatYen(purchase.totalYen)}</span>
+                    {purchase.totalYen !== item.amountYen && (
+                      <span>会計 {formatYen(purchase.totalYen)}</span>
+                    )}
                   </div>
                   <div className="ledger-item-row-actions">
                     {!purchase.payer && (

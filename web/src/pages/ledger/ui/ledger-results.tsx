@@ -1,7 +1,6 @@
 import { useDeferredValue, useState } from "react";
 
 import type { Household, SourceKind, Tag, UnmatchedObservationState } from "../../../shared/api";
-import type { LedgerSelectionMode, LedgerSelectionTarget } from "../model/ledger-selection-mode";
 
 import { useHouseholdPurchases, usePurchaseById } from "../../../entities/purchase";
 import { errorMessage } from "../../../shared/lib";
@@ -15,6 +14,11 @@ import {
   toPurchaseAmountVariables,
   type LedgerSearch,
 } from "../model/ledger-search";
+import {
+  purchaseSelectionAction,
+  type LedgerSelectionMode,
+  type LedgerSelectionTarget,
+} from "../model/ledger-selection-mode";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
 import { LedgerConnectionFooter } from "./ledger-connection-footer";
@@ -22,13 +26,12 @@ import { ledgerViewTabs } from "./ledger-filters";
 import { LedgerItemBulkActions } from "./ledger-item-bulk-actions";
 import { LedgerItemsList } from "./ledger-items-list";
 import { LedgerPurchasesList } from "./ledger-purchases-list";
+import { LedgerSelectionControls } from "./ledger-range-toggle";
 import { ObservationLedger } from "./observation-ledger";
 import { PurchaseBulkActions } from "./purchase-bulk-actions";
 import { PurchaseBulkCorrectionsAction } from "./purchase-bulk-corrections-action";
 import { PurchaseBulkTimeAction } from "./purchase-bulk-time-action";
 import { PurchaseMergeAction } from "./purchase-merge-action";
-
-import styles from "./ledger-search.module.css";
 
 const nextMonth = (month: string) => {
   const [year = 0, monthNumber = 1] = month.split("-").map(Number);
@@ -240,6 +243,19 @@ function LedgerPurchaseResults({
   const selectedPurchases = purchases.filter(({ id }) =>
     purchaseBulkEdit.selectedPurchases.has(id),
   );
+  const selectedAction = selectedPurchases[0] && purchaseSelectionAction(selectedPurchases[0]);
+  const selectablePurchaseIds = purchases.flatMap((purchase) => {
+    const action = purchaseSelectionAction(purchase);
+    return action && (!selectedAction || action === selectedAction) ? [purchase.id] : [];
+  });
+  const showingItems = viewMode === "items";
+  const selecting = selectionMode?.kind === (showingItems ? "items" : "purchases");
+  const selectableCount = showingItems
+    ? ledgerItemBulkEdit.selectionModes.size
+    : selectablePurchaseIds.length;
+  const showSelection =
+    (showingItems || selectionMode?.kind !== "items") && (selecting || selectableCount > 0);
+  const selectionEdit = showingItems ? ledgerItemBulkEdit : purchaseBulkEdit;
   const finishRecordedAction = (message: string) => {
     setBulkOutcome({ scope: selectionKey, message });
     changeSelectionMode(null);
@@ -253,7 +269,25 @@ function LedgerPurchaseResults({
         : `${totalCount}件`;
   return (
     <>
-      <output className={styles.recordCount}>{searchUpdating ? "検索中…" : recordCount}</output>
+      <LedgerSelectionControls
+        summary={searchUpdating ? "検索中…" : recordCount}
+        showToggle={showSelection}
+        active={selecting && showSelection}
+        count={selectionEdit.selectedCount}
+        unit={showingItems ? "品目" : "件"}
+        range={selectionMode?.range ?? false}
+        rangeAvailable={selectableCount > 1}
+        busy={
+          searchUpdating ||
+          ledgerItemBulkEdit.pending ||
+          (!showingItems && purchaseBulkEdit.pending)
+        }
+        onToggle={() =>
+          changeSelectionMode(selecting ? null : { kind: showingItems ? "items" : "purchases" })
+        }
+        onToggleRange={toggleSelectionRange}
+        onClear={selectionEdit.clearSelection}
+      />
       <div aria-busy={searchUpdating} inert={searchUpdating}>
         <PurchaseBulkActions
           accounts={household.accounts}
@@ -341,6 +375,9 @@ function LedgerPurchaseResults({
               loadingMore={loadingMore}
               moreError={moreError ?? ""}
               hasNextPage={hasNextPage}
+              filtersActive={filtersActive}
+              onClearFilters={onClearFilters}
+              onAdd={onAdd}
               updateFilters={onFiltersChange}
               setHighlightedEvidenceItem={setHighlightedEvidenceItem}
             />
@@ -350,6 +387,7 @@ function LedgerPurchaseResults({
               {...selectionProps}
               household={household}
               purchases={purchases}
+              visibleSelectablePurchaseIds={selectablePurchaseIds}
               filters={filters}
               onFiltersChange={onFiltersChange}
               onClearFilters={onClearFilters}

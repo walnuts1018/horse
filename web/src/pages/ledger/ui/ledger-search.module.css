@@ -17,6 +17,7 @@
 }
 
 .controls .search {
+  position: relative;
   flex: 1 1 auto;
   width: auto;
   max-width: 420px;
@@ -24,8 +25,38 @@
   color: var(--muted);
 }
 
-.controls .search input::placeholder {
+.search .searchField {
+  width: 100%;
+  padding-inline-end: 2.75rem;
+}
+
+.searchField input {
+  appearance: textfield;
+}
+
+.searchField input::placeholder {
   color: var(--muted);
+}
+
+.clearSearch {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.clearSearch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
 }
 
 .modes {
@@ -252,14 +283,6 @@ div.filterDialog {
   background-color: var(--surface);
   color: var(--ink);
   font: inherit;
-}
-
-.recordCount {
-  display: block;
-  margin-block: 8px;
-  color: var(--muted);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
 }
 
 .activeFilters {
