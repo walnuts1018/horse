@@ -1,0 +1,26 @@
+name: Format PWA fallback in isolation
+on:
+  push:
+    branches: [ci/horse-pwa-format-recovery]
+permissions:
+  contents: read
+jobs:
+  formatting:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+      - run: mise run web:install
+      - name: Run locked formatter
+        working-directory: web
+        run: pnpm exec oxfmt public/offline.html
+      - run: mise run web:format:check
+      - name: Export formatted file
+        run: |
+          test "$(git diff --name-only)" = web/public/offline.html
+          printf 'HORSE_FORMAT_BEGIN %s\n' "$(git hash-object web/public/offline.html)"
+          base64 -w 128 web/public/offline.html
+          echo HORSE_FORMAT_END
