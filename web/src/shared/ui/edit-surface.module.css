@@ -26,15 +26,17 @@
     border-radius: 1.5rem 1.5rem 0 0;
     border-block-end: 0;
     pointer-events: auto;
-    translate: 0 var(--drawer-swipe-movement-y, 0);
+    transform: translateY(var(--drawer-swipe-movement-y, 0));
+    translate: none;
     transition:
-      translate var(--overlay-motion),
+      transform var(--overlay-motion),
       inset-block-end 120ms ease-out;
   }
 
   .viewport .popup:is([data-starting-style], [data-ending-style]) {
     opacity: 1;
-    translate: 0 100%;
+    transform: translateY(100%);
+    translate: none;
   }
 
   .viewport .popup[data-swiping] {
