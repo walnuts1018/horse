@@ -1,5 +1,5 @@
 import { Pencil, Undo2 } from "lucide-react";
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import type { Household } from "../../../shared/api";
 import type {
@@ -10,6 +10,7 @@ import type {
 
 import { formatTokyoDate } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
+import { activitySearchActive, defaultActivitySearch } from "../model/settlement-activity";
 import { formatSettlementYen, settlementPeriodLabel } from "../model/settlement-view";
 import { SettlementActivityFilters } from "./settlement-activity-filters";
 import { SettlementTransferRevision } from "./settlement-transfer-revision";
@@ -65,6 +66,9 @@ export function SettlementLedger({
     action: "update" | "cancel";
     trigger: HTMLElement;
   } | null>(null);
+  const rowBase = useId();
+  const activityKind = useRef<HTMLSelectElement>(null);
+  const filtered = filter !== "" || activitySearchActive(search);
   const months = new Map<string, SettlementActivityEntry[]>();
   const seen = new Set<string>();
   for (const entry of entries) {
@@ -82,6 +86,7 @@ export function SettlementLedger({
         <h2 id="settlement-activity-title">入出金履歴</h2>
         <div className="settlement-activity-controls">
           <select
+            ref={activityKind}
             aria-label="入出金の種類で絞り込む"
             value={filter}
             onChange={(event) => {
@@ -109,14 +114,34 @@ export function SettlementLedger({
         </div>
       </div>
       {loading && <output>読み込み中…</output>}
-      {!loading && !error && !entries.length && <p>履歴がありません</p>}
+      {!loading &&
+        !error &&
+        !entries.length &&
+        (filtered ? (
+          <div className="settlement-activity-controls">
+            <output>条件に一致する履歴はありません</output>
+            <button
+              className="text-button"
+              type="button"
+              onClick={() => {
+                activityKind.current?.focus();
+                onFilter("");
+                onSearch(defaultActivitySearch);
+              }}
+            >
+              絞り込みを解除
+            </button>
+          </div>
+        ) : (
+          <p>履歴がありません</p>
+        ))}
       {[...months].map(([month, records]) => (
         <section key={month} aria-labelledby={`settlement-activity-${month}`}>
           <h3 id={`settlement-activity-${month}`}>{settlementPeriodLabel(month)}</h3>
           <ul>
             {records.map((entry) => (
               <li className="settlement-activity-row" key={entry.id}>
-                <div className="settlement-activity-detail">
+                <div className="settlement-activity-detail" id={`${rowBase}-${entry.id}`}>
                   <div className="settlement-activity-title">
                     <b>{activityLabels[entry.kind]}</b>
                     <time dateTime={entry.occurredAt}>
@@ -134,9 +159,6 @@ export function SettlementLedger({
                       {entry.toMemberName ? `から${entry.toMemberName}へ` : ""}
                     </span>
                   )}
-                  {entry.description && (
-                    <span className="settlement-activity-description">{entry.description}</span>
-                  )}
                 </div>
                 <div className="settlement-activity-trailing">
                   <strong className="settlement-number">
@@ -149,6 +171,7 @@ export function SettlementLedger({
                           className="icon-button"
                           type="button"
                           aria-label={`${activityLabels[entry.kind]}を編集`}
+                          aria-describedby={`${rowBase}-${entry.id}`}
                           onClick={(event) =>
                             setRevision({ entry, action: "update", trigger: event.currentTarget })
                           }
@@ -160,6 +183,7 @@ export function SettlementLedger({
                         className="icon-button"
                         type="button"
                         aria-label={`${activityLabels[entry.kind]}を取り消す`}
+                        aria-describedby={`${rowBase}-${entry.id}`}
                         onClick={(event) =>
                           setRevision({ entry, action: "cancel", trigger: event.currentTarget })
                         }
@@ -169,6 +193,9 @@ export function SettlementLedger({
                     </div>
                   )}
                 </div>
+                {entry.description && (
+                  <span className="settlement-activity-description">{entry.description}</span>
+                )}
               </li>
             ))}
           </ul>
@@ -181,6 +208,7 @@ export function SettlementLedger({
           action={revision.action}
           trigger={revision.trigger}
           onClose={() => setRevision(null)}
+          onReload={retry}
           onSaved={(action) => onRevised(action, revision.entry)}
         />
       )}

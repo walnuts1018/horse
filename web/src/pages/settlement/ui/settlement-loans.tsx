@@ -66,6 +66,8 @@ export function SettlementLoans({
   const [pending, setPending] = useState(false);
   const [hasUnsavedForm, setHasUnsavedForm] = useState(false);
   const request = useRef(0);
+  const repaymentAmount = useRef<HTMLInputElement>(null);
+  const repaymentTrigger = useRef<HTMLButtonElement>(null);
   const openLoans = loans.filter((loan) => loan.balanceYen > 0);
   const selectedLoan = openLoans.find((loan) => loan.id === selectedLoanId);
   const parsedAmount = parseSettlementYen(amount) ?? 0;
@@ -314,16 +316,22 @@ export function SettlementLoans({
               </small>
             </div>
             <strong>{yen(loan.balanceYen)}</strong>
-            <button
-              className="text-button"
-              type="button"
-              disabled={
-                loan.balanceYen <= 0 || pending || Boolean(pendingIntent) || !canManageRepayments
-              }
-              onClick={() => changeLoan(loan)}
-            >
-              返済を記録
-            </button>
+            {loan.balanceYen > 0 ? (
+              <button
+                className="text-button"
+                type="button"
+                disabled={pending || Boolean(pendingIntent) || !canManageRepayments}
+                onClick={(event) => {
+                  repaymentTrigger.current = event.currentTarget;
+                  changeLoan(loan);
+                  requestAnimationFrame(() => repaymentAmount.current?.focus());
+                }}
+              >
+                返済を記録
+              </button>
+            ) : (
+              <span className="settlement-state">返済済み</span>
+            )}
           </div>
         ))
       )}
@@ -409,6 +417,7 @@ export function SettlementLoans({
           <label>
             金額
             <input
+              ref={repaymentAmount}
               inputMode="numeric"
               value={amount}
               disabled={pending || Boolean(pendingIntent)}
@@ -468,6 +477,7 @@ export function SettlementLoans({
                 setError("");
                 setSuccess("");
                 setHasUnsavedForm(false);
+                repaymentTrigger.current?.focus();
               }}
             >
               キャンセル

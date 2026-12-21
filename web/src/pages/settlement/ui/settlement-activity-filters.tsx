@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { ListFilter } from "lucide-react";
-import { useRef, useState, type SubmitEvent } from "react";
+import { ListFilter, X } from "lucide-react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
@@ -10,7 +10,7 @@ import {
   defaultActivitySearch,
   type ActivitySearch,
 } from "../model/settlement-activity";
-import { parseSettlementYen } from "../model/settlement-view";
+import { normalizeSettlementYen, parseSettlementYen } from "../model/settlement-view";
 
 import styles from "./settlement-activity-filters.module.css";
 
@@ -24,13 +24,21 @@ export function SettlementActivityFilters({
   onSearch: (filter: ActivitySearch) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ field: "end" | "amount"; text: string } | null>(null);
+  const errorId = useId();
+  const statusId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const active = activitySearchActive(search);
 
   function apply(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const invalid = (field: "end" | "amount", text: string) => {
+      setError({ field, text });
+      const input = form.elements.namedItem(field);
+      if (input instanceof HTMLInputElement) input.focus();
+    };
     const read = (key: string) => {
       const value = data.get(key);
       return typeof value === "string" ? value : "";
@@ -38,13 +46,13 @@ export function SettlementActivityFilters({
     const start = read("start");
     const end = read("end");
     if (start && end && start > end) {
-      setError("終了日を開始日以降にしてください。");
+      invalid("end", "終了日を開始日以降にしてください。");
       return;
     }
     const amount = read("amount").trim();
     const amountYen = amount ? parseSettlementYen(amount) : null;
-    if (amount && (amountYen === null || amountYen <= 0)) {
-      setError("金額は1円以上の整数で入力してください。");
+    if (amount && amountYen === null) {
+      invalid("amount", "金額は1円以上の整数で入力してください。");
       return;
     }
     onSearch({
@@ -63,14 +71,20 @@ export function SettlementActivityFilters({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) setError("");
+        if (next) setError(null);
       }}
     >
       <Dialog.Trigger
         type="button"
-        className={active ? "button button-primary" : "button button-soft"}
+        className="button button-soft"
+        aria-describedby={active ? statusId : undefined}
       >
         <ListFilter size={16} aria-hidden="true" /> 絞り込み
+        {active && (
+          <span id={statusId} className={styles.applied} aria-hidden="true">
+            適用中
+          </span>
+        )}
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="dialog-backdrop" />
@@ -79,9 +93,24 @@ export function SettlementActivityFilters({
             <Dialog.Title ref={title} tabIndex={-1}>
               入出金の絞り込み
             </Dialog.Title>
+            <Dialog.Close type="button" className="icon-button" aria-label="閉じる">
+              <X size={18} aria-hidden="true" />
+            </Dialog.Close>
           </div>
           {open && (
-            <form onSubmit={apply} className={styles.form}>
+            <form
+              onSubmit={apply}
+              className={styles.form}
+              onInput={(event) => {
+                if (
+                  event.target instanceof HTMLInputElement &&
+                  (event.target.name === error?.field ||
+                    (error?.field === "end" && event.target.name === "start"))
+                ) {
+                  setError(null);
+                }
+              }}
+            >
               <div className={styles.fields}>
                 <label>
                   開始日
@@ -89,7 +118,13 @@ export function SettlementActivityFilters({
                 </label>
                 <label>
                   終了日
-                  <input name="end" type="date" defaultValue={search.end} />
+                  <input
+                    name="end"
+                    type="date"
+                    defaultValue={search.end}
+                    aria-invalid={error?.field === "end"}
+                    aria-describedby={error?.field === "end" ? errorId : undefined}
+                  />
                 </label>
                 <label>
                   支払った人
@@ -117,10 +152,14 @@ export function SettlementActivityFilters({
                   金額(円)
                   <input
                     name="amount"
-                    type="number"
-                    min="1"
-                    step="1"
+                    type="text"
+                    inputMode="numeric"
                     defaultValue={search.amountYen ?? ""}
+                    aria-invalid={error?.field === "amount"}
+                    aria-describedby={error?.field === "amount" ? errorId : undefined}
+                    onBlur={(event) => {
+                      event.currentTarget.value = normalizeSettlementYen(event.currentTarget.value);
+                    }}
                   />
                 </label>
               </div>
@@ -132,7 +171,11 @@ export function SettlementActivityFilters({
                 />
                 取消済みを含める
               </label>
-              {error && <InlineError message={error} />}
+              {error && (
+                <div id={errorId}>
+                  <InlineError message={error.text} />
+                </div>
+              )}
               <div className="confirm-dialog-actions">
                 {active ? (
                   <button
@@ -145,11 +188,7 @@ export function SettlementActivityFilters({
                   >
                     絞り込みを解除
                   </button>
-                ) : (
-                  <Dialog.Close type="button" className="button button-soft">
-                    閉じる
-                  </Dialog.Close>
-                )}
+                ) : null}
                 <button type="submit" className="button button-primary">
                   適用
                 </button>

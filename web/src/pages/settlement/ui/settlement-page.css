@@ -2,6 +2,17 @@
   padding: clamp(0.875rem, 4vw, 1.5rem);
 }
 
+@media (width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse) {
+  .main-area .settlement-page-heading {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 .settlement-summary-heading {
   display: flex;
   justify-content: space-between;
@@ -135,6 +146,11 @@
 .settlement-known-label {
   margin-block: 0.75rem;
   font-size: 0.875rem;
+}
+
+.settlement-loading {
+  display: block;
+  color: var(--muted);
 }
 
 .settlement-disclosure-row {
@@ -529,6 +545,7 @@ details[open] > .settlement-disclosure-row > svg {
 .loan-balance-row b,
 .loan-balance-row small {
   display: block;
+  overflow-wrap: anywhere;
 }
 
 .loan-balance-row b {
@@ -543,8 +560,8 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 .loan-balance-row strong {
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--ink);
+  font-size: 1rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -695,6 +712,12 @@ details[open] > .settlement-disclosure-row > svg {
   font-size: 0.875rem;
 }
 
+.settlement-activity-description {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .settlement-activity-controls {
   display: flex;
   min-inline-size: 0;
@@ -736,6 +759,10 @@ details[open] > .settlement-disclosure-row > svg {
   justify-items: end;
 }
 
+.settlement-activity-controls .text-button {
+  min-block-size: 44px;
+}
+
 .settlement-activity-actions .icon-button {
   min-inline-size: 44px;
   min-block-size: 44px;
@@ -743,6 +770,24 @@ details[open] > .settlement-disclosure-row > svg {
 
 .transfer-revision-fields {
   margin-block: var(--space-3);
+}
+
+.transfer-revision-values {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+.transfer-revision-values dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.transfer-revision-values dd {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .transfer-revision-fields input,

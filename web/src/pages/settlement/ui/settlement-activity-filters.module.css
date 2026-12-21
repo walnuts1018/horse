@@ -20,6 +20,12 @@
   inline-size: 100%;
 }
 
+.applied {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 .cancelled {
   display: flex;
   align-items: center;

@@ -118,7 +118,7 @@ export function SettlementPage({
         : "");
   return (
     <>
-      <div className="page-heading">
+      <div className="page-heading settlement-page-heading">
         <h1>精算</h1>
       </div>
       <SettlementFeedback
@@ -129,6 +129,7 @@ export function SettlementPage({
       />
       <SettlementActuals
         settlement={settlement}
+        loadError={loadError}
         householdId={household.id}
         sharedDestination={sharedDestination}
         depositPlan={depositPlan}

@@ -41,6 +41,38 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   await expect(history.getByRole("button", { name: "さらに表示" })).toHaveCount(0);
 });
 
+test("入出金の絞り込みを0件から解除でき、登録済みの条件はダイアログを閉じても残る", async ({
+  page,
+}) => {
+  const story = encodeURIComponent("画面-精算--balances");
+  await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+  const history = page.getByRole("region", { name: "入出金履歴" });
+  const trigger = history.getByRole("button", { name: "絞り込み", exact: true });
+  const dialog = page.getByRole("dialog", { name: "入出金の絞り込み" });
+  const amount = dialog.getByLabel("金額(円)");
+  const apply = dialog.getByRole("button", { name: "適用" });
+  await trigger.click();
+  await amount.fill("１２，３０");
+  await apply.click();
+  await expect(amount).toBeFocused();
+  await expect(amount).toHaveAccessibleDescription("金額は1円以上の整数で入力してください。");
+  await amount.fill("￥１，２３０円");
+  await apply.click();
+  await expect(dialog).toBeHidden();
+  await expect(history.getByText("条件に一致する履歴はありません")).toBeVisible();
+  await expect(trigger).toHaveAccessibleDescription("適用中");
+
+  await trigger.click();
+  await expect(amount).toHaveValue("1230");
+  await amount.fill("600");
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(trigger).toBeFocused();
+  await expect(history.getByText("条件に一致する履歴はありません")).toBeVisible();
+  await history.getByRole("button", { name: "絞り込みを解除" }).click();
+  await expect(history.getByRole("combobox", { name: "入出金の種類で絞り込む" })).toBeFocused();
+  await expect(history.getByText("精算送金", { exact: true })).toBeVisible();
+});
+
 test("旧入金の再試行は既存の記録にだけ送信する", async ({ page }) => {
   const story = encodeURIComponent("画面-精算--legacy-pending-deposit");
   await page.goto(`/iframe.html?id=${story}&viewMode=story`);
