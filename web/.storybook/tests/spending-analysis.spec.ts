@@ -9,7 +9,7 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
   );
   const food = page.getByRole("link", { name: /^食費/ });
   await expect(food).toContainText("75%");
-  await expect(food).toContainText("マイナス");
+  await expect(food).toContainText(/[-−]￥/);
   await expect(food).toHaveAttribute(
     "href",
     /fromMonth=2027-01.*categoryFilter=food.*spendingScope=CONFIRMED/,
@@ -25,7 +25,7 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
   const all = page.getByRole("button", { name: "すべてのカテゴリ" });
   await all.click();
   const categories = page.getByRole("dialog", { name: "2027年1月のカテゴリ" });
-  await expect(categories.getByRole("link", { name: /^食費/ })).toContainText("マイナス");
+  await expect(categories.getByRole("link", { name: /^食費/ })).toContainText(/[-−]￥/);
   await expect(categories.getByRole("link", { name: /^未分類/ })).toHaveAttribute(
     "href",
     /categoryFilter=__uncategorized.*spendingScope=INCLUDING_PENDING/,
@@ -54,7 +54,7 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
     .getByRole("region", { name: "カテゴリ別" })
     .getByRole("link", { name: /^未分類/ });
   await expect(refund).toContainText("1,200");
-  await expect(refund).toContainText("マイナス");
+  await expect(refund).toContainText(/[-−]￥/);
   await expect(refund).not.toContainText("—");
   await page.getByRole("button", { name: "翌月", exact: true }).click();
   await expect(page.getByText("2027年1月", { exact: true })).toBeVisible();

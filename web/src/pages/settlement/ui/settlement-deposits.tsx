@@ -49,9 +49,11 @@ export function SettlementDeposits({
   if (!canStart && !retries.length && !funding.entryOpen) return null;
 
   return (
-    <section className="panel settlement-deposits" aria-labelledby="settlement-deposits">
+    <section className="settlement-deposits" aria-labelledby="settlement-deposits">
       <div className="settlement-deposits-heading">
-        <h2 id="settlement-deposits">共用への入金</h2>
+        <h2 id="settlement-deposits" className="settlement-visually-hidden">
+          共用への入金
+        </h2>
         <Dialog.Root
           open={funding.entryOpen}
           onOpenChange={(open) => {
@@ -137,7 +139,7 @@ export function SettlementDeposits({
                   />
                 </label>
                 <label className="settlement-account-select">
-                  <span>入金額</span>
+                  <span>入金額（円）</span>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -155,7 +157,9 @@ export function SettlementDeposits({
                   />
                 </label>
                 <label className="settlement-account-select">
-                  <span>メモ</span>
+                  <span>
+                    メモ <small>任意</small>
+                  </span>
                   <input
                     type="text"
                     maxLength={200}

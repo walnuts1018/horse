@@ -103,8 +103,8 @@ export function SettlementActuals({
                         {pendingYen !== null && (
                           <small className="settlement-plan-outlook">
                             {amountYen > 0
-                              ? "未確認分を含めると"
-                              : `${memberName}の未確認分を含めると`}{" "}
+                              ? "未確認分を含むと"
+                              : `${memberName} · 未確認分を含むと`}{" "}
                             {formatSettlementYen(pendingYen)}
                           </small>
                         )}
@@ -164,30 +164,37 @@ export function SettlementActuals({
                 </div>
               )}
               {hasUnconfirmed && (
-                <div>
-                  <dt className="settlement-unallocated">支払い元未確認（精算対象外）</dt>
+                <div className="settlement-excluded">
+                  <dt className="settlement-unallocated">
+                    支払い元未確認 <small>精算対象外</small>
+                  </dt>
                   <dd>{formatSettlementYen(outstanding.unknownPayerYen)}</dd>
                 </div>
               )}
             </dl>
           )}
-          {shared && !!directions?.personal.length && (
+          {shared && (Boolean(directions?.personal.length) || credits.length > 0) && (
             <details className="settlement-credit-detail">
-              <summary>個人に直接送る場合</summary>
-              <DirectionRows label="メンバー間の送金案" rows={directions.personal} />
-            </details>
-          )}
-          {shared && credits.length > 0 && (
-            <details className="settlement-credit-detail">
-              <summary>立替・過入金の差額</summary>
-              <ul className="settlement-members">
-                {credits.map(({ memberId, memberName, netYen }) => (
-                  <li key={memberId} className="settlement-outstanding-row">
-                    <b>{memberName || "元メンバー"}</b>
-                    <b className="settlement-number">{formatSettlementYen(netYen)}</b>
-                  </li>
-                ))}
-              </ul>
+              <summary>精算の内訳・別の送金方法</summary>
+              {directions && directions.personal.length > 0 && (
+                <>
+                  <h3>個人への送金案</h3>
+                  <DirectionRows label="メンバー間の送金案" rows={directions.personal} />
+                </>
+              )}
+              {credits.length > 0 && (
+                <>
+                  <h3>立替・過入金の差額</h3>
+                  <ul className="settlement-members">
+                    {credits.map(({ memberId, memberName, netYen }) => (
+                      <li key={memberId} className="settlement-outstanding-row">
+                        <b>{memberName || "元メンバー"}</b>
+                        <b className="settlement-number">{formatSettlementYen(netYen)}</b>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </details>
           )}
         </>
@@ -199,7 +206,7 @@ export function SettlementActuals({
           params={{ householdId }}
           search={{ reviewStatusFilter: "PENDING" }}
         >
-          確認待ちの購入
+          確認待ちの会計を見る
         </Link>
       )}
     </section>

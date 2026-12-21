@@ -371,7 +371,7 @@ export const PendingPurchases: Story = {
   name: "未確認の差額",
   globals: { viewport: { value: "mobile", isRotated: false } },
   play: async ({ canvas }) => {
-    const link = await canvas.findByRole("link", { name: "確認待ちの購入" });
+    const link = await canvas.findByRole("link", { name: "確認待ちの会計を見る" });
     await expect(link).toHaveAttribute(
       "href",
       expect.stringContaining("reviewStatusFilter=PENDING"),
@@ -391,9 +391,11 @@ export const DepositMemoRetry: Story = {
 export const RepaymentRejected: Story = {
   parameters: { rejectRepaymentOnce: true },
   args: { household: { ...storyHousehold, id: "story-repayment-rejected" } },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     await userEvent.click(await canvas.findByRole("button", { name: /^返済を記録$/ }));
-    const form = within(await canvas.findByRole("form", { name: "返済の記録" }));
+    const form = within(
+      await within(canvasElement.ownerDocument.body).findByRole("form", { name: "返済の記録" }),
+    );
     const amount = form.getByRole("textbox", { name: /^金額/ });
     await userEvent.type(amount, String(rejectedRepaymentAmount));
     await userEvent.click(form.getByRole("button", { name: /^返済を記録$/ }));

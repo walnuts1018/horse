@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Download } from "lucide-react";
+import { Download, X } from "lucide-react";
 import { useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage, isRecord } from "../../../shared/lib";
@@ -18,6 +18,7 @@ export function SpendingAuditExport({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const busy = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const from = `${month}-01`;
   const monthEnd = new Date(`${from}T00:00:00Z`);
   monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0);
@@ -91,14 +92,22 @@ export function SpendingAuditExport({
         setError("");
       }}
     >
-      <Dialog.Trigger type="button" className="button button-soft">
+      <Dialog.Trigger ref={trigger} type="button" className="text-button spending-export-trigger">
         <Download size={16} aria-hidden="true" /> 集計を書き出す
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="dialog-backdrop" />
-        <Dialog.Popup className="panel dialog-popup">
+        <Dialog.Popup className="panel dialog-popup" finalFocus={trigger}>
           <div className="dialog-header">
             <Dialog.Title>集計を書き出す</Dialog.Title>
+            <Dialog.Close
+              type="button"
+              className="icon-button"
+              aria-label="閉じる"
+              disabled={pending}
+            >
+              <X size={18} aria-hidden="true" />
+            </Dialog.Close>
           </div>
           {open && (
             <form className="spending-audit-form" onSubmit={download}>

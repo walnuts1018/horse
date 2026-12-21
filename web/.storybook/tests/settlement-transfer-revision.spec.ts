@@ -9,8 +9,9 @@ test("精算履歴から入金を訂正し、取消も明示操作で行える",
   await page.goto(
     "/iframe.html?id=" + encodeURIComponent("画面-精算--balances") + "&viewMode=story",
   );
-  const edit = page.getByRole("button", { name: "共用への入金を編集" });
+  const edit = page.getByRole("button", { name: "共用への入金の操作" });
   await edit.click();
+  await page.getByRole("menuitem", { name: "編集" }).click();
   const dialog = page.getByRole("alertdialog", { name: "入出金を編集" });
   await expect(dialog.getByLabel("金額（円）")).toHaveValue("2100");
   await expect(dialog.getByLabel("メモ")).toHaveValue("共用口座");
@@ -29,7 +30,8 @@ test("精算履歴から入金を訂正し、取消も明示操作で行える",
     expected_revision: 1,
     replacement: { amount_yen: 2400, description: "共用口座" },
   });
-  await page.getByRole("button", { name: "精算送金を取り消す" }).click();
+  await page.getByRole("button", { name: "精算送金の操作" }).click();
+  await page.getByRole("menuitem", { name: "記録を取り消す" }).click();
   const cancel = page.getByRole("alertdialog", { name: "入出金の記録を取り消す" });
   await expect(cancel.getByRole("button", { name: "記録を取り消す" })).toBeDisabled();
   await cancel.getByLabel("取消理由").fill("誤登録");
@@ -47,8 +49,9 @@ test("入出金の訂正が競合したら古い版を保存せず履歴へ戻�
   await page.goto(
     "/iframe.html?id=" + encodeURIComponent("画面-精算--balances") + "&viewMode=story",
   );
-  const edit = page.getByRole("button", { name: "共用への入金を編集" });
+  const edit = page.getByRole("button", { name: "共用への入金の操作" });
   await edit.click();
+  await page.getByRole("menuitem", { name: "編集" }).click();
   const dialog = page.getByRole("alertdialog", { name: "入出金を編集" });
   await dialog.getByLabel("金額（円）").fill("2400");
   await dialog.getByLabel("変更の理由").fill("明細と照合");
