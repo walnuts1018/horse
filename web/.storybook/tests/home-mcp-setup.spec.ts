@@ -31,7 +31,7 @@ for (const story of ["overview", "first-purchase"]) {
     const url = popup.getByRole("textbox", { name: "MCP URL" });
     await expect(url).toHaveValue(`${origin()}/mcp`);
     await expect(url).not.toBeEditable();
-    await expect(popup.getByText(/ZITADEL/)).toBeVisible();
+    await expect(popup).toHaveAccessibleDescription(/ログインして連携を許可/);
     await popup.getByRole("button", { name: "MCP URLをコピー" }).click();
     await expect(popup.getByRole("status")).toHaveText("コピーしました");
     await page.keyboard.press("Escape");
