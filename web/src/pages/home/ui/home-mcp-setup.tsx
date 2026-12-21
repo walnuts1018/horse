@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Copy, Plug } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Copy, Plug, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { isRecord } from "../../../shared/lib/guard";
 
@@ -20,13 +20,11 @@ export function HomeMcpSetup() {
         <Dialog.Popup className="panel dialog-popup">
           <div className="dialog-header">
             <Dialog.Title>AIアプリと連携</Dialog.Title>
-          </div>
-          {open && <McpConnectionDetails />}
-          <div className="dialog-actions">
-            <Dialog.Close type="button" className="button button-soft">
-              閉じる
+            <Dialog.Close type="button" className="icon-button" aria-label="閉じる">
+              <X size={18} aria-hidden="true" />
             </Dialog.Close>
           </div>
+          {open && <McpConnectionDetails />}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -36,6 +34,10 @@ export function HomeMcpSetup() {
 function McpConnectionDetails() {
   const [url, setUrl] = useState<string | null>();
   const [message, setMessage] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const urlInput = useRef<HTMLInputElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const restoreRetryFocus = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
     // 公開ゲートウェイが発行するURLを使い、開発環境から本番環境のURLを案内しない。
@@ -50,7 +52,11 @@ function McpConnectionDetails() {
         if (!response.ok) throw new Error("MCP discovery unavailable");
         const metadata: unknown = await response.json();
         if (!controller.signal.aborted) {
-          setUrl(isRecord(metadata) && metadata.resource === expectedUrl ? expectedUrl : null);
+          const verifiedUrl =
+            isRecord(metadata) && metadata.resource === expectedUrl ? expectedUrl : null;
+          restoreRetryFocus.current =
+            attempt > 0 && Boolean(verifiedUrl) && document.activeElement === retryButton.current;
+          setUrl(verifiedUrl);
         }
       } catch {
         if (!controller.signal.aborted) setUrl(null);
@@ -58,19 +64,53 @@ function McpConnectionDetails() {
     }
     void readMetadata();
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
+
+  useEffect(() => {
+    if (url && restoreRetryFocus.current) {
+      restoreRetryFocus.current = false;
+      urlInput.current?.focus();
+    }
+  }, [url]);
 
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
       setMessage("コピーしました");
     } catch {
-      setMessage("URL欄から選択してコピーしてください");
+      const input = urlInput.current;
+      if (input) {
+        input.focus();
+        input.select();
+        setMessage("選択したURLをコピーしてください");
+      }
     }
   }
 
-  if (url === undefined) return <output>接続先を確認しています</output>;
-  if (url === null) return <output>MCP URLを取得できませんでした</output>;
+  if (!url) {
+    return (
+      <div className="home-mcp-status">
+        <output>
+          {url === undefined ? "接続先を確認しています" : "MCP URLを取得できませんでした"}
+        </output>
+        {(attempt > 0 || url === null) && (
+          <button
+            type="button"
+            className="button button-soft"
+            ref={retryButton}
+            aria-disabled={url === undefined}
+            onClick={() => {
+              if (url === undefined) return;
+              setUrl(undefined);
+              setAttempt((value) => value + 1);
+            }}
+          >
+            再試行
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <>
@@ -80,7 +120,7 @@ function McpConnectionDetails() {
       <div className="home-mcp-copy">
         <label className="field">
           <span>MCP URL</span>
-          <input type="text" value={url} readOnly />
+          <input ref={urlInput} type="text" value={url} readOnly />
         </label>
         <button type="button" className="button button-soft" onClick={() => void copy(url)}>
           <Copy size={15} aria-hidden="true" /> コピー

@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { fn } from "storybook/test";
 
 import { HomePage } from "../../src/pages/home";
+import { japanMonth } from "../../src/shared/lib";
 import { mockStoryApi, storyHousehold, StorySurface } from "./fixtures";
 import { householdGraphql, pageConnection } from "./household-data";
 
@@ -37,9 +38,31 @@ export const Mobile: Story = {
     mockStoryApi({
       graphql: {
         ...householdGraphql,
+        PurchasesQuery: (variables) => {
+          const { purchases } = householdGraphql.PurchasesQuery(variables);
+          const [first, ...rest] = purchases.edges;
+          if (!first) return { purchases };
+          const previousYear = Number(japanMonth(new Date()).slice(0, 4)) - 1;
+          return {
+            purchases: {
+              ...purchases,
+              edges: [
+                {
+                  ...first,
+                  node: {
+                    ...first.node,
+                    merchant: "",
+                    occurredAt: `${previousYear}-02-03T12:00:00+09:00`,
+                  },
+                },
+                ...rest,
+              ],
+            },
+          };
+        },
         HomeDashboardQuery: ({ from }) => ({
-          pendingPurchases: { totalCount: 17 },
-          monthlyCategorySpending: [{ period: from, amountYen: 987_654_321 }],
+          pendingPurchases: { totalCount: 1_000_000 },
+          monthlyCategorySpending: [{ period: from, amountYen: -999_999_999_999 }],
         }),
       },
     }),

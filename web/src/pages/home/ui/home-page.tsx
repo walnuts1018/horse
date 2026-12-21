@@ -13,6 +13,18 @@ import { HomeMcpSetup } from "./home-mcp-setup";
 
 import "./home-page.css";
 
+const countFormat = new Intl.NumberFormat("ja-JP");
+const shortDateFormat = new Intl.DateTimeFormat("ja-JP", {
+  month: "numeric",
+  day: "numeric",
+  timeZone: "Asia/Tokyo",
+});
+const longDateFormat = new Intl.DateTimeFormat("ja-JP", {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  timeZone: "Asia/Tokyo",
+});
 const sum = (numbers: number[]) => numbers.reduce((total, value) => total + value, 0);
 const millisecondsUntilJapanMidnight = (date: Date) => {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -27,6 +39,32 @@ const millisecondsUntilJapanMidnight = (date: Date) => {
   const elapsedToday = getPart("hour") * 60 * 60 + getPart("minute") * 60 + getPart("second");
   return (24 * 60 * 60 - elapsedToday) * 1000 - date.getMilliseconds();
 };
+function useHomeCalendar() {
+  const [today, setToday] = useState(() => new Date());
+  const [refreshKey, setRefreshKey] = useState(0);
+  useEffect(() => {
+    let midnightTimer: number;
+    function refresh() {
+      startTransition(() => {
+        setToday(new Date());
+        setRefreshKey((key) => key + 1);
+      });
+      window.clearTimeout(midnightTimer);
+      midnightTimer = window.setTimeout(refresh, millisecondsUntilJapanMidnight(new Date()));
+    }
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    midnightTimer = window.setTimeout(refresh, millisecondsUntilJapanMidnight(new Date()));
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearTimeout(midnightTimer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+  return { currentMonth: japanMonth(today), refreshKey };
+}
+
 export function HomePage({
   household,
   onNavigateToPurchase,
@@ -34,6 +72,7 @@ export function HomePage({
   household: Household;
   onNavigateToPurchase: () => void;
 }) {
+  const { currentMonth, refreshKey } = useHomeCalendar();
   return (
     <div className="home-page">
       <header className="home-toolbar">
@@ -47,7 +86,11 @@ export function HomePage({
           message="今月の集計を取得できませんでした"
         >
           <Suspense fallback={<HomeMetricsPlaceholder />}>
-            <HomeMetrics householdId={household.id} />
+            <HomeMetrics
+              householdId={household.id}
+              currentMonth={currentMonth}
+              refreshKey={refreshKey}
+            />
           </Suspense>
         </RetryBoundary>
       </section>
@@ -59,7 +102,7 @@ export function HomePage({
           message="買い物を取得できませんでした"
         >
           <Suspense fallback={<output className="panel home-recent-status">読み込み中…</output>}>
-            <RecentPurchases householdId={household.id} />
+            <RecentPurchases householdId={household.id} currentYear={currentMonth.slice(0, 4)} />
           </Suspense>
         </RetryBoundary>
       </section>
@@ -83,30 +126,15 @@ function HomeMetricsPlaceholder() {
   );
 }
 
-function HomeMetrics({ householdId }: { householdId: string }) {
-  const [today, setToday] = useState(() => new Date());
-  const [refreshKey, setRefreshKey] = useState(0);
-  const currentMonth = japanMonth(today);
-  useEffect(() => {
-    let midnightTimer: number;
-    function refresh() {
-      startTransition(() => {
-        setToday(new Date());
-        setRefreshKey((key) => key + 1);
-      });
-      window.clearTimeout(midnightTimer);
-      midnightTimer = window.setTimeout(refresh, millisecondsUntilJapanMidnight(new Date()));
-    }
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
-    midnightTimer = window.setTimeout(refresh, millisecondsUntilJapanMidnight(new Date()));
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.clearTimeout(midnightTimer);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, []);
+function HomeMetrics({
+  householdId,
+  currentMonth,
+  refreshKey,
+}: {
+  householdId: string;
+  currentMonth: string;
+  refreshKey: number;
+}) {
   const dashboardVariables = useMemo(
     () => ({
       householdId,
@@ -133,7 +161,7 @@ function HomeMetrics({ householdId }: { householdId: string }) {
         search={{ tab: "purchases" }}
       >
         <span>未確認</span>
-        <strong>{dashboard.pendingPurchases.totalCount}件</strong>
+        <strong>{countFormat.format(dashboard.pendingPurchases.totalCount)}件</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </Link>
       <Link
@@ -150,22 +178,31 @@ function HomeMetrics({ householdId }: { householdId: string }) {
   );
 }
 
-function RecentPurchases({ householdId }: { householdId: string }) {
+function RecentPurchases({
+  householdId,
+  currentYear,
+}: {
+  householdId: string;
+  currentYear: string;
+}) {
   const { purchases } = useHouseholdPurchases(householdId, 8);
   return purchases.length ? (
     <>
       <Link
         className="text-button home-recent-all"
+        aria-label="帳簿ですべて見る"
         to="/households/$householdId/ledger"
         params={{ householdId }}
       >
         すべて見る <ChevronRight size={15} aria-hidden="true" />
       </Link>
-      <div className="panel recent-panel">
+      <ul className="panel recent-panel">
         {purchases.slice(0, 8).map((purchase) => (
-          <PurchaseRow key={purchase.id} householdId={householdId} purchase={purchase} />
+          <li key={purchase.id}>
+            <PurchaseRow householdId={householdId} purchase={purchase} currentYear={currentYear} />
+          </li>
         ))}
-      </div>
+      </ul>
     </>
   ) : (
     <p className="panel home-recent-status">買い物はまだありません</p>
@@ -191,7 +228,33 @@ function AddPurchaseLink({
   );
 }
 
-function PurchaseRow({ householdId, purchase }: { householdId: string; purchase: Purchase }) {
+function PurchaseRow({
+  householdId,
+  purchase,
+  currentYear,
+}: {
+  householdId: string;
+  purchase: Purchase;
+  currentYear: string;
+}) {
+  const merchant = purchase.merchant.trim();
+  const [firstItem] = purchase.items;
+  const remainingItems = merchant ? purchase.items : purchase.items.slice(1);
+  const itemSummary = remainingItems
+    .slice(0, 2)
+    .map((item) => item.name)
+    .join("、");
+  const extraItemCount = Math.max(0, remainingItems.length - 2);
+  const summary = [
+    merchant ? "" : "店名なし",
+    itemSummary,
+    extraItemCount > 0 ? `ほか${extraItemCount}品` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const occurredAt = new Date(purchase.occurredAt);
+  const dateFormat =
+    japanMonth(occurredAt).slice(0, 4) === currentYear ? shortDateFormat : longDateFormat;
   return (
     <Link
       className="purchase-row"
@@ -200,25 +263,13 @@ function PurchaseRow({ householdId, purchase }: { householdId: string; purchase:
       search={{ purchaseId: purchase.id, recordMode: "purchases", viewMode: "purchases" }}
     >
       <div className="purchase-description">
-        <b>{purchase.merchant || "店名なし"}</b>
+        <b>{merchant || firstItem?.name || "買い物"}</b>
         {purchase.reviewStatus === "PENDING" && <small className="purchase-state">未確認</small>}
-        <span>
-          {purchase.items
-            .slice(0, 2)
-            .map((item) => item.name)
-            .join("、")}
-          {purchase.items.length > 2 ? ` ほか${purchase.items.length - 2}品` : ""}
-        </span>
+        {summary && <span>{summary}</span>}
       </div>
       <div className="purchase-meta">
         <b>{formatYen(purchase.totalYen)}</b>
-        <span>
-          {new Date(purchase.occurredAt).toLocaleDateString("ja-JP", {
-            month: "numeric",
-            day: "numeric",
-            timeZone: "Asia/Tokyo",
-          })}
-        </span>
+        <time dateTime={purchase.occurredAt}>{dateFormat.format(occurredAt)}</time>
       </div>
     </Link>
   );

@@ -52,3 +52,38 @@ test("異なる公開元を指すMCP URLは案内しない", async ({ page }) =>
   await expect(popup.getByRole("status")).toHaveText("MCP URLを取得できませんでした");
   await expect(popup.getByRole("textbox")).toHaveCount(0);
 });
+
+test("接続先の取得とコピーが失敗したとき、その場で復帰できる", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new Error("Clipboard unavailable")) },
+    });
+  });
+  let metadataAvailable = false;
+  await page.route("**/.well-known/oauth-protected-resource/mcp", (route) => {
+    if (!metadataAvailable) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { resource: new URL("/mcp", page.url()).href } });
+  });
+  await page.goto(
+    `/iframe.html?id=${encodeURIComponent("画面-ホーム--first-purchase")}&viewMode=story`,
+  );
+  await page.getByRole("button", { name: "AIアプリと連携" }).click();
+  const popup = page.getByRole("dialog", { name: "AIアプリと連携" });
+  await expect(popup.getByRole("status")).toHaveText("MCP URLを取得できませんでした");
+  metadataAvailable = true;
+  await popup.getByRole("button", { name: "再試行" }).press("Enter");
+  const url = popup.getByRole("textbox", { name: "MCP URL" });
+  await expect(url).toBeFocused();
+  const heightBefore = (await popup.boundingBox())?.height;
+  await popup.getByRole("button", { name: "コピー" }).click();
+  await expect(url).toBeFocused();
+  const selection = await url.evaluate((element) => {
+    if (!(element instanceof HTMLInputElement)) throw new Error("Expected URL input");
+    return [element.selectionStart, element.selectionEnd, element.value.length];
+  });
+  const length = (await url.inputValue()).length;
+  expect(selection).toEqual([0, length, length]);
+  await expect(popup.getByRole("status")).toHaveText("選択したURLをコピーしてください");
+  expect((await popup.boundingBox())?.height).toBe(heightBefore);
+});

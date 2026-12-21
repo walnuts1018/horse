@@ -8,8 +8,8 @@ test("長い家計簿名と大きな支出を表示し、主要導線を順に�
   const heading = page.getByRole("heading", { level: 1, name: /家族みんなで使っている/ });
   const addPurchase = page.getByRole("link", { name: "買い物を追加" });
   const metrics = page.getByRole("region", { name: "今月の家計" });
-  const review = metrics.getByRole("link", { name: /未確認\s*17件/ });
-  const spending = metrics.getByRole("link", { name: /今月の支出.*987,654,321/ });
+  const review = metrics.getByRole("link", { name: /未確認\s*1,000,000件/ });
+  const spending = metrics.getByRole("link", { name: /今月の支出.*999,999,999,999/ });
   await expect(spending).toBeVisible();
   const titleBox = (await heading.boundingBox())!;
   const actionBox = (await addPurchase.boundingBox())!;
@@ -44,7 +44,11 @@ test("長い家計簿名と大きな支出を表示し、主要導線を順に�
   await page.keyboard.press("Tab");
   await expect(spending).toBeFocused();
   await expect(spending).toHaveAttribute("href", /\/analysis\?month=/);
-  const ledger = page.getByRole("link", { name: "すべて見る" });
+  const recent = page.getByRole("region", { name: "最近の買い物" });
+  const noMerchant = recent.getByRole("link", { name: /牛乳.*店名なし/ });
+  await expect(noMerchant).toBeVisible();
+  await expect(noMerchant.getByText(/\d{4}\/2\/3/)).toBeVisible();
+  const ledger = recent.getByRole("link", { name: "帳簿ですべて見る" });
   expect((await ledger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(ledger).toHaveAttribute("href", /\/ledger$/);
 });
