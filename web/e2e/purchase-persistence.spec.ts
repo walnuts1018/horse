@@ -507,10 +507,7 @@ test("ホームの月支出から分析へ移り、カテゴリ別の帳簿を�
     "品目",
   ]);
   await expect(
-    page.getByRole("button", { name: `開始: ${currentTokyoMonth}を解除` }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: `終了: ${currentTokyoMonth}を解除` }),
+    page.getByRole("button", { name: `期間: ${currentTokyoMonth}を解除`, exact: true }),
   ).toBeVisible();
   await expect(page.getByText("当月のE2E店舗", { exact: true })).toBeVisible();
   await expect(page.getByText("先月だけのE2E店舗", { exact: true })).toHaveCount(0);
