@@ -1,5 +1,5 @@
 import { Pencil, Plus, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { EditableCorrectionBaseline } from "../api/correct-recorded-purchase";
 
@@ -24,6 +24,10 @@ import styles from "./correct-recorded-purchase-form.module.css";
 import measureStyles from "./purchase-measure-fields.module.css";
 
 type DetailItem = EditableCorrectionBaseline["items"][number];
+
+function editedAmount(value: string | undefined, original: number) {
+  return value === "" ? "未入力" : formatYen(value === undefined ? original : Number(value));
+}
 
 function EditableValue({
   label,
@@ -79,17 +83,20 @@ function MemberWeightFields({
   members,
   values,
   onChange,
+  firstInput,
 }: {
   members: Household["members"];
   values: Record<string, string>;
   onChange: (value: Record<string, string>) => void;
+  firstInput?: RefObject<HTMLInputElement | null>;
 }) {
   return (
     <div className={styles.weights}>
-      {members.map(({ id, displayName }) => (
+      {members.map(({ id, displayName }, index) => (
         <label key={id}>
           {displayName}
           <input
+            ref={index === 0 ? firstInput : undefined}
             type="number"
             inputMode="numeric"
             min={0}
@@ -200,11 +207,7 @@ function PurchaseItemFields({
           <EditableValue
             label="金額"
             action={item.name + "の金額を編集"}
-            value={
-              draft.amount === ""
-                ? "未入力"
-                : formatYen(draft.amount === undefined ? item.amountYen : Number(draft.amount))
-            }
+            value={editedAmount(draft.amount, item.amountYen)}
             disabled={disabled}
           >
             <div className={styles.amount}>
@@ -285,12 +288,14 @@ function PurchaseItemFields({
 function AddedItemFields({
   index,
   item,
+  itemKey,
   household,
   inheritsWeights,
   change,
   remove,
 }: {
   index: number;
+  itemKey: string;
   item: NonNullable<DetailDraft["additions"]>[number]["item"];
   household: Household;
   inheritsWeights: boolean;
@@ -299,7 +304,7 @@ function AddedItemFields({
 }) {
   const label = "追加品目 " + (index + 1);
   return (
-    <fieldset className={styles.itemCard}>
+    <fieldset className={styles.itemCard} data-correction-addition={itemKey}>
       <legend>{label}</legend>
       <div className={measureStyles.inputs}>
         <label>
@@ -352,7 +357,7 @@ function AddedItemFields({
       </details>
       {!inheritsWeights && (
         <>
-          <label>
+          <label className={styles.choice}>
             <input
               type="checkbox"
               checked={item.weights !== undefined}
@@ -375,7 +380,7 @@ function AddedItemFields({
           )}
         </>
       )}
-      <button className="text-button" type="button" onClick={remove}>
+      <button className={`text-button ${styles.removeAddition}`} type="button" onClick={remove}>
         {label}を外す
       </button>
     </fieldset>
@@ -403,6 +408,9 @@ export function RecordedCorrectionFields({
   memberName: (id: string) => string;
   disabled: boolean;
 }) {
+  const newItemSection = useRef<HTMLElement>(null);
+  const addItem = useRef<HTMLButtonElement>(null);
+  const firstBulkWeight = useRef<HTMLInputElement>(null);
   const { day, time } = recordedDateFields(baseline);
   const items = metadataOnly
     ? baseline.items.filter(({ cancelled }) => !cancelled)
@@ -494,38 +502,38 @@ export function RecordedCorrectionFields({
           </EditableValue>
         </section>
       )}
-      <section className={styles.itemSection} aria-label="品目">
+      <section className={styles.itemSection} aria-label="品目" ref={newItemSection}>
         <h3>品目</h3>
-        {!metadataOnly &&
-          (draft.allWeights ? (
-            <fieldset className={styles.allocations}>
-              <legend>全品目に適用する負担割合</legend>
-              <MemberWeightFields
-                members={household.members}
-                values={draft.allWeights}
-                onChange={(allWeights) => onChange({ allWeights })}
-              />
-              <button
-                className="text-button"
-                type="button"
-                onClick={() => onChange({ allWeights: undefined })}
-              >
-                品目別の負担割合に戻す
-              </button>
-            </fieldset>
-          ) : !bulkBlocked && baseline.items.length > 1 ? (
-            <button
-              className={"text-button " + styles.bulkWeights}
-              type="button"
-              onClick={() =>
-                onChange({
-                  allWeights: Object.fromEntries(household.members.map(({ id }) => [id, "0"])),
-                })
+        {!metadataOnly && !bulkBlocked && baseline.items.length > 1 && (
+          <button
+            className={`text-button ${styles.bulkWeights}`}
+            type="button"
+            aria-expanded={Boolean(draft.allWeights)}
+            onClick={() => {
+              if (draft.allWeights) {
+                onChange({ allWeights: undefined });
+                return;
               }
-            >
-              全品目の負担割合を揃える
-            </button>
-          ) : null)}
+              onChange({
+                allWeights: Object.fromEntries(household.members.map(({ id }) => [id, "0"])),
+              });
+              requestAnimationFrame(() => firstBulkWeight.current?.focus());
+            }}
+          >
+            {draft.allWeights ? "品目別の負担割合に戻す" : "全品目の負担割合を揃える"}
+          </button>
+        )}
+        {!metadataOnly && draft.allWeights && (
+          <fieldset className={styles.allocations}>
+            <legend>全品目に適用する負担割合</legend>
+            <MemberWeightFields
+              members={household.members}
+              values={draft.allWeights}
+              firstInput={firstBulkWeight}
+              onChange={(allWeights) => onChange({ allWeights })}
+            />
+          </fieldset>
+        )}
         {items.map((item) => {
           const fields = (
             <PurchaseItemFields
@@ -553,7 +561,7 @@ export function RecordedCorrectionFields({
             <details key={item.id} className={styles.itemCard}>
               <summary>
                 <span>{draft.items?.[item.id]?.name || item.name}</span>
-                <strong>{formatYen(item.amountYen)}</strong>
+                <strong>{editedAmount(draft.items?.[item.id]?.amount, item.amountYen)}</strong>
               </summary>
               {fields}
             </details>
@@ -565,6 +573,7 @@ export function RecordedCorrectionFields({
               key={key}
               index={index}
               item={item}
+              itemKey={key}
               household={household}
               inheritsWeights={Boolean(draft.allWeights)}
               change={(patch) =>
@@ -577,6 +586,7 @@ export function RecordedCorrectionFields({
               remove={() => {
                 const remaining = draft.additions?.filter((addition) => addition.key !== key);
                 onChange({ additions: remaining?.length ? remaining : undefined });
+                requestAnimationFrame(() => addItem.current?.focus());
               }}
             />
           ))}
@@ -584,11 +594,18 @@ export function RecordedCorrectionFields({
           <button
             className="button button-soft"
             type="button"
-            onClick={() =>
-              onChange({
-                additions: [...(draft.additions ?? []), { key: makeIdempotencyKey(), item: {} }],
-              })
-            }
+            ref={addItem}
+            onClick={() => {
+              const key = makeIdempotencyKey();
+              onChange({ additions: [...(draft.additions ?? []), { key, item: {} }] });
+              requestAnimationFrame(() =>
+                newItemSection.current
+                  ?.querySelector<HTMLInputElement>(
+                    `[data-correction-addition="${CSS.escape(key)}"] input`,
+                  )
+                  ?.focus(),
+              );
+            }}
           >
             <Plus size={16} aria-hidden="true" /> 品目を追加
           </button>

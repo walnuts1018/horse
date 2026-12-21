@@ -54,6 +54,9 @@ test("以前に訂正した会計では実効値を読み、過去の比率を�
   await expect(next).toBeDisabled();
   await time.fill("12:45");
   await expect(next).toBeEnabled();
+  await dialog.getByRole("button", { name: "時刻を消す", exact: true }).click();
+  await expect(time).toHaveValue("");
+  await expect(next).toBeDisabled();
 });
 
 test("明細の訂正は選んだ項目だけ編集し、試算を確かめてから適用する", async ({ page }) => {
@@ -87,9 +90,12 @@ test("明細の訂正は選んだ項目だけ編集し、試算を確かめて�
     "story-food",
   );
   await category.selectOption({ label: "日用品の買い物" });
-  await dialog.getByRole("button", { name: "全品目の負担割合を揃える" }).click();
-  await expect(dialog.getByRole("group", { name: "全品目に適用する負担割合" })).toBeVisible();
+  const bulk = dialog.getByRole("button", { name: "全品目の負担割合を揃える" });
+  await bulk.click();
+  const memberWeights = dialog.getByRole("group", { name: "全品目に適用する負担割合" });
+  await expect(memberWeights.getByRole("spinbutton").first()).toBeFocused();
   await dialog.getByRole("button", { name: "品目別の負担割合に戻す" }).click();
+  await expect(bulk).toBeFocused();
   await expect(amount).toHaveValue("120");
   await next.click();
   const confirmation = page.getByRole("dialog", { name: "訂正内容の確認" });
