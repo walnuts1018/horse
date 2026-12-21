@@ -50,7 +50,8 @@ test("帳簿でメモと理由を区別し、画面内で閲覧・編集でき�
     .toBeLessThanOrEqual(width);
   if (width === 390) {
     await page.setViewportSize({ width: 1280, height: 900 });
-    const items = page.getByRole("heading", { name: "品目", exact: true });
+    const items = page.getByRole("heading", { name: /^品目 1品目$/ });
+    await expect(items).toBeVisible();
     await expect
       .poll(async () => (await evidence.boundingBox())!.x - (await items.boundingBox())!.x)
       .toBeGreaterThan(0);

@@ -140,8 +140,8 @@ test("帳簿は調整後の負担と登録時の品目配分を区別する", as
   await page.goto(`/iframe.html?id=${id}&viewMode=story`);
   const row = page.getByRole("button", { name: /^合成カフェ/ });
   await expect(row.getByText(/支払い 太郎/)).toBeVisible();
-  await expect(row.getByText(/負担 太郎 [¥￥]1,116/)).toBeVisible();
-  await expect(row.getByText(/花子|372|744/)).toHaveCount(0);
+  await expect(row).toHaveAccessibleName(/負担 太郎 [¥￥]1,116/);
+  await expect(row).not.toHaveAccessibleName(/花子|372|744/);
   const unadjusted = page.getByRole("button", { name: /^ドラッグストア/ });
   await expect(unadjusted.getByText(/支払い 共用/)).toBeVisible();
 
@@ -152,7 +152,7 @@ test("帳簿は調整後の負担と登録時の品目配分を区別する", as
   await history.locator("summary").click();
   await expect(history.getByText("登録時の支払い 共用口座")).toBeVisible();
   await expect(page.getByText(/登録時の負担 花子 [¥￥]372 · 太郎 [¥￥]744/)).toBeVisible();
-  await expect(row.getByText(/負担 太郎 [¥￥]1,116/)).toBeVisible();
+  await expect(row).toHaveAccessibleName(/負担 太郎 [¥￥]1,116/);
 });
 
 test("締め済み会計は品目取消の理由を確認でき、別の訂正は続けられる", async ({ page }) => {

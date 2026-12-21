@@ -28,4 +28,6 @@ export const Accounts: Story = {};
 
 export const Allocation: Story = { args: { activeTab: "allocation" } };
 
-export const Data: Story = { args: { activeTab: "data" } };
+export const Export: Story = { args: { activeTab: "export" } };
+
+export const Delete: Story = { args: { activeTab: "delete" } };

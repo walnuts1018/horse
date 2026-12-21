@@ -6,6 +6,7 @@ import { errorMessage } from "../../../shared/lib";
 import { useSettingsChangeTracking } from "../model/settings-change-tracking";
 import { useSettingsMutations } from "../model/settings-mutations";
 import {
+  defaultSettingsTab,
   settingsTabs,
   useSettingsNavigation,
   type SettingsTab,
@@ -15,7 +16,7 @@ import { ManageDefaultAllocationSection } from "./manage-default-allocation-sect
 import { ManageHouseholdInvitations } from "./manage-household-invitations";
 import { ManageMerchantAliases } from "./manage-merchant-aliases";
 import { ManagePaymentIdentifiers } from "./manage-payment-identifiers";
-import { SettingsDataSection } from "./settings-data-section";
+import { SettingsDeleteSection, SettingsExportSection } from "./settings-data-section";
 import { SettingsMembersSection } from "./settings-members-section";
 import { SettingsTabs } from "./settings-tabs";
 
@@ -48,11 +49,10 @@ export function SettingsPage({
   const isOwner = household.members.some(
     (member) => member.id === viewerMemberId && member.role === "OWNER",
   );
-  const activeTab =
-    !isOwner &&
-    (requestedTab === "accounts" || requestedTab === "data" || requestedTab === "merchants")
-      ? "members"
-      : requestedTab;
+  const canSelectTab = (tab: (typeof settingsTabs)[number]) => isOwner || !tab.ownerOnly;
+  const activeTab = settingsTabs.some((tab) => tab.id === requestedTab && canSelectTab(tab))
+    ? requestedTab
+    : defaultSettingsTab;
   const navigation = useSettingsNavigation(activeTab, onSelectTab);
   const changes = useSettingsChangeTracking();
   const mutations = useSettingsMutations({
@@ -76,7 +76,7 @@ export function SettingsPage({
       value={activeTab}
       onValueChange={(value) => {
         const nextTab = settingsTabs.find((tab) => tab.id === value);
-        if (nextTab) {
+        if (nextTab && canSelectTab(nextTab)) {
           navigation.selectTab(nextTab.id);
         }
       }}
@@ -143,13 +143,17 @@ export function SettingsPage({
           />
         )}
       </Tabs.Panel>
-      <Tabs.Panel value="data" className={styles.settingsLayout}>
-        <SettingsDataSection
-          householdId={household.id}
-          householdName={household.name}
-          isOwner={isOwner}
-          onDeleted={onLeave}
-        />
+      <Tabs.Panel value="export" className={styles.settingsLayout}>
+        {isOwner && <SettingsExportSection householdId={household.id} />}
+      </Tabs.Panel>
+      <Tabs.Panel value="delete" className={styles.settingsLayout}>
+        {isOwner && (
+          <SettingsDeleteSection
+            householdId={household.id}
+            householdName={household.name}
+            onDeleted={onLeave}
+          />
+        )}
       </Tabs.Panel>
       <Tabs.Panel
         value="members"

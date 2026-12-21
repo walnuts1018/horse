@@ -1041,19 +1041,19 @@ test("帳簿の品目数は全ページの一致件数を示し、負担は品�
   );
 
   await page.goto(`/households/${householdId}/ledger?viewMode=items`);
-  const summary = page.locator(".ledger-selection-controls").getByText("104品目", { exact: true });
-  await expect(summary).toBeVisible();
+  const summary = page.locator(".ledger-selection-controls").getByRole("status");
+  await expect(summary).toHaveText("104品目");
   await expect(page.getByText("豆腐1", { exact: true })).toHaveCount(0);
   await page
     .getByText("豆腐2", { exact: true })
     .evaluate((item) => item.scrollIntoView({ block: "end" }));
   await expect(page.getByText("豆腐1", { exact: true })).toBeVisible();
-  await expect(summary).toBeVisible();
+  await expect(summary).toHaveText("104品目");
 
   const search = page.getByRole("searchbox", { name: "店名・品名で検索" });
   await search.fill("豆腐");
   await search.press("Enter");
-  await expect(page.getByText("102品目", { exact: true })).toBeVisible();
+  await expect(summary).toHaveText("102品目");
   await expect(search).toBeFocused();
   await expect(page.getByText("緑茶", { exact: true })).toHaveCount(0);
   const item = page.locator(".ledger-item-row").filter({ hasText: "豆腐101" });

@@ -593,8 +593,13 @@
     gap: 6px;
   }
 
+  .settingsTabs:has(> :nth-child(7)) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
   .settingsTabs > button {
-    padding-inline: 6px;
+    min-inline-size: 0;
+    padding-inline: 4px;
   }
 }
 
@@ -714,11 +719,6 @@
 
 .settingsEditorActions > button {
   min-block-size: 44px;
-}
-
-.dataSections {
-  display: grid;
-  gap: 1rem;
 }
 
 .exportActions {
@@ -893,11 +893,8 @@
   gap: 0.5rem;
 }
 
-.dataDelete h2 {
+.dataDelete p {
   margin: 0;
-  min-inline-size: 0;
-  color: var(--muted);
-  font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
 

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 export const settingsTabs = [
-  { id: "members", label: "メンバー" },
-  { id: "allocation", label: "負担" },
-  { id: "accounts", label: "決済手段" },
-  { id: "catalog", label: "カテゴリ" },
-  { id: "merchants", label: "店舗" },
-  { id: "data", label: "データ" },
+  { id: "members", label: "メンバー", ownerOnly: false },
+  { id: "allocation", label: "負担", ownerOnly: false },
+  { id: "accounts", label: "決済手段", ownerOnly: true },
+  { id: "catalog", label: "カテゴリ", ownerOnly: false },
+  { id: "merchants", label: "店舗", ownerOnly: true },
+  { id: "export", label: "書き出し", ownerOnly: true },
+  { id: "delete", label: "削除", ownerOnly: true },
 ] as const;
 
 export type SettingsTab = (typeof settingsTabs)[number]["id"];
@@ -14,7 +15,7 @@ export const defaultSettingsTab: SettingsTab = "members";
 
 export function parseSettingsTab(value: unknown): SettingsTab {
   if (value === "payment") return "accounts";
-  if (value === "planning") return "data";
+  if (value === "planning" || value === "data") return "export";
   return settingsTabs.find(({ id }) => id === value)?.id ?? defaultSettingsTab;
 }
 

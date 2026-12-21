@@ -218,7 +218,7 @@ const narrow = { viewport: { value: "narrow", isRotated: false } };
 
 export const Allocation: Story = { name: "負担", args: { initialTab: "allocation" } };
 export const Catalog: Story = { name: "分類", args: { initialTab: "catalog" } };
-export const Data: Story = { name: "データ", args: { initialTab: "data" }, globals: narrow };
+export const Data: Story = { name: "書き出し", args: { initialTab: "export" }, globals: narrow };
 export const Payment: Story = {
   name: "決済手段",
   args: { initialTab: "accounts" },
@@ -266,7 +266,7 @@ export const AllocationHistory: Story = {
 
 export const DeleteConfirmation: Story = {
   name: "削除前の書き出し",
-  args: { initialTab: "data" },
+  args: { initialTab: "delete" },
   globals: narrow,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

@@ -8,7 +8,7 @@ export function SettingsTabs({ isOwner = true }: { isOwner?: boolean }) {
   return (
     <Tabs.List aria-label="設定項目" className={styles.settingsTabs}>
       {settingsTabs
-        .filter(({ id }) => isOwner || (id !== "accounts" && id !== "merchants" && id !== "data"))
+        .filter(({ ownerOnly }) => isOwner || !ownerOnly)
         .map((tab) => (
           <Tabs.Tab key={tab.id} value={tab.id} className={styles.settingTab}>
             {tab.label}
