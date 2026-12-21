@@ -1,0 +1,50 @@
+.desktop-sidebar .profile-row .profile-name {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.main-area .database-upgrade-notice button {
+  min-block-size: 44px;
+  padding-inline: 0.75rem;
+  border-radius: var(--radius-sm);
+}
+
+.topbar .sync-status-pill .sync-status-compact {
+  display: none;
+}
+
+@media (width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse) {
+  .mobile-more-popup .mobile-more-account .mobile-more-name {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .mobile-dock .mobile-more-trigger[aria-expanded="true"]:not(.dock-active) svg {
+    outline: 1px solid var(--line-strong);
+    outline-offset: -1px;
+  }
+
+  .topbar .topbar-actions .sync-status-pill {
+    min-inline-size: 44px;
+    max-inline-size: 100%;
+    padding-inline: 0.375rem;
+    text-align: center;
+    white-space: normal;
+  }
+
+  .topbar .topbar-actions .sync-status-pill > svg {
+    display: none;
+  }
+
+  .topbar .topbar-actions .sync-status-pill .sync-status-compact {
+    display: inline;
+  }
+}
+
+@media (forced-colors: active) {
+  .mobile-dock .dock-active > svg,
+  .desktop-sidebar .main-nav .nav-active {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}

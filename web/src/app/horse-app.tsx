@@ -45,6 +45,8 @@ import {
 } from "./model/use-purchase-outbox-sender";
 import { useUnsavedChanges } from "./model/use-unsaved-changes";
 
+import "./styles/horse-app-shell.css";
+
 export { shouldAutoNavigateAfterPurchase };
 
 const navigationItems = [
@@ -290,10 +292,18 @@ export function App() {
         ? `送信待ち ${pendingOutboxCount}件`
         : "";
   const SyncIcon = !outbox.online ? WifiOff : failedOutboxCount > 0 ? AlertCircle : CloudUpload;
+  const compactSyncLabel = !outbox.online
+    ? "オフライン"
+    : failedOutboxCount > 0
+      ? "送信失敗"
+      : "送信待ち";
   const syncPillContent = (
     <>
       <SyncIcon size={16} aria-hidden="true" />
       <span>{syncLabel}</span>
+      <span className="sync-status-compact" aria-hidden="true">
+        {compactSyncLabel}
+      </span>
     </>
   );
   const confirm = useConfirm();
@@ -428,8 +438,10 @@ export function App() {
   if (loading)
     return (
       <output className="loading-screen">
-        <div className="brand-mark">h</div>
-        <span className="loading-dot" /> 家計簿を開いています
+        <div className="brand-mark" aria-hidden="true">
+          h
+        </div>
+        <span className="loading-dot" aria-hidden="true" /> 家計簿を開いています
       </output>
     );
   if (error)
@@ -449,15 +461,18 @@ export function App() {
     );
   if (!viewer) return <SignInForCurrentLocation pendingInvitation={pendingInvitation} />;
 
+  const navigationHouseholdId = households.some(({ id }) => id === householdId)
+    ? householdId
+    : undefined;
   const profile = (
     <div className="profile-row">
       <div>
-        <b>{viewer.displayName}</b>
+        <b className="profile-name">{viewer.displayName}</b>
       </div>
       <button
         className="icon-button"
         type="button"
-        aria-label="ログアウト"
+        aria-label={loggingOut ? "ログアウト中" : "ログアウト"}
         disabled={loggingOut}
         onClick={() => void logout()}
       >
@@ -468,28 +483,38 @@ export function App() {
   const sidebarContent = (
     <>
       <div className="sidebar-top">
-        {householdId ? (
-          <Link className="brand" to="/households/$householdId" params={{ householdId }}>
-            <span className="brand-mark">h</span>
+        {navigationHouseholdId ? (
+          <Link
+            className="brand"
+            to="/households/$householdId"
+            params={{ householdId: navigationHouseholdId }}
+          >
+            <span className="brand-mark" aria-hidden="true">
+              h
+            </span>
             <span>Horse</span>
           </Link>
         ) : (
           <span className="brand">
-            <span className="brand-mark">h</span>
+            <span className="brand-mark" aria-hidden="true">
+              h
+            </span>
             <span>Horse</span>
           </span>
         )}
       </div>
-      <nav className="main-nav" aria-label="メニュー">
-        {navigationItems.map((item) => (
-          <NavItem
-            key={item.page}
-            item={item}
-            active={page === item.page}
-            householdId={householdId}
-          />
-        ))}
-      </nav>
+      {navigationHouseholdId && (
+        <nav className="main-nav" aria-label="メニュー">
+          {navigationItems.map((item) => (
+            <NavItem
+              key={item.page}
+              item={item}
+              active={page === item.page}
+              householdId={navigationHouseholdId}
+            />
+          ))}
+        </nav>
+      )}
       <div className="sidebar-bottom">{profile}</div>
     </>
   );
@@ -530,7 +555,7 @@ export function App() {
           </div>
           <div className="topbar-actions">
             {syncLabel &&
-              (householdId && household ? (
+              (householdId && activeHousehold ? (
                 <Link
                   className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
                   to="/households/$householdId/new"
@@ -577,7 +602,10 @@ export function App() {
               className="text-button"
               type="button"
               disabled={acceptingInvitation}
-              onClick={dismissPendingInvitation}
+              onClick={() => {
+                dismissPendingInvitation();
+                focusMainContent();
+              }}
             >
               閉じる
             </button>
@@ -588,9 +616,7 @@ export function App() {
             <GraphQLErrorBoundary key={pathname}>
               <Suspense fallback={<LoadingState label={`${pageTitle(page)}を読み込んでいます`} />}>
                 {householdLoading || reopeningHousehold ? (
-                  <div className="loading-screen">
-                    <span className="loading-dot" /> 家計簿を開いています
-                  </div>
+                  <LoadingState label="家計簿を開いています" />
                 ) : householdLoadError ? (
                   <section className="welcome-panel" role="alert">
                     <h1>家計簿を開けませんでした</h1>
@@ -754,7 +780,8 @@ function MobileMore({
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
-        className={`mobile-more-trigger${open || isMobileMenuPage(page) ? " dock-active" : ""}`}
+        className={`mobile-more-trigger${isMobileMenuPage(page) ? " dock-active" : ""}`}
+        aria-current={isMobileMenuPage(page) ? "true" : undefined}
       >
         <Ellipsis aria-hidden="true" />
         <span>その他</span>
@@ -783,7 +810,7 @@ function MobileMore({
               </nav>
             )}
             <div className="mobile-more-account">
-              <span>{displayName}</span>
+              <span className="mobile-more-name">{displayName}</span>
               <button
                 className="nav-item"
                 type="button"
@@ -791,7 +818,7 @@ function MobileMore({
                 onClick={() => void logout()}
               >
                 <LogOut aria-hidden="true" />
-                <span>ログアウト</span>
+                <span>{loggingOut ? "ログアウト中…" : "ログアウト"}</span>
               </button>
             </div>
           </Popover.Popup>
@@ -809,7 +836,7 @@ function NavItem({
 }: {
   item: NavigationItem;
   active: boolean;
-  householdId: string | undefined;
+  householdId: string;
   onClick?: () => void;
 }) {
   const { label, icon: Icon, to } = item;
@@ -819,13 +846,6 @@ function NavItem({
       <span>{label}</span>
     </>
   );
-  if (!householdId) {
-    return (
-      <span className="nav-item" aria-disabled="true">
-        {content}
-      </span>
-    );
-  }
   return (
     <Link
       className={active ? "nav-item nav-active" : "nav-item"}
