@@ -10,6 +10,7 @@ import { categoryOptions } from "../../../entities/household";
 import { isOneOf } from "../../../shared/lib";
 import {
   getLedgerMonthPresetRange,
+  parseLedgerAmount,
   parseLedgerSearch,
   pendingReasonLabels,
   sourceLabels,
@@ -45,7 +46,6 @@ export function LedgerFilters({
   filtersReset: number;
   disclosureButton: RefObject<HTMLButtonElement | null>;
 }) {
-  const [searchReset, setSearchReset] = useState(0);
   const categories = categoryOptions(household.categories);
   const submitSearch = useCallback(
     (search: string) => onFiltersChange({ search }),
@@ -80,25 +80,28 @@ export function LedgerFilters({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filterEdits, setFilterEdits] = useState<Partial<LedgerSearch>>({});
   const rangeErrorId = useId();
+  const filterCountId = useId();
   const dialogTitle = useRef<HTMLHeadingElement>(null);
   const draft = { ...filters, ...filterEdits };
+  const selectableTags = tags.filter(({ id, archived }) => !archived || id === draft.tagFilter);
   const stageFilters = (updates: Partial<LedgerSearch>) =>
     setFilterEdits((current) => ({ ...current, ...updates }));
   const invalidMonths = Boolean(
     draft.fromMonth && draft.toMonth && draft.fromMonth > draft.toMonth,
   );
+  const minYen = parseLedgerAmount(draft.minimumAmount);
+  const maxYen = parseLedgerAmount(draft.maximumAmount);
+  const invalidMin = recordMode === "purchases" && Boolean(draft.minimumAmount && !minYen);
+  const invalidMax = recordMode === "purchases" && Boolean(draft.maximumAmount && !maxYen);
   const invalidAmounts =
-    recordMode === "purchases" &&
-    Boolean(
-      draft.minimumAmount &&
-      draft.maximumAmount &&
-      Number(draft.minimumAmount) > Number(draft.maximumAmount),
-    );
+    recordMode === "purchases" && Boolean(minYen && maxYen && Number(minYen) > Number(maxYen));
   const rangeError = invalidMonths
     ? "終了月は開始月以降にしてください"
-    : invalidAmounts
-      ? "上限は下限以上にしてください"
-      : "";
+    : invalidMin || invalidMax
+      ? "金額は0以上の整数で12桁まで入力してください"
+      : invalidAmounts
+        ? "上限は下限以上にしてください"
+        : "";
   const displayedMode = recordMode === "observations" ? recordMode : viewMode;
   const monthPresets: { key: LedgerMonthPreset; label: string }[] = [
     { key: "thisMonth", label: "今月" },
@@ -113,10 +116,13 @@ export function LedgerFilters({
   const addActiveFilter = (label: string, updates: Partial<LedgerSearch>) =>
     activeFilters.push({ label, updates });
 
-  if (fromMonth) addActiveFilter(`開始: ${fromMonth}`, { fromMonth: "" });
-  if (toMonth) addActiveFilter(`終了: ${toMonth}`, { toMonth: "" });
+  if (fromMonth && fromMonth === toMonth) {
+    addActiveFilter(`期間: ${fromMonth}`, { fromMonth: "", toMonth: "" });
+  } else {
+    if (fromMonth) addActiveFilter(`開始: ${fromMonth}`, { fromMonth: "" });
+    if (toMonth) addActiveFilter(`終了: ${toMonth}`, { toMonth: "" });
+  }
   if (recordMode === "purchases") {
-    if (search) addActiveFilter(`検索: ${search}`, { search: "" });
     if (merchantFilter !== undefined) {
       addActiveFilter(`店舗: ${merchantFilter || "店舗未入力"}`, { merchantFilter: undefined });
     }
@@ -224,11 +230,7 @@ export function LedgerFilters({
         </fieldset>
         <div className={styles.controls}>
           {recordMode === "purchases" && (
-            <LedgerSearchInput
-              search={search}
-              reset={filtersReset + searchReset}
-              onSearchChange={submitSearch}
-            />
+            <LedgerSearchInput search={search} reset={filtersReset} onSearchChange={submitSearch} />
           )}
 
           <Dialog.Root
@@ -238,7 +240,15 @@ export function LedgerFilters({
               setFiltersOpen(open);
             }}
           >
-            <Dialog.Trigger ref={disclosureButton} className={styles.disclosure} type="button">
+            <span id={filterCountId} className={styles.modeLabel}>
+              {activeFilters.length > 0 ? `${activeFilters.length}件の絞り込みを適用中` : ""}
+            </span>
+            <Dialog.Trigger
+              ref={disclosureButton}
+              className={styles.disclosure}
+              type="button"
+              aria-describedby={activeFilters.length > 0 ? filterCountId : undefined}
+            >
               <SlidersHorizontal size={16} aria-hidden="true" />
               絞り込み
               {activeFilters.length > 0 && <span aria-hidden="true">{activeFilters.length}</span>}
@@ -267,11 +277,14 @@ export function LedgerFilters({
                     event.preventDefault();
                     if (rangeError) return;
                     if (Object.keys(filterEdits).length > 0) {
-                      onFiltersChange(
-                        draft.reviewStatusFilter && draft.reviewStatusFilter !== "PENDING"
-                          ? { ...filterEdits, pendingReasonFilter: "" }
-                          : filterEdits,
-                      );
+                      onFiltersChange({
+                        ...filterEdits,
+                        ...("minimumAmount" in filterEdits ? { minimumAmount: minYen } : {}),
+                        ...("maximumAmount" in filterEdits ? { maximumAmount: maxYen } : {}),
+                        ...(draft.reviewStatusFilter && draft.reviewStatusFilter !== "PENDING"
+                          ? { pendingReasonFilter: "" }
+                          : {}),
+                      });
                     }
                     setFiltersOpen(false);
                   }}
@@ -456,22 +469,24 @@ export function LedgerFilters({
                               </select>
                             </label>
                           )}
-                          <label className={styles.field}>
-                            <span>タグ</span>
-                            <select
-                              value={draft.tagFilter}
-                              onChange={(event) => stageFilters({ tagFilter: event.target.value })}
-                            >
-                              <option value="">すべて</option>
-                              {tags
-                                .filter((tag) => !tag.archived)
-                                .map((tag) => (
+                          {(selectableTags.length > 0 || draft.tagFilter) && (
+                            <label className={styles.field}>
+                              <span>タグ</span>
+                              <select
+                                value={draft.tagFilter}
+                                onChange={(event) =>
+                                  stageFilters({ tagFilter: event.target.value })
+                                }
+                              >
+                                <option value="">すべて</option>
+                                {selectableTags.map((tag) => (
                                   <option key={tag.id} value={tag.id}>
                                     {tag.name}
                                   </option>
                                 ))}
-                            </select>
-                          </label>
+                              </select>
+                            </label>
+                          )}
                           <label className={styles.field}>
                             <span>入力元</span>
                             <select
@@ -537,10 +552,12 @@ export function LedgerFilters({
                               <input
                                 type="text"
                                 inputMode="numeric"
-                                pattern="[0-9]{1,12}"
-                                maxLength={12}
                                 placeholder="円"
                                 value={draft.minimumAmount}
+                                aria-invalid={invalidMin}
+                                aria-describedby={
+                                  invalidMin && !invalidMonths ? rangeErrorId : undefined
+                                }
                                 onChange={(event) =>
                                   stageFilters({ minimumAmount: event.target.value })
                                 }
@@ -551,12 +568,14 @@ export function LedgerFilters({
                               <input
                                 type="text"
                                 inputMode="numeric"
-                                pattern="[0-9]{1,12}"
-                                maxLength={12}
                                 placeholder="円"
                                 value={draft.maximumAmount}
-                                aria-invalid={invalidAmounts}
-                                aria-describedby={invalidAmounts ? rangeErrorId : undefined}
+                                aria-invalid={invalidMax || invalidAmounts}
+                                aria-describedby={
+                                  (invalidMax || invalidAmounts) && !invalidMonths
+                                    ? rangeErrorId
+                                    : undefined
+                                }
                                 onChange={(event) =>
                                   stageFilters({ maximumAmount: event.target.value })
                                 }
@@ -640,10 +659,16 @@ export function LedgerFilters({
               className={styles.filterChip}
               type="button"
               aria-label={`${label}を解除`}
-              onClick={() => {
-                if ("search" in updates) setSearchReset((current) => current + 1);
+              data-filter-chip
+              onClick={(event) => {
+                const chip = event.currentTarget;
+                const chips = Array.from(
+                  chip.parentElement?.querySelectorAll<HTMLButtonElement>("[data-filter-chip]") ??
+                    [],
+                );
+                const index = chips.indexOf(chip);
+                (chips[index + 1] ?? chips[index - 1] ?? disclosureButton.current)?.focus();
                 onFiltersChange(updates);
-                disclosureButton.current?.focus();
               }}
             >
               {label}

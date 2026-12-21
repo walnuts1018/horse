@@ -85,6 +85,9 @@ function FilterStory({
           setFilters((current) => ({ ...current, recordMode: "purchases", viewMode }))
         }
       />
+      {(searchCommitDelay > 0 || cancelFirstSearch) && (
+        <output aria-label="適用した検索語">{filters.search}</output>
+      )}
     </div>
   );
 }
