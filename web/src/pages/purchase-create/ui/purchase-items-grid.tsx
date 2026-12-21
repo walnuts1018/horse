@@ -189,6 +189,7 @@ export function PurchaseItemsGrid({
                 <button
                   type="button"
                   className="row-remove"
+                  data-item-remove=""
                   aria-label={`${item.name || "品目"}を削除`}
                   onClick={() => onRemove(item.key)}
                 >

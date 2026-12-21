@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { ChevronDown } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { Household, PurchaseMemberWeight, PurchaseRecordingInput } from "../../../shared/api";
 import type { PurchaseDraftItem } from "../../../shared/lib";
@@ -42,10 +42,15 @@ export function MemberAllocationEditor({
   const editableAmounts = amounts.filter((_, index) => !itemOverrides?.[index]?.length);
   const editableTotal = editableAmounts.reduce((sum, amount) => sum + amount, 0);
   const shares = sumPurchaseMemberYen(amounts, effective, itemOverrides);
-  const summary = members
-    .filter(({ id }) => shares.has(id))
-    .map(({ id, displayName }) => `${displayName} ${formatYen(shares.get(id))}`)
-    .join("・");
+  const displayedShares = members.flatMap(({ id, displayName }) =>
+    shares.has(id) ? [{ id, displayName, yen: formatYen(shares.get(id)) }] : [],
+  );
+  const summary = displayedShares.map(({ displayName, yen }) => `${displayName} ${yen}`).join("・");
+  const firstAmount = useRef<HTMLInputElement>(null);
+  const editing = edit !== null;
+  useEffect(() => {
+    if (editing) firstAmount.current?.focus();
+  }, [editing]);
   const clearEditor = () => setEdit(null);
   const apply = (weights: PurchaseMemberWeight[] | undefined) => {
     onChange(weights);
@@ -67,11 +72,19 @@ export function MemberAllocationEditor({
     >
       <Popover.Trigger
         type="button"
-        className="allocation-chip"
+        className={`allocation-chip ${styles.trigger}`}
         aria-label={`${title} (${summary || defaultLabel})`}
         disabled={!members.length}
       >
-        <span className="allocation-label">{summary || defaultLabel}</span>
+        <span className={styles.summary}>
+          {displayedShares.length
+            ? displayedShares.map(({ id, displayName, yen }) => (
+                <span className={styles.share} key={id}>
+                  <span>{displayName}</span> <b>{yen}</b>
+                </span>
+              ))
+            : defaultLabel}
+        </span>
         <ChevronDown size={12} aria-hidden />
       </Popover.Trigger>
       <Popover.Portal>
@@ -86,11 +99,12 @@ export function MemberAllocationEditor({
             ))}
             {edit && (
               <div className={styles.amounts}>
-                {members.map(({ id, displayName }) => (
-                  <label className="allocation-option" key={id}>
+                {members.map(({ id, displayName }, index) => (
+                  <label className={`allocation-option ${styles.editRow}`} key={id}>
                     <span>{displayName}</span>
-                    <span className="number-field">
+                    <span className={`number-field ${styles.numberField}`}>
                       <input
+                        ref={index === 0 ? firstAmount : undefined}
                         type="text"
                         aria-label={`${displayName}の負担額`}
                         inputMode="numeric"
