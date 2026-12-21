@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { ClipboardPaste } from "lucide-react";
-import { useRef } from "react";
+import { useId, useRef, useState } from "react";
 
 import type { usePurchaseItemPaste } from "../model/use-purchase-item-paste";
 
@@ -24,12 +24,27 @@ export function PurchaseItemPasteReview({
 }: Omit<ReturnType<typeof usePurchaseItemPaste>, "onPaste">) {
   const source = useRef<HTMLTextAreaElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const reasonId = useId();
+  const [showReason, setShowReason] = useState(false);
   const preview = parsed?.kind === "rows" ? parsed : null;
   const itemCount = preview?.items.length ?? 0;
   const amount = preview?.items.reduce((sum, item) => sum + Number(item.amount), 0) ?? 0;
+  const canAppend = parsed !== null && pasteCanAppend(parsed);
+  const blockedReason = !text.trim()
+    ? "表を貼り付けてください。"
+    : preview?.extraColumns.some(({ excluded }) => !excluded)
+      ? "追加できない列を除外してください。"
+      : "追加する品目を確認してください。";
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange} disablePointerDismissal={Boolean(text)}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(value) => {
+        if (!value) setShowReason(false);
+        onOpenChange(value);
+      }}
+      disablePointerDismissal={Boolean(text)}
+    >
       <Dialog.Trigger
         type="button"
         className={`button button-soft ${styles.trigger}`}
@@ -56,6 +71,7 @@ export function PurchaseItemPasteReview({
               <textarea
                 ref={source}
                 rows={4}
+                aria-describedby={showReason && !canAppend ? reasonId : undefined}
                 wrap="off"
                 value={text}
                 onChange={(event) => setText(event.target.value)}
@@ -129,15 +145,29 @@ export function PurchaseItemPasteReview({
               </ul>
             )}
           </div>
+          {!canAppend && (
+            <p id={reasonId} className={showReason ? styles.error : "sr-only"}>
+              {blockedReason}
+            </p>
+          )}
           <div className="confirm-dialog-actions">
             <Dialog.Close className="button button-soft" type="button">
               キャンセル
             </Dialog.Close>
             <button
               type="button"
-              className="button button-primary"
-              disabled={!parsed || !pasteCanAppend(parsed)}
-              onClick={append}
+              className={`button button-primary ${styles.append}`}
+              aria-disabled={!canAppend}
+              aria-describedby={canAppend ? undefined : reasonId}
+              onClick={() => {
+                if (!canAppend) {
+                  setShowReason(true);
+                  source.current?.focus();
+                  return;
+                }
+                setShowReason(false);
+                append();
+              }}
             >
               {itemCount > 0 ? `${itemCount}品目を追加` : "品目を追加"}
             </button>

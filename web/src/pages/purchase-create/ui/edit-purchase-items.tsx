@@ -123,6 +123,7 @@ export function EditPurchaseItems({
   const nameRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const itemGridRef = useRef<HTMLDivElement>(null);
+  const selectionToggle = useRef<HTMLButtonElement>(null);
   const composing = useRef(false);
   const enabledCategories = useMemo(
     () => categoryOptions(household.categories).filter((category) => !category.archived),
@@ -593,6 +594,17 @@ export function EditPurchaseItems({
     applyBulkAllocation,
     removeSelectedItems,
   } = bulkEdit;
+  const restoreSelectionFocus = () => {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const target = [
+        selectionToggle.current,
+        itemGridRef.current?.querySelector<HTMLElement>("input[type=checkbox]"),
+        nameRef.current,
+      ].find((candidate) => candidate?.getClientRects().length);
+      target?.focus({ preventScroll: true });
+    });
+  };
   return (
     <>
       <div className={`panel-heading entry-heading ${classNames.itemHeading}`}>
@@ -606,13 +618,14 @@ export function EditPurchaseItems({
             <button
               className={`button button-soft ${styles.mobileSelectionToggle}`}
               type="button"
+              ref={selectionToggle}
               aria-pressed={mobileSelectionMode}
               onClick={() => {
                 if (mobileSelectionMode) clearSelection();
                 else setMobileSelectionMode(true);
               }}
             >
-              {mobileSelectionMode ? "選択を終了" : "選択"}
+              選択
             </button>
           )}
         </div>
@@ -704,7 +717,7 @@ export function EditPurchaseItems({
               value={bulkCategory}
               onChange={(event) => applyBulkCategory(event.target.value)}
             >
-              <option value="">変更なし</option>
+              <option value="">変更先</option>
               <option value="__uncategorized">未分類</option>
               {enabledCategories.map((category) => (
                 <option key={category.id} value={category.id}>
@@ -724,11 +737,22 @@ export function EditPurchaseItems({
           <button
             className="button button-danger-outline"
             type="button"
-            onClick={removeSelectedItems}
+            onClick={() =>
+              void removeSelectedItems().then((removed) => {
+                if (removed) restoreSelectionFocus();
+              })
+            }
           >
             削除
           </button>
-          <button className="text-button" type="button" onClick={clearSelection}>
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => {
+              clearSelection();
+              restoreSelectionFocus();
+            }}
+          >
             選択解除
           </button>
         </div>

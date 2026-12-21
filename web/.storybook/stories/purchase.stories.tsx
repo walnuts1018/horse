@@ -121,10 +121,13 @@ export const Filled: Story = {
     await expect(await canvas.findByDisplayValue("駅前スーパー")).toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: "重複を確認" }));
     const dialog = within(await page.findByRole("dialog", { name: "重複候補" }));
-    await expect(dialog.getByLabelText("金額(円)")).toHaveValue(426);
+    await expect(dialog.getByLabelText("金額(円)")).toHaveValue("426");
     await userEvent.click(dialog.getByRole("button", { name: "候補を検索" }));
     await userEvent.click(await dialog.findByText("品目1件", { exact: true }));
     await expect(dialog.getByText("登録済みのパン")).toBeVisible();
+    await userEvent.clear(dialog.getByLabelText("金額(円)"));
+    await userEvent.type(dialog.getByLabelText("金額(円)"), "430");
+    await expect(dialog.queryByText("登録済みのパン")).not.toBeInTheDocument();
     await expect(args.onQueued).not.toHaveBeenCalled();
   },
 };

@@ -1,3 +1,10 @@
+.append[aria-disabled="true"] {
+  border-color: var(--line);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  cursor: help;
+}
+
 .trigger {
   white-space: nowrap;
 }

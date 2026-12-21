@@ -1,11 +1,12 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Search } from "lucide-react";
-import { useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { z } from "zod";
 
 import { errorMessage, formatTokyoDate, formatYen } from "../../../shared/lib";
 import { sourceKindLabel } from "../../../shared/lib/document-source";
 import { InlineError } from "../../../shared/ui";
+import { normalizeYenDigits } from "../model/purchase-item-input";
 
 import styles from "./purchase-create-page.module.css";
 
@@ -47,20 +48,27 @@ export function PurchaseDuplicateCandidatesDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
-  const loading = useRef(false);
+  const loading = useRef<AbortController>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const amountInput = useRef<HTMLInputElement>(null);
+  const invalidAmount = "金額は0円以上の整数で入力してください。";
+  useEffect(() => () => loading.current?.abort(), []);
 
   async function search(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     event.stopPropagation();
     if (loading.current) return;
     const form = new FormData(event.currentTarget);
-    const amountYen = Number(form.get("amount"));
-    if (!Number.isSafeInteger(amountYen) || amountYen < 0) {
-      setError("金額は0円以上の整数で入力してください。");
+    const amountField = form.get("amount");
+    const amountText = typeof amountField === "string" ? normalizeYenDigits(amountField) : "";
+    const amountYen = Number(amountText);
+    if (!/^\d+$/.test(amountText) || !Number.isSafeInteger(amountYen)) {
+      setError(invalidAmount);
+      amountInput.current?.focus();
       return;
     }
-    loading.current = true;
+    const request = new AbortController();
+    loading.current = request;
     setPending(true);
     setError("");
     setCandidates(null);
@@ -70,6 +78,7 @@ export function PurchaseDuplicateCandidatesDialog({
         {
           method: "POST",
           credentials: "include",
+          signal: request.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             date: form.get("date"),
@@ -83,12 +92,16 @@ export function PurchaseDuplicateCandidatesDialog({
         const detail = errorSchema.safeParse(data);
         throw new Error(detail.success ? detail.data.message : "候補を読み込めませんでした。");
       }
-      setCandidates(responseSchema.parse(data).candidates);
+      const result = responseSchema.safeParse(data);
+      if (!result.success) throw new Error("候補を読み込めませんでした。");
+      if (loading.current === request) setCandidates(result.data.candidates);
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (loading.current === request) setError(errorMessage(cause));
     } finally {
-      loading.current = false;
-      setPending(false);
+      if (loading.current === request) {
+        loading.current = null;
+        setPending(false);
+      }
     }
   }
 
@@ -97,7 +110,11 @@ export function PurchaseDuplicateCandidatesDialog({
       open={open}
       disablePointerDismissal={pending}
       onOpenChange={(next) => {
-        if (loading.current) return;
+        if (!next) {
+          loading.current?.abort();
+          loading.current = null;
+          setPending(false);
+        }
         setOpen(next);
         if (next) {
           setError("");
@@ -117,7 +134,15 @@ export function PurchaseDuplicateCandidatesDialog({
             </Dialog.Title>
           </div>
           {open && (
-            <form aria-label="重複候補の検索" className={styles.duplicateForm} onSubmit={search}>
+            <form
+              aria-label="重複候補の検索"
+              className={styles.duplicateForm}
+              onSubmit={search}
+              onChange={() => {
+                setError("");
+                setCandidates(null);
+              }}
+            >
               <div className={styles.duplicateFields}>
                 <label>
                   店名
@@ -136,17 +161,24 @@ export function PurchaseDuplicateCandidatesDialog({
                 <label>
                   金額(円)
                   <input
+                    ref={amountInput}
                     name="amount"
-                    type="number"
+                    inputMode="numeric"
                     required
-                    min="0"
-                    step="1"
                     defaultValue={amount}
                     readOnly={pending}
+                    aria-invalid={error === invalidAmount}
+                    aria-describedby={
+                      error === invalidAmount ? "duplicate-search-error" : undefined
+                    }
                   />
                 </label>
               </div>
-              {error && <InlineError message={error} />}
+              {error && (
+                <div id="duplicate-search-error">
+                  <InlineError message={error} />
+                </div>
+              )}
               {candidates && candidates.length === 0 && <output>候補はありません</output>}
               {candidates && candidates.length > 0 && (
                 <>
@@ -162,13 +194,14 @@ export function PurchaseDuplicateCandidatesDialog({
                 </>
               )}
               <div className="confirm-dialog-actions">
-                <Dialog.Close className="button button-soft" type="button" disabled={pending}>
+                <Dialog.Close className="button button-soft" type="button">
                   閉じる
                 </Dialog.Close>
-                <button className="button button-primary" type="submit" disabled={pending}>
+                <button className="button button-primary" type="submit" aria-disabled={pending}>
                   {pending ? "検索中…" : "候補を検索"}
                 </button>
               </div>
+              <output className="sr-only">{pending ? "重複する会計を検索中" : ""}</output>
             </form>
           )}
         </Dialog.Popup>
