@@ -628,17 +628,22 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   const holdDashboard = new Promise<void>((resolve) => {
     releaseDashboard = resolve;
   });
+  const dashboardOperation = "query HomeDashboardQuery";
   const routeDashboard = async (route: Route) => {
     const body = route.request().postData() ?? "";
-    if (body.includes("query HomeDashboardQuery")) await holdDashboard;
+    if (body.includes(dashboardOperation)) await holdDashboard;
     await route.continue();
   };
   await page.route("**/graphql", routeDashboard);
-  await page.goto(homeUrl);
-  const startPurchase = page.getByRole("link", { name: "買い物を追加" });
+  const startPurchase = page.getByRole("link", { name: "買い物を追加", exact: true });
   let startY: number | undefined;
   try {
+    await Promise.all([
+      page.waitForRequest((request) => request.postData()?.includes(dashboardOperation) ?? false),
+      page.goto(homeUrl),
+    ]);
     await expect(startPurchase).toBeInViewport();
+    await startPurchase.click({ trial: true });
     startY = (await startPurchase.boundingBox())?.y;
   } finally {
     releaseDashboard();
