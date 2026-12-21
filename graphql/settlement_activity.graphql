@@ -44,6 +44,7 @@ input SettlementActivityFilter {
   from: DateTime
   before: DateTime
   amountYen: Long
+  state: SettlementActivityState
 }
 
 extend type Query {

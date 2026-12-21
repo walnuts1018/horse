@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<8d22a02cddc984a731f66d866f32f832>>
+ * @generated SignedSource<<06d2447673d89c8fde7b1efacecc00a4>>
  * @lightSyntaxTransform
  */
 
@@ -15,6 +15,7 @@ export type SettlementActivityFilter = {
   before?: string | null | undefined;
   from?: string | null | undefined;
   fromMemberId?: string | null | undefined;
+  state?: SettlementActivityState | null | undefined;
   toMemberId?: string | null | undefined;
 };
 export type SettlementActivityQuery$variables = {

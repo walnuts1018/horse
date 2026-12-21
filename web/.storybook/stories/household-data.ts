@@ -205,58 +205,71 @@ export const householdGraphql = {
       description: null,
       affectsSettlement: true,
     };
-    const records = after
-      ? [
-          {
-            ...settlement,
-            id: "activity-loan",
-            editable: false,
-            kind: "LOAN",
-            amountYen: 2000,
-            occurredAt: "2026-10-01T01:00:00Z",
-            affectsSettlement: false,
-          },
-        ]
-      : [
-          settlement,
-          {
-            ...settlement,
-            ...fromMember,
-            id: "activity-shared",
-            recordId: "00000000-0000-0000-0000-000000000052",
-            kind: "SHARED_DEPOSIT",
-            amountYen: 2100,
-            occurredAt: "2026-11-30T15:00:00Z",
-            description: "共用口座",
-          },
-          {
-            ...settlement,
-            id: "activity-cancelled",
-            editable: false,
-            kind: "GIFT",
-            state: "CANCELLED",
-            amountYen: 400,
-            occurredAt: "2026-11-30T14:59:00Z",
-            affectsSettlement: false,
-          },
-        ];
+    const records = [
+      settlement,
+      {
+        ...settlement,
+        ...fromMember,
+        id: "activity-shared",
+        recordId: "00000000-0000-0000-0000-000000000052",
+        kind: "SHARED_DEPOSIT",
+        amountYen: 2100,
+        occurredAt: "2026-11-30T15:00:00Z",
+        description: "共用口座",
+      },
+      {
+        ...settlement,
+        id: "activity-cancelled",
+        editable: false,
+        kind: "GIFT",
+        state: "CANCELLED",
+        amountYen: 400,
+        occurredAt: "2026-11-30T14:59:00Z",
+        affectsSettlement: false,
+      },
+      {
+        ...settlement,
+        ...fromMember,
+        id: "activity-cancelled-deposit",
+        editable: false,
+        kind: "SHARED_DEPOSIT",
+        state: "CANCELLED",
+        amountYen: 900,
+        occurredAt: "2026-10-14T01:00:00Z",
+        affectsSettlement: false,
+      },
+      {
+        ...settlement,
+        id: "activity-loan",
+        editable: false,
+        kind: "LOAN",
+        amountYen: 2000,
+        occurredAt: "2026-10-01T01:00:00Z",
+        affectsSettlement: false,
+      },
+    ].filter((record) => {
+      const when = Date.parse(record.occurredAt);
+      return (
+        (!Array.isArray(kinds) || kinds.includes(record.kind)) &&
+        (includeCancelled !== false || record.state !== "CANCELLED") &&
+        (!criteria.state || criteria.state === record.state) &&
+        (!criteria.fromMemberId || criteria.fromMemberId === record.fromMemberId) &&
+        (!criteria.toMemberId || criteria.toMemberId === record.toMemberId) &&
+        (!criteria.amountYen || criteria.amountYen === record.amountYen) &&
+        (typeof criteria.from !== "string" || when >= Date.parse(criteria.from)) &&
+        (typeof criteria.before !== "string" || when < Date.parse(criteria.before))
+      );
+    });
+    const start = records.findIndex(({ id }) => id === after) + 1;
+    const limit = criteria.state === "CANCELLED" ? 1 : 2;
+    const current = records.slice(start, start + limit);
     return {
       settlementActivity: {
-        edges: records
-          .filter((record) => {
-            const when = Date.parse(record.occurredAt);
-            return (
-              (!Array.isArray(kinds) || kinds.includes(record.kind)) &&
-              (includeCancelled !== false || record.state !== "CANCELLED") &&
-              (!criteria.fromMemberId || criteria.fromMemberId === record.fromMemberId) &&
-              (!criteria.toMemberId || criteria.toMemberId === record.toMemberId) &&
-              (!criteria.amountYen || criteria.amountYen === record.amountYen) &&
-              (typeof criteria.from !== "string" || when >= Date.parse(criteria.from)) &&
-              (typeof criteria.before !== "string" || when < Date.parse(criteria.before))
-            );
-          })
-          .map((node) => ({ node, cursor: node.id })),
-        pageInfo: { endCursor: records.at(-1)?.id ?? null, hasNextPage: !after },
+        edges: current.map((node) => ({ node, cursor: node.id })),
+        pageInfo: {
+          endCursor: current.at(-1)?.id ?? null,
+          hasNextPage: start + limit < records.length,
+        },
       },
     };
   },

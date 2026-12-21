@@ -91,6 +91,7 @@ pub struct SettlementActivityFilter {
     from: Option<DateTime>,
     before: Option<DateTime>,
     amount_yen: Option<Long>,
+    state: Option<SettlementActivityState>,
 }
 
 fn member(id: Option<ID>) -> Result<Option<Uuid>> {
@@ -128,6 +129,9 @@ pub async fn query(
         from: timestamp(filter.from)?,
         before: timestamp(filter.before)?,
         amount_yen: filter.amount_yen.map(|amount| amount.0),
+        cancelled: filter
+            .state
+            .map(|state| state == SettlementActivityState::Cancelled),
     };
     let first = first.unwrap_or(30);
     let first = u16::try_from(first)

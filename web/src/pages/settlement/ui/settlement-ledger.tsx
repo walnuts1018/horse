@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
-import { Ellipsis, Pencil, Undo2 } from "lucide-react";
-import { useCallback, useId, useRef, useState } from "react";
+import { Ellipsis, Pencil, Undo2, X } from "lucide-react";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 
 import type { Household } from "../../../shared/api";
 import type {
@@ -10,8 +10,12 @@ import type {
 } from "../model/settlement-activity";
 
 import { formatTokyoDate } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
-import { activitySearchActive, defaultActivitySearch } from "../model/settlement-activity";
+import { EditSurface, InlineError } from "../../../shared/ui";
+import {
+  activitySearchActive,
+  defaultActivitySearch,
+  useSettlementActivity,
+} from "../model/settlement-activity";
 import { formatSettlementYen, settlementPeriodLabel } from "../model/settlement-view";
 import { SettlementActivityFilters } from "./settlement-activity-filters";
 import { SettlementTransferRevision } from "./settlement-transfer-revision";
@@ -31,6 +35,8 @@ const activityDate = new Intl.DateTimeFormat("ja-JP", {
   day: "numeric",
 });
 
+type ActivityFeed = Omit<ReturnType<typeof useSettlementActivity>, "refresh">;
+
 export function SettlementLedger({
   household,
   filter,
@@ -38,6 +44,128 @@ export function SettlementLedger({
   search,
   onSearch,
   onRevised,
+  ...feed
+}: {
+  household: Household;
+  filter: ActivityFilter;
+  onFilter: (filter: ActivityFilter) => void;
+  search: ActivitySearch;
+  onSearch: (search: ActivitySearch) => void;
+  onRevised: (action: "update" | "cancel", entry: SettlementActivityEntry) => void;
+} & ActivityFeed) {
+  const [revision, setRevision] = useState<{
+    entry: SettlementActivityEntry;
+    action: "update" | "cancel";
+    trigger: HTMLElement;
+  } | null>(null);
+  const activityKind = useRef<HTMLSelectElement>(null);
+  const activityHeading = useRef<HTMLHeadingElement>(null);
+  const filtered = filter !== "" || activitySearchActive(search);
+  const clearAll = () => {
+    activityKind.current?.focus();
+    onFilter("");
+    onSearch(defaultActivitySearch);
+  };
+  return (
+    <section className="panel settlement-activity" aria-labelledby="settlement-activity-title">
+      <div className="settlement-activity-heading">
+        <h2 id="settlement-activity-title" ref={activityHeading} tabIndex={-1}>
+          入出金履歴
+        </h2>
+        <div className="settlement-activity-controls">
+          <select
+            ref={activityKind}
+            aria-label="入出金の種類で絞り込む"
+            value={filter}
+            onChange={(event) => {
+              const kind = event.currentTarget.value;
+              switch (kind) {
+                case "":
+                case "SHARED_DEPOSIT":
+                case "SETTLEMENT_TRANSFER":
+                case "GIFT":
+                case "LOAN":
+                case "REPAYMENT":
+                  onFilter(kind);
+                  break;
+              }
+            }}
+          >
+            <option value="">すべて</option>
+            <option value="SHARED_DEPOSIT">共用への入金</option>
+            <option value="SETTLEMENT_TRANSFER">精算送金</option>
+            <option value="GIFT">贈与</option>
+            <option value="LOAN">貸付</option>
+            <option value="REPAYMENT">返済</option>
+          </select>
+          <SettlementActivityFilters household={household} search={search} onSearch={onSearch} />
+        </div>
+      </div>
+      <SettlementActivityTimeline
+        {...feed}
+        onAction={(entry, action, trigger) => setRevision({ entry, action, trigger })}
+        empty={
+          filtered ? (
+            <div className="settlement-activity-controls">
+              <output>条件に一致する履歴はありません</output>
+              <button className="text-button" type="button" onClick={clearAll}>
+                絞り込みを解除
+              </button>
+            </div>
+          ) : (
+            <p>履歴がありません</p>
+          )
+        }
+      />
+      <SettlementCancellationHistory householdId={household.id} />
+      {revision && (
+        <SettlementTransferRevision
+          household={household}
+          entry={revision.entry}
+          action={revision.action}
+          trigger={revision.trigger}
+          onClose={() => setRevision(null)}
+          onReload={feed.retry}
+          fallbackFocus={() => activityHeading.current}
+          onSaved={(action) => onRevised(action, revision.entry)}
+        />
+      )}
+    </section>
+  );
+}
+
+function SettlementCancellationHistory({ householdId }: { householdId: string }) {
+  const [open, setOpen] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  return (
+    <EditSurface.Root open={open} onOpenChange={setOpen}>
+      <EditSurface.Trigger type="button" className="text-button settlement-audit-trigger">
+        取消履歴
+      </EditSurface.Trigger>
+      <EditSurface.Portal>
+        <EditSurface.Backdrop className="dialog-backdrop" />
+        <EditSurface.Popup className="panel" initialFocus={title}>
+          <div className="dialog-header">
+            <EditSurface.Title ref={title} tabIndex={-1}>
+              入出金の取消履歴
+            </EditSurface.Title>
+            <EditSurface.Close type="button" className="icon-button" aria-label="閉じる">
+              <X size={18} aria-hidden="true" />
+            </EditSurface.Close>
+          </div>
+          {open && <CancelledActivityTimeline householdId={householdId} />}
+        </EditSurface.Popup>
+      </EditSurface.Portal>
+    </EditSurface.Root>
+  );
+}
+
+function CancelledActivityTimeline({ householdId }: { householdId: string }) {
+  const activity = useSettlementActivity(householdId, "", defaultActivitySearch, "cancelled");
+  return <SettlementActivityTimeline {...activity} empty={<p>取り消した入出金はありません</p>} />;
+}
+
+function SettlementActivityTimeline({
   entries,
   error,
   moreError,
@@ -46,35 +174,17 @@ export function SettlementLedger({
   loadingMore,
   loadMore,
   retry,
-}: {
-  household: Household;
-  filter: ActivityFilter;
-  onFilter: (filter: ActivityFilter) => void;
-  search: ActivitySearch;
-  onSearch: (search: ActivitySearch) => void;
-  onRevised: (action: "update" | "cancel", entry: SettlementActivityEntry) => void;
-  entries: SettlementActivityEntry[];
-  error: boolean;
-  moreError: boolean;
-  loading: boolean;
-  more: boolean;
-  loadingMore: boolean;
-  loadMore: () => void;
-  retry: () => void;
+  empty,
+  onAction,
+}: ActivityFeed & {
+  empty: ReactNode;
+  onAction?: (
+    entry: SettlementActivityEntry,
+    action: "update" | "cancel",
+    trigger: HTMLElement,
+  ) => void;
 }) {
-  const [revision, setRevision] = useState<{
-    entry: SettlementActivityEntry;
-    action: "update" | "cancel";
-    trigger: HTMLElement;
-  } | null>(null);
   const rowBase = useId();
-  const activityKind = useRef<HTMLSelectElement>(null);
-  const filtered = filter !== "" || activitySearchActive(search);
-  const clearAll = () => {
-    activityKind.current?.focus();
-    onFilter("");
-    onSearch(defaultActivitySearch);
-  };
   const observeHistoryEnd = useCallback(
     (node: HTMLDivElement | null) => {
       if (!node || !more || loadingMore || error) return;
@@ -108,55 +218,12 @@ export function SettlementLedger({
   }
 
   return (
-    <section className="panel settlement-activity" aria-labelledby="settlement-activity-title">
-      <div className="settlement-activity-heading">
-        <h2 id="settlement-activity-title">入出金履歴</h2>
-        <div className="settlement-activity-controls">
-          <select
-            ref={activityKind}
-            aria-label="入出金の種類で絞り込む"
-            value={filter}
-            onChange={(event) => {
-              const kind = event.currentTarget.value;
-              switch (kind) {
-                case "":
-                case "SHARED_DEPOSIT":
-                case "SETTLEMENT_TRANSFER":
-                case "GIFT":
-                case "LOAN":
-                case "REPAYMENT":
-                  onFilter(kind);
-                  break;
-              }
-            }}
-          >
-            <option value="">すべて</option>
-            <option value="SHARED_DEPOSIT">共用への入金</option>
-            <option value="SETTLEMENT_TRANSFER">精算送金</option>
-            <option value="GIFT">贈与</option>
-            <option value="LOAN">貸付</option>
-            <option value="REPAYMENT">返済</option>
-          </select>
-          <SettlementActivityFilters household={household} search={search} onSearch={onSearch} />
-        </div>
-      </div>
+    <div className="settlement-activity-timeline">
       {loading && <output>読み込み中…</output>}
-      {!loading &&
-        !error &&
-        !entries.length &&
-        (filtered ? (
-          <div className="settlement-activity-controls">
-            <output>条件に一致する履歴はありません</output>
-            <button className="text-button" type="button" onClick={clearAll}>
-              絞り込みを解除
-            </button>
-          </div>
-        ) : (
-          <p>履歴がありません</p>
-        ))}
+      {!loading && !more && !error && !entries.length && empty}
       {[...months].map(([month, records]) => (
-        <section key={month} aria-labelledby={`settlement-activity-${month}`}>
-          <h3 id={`settlement-activity-${month}`}>{settlementPeriodLabel(month)}</h3>
+        <section key={month} aria-labelledby={`${rowBase}-${month}`}>
+          <h3 id={`${rowBase}-${month}`}>{settlementPeriodLabel(month)}</h3>
           <ul>
             {records.map((entry) => (
               <li
@@ -170,9 +237,9 @@ export function SettlementLedger({
                     <time dateTime={entry.occurredAt}>
                       {activityDate.format(new Date(entry.occurredAt))}
                     </time>
-                    {entry.state === "CANCELLED" ? (
-                      <span className="settlement-state">取消済み</span>
-                    ) : entry.kind === "SETTLEMENT_TRANSFER" && !entry.affectsSettlement ? (
+                    {entry.state === "ACTIVE" &&
+                    entry.kind === "SETTLEMENT_TRANSFER" &&
+                    !entry.affectsSettlement ? (
                       <span className="settlement-state">精算対象外</span>
                     ) : null}
                   </div>
@@ -189,11 +256,11 @@ export function SettlementLedger({
                   <strong className="settlement-number">
                     {formatSettlementYen(entry.amountYen)}
                   </strong>
-                  {entry.editable && entry.state === "ACTIVE" && (
+                  {entry.editable && entry.state === "ACTIVE" && onAction && (
                     <SettlementActivityMenu
                       entry={entry}
                       descriptionId={`${rowBase}-${entry.id}`}
-                      onAction={(action, trigger) => setRevision({ entry, action, trigger })}
+                      onAction={(action, trigger) => onAction(entry, action, trigger)}
                     />
                   )}
                 </div>
@@ -205,17 +272,6 @@ export function SettlementLedger({
           </ul>
         </section>
       ))}
-      {revision && (
-        <SettlementTransferRevision
-          household={household}
-          entry={revision.entry}
-          action={revision.action}
-          trigger={revision.trigger}
-          onClose={() => setRevision(null)}
-          onReload={retry}
-          onSaved={(action) => onRevised(action, revision.entry)}
-        />
-      )}
       {error && (
         <div className="settlement-activity-controls">
           <InlineError
@@ -236,7 +292,7 @@ export function SettlementLedger({
           <output>{loadingMore ? "過去の入出金を読み込み中…" : ""}</output>
         </div>
       )}
-    </section>
+    </div>
   );
 }
 

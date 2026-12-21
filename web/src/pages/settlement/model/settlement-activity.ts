@@ -64,7 +64,6 @@ export type ActivitySearch = {
   start: string;
   end: string;
   amountYen: number | null;
-  includeCancelled: boolean;
 };
 
 export const defaultActivitySearch: ActivitySearch = {
@@ -73,7 +72,6 @@ export const defaultActivitySearch: ActivitySearch = {
   start: "",
   end: "",
   amountYen: null,
-  includeCancelled: true,
 };
 
 export function activitySearchActive(search: ActivitySearch) {
@@ -82,14 +80,15 @@ export function activitySearchActive(search: ActivitySearch) {
     search.toMemberId ||
     search.start ||
     search.end ||
-    search.amountYen !== null ||
-    !search.includeCancelled,
+    search.amountYen !== null,
   );
 }
 
+type ActivityMode = "active" | "cancelled";
+
 const tokyoMidnight = (day: string) => `${day}T00:00:00+09:00`;
 
-function searchVariables(search: ActivitySearch) {
+function searchVariables(search: ActivitySearch, mode: ActivityMode) {
   return {
     fromMemberId: search.fromMemberId || undefined,
     toMemberId: search.toMemberId || undefined,
@@ -98,6 +97,7 @@ function searchVariables(search: ActivitySearch) {
       ? new Date(Date.parse(tokyoMidnight(search.end)) + 86_400_000).toISOString()
       : undefined,
     amountYen: search.amountYen ?? undefined,
+    ...(mode === "cancelled" && { state: "CANCELLED" as const }),
   };
 }
 
@@ -106,6 +106,7 @@ function readActivity(
   after: string | null,
   filter: ActivityFilter,
   activitySearch: ActivitySearch,
+  mode: ActivityMode,
   signal: AbortSignal,
 ) {
   let abort: (() => void) | undefined;
@@ -119,8 +120,11 @@ function readActivity(
           first: 40,
           after,
           kinds: filter ? [filter] : null,
-          includeCancelled: activitySearch.includeCancelled,
-          filter: activitySearchActive(activitySearch) ? searchVariables(activitySearch) : null,
+          includeCancelled: mode === "cancelled",
+          filter:
+            mode === "cancelled" || activitySearchActive(activitySearch)
+              ? searchVariables(activitySearch, mode)
+              : null,
         },
         { fetchPolicy: "network-only" },
       ).subscribe({
@@ -144,15 +148,16 @@ export function useSettlementActivity(
   householdId: string,
   filter: ActivityFilter,
   search: ActivitySearch,
+  mode: ActivityMode = "active",
 ) {
   const client = useQueryClient();
   const refresh = useCallback(() => {
     void client.invalidateQueries({ queryKey: ["settlement-activity", householdId] });
   }, [client, householdId]);
   const result = useInfiniteQuery({
-    queryKey: ["settlement-activity", householdId, filter, search],
+    queryKey: ["settlement-activity", householdId, mode, filter, search],
     queryFn: ({ pageParam, signal }) =>
-      readActivity(householdId, pageParam, filter, search, signal),
+      readActivity(householdId, pageParam, filter, search, mode, signal),
     initialPageParam: null as string | null,
     getNextPageParam: ({ pageInfo }): string | null =>
       pageInfo.hasNextPage ? (pageInfo.endCursor ?? null) : null,

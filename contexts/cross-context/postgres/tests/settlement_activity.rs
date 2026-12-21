@@ -44,6 +44,20 @@ async fn timeline_reads_latest_actual_rows_and_stably_paginates_tied_sources() {
     assert!(page.rows[0].cancelled);
     assert!(!page.rows[0].editable);
     assert!(!page.rows[0].affects_settlement);
+    let cancellations = workflow
+        .activity(SettlementActivityQuery {
+            filters: cross_context_application::settlement_workflow::SettlementActivityFilters {
+                cancelled: Some(true),
+                ..Default::default()
+            },
+            first: 1,
+            ..query()
+        })
+        .await
+        .unwrap();
+    assert!(!cancellations.has_next_page);
+    assert_eq!(cancellations.rows.len(), 1);
+    assert_eq!(cancellations.rows[0].position, page.rows[0].position);
     let transfer = &page.rows[1];
     assert_eq!(transfer.revision, 2);
     assert_eq!(transfer.amount_yen, 1700);
@@ -98,6 +112,7 @@ async fn timeline_reads_latest_actual_rows_and_stably_paginates_tied_sources() {
                 from: Some(transfer.position.occurred_at),
                 before: Some(transfer.position.occurred_at + chrono::TimeDelta::seconds(1)),
                 amount_yen: Some(1700),
+                ..Default::default()
             },
             include_cancelled: false,
             first: 1,

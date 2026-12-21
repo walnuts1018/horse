@@ -761,9 +761,11 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 .settlement-activity h2,
-.settlement-activity h3,
 .settlement-activity p,
-.settlement-activity ul {
+.settlement-activity ul,
+.settlement-activity-timeline h3,
+.settlement-activity-timeline p,
+.settlement-activity-timeline ul {
   margin: 0;
 }
 
@@ -771,15 +773,25 @@ details[open] > .settlement-disclosure-row > svg {
   font-size: 1.05rem;
 }
 
-.settlement-activity h3 {
+.settlement-activity-timeline h3 {
   padding-block: 0.375rem;
   color: var(--muted);
   font-size: 0.8125rem;
 }
 
-.settlement-activity ul {
+.settlement-activity-timeline ul {
   padding: 0;
   list-style: none;
+}
+
+.settlement-activity-timeline {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.settlement-audit-trigger {
+  min-block-size: 44px;
+  justify-self: start;
 }
 
 .settlement-activity-row {
@@ -943,7 +955,6 @@ details[open] > .settlement-disclosure-row > svg {
 
 .settlement-activity-row[data-cancelled] .settlement-number {
   color: var(--muted);
-  text-decoration: line-through;
 }
 
 .settlement-activity-direction {

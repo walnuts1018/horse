@@ -24,6 +24,7 @@ export function SettlementTransferRevision({
   onReload,
   onSaved,
   trigger,
+  fallbackFocus,
 }: {
   household: Household;
   entry: SettlementActivityEntry;
@@ -32,6 +33,7 @@ export function SettlementTransferRevision({
   onReload: () => void;
   onSaved: (action: "update" | "cancel") => void;
   trigger: HTMLElement;
+  fallbackFocus: () => HTMLElement | null;
 }) {
   const deposit = entry.kind === "SHARED_DEPOSIT";
   const cancelling = action === "cancel";
@@ -57,6 +59,7 @@ export function SettlementTransferRevision({
   useEffect(() => {
     if (conflict) reloadButton.current?.focus();
   }, [conflict]);
+  const didCancel = useRef(false);
   const attempt = useRef<{ body: string; key: string } | null>(null);
   const parsedAmount = parseSettlementYen(amount);
   const timestamp = occurred === initialTime ? entry.occurredAt : parseTokyoDateTimeLocal(occurred);
@@ -167,6 +170,7 @@ export function SettlementTransferRevision({
       ) {
         throw new Error("保存の結果を確認できませんでした。");
       }
+      didCancel.current = cancelling;
       onSaved(action);
       onClose();
     } catch (cause) {
@@ -236,7 +240,7 @@ export function SettlementTransferRevision({
       cancelLabel={confirming && !cancelling && !conflict ? "編集に戻る" : "閉じる"}
       confirmDisabled={pending || Boolean(hint) || conflict}
       cancelDisabled={pending}
-      finalFocus={() => (trigger.isConnected ? trigger : null)}
+      finalFocus={() => (!didCancel.current && trigger.isConnected ? trigger : fallbackFocus())}
       onOpenChange={(open) => {
         if (open || pending) return;
         if (confirming && !cancelling && !conflict) setConfirming(false);

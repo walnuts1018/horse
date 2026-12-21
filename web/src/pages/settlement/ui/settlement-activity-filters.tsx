@@ -58,8 +58,6 @@ export function SettlementActivityFilters({
     conditions.push({ label: `${memberName(search.toMemberId)}へ`, clear: { toMemberId: "" } });
   if (search.amountYen !== null)
     conditions.push({ label: formatSettlementYen(search.amountYen), clear: { amountYen: null } });
-  if (!search.includeCancelled)
-    conditions.push({ label: "取消済みを除く", clear: { includeCancelled: true } });
   const conditionIds = conditions.map((_, i) => `${statusId}-${i}`);
 
   function apply(event: SubmitEvent<HTMLFormElement>) {
@@ -93,7 +91,6 @@ export function SettlementActivityFilters({
       amountYen,
       fromMemberId: read("fromMember"),
       toMemberId: read("toMember"),
-      includeCancelled: data.has("includeCancelled"),
     });
     setOpen(false);
   }
@@ -199,14 +196,6 @@ export function SettlementActivityFilters({
                     />
                   </label>
                 </div>
-                <label className={styles.cancelled}>
-                  <input
-                    type="checkbox"
-                    name="includeCancelled"
-                    defaultChecked={search.includeCancelled}
-                  />
-                  取消済みを含める
-                </label>
                 {error && (
                   <div id={errorId} className={styles.fieldError} role="alert">
                     {error.text}

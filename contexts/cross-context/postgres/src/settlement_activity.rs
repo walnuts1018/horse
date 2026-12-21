@@ -52,6 +52,7 @@ WITH activity (id, source, kind, occurred_at, amount_yen, from_member_id, to_mem
       AND ($12 IS NULL OR occurred_at >= $12)
       AND ($13 IS NULL OR occurred_at < $13)
       AND ($14 IS NULL OR amount_yen = $14)
+      AND ($15 IS NULL OR cancelled = $15)
     ORDER BY occurred_at DESC, id DESC, source DESC
     LIMIT $9
 )
@@ -172,6 +173,7 @@ pub async fn load(
                 .bind::<Nullable<Timestamptz>, _>(query.filters.from)
                 .bind::<Nullable<Timestamptz>, _>(query.filters.before)
                 .bind::<Nullable<BigInt>, _>(query.filters.amount_yen)
+                .bind::<Nullable<Bool>, _>(query.filters.cancelled)
                 .load::<RawActivityRow>(conn)
                 .await?;
             Ok(Some(rows))

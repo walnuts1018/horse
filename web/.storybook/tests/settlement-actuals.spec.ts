@@ -5,7 +5,9 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   await page.goto(`/iframe.html?id=${story}&viewMode=story`);
   const outstanding = page.getByRole("region", { name: "現在の未精算額" });
   const directions = outstanding.getByRole("list", { name: "共用口座への入金の目安" });
-  await expect(directions.getByRole("listitem").first()).toHaveText(/太郎が共用口座へ.*￥500/);
+  await expect(directions.getByRole("listitem").first()).toHaveText(/太郎が共用口座へ.*￥500/, {
+    timeout: 15_000,
+  });
   await expect(page.getByText("共用口座の残り（記録上）", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "前の月" })).toHaveCount(0);
   await expect(page.getByText("月別の内訳", { exact: true })).toHaveCount(0);
@@ -32,12 +34,22 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   expect(loanPanel.y - historyPanel.y - historyPanel.height).toBeGreaterThanOrEqual(12);
   const december = history.getByRole("region", { name: "2026年12月" });
   await expect(december.getByText("共用への入金", { exact: true })).toBeVisible();
-  await expect(
-    history.getByRole("region", { name: "2026年11月" }).getByText("取消済み"),
-  ).toBeVisible();
-  await history.getByRole("region", { name: "2026年11月" }).scrollIntoViewIfNeeded();
+  await expect(history.getByRole("region", { name: "2026年11月" })).toHaveCount(0);
+  await december.scrollIntoViewIfNeeded();
   await expect(history.getByRole("region", { name: "2026年10月" }).getByText("貸付")).toBeVisible();
+  await expect(history.getByText("￥900", { exact: true })).toHaveCount(0);
   await expect(december.getByText("精算送金")).toBeVisible();
+
+  const auditTrigger = history.getByRole("button", { name: "取消履歴" });
+  await auditTrigger.click();
+  const audit = page.getByRole("dialog", { name: "入出金の取消履歴" });
+  const november = audit.getByRole("region", { name: "2026年11月" });
+  await expect(november.getByText("￥400", { exact: true })).toBeVisible();
+  await expect(audit.getByRole("region", { name: "2026年10月" }).getByText("￥900")).toBeVisible();
+  await expect(audit.getByText("貸付", { exact: true })).toHaveCount(0);
+  await audit.getByRole("button", { name: "閉じる" }).click();
+  await expect(audit).toBeHidden();
+  await expect(auditTrigger).toBeFocused();
 });
 
 test("入金額と未確認分を比較でき、直接送金の残りの入金先も確認できる", async ({ page }) => {

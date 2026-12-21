@@ -94,6 +94,7 @@ pub struct ActivityPosition {
 
 #[derive(Default)]
 pub struct SettlementActivityFilters {
+    pub cancelled: Option<bool>,
     pub from_member_id: Option<Uuid>,
     pub to_member_id: Option<Uuid>,
     pub from: Option<DateTime<Utc>>,
