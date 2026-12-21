@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { ChevronDown, History } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { Purchase } from "../../../shared/api";
 
@@ -69,6 +69,7 @@ export function EditPurchaseDetails({
 }) {
   const [pendingCopy, setPendingCopy] = useState<Purchase | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const queuedCopy = useRef<{ purchase: Purchase; mode: "replace" | "append" }>(null);
   const [referenceDate, setReferenceDate] = useState(Date.now);
   const [day = "", time = ""] = occurredAt.split("T");
   const updateDateTime = (nextDay: string, nextTime: string) =>
@@ -80,9 +81,9 @@ export function EditPurchaseDetails({
     if (date !== day) updateDateTime(date, time);
   };
   const finishCopy = (purchase: Purchase, mode: "replace" | "append") => {
+    queuedCopy.current = { purchase, mode };
     setPendingCopy(null);
     setHistoryOpen(false);
-    onCopyPurchase(purchase, mode);
   };
   const requestCopy = (purchase: Purchase) => {
     if (currentItemCount > 0) setPendingCopy(purchase);
@@ -161,6 +162,12 @@ export function EditPurchaseDetails({
           onOpenChange={(open) => {
             setHistoryOpen(open);
             if (!open) setPendingCopy(null);
+          }}
+          onOpenChangeComplete={(open) => {
+            if (open || !queuedCopy.current) return;
+            const { purchase, mode } = queuedCopy.current;
+            queuedCopy.current = null;
+            onCopyPurchase(purchase, mode);
           }}
         >
           <Dialog.Trigger className="text-button" type="button">

@@ -410,7 +410,7 @@ function PurchaseCreatePageContent({
       input.focus({ preventScroll: true });
       input.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
-    updateMerchant(purchase.merchant, true);
+    if (mode === "replace" || !merchant.trim()) updateMerchant(purchase.merchant, true);
     setCopiedPurchase({ ...purchase });
     setMessage("");
   };

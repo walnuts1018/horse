@@ -402,7 +402,7 @@ export function PurchaseReviewQueueView({
         </div>
       )}
       <ReviewRecovery
-        title="確認履歴"
+        title="確認の取り消し"
         entries={visibleUndo.filter(({ purchase }) => purchase.id !== lastUndo)}
         disabled={undoBusy || queueBusy || dirty}
         onRestore={reopen}

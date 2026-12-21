@@ -378,7 +378,7 @@ test("退会者の負担を残し、変更時は保存する現役分だけを�
   await page.goto(
     "/iframe.html?id=" + encodeURIComponent("画面-確認--with-former-burden") + "&viewMode=story",
   );
-  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await page.getByRole("button", { name: "会計を編集", exact: true }).click();
   const item = page.getByRole("group", { name: "品目 1" });
   await item.getByText("負担割合", { exact: true }).click();
   const weight = item.getByRole("spinbutton", { name: /花子/ });
@@ -399,7 +399,7 @@ test("確認画面で数量を訂正し、既存の印字単価を消せる", as
       encodeURIComponent("画面-確認--with-editable-measures") +
       "&viewMode=story",
   );
-  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await page.getByRole("button", { name: "会計を編集", exact: true }).click();
   const item = page.getByRole("group", { name: "品目 1" });
   await item.getByText("数量・印字単価", { exact: true }).click();
   const quantity = item.getByRole("textbox", { name: "お米の数量", exact: true });
