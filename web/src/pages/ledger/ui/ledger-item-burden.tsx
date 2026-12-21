@@ -50,8 +50,12 @@ export function LedgerItemBurden({
         <span key={memberId}>
           {members.find(({ id }) => id === memberId)?.displayName ?? "メンバー"}{" "}
           <span className="ledger-item-burden-values">{formatShare(weight, totalWeight)}</span>
-          <wbr />
-          <span className="ledger-item-burden-values">（{formatYen(amountYen)}）</span>
+          {item.amountYen !== 0 && (
+            <>
+              <wbr />
+              <span className="ledger-item-burden-values">（{formatYen(amountYen)}）</span>
+            </>
+          )}
         </span>
       ))}
     </span>
