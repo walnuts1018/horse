@@ -2,9 +2,9 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="horse-offline-generation" content="v13" />
+    <meta name="horse-offline-generation" content="v14" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#f0f2f4" />
+    <meta name="theme-color" content="#f5f6f7" />
     <title>オフライン | horse</title>
     <link rel="icon" href="/icons/horse-192.png" />
     <style>
@@ -27,6 +27,11 @@
         width: min(100%, 42rem);
         padding: 2rem;
         box-sizing: border-box;
+      }
+      @media (width <= 480px) {
+        main {
+          padding: 1rem 0;
+        }
       }
       img {
         width: 4rem;
@@ -80,8 +85,8 @@
         font: inherit;
       }
       button.secondary {
-        background: #e8e3d8;
-        color: #1a1917;
+        background: #e6ebf1;
+        color: #1d3557;
       }
       [hidden] {
         display: none !important;
@@ -99,6 +104,25 @@
         display: flex;
         align-items: center;
         gap: 0.5rem;
+        min-block-size: 2.75rem;
+      }
+      #next-purchase {
+        box-sizing: border-box;
+        min-block-size: 2.75rem;
+      }
+      #offline-connection {
+        min-block-size: 1.5rem;
+      }
+      .offline-actions:has(#offline-logout) {
+        margin-block-start: 1rem;
+      }
+      input[aria-invalid="true"] {
+        border-color: #b5382a;
+      }
+      .offline-field-error {
+        margin-block-start: -0.5rem;
+        color: #b5382a;
+        font-size: 0.875rem;
       }
       .offline-recovery {
         gap: 0.5rem;
@@ -172,7 +196,7 @@
           再試行
         </button>
         <a id="open-draft" href="/" hidden>買い物を記録</a>
-        <span id="offline-connection" role="status" hidden></span>
+        <output id="offline-connection"></output>
       </div>
     </main>
     <script src="/offline-shell.js" defer></script>

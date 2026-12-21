@@ -1,4 +1,4 @@
-// horse-offline-generation: v13
+// horse-offline-generation: v14
 const scopeStorageKey = "horse:offline-draft-scope:v1";
 const databaseName = "horse-browser-data";
 const databaseVersion = 4;
@@ -174,6 +174,21 @@ function recordedWeights(weights, scope) {
   return positive?.length ? positive : undefined;
 }
 
+function invalidItemField(row, recorded) {
+  const name = row.name.trim();
+  if (!name || Array.from(name).length > 240) return "name";
+  const amount = row.amount.trim();
+  const amountYen = Number(amount);
+  if (
+    !(recorded ? /^-?\d+$/.test(amount) : /^\d+$/.test(amount)) ||
+    !Number.isSafeInteger(amountYen) ||
+    (!recorded && amountYen < 1) ||
+    Math.abs(amountYen) > 1_000_000_000_000
+  )
+    return "amount";
+  return undefined;
+}
+
 function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
   const recorded = usesRecording(draft);
   if (!recorded && !scope.accounts.some(({ id }) => id === paymentAccountId))
@@ -197,15 +212,7 @@ function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
   const items = rows.map((row) => {
     const name = row.name.trim();
     const amountYen = Number(row.amount);
-    if (
-      !name ||
-      Array.from(name).length > 240 ||
-      !(recorded ? /^-?\d+$/ : /^\d+$/).test(row.amount.trim()) ||
-      !Number.isSafeInteger(amountYen) ||
-      (!recorded && amountYen < 1) ||
-      Math.abs(amountYen) > 1_000_000_000_000
-    )
-      throw new Error("品目名と金額を確認してください。");
+    if (invalidItemField(row, recorded)) throw new Error("品目名と金額を確認してください。");
     const allocations = row.allocations?.filter(({ weight }) => weight > 0);
     return {
       name,
@@ -330,8 +337,7 @@ function connectReturnLink() {
   const update = () => {
     retry.toggleAttribute("data-offline", !navigator.onLine);
     retry.textContent = navigator.onLine ? "アプリに戻る" : "再試行";
-    connection.textContent = navigator.onLine ? "オンラインに戻りました。" : "オフライン";
-    connection.hidden = false;
+    connection.textContent = navigator.onLine ? "" : "オフライン";
   };
   window.addEventListener("online", update);
   window.addEventListener("offline", update);
@@ -346,6 +352,7 @@ async function start() {
   const openDraft = document.querySelector("#open-draft");
   const form = document.querySelector("#draft-form");
   const queueButton = document.querySelector("#queue-purchase");
+  const returnOnline = document.querySelector("#return-online");
   const nextPurchase = document.querySelector("#next-purchase");
   const outboxStatus = document.querySelector("#outbox-status");
   let active = true;
@@ -353,6 +360,7 @@ async function start() {
   let activeWrite;
   let hasUnsavedChanges = false;
   function hideDraft(title, message) {
+    const restoreFocus = offlineEditor.contains(document.activeElement);
     active = false;
     hasUnsavedChanges = false;
     if (saveTimer !== undefined) window.clearTimeout(saveTimer);
@@ -372,6 +380,7 @@ async function start() {
     form.reset();
     document.querySelector("#draft-items").replaceChildren();
     showMessage(title, message);
+    if (restoreFocus) returnOnline.focus();
   }
 
   document.querySelector("#offline-logout").addEventListener("click", () => {
@@ -521,6 +530,7 @@ async function start() {
         remove.type = "button";
         remove.dataset.removeItem = String(index);
         remove.textContent = "品目を削除";
+        remove.setAttribute("aria-label", `品目 ${index + 1} を削除`);
         fieldset.append(remove);
         itemList.append(fieldset);
       });
@@ -684,11 +694,52 @@ async function start() {
       }, 450);
     };
 
+    let invalidInput;
+    let errorMessage;
+    const clearItemError = () => {
+      invalidInput?.removeAttribute("aria-invalid");
+      invalidInput?.removeAttribute("aria-describedby");
+      errorMessage?.remove();
+      invalidInput = undefined;
+      errorMessage = undefined;
+    };
+    const showItemError = (field, reason) => {
+      clearItemError();
+      invalidInput = field;
+      errorMessage = document.createElement("small");
+      errorMessage.className = "offline-field-error";
+      errorMessage.id = "offline-validation";
+      errorMessage.textContent =
+        reason === "name" ? "品目名を確認してください。" : "金額を確認してください。";
+      const fieldGroup = field.closest(".offline-field") ?? field.closest("label");
+      fieldGroup.after(errorMessage);
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", errorMessage.id);
+      field.focus();
+    };
+
     const confirmPurchase = async () => {
       if (!canQueuePurchase || submitting || !active) return;
       const nextDraft = readCurrentDraft();
       const currentScope = readScope();
       if (!scopesMatch(scope, currentScope)) return;
+      for (const [index, row] of nextDraft.items.entries()) {
+        const problem = invalidItemField(row, recorded);
+        if (!problem) continue;
+        showItemError(form.elements.namedItem(`item-${index}-${problem}`), problem);
+        return;
+      }
+      if (!nextDraft.items.length || nextDraft.itemName.trim() || nextDraft.itemAmount.trim()) {
+        const problem = invalidItemField(
+          { name: nextDraft.itemName, amount: nextDraft.itemAmount },
+          recorded,
+        );
+        if (problem) {
+          showItemError(problem === "name" ? itemName : itemAmount, problem);
+          return;
+        }
+      }
+      clearItemError();
       let input;
       try {
         input = purchaseInput(nextDraft, currentScope, payment.value, crypto.randomUUID());
@@ -696,6 +747,7 @@ async function start() {
         status.textContent = error.message;
         return;
       }
+      const restoreFocus = form.contains(document.activeElement);
       submitting = true;
       form.inert = true;
       try {
@@ -773,6 +825,10 @@ async function start() {
       } finally {
         submitting = false;
         form.inert = false;
+        if (restoreFocus && active && document.activeElement === document.body) {
+          if (!nextPurchase.hidden) nextPurchase.focus();
+          else if (!queueButton.hidden) queueButton.focus();
+        }
       }
     };
 
@@ -781,6 +837,15 @@ async function start() {
         itemName.focus();
         return;
       }
+      const problem = invalidItemField(
+        { name: itemName.value, amount: itemAmount.value },
+        recorded,
+      );
+      if (problem) {
+        showItemError(problem === "name" ? itemName : itemAmount, problem);
+        return;
+      }
+      clearItemError();
       currentDraft.items = readEditedItems();
       currentDraft.items.push({
         key: crypto.randomUUID(),
@@ -812,10 +877,15 @@ async function start() {
     itemList.addEventListener("click", (event) => {
       const button = event.target.closest("[data-remove-item]");
       if (!button) return;
+      clearItemError();
       currentDraft.items = readEditedItems();
-      currentDraft.items.splice(Number(button.dataset.removeItem), 1);
+      const index = Number(button.dataset.removeItem);
+      currentDraft.items.splice(index, 1);
       renderItems();
       scheduleSave();
+      const nextIndex = Math.min(index, currentDraft.items.length - 1);
+      const nextField = form.elements.namedItem(`item-${nextIndex}-name`) ?? itemName;
+      nextField.focus();
     });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -824,7 +894,10 @@ async function start() {
       if (event.submitter === queueButton) await confirmPurchase();
       else await persistCurrentDraft();
     });
-    form.addEventListener("input", scheduleSave);
+    form.addEventListener("input", (event) => {
+      if (event.target === invalidInput) clearItemError();
+      scheduleSave();
+    });
     form.addEventListener("change", scheduleSave);
     window.addEventListener("beforeunload", (event) => {
       if (!hasUnsavedChanges) return;
