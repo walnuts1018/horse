@@ -1,0 +1,166 @@
+name: Horse UI100 integration check
+
+on:
+  push:
+    branches:
+      - ci/horse-ui100-wave2-r2-20261221
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  quality:
+    concurrency:
+      group: ci-quality-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.7@sha256:3eab16bcc9f03c3cda15c4195d98f241677556ca95ade20ead13fabb1c089ac9
+        env:
+          POSTGRES_USER: horse_test
+          POSTGRES_PASSWORD: horse_test_ci_only
+          POSTGRES_DB: horse_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U horse_test -d horse_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://horse_test:horse_test_ci_only@localhost:5432/horse_test?sslmode=disable
+      RUST_DATABASE_URL: postgres://horse_test:horse_test_ci_only@localhost:5432/horse_test?sslmode=disable
+      HORSE_TEST_DATABASE_URL: postgres://horse_test:horse_test_ci_only@localhost:5432/horse_test?sslmode=disable
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install tools
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - name: Lint GitHub Actions
+        run: mise run lint:actions
+
+      - name: Restore shared Rust dependency build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: horse-ci
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - parallel:
+          - name: Check Rust formatting
+            run: mise run rust:fmt:check
+
+          - name: Lint Rust
+            run: mise run rust:lint
+
+          - name: Apply fresh database migrations
+            run: mise run db:migrate
+
+
+          - name: Install frontend dependencies
+            run: mise run web:install
+
+      - parallel:
+          - name: Test Rust workspace
+            run: mise run rust:test
+
+
+          - name: Validate Relay artifacts
+            run: mise run web:relay:validate
+
+          - name: Check frontend types
+            run: mise run web:check
+
+          - name: Lint frontend
+            run: mise run web:lint
+
+          - name: Check frontend architecture
+            run: mise run fsd:check
+
+          - name: Test frontend model logic
+            run: mise run web:test
+
+          - name: Check frontend formatting
+            run: mise run web:format:check
+
+          - name: Check GraphQL formatting
+            run: mise run web:format:graphql:check
+
+          - name: Build frontend
+            run: mise run web:build
+
+  browser-e2e:
+    concurrency:
+      group: ci-browser-e2e-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.7@sha256:3eab16bcc9f03c3cda15c4195d98f241677556ca95ade20ead13fabb1c089ac9
+        env:
+          POSTGRES_USER: horse_test
+          POSTGRES_PASSWORD: horse_test_ci_only
+          POSTGRES_DB: horse_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U horse_test -d horse_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://horse_test:horse_test_ci_only@localhost:5432/horse_test?sslmode=disable
+      RUST_DATABASE_URL: postgres://horse_test:horse_test_ci_only@localhost:5432/horse_test?sslmode=disable
+      HORSE_TEST_DATABASE_URL: postgres://horse_test:horse_test_ci_only@localhost:5432/horse_test?sslmode=disable
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install tools
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - name: Restore shared Rust dependency build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: horse-ci
+          cache-bin: false
+          save-if: false
+
+      - name: Install frontend dependencies
+        run: mise run web:install
+
+      - name: Apply fresh database migrations
+        run: mise run db:test:migrate
+
+      - parallel:
+          - name: Build E2E backend and fixture
+            run: mise run ui:e2e:build
+
+          - name: Install Chromium
+            run: mise run ui:install
+
+          - name: Generate Relay artifacts
+            run: mise run web:relay
+
+      - parallel:
+          - name: Run browser end-to-end tests
+            env:
+              HORSE_E2E_BIN_DIR: ${{ github.workspace }}/target/debug
+            run: mise run ui:e2e
+
+          - name: Check mobile Storybook layouts
+            run: mise run ui:storybook
