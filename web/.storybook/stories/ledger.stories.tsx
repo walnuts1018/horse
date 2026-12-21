@@ -395,6 +395,7 @@ export const LegacyItemEditing: Story = {
     return mockStoryApi({
       graphql: {
         ...householdGraphql,
+        PurchasePaginationQuery: householdGraphql.PurchasesQuery,
         SavePurchaseItemEditsMutation: async () => {
           saves += 1;
           document.body.dataset.legacyItemSends = String(saves);
