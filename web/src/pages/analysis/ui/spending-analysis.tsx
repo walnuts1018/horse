@@ -118,6 +118,7 @@ function SpendingMonthPicker({
   onChange: (month: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [currentMonth, setCurrentMonth] = useState("");
   const monthInput = useId();
   function apply(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -133,7 +134,13 @@ function SpendingMonthPicker({
     if (selection !== month) onChange(selection);
   }
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setCurrentMonth(japanMonth(new Date()));
+        setOpen(next);
+      }}
+    >
       <Dialog.Trigger
         className="spending-current-month"
         aria-label={`表示する月を選ぶ（${monthLabel(month)}）`}
@@ -180,11 +187,11 @@ function SpendingMonthPicker({
                 </div>
               </div>
               <div className="confirm-dialog-actions">
-                {month !== japanMonth(new Date()) && (
+                {month !== currentMonth && (
                   <Dialog.Close
                     type="button"
                     className="button button-soft"
-                    onClick={() => onChange(japanMonth(new Date()))}
+                    onClick={() => onChange(currentMonth)}
                   >
                     今月
                   </Dialog.Close>

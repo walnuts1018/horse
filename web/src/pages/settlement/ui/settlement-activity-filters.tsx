@@ -4,7 +4,6 @@ import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
-import { formatTokyoDate } from "../../../shared/lib";
 import {
   activitySearchActive,
   defaultActivitySearch,
@@ -17,6 +16,8 @@ import {
 } from "../model/settlement-view";
 
 import styles from "./settlement-activity-filters.module.css";
+
+const displayDate = (date: string) => date.replaceAll("-", "/");
 
 export function SettlementActivityFilters({
   household,
@@ -33,11 +34,10 @@ export function SettlementActivityFilters({
   const statusId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const active = activitySearchActive(search);
-  const dates = (date: string) => date.replaceAll("-", "/");
   const memberName = (id: string) =>
     household.members.find(({ id: memberId }) => memberId === id)?.displayName ?? "元メンバー";
   const conditions = [
-    (search.start || search.end) && `${dates(search.start)}〜${dates(search.end)}`,
+    (search.start || search.end) && `${displayDate(search.start)}〜${displayDate(search.end)}`,
     search.fromMemberId && `${memberName(search.fromMemberId)}から`,
     search.toMemberId && `${memberName(search.toMemberId)}へ`,
     search.amountYen !== null && formatSettlementYen(search.amountYen),
