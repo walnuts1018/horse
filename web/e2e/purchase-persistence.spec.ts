@@ -408,7 +408,7 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
     .getByRole("button", { name: "適用" })
     .click();
   await expect(page.getByRole("dialog", { name: "絞り込み" })).toBeHidden();
-  await page.getByRole("button", { name: "条件をすべて解除" }).click();
+  await page.getByRole("button", { name: /^期間: .*を解除$/ }).click();
   await page.getByRole("button", { name: "品目", exact: true }).click();
   await expect(page.getByText("青りんご", { exact: true })).toBeVisible();
   await expect(page.getByText("牛乳").first()).toBeVisible();

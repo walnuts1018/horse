@@ -1,3 +1,5 @@
+import { useRef } from "react";
+
 export function LedgerSelectionControls({
   active,
   count,
@@ -25,6 +27,12 @@ export function LedgerSelectionControls({
   onToggleRange: () => void;
   onClear: () => void;
 }) {
+  const modeButton = useRef<HTMLButtonElement>(null);
+  const rangeButton = useRef<HTMLButtonElement>(null);
+  const clearSelection = () => {
+    onClear();
+    (rangeButton.current ?? modeButton.current)?.focus({ preventScroll: true });
+  };
   return (
     <div className="ledger-selection-controls" data-summary={summary !== undefined || undefined}>
       {(active || summary !== undefined) && (
@@ -34,6 +42,7 @@ export function LedgerSelectionControls({
       )}
       {showToggle && (
         <button
+          ref={modeButton}
           className="text-button ledger-selection-mode"
           type="button"
           disabled={busy}
@@ -46,7 +55,8 @@ export function LedgerSelectionControls({
         <div className="ledger-selection-options">
           {rangeAvailable && (
             <button
-              className={`button ${range ? "button-primary" : "button-soft"}`}
+              ref={rangeButton}
+              className={`button ${range ? "button-outline" : "button-soft"}`}
               type="button"
               aria-pressed={range}
               disabled={busy}
@@ -56,7 +66,7 @@ export function LedgerSelectionControls({
             </button>
           )}
           {count > 0 && (
-            <button className="text-button" type="button" disabled={busy} onClick={onClear}>
+            <button className="text-button" type="button" disabled={busy} onClick={clearSelection}>
               選択解除
             </button>
           )}

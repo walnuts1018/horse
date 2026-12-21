@@ -87,7 +87,7 @@ test("帳簿の絞り込みは一覧を動かさず、閉じると破棄され�
   await dialog.getByRole("button", { name: "今月", exact: true }).click();
   await expect(activeFilters).toHaveCount(0);
   await expect.poll(async () => (await purchaseList.boundingBox())?.y).toBe(initialY);
-  const basis = dialog.getByRole("combobox", { name: "基準", exact: true });
+  const basis = dialog.getByRole("combobox", { name: "会計額の基準", exact: true });
   await basis.selectOption("effective");
   await dialog.getByLabel("下限", { exact: true }).fill("1000");
   await dialog.getByLabel("上限", { exact: true }).fill("500");
@@ -119,7 +119,7 @@ test("帳簿の絞り込みは一覧を動かさず、閉じると破棄され�
     activeFilters.getByRole("button", { name: "カテゴリ: 日用品の買い物を解除" }),
   ).toBeVisible();
   await expect(
-    activeFilters.getByRole("button", { name: "調整後の最低額: 400円を解除" }),
+    activeFilters.getByRole("button", { name: "調整後の会計額: ￥400以上を解除" }),
   ).toBeVisible();
   await expect(purchaseList.getByText("ドラッグストア", { exact: true })).toBeVisible();
   await expect(purchaseList.getByText("駅前スーパー", { exact: true })).toHaveCount(0);
