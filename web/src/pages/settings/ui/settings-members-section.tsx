@@ -49,8 +49,15 @@ export function SettingsMembersSection({
 }) {
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
-  const [nameDraft, setNameDraft] = useState(householdName);
-  const [prevHouseholdName, setPrevHouseholdName] = useState(householdName);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [renameError, setRenameError] = useState("");
+  const renameInput = useRef<HTMLInputElement>(null);
+  const renameTrigger = useRef<HTMLButtonElement>(null);
+  const closeRenameEditor = () => {
+    setNameDraft(null);
+    setRenameError("");
+    onFormClean("rename-household");
+  };
   const [memberEdit, setMemberEdit] = useState<{ id: string; name: string } | null>(null);
   const [editorError, setEditorError] = useState("");
   const memberInput = useRef<HTMLInputElement>(null);
@@ -69,19 +76,16 @@ export function SettingsMembersSection({
     | null
   >(null);
 
-  if (householdName !== prevHouseholdName) {
-    setPrevHouseholdName(householdName);
-    setNameDraft(householdName);
-  }
-
   const householdNameHeading = useId();
   const renameHintId = useId();
   const memberHintId = useId();
-  const invalidHouseholdName = !!nameDraft.trim() && !isValidHouseholdName(nameDraft);
-  const unchangedHouseholdName = nameDraft.trim() === householdName;
+  const trimmedHouseholdName = nameDraft?.trim() ?? "";
+  const invalidHouseholdName =
+    Boolean(trimmedHouseholdName) && !isValidHouseholdName(trimmedHouseholdName);
+  const unchangedHouseholdName = trimmedHouseholdName === householdName;
   const renameHint = invalidHouseholdName
     ? "家計簿名が長すぎます"
-    : !nameDraft.trim()
+    : !trimmedHouseholdName
       ? "家計簿名を入力してください。"
       : "";
   const memberName = memberEdit?.name.trim() ?? "";
@@ -114,17 +118,16 @@ export function SettingsMembersSection({
 
   const handleRename = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const trimmed = nameDraft.trim();
     if (renameHint || unchangedHouseholdName || !begin(true)) return;
+    setRenameError("");
     try {
-      const renamed = await renameHousehold({ householdId, name: trimmed });
-      setNameDraft(renamed.name);
+      const renamed = await renameHousehold({ householdId, name: trimmedHouseholdName });
       onRenameCommitted?.(renamed.name);
-      onFormClean("rename-household");
+      closeRenameEditor();
       onNotice("家計簿名を変更しました", "success");
       await refresh();
     } catch (error) {
-      onNotice(error instanceof Error ? error.message : "家計簿名を変更できませんでした", "error");
+      setRenameError(error instanceof Error ? error.message : "家計簿名を変更できませんでした");
     } finally {
       finish();
     }
@@ -195,57 +198,65 @@ export function SettingsMembersSection({
     <section className={`panel ${styles.settingsSection}`} hidden={hidden}>
       {isOwner && (
         <div className={styles.householdRenameBlock}>
-          <div className={`panel-heading ${styles.panelHeading}`}>
-            <h2 id={householdNameHeading}>家計簿名</h2>
+          <div className={styles.settingIdentity}>
+            <div>
+              <h2 id={householdNameHeading}>家計簿名</h2>
+              <strong>{householdName}</strong>
+            </div>
+            <button
+              ref={renameTrigger}
+              className="button icon-button"
+              type="button"
+              aria-label="家計簿名を変更"
+              title="家計簿名を変更"
+              disabled={disabled || pending}
+              onClick={() => setNameDraft(householdName)}
+            >
+              <Pencil size={16} aria-hidden="true" />
+            </button>
           </div>
-          <form
-            className={styles.memberActionForm}
-            data-unsaved-id="rename-household"
-            onSubmit={(event) => void handleRename(event)}
-          >
-            <div className={styles.memberActionField}>
-              <input
-                aria-labelledby={householdNameHeading}
-                value={nameDraft}
-                onChange={(event) => setNameDraft(event.currentTarget.value)}
-                disabled={disabled || pending}
-                aria-invalid={invalidHouseholdName}
-                aria-describedby={!pending && renameHint ? renameHintId : undefined}
-                required
-              />
-            </div>
-            <div className={styles.memberActionButtons}>
-              <button
-                type="submit"
-                className="button button-soft"
-                disabled={disabled || pending || unchangedHouseholdName || Boolean(renameHint)}
-                aria-describedby={!pending && renameHint ? renameHintId : undefined}
+          {nameDraft !== null && !hidden && (
+            <SettingsEditorDialog
+              title="家計簿名を変更"
+              initialFocus={renameInput}
+              finalFocus={() => renameTrigger.current}
+              pending={pending}
+              onDismiss={closeRenameEditor}
+            >
+              <form
+                className={styles.settingsEditor}
+                data-unsaved-id="rename-household"
+                onSubmit={(event) => void handleRename(event)}
               >
-                {pending ? "保存中…" : unchangedHouseholdName ? "変更なし" : "名前を変更"}
-              </button>
-              {nameDraft !== householdName && (
-                <button
-                  type="button"
-                  className="button button-outline"
-                  disabled={pending}
-                  onClick={() => {
-                    setNameDraft(householdName);
-                    onFormClean("rename-household");
-                  }}
-                >
-                  取消
-                </button>
-              )}
-            </div>
-            {renameHint && !pending && (
-              <small
-                id={renameHintId}
-                className={invalidHouseholdName ? undefined : styles.actionHint}
-              >
-                {renameHint}
-              </small>
-            )}
-          </form>
+                <label>
+                  家計簿名
+                  <input
+                    ref={renameInput}
+                    value={nameDraft}
+                    onChange={(event) => setNameDraft(event.currentTarget.value)}
+                    readOnly={disabled || pending}
+                    aria-invalid={Boolean(renameHint)}
+                    aria-describedby={renameHint ? renameHintId : undefined}
+                    required
+                  />
+                </label>
+                {renameHint && <small id={renameHintId}>{renameHint}</small>}
+                {renameError && <InlineError message={renameError} />}
+                <div className={styles.settingsEditorActions}>
+                  <Dialog.Close type="button" className="button button-soft" disabled={pending}>
+                    キャンセル
+                  </Dialog.Close>
+                  <button
+                    type="submit"
+                    className="button button-primary"
+                    disabled={disabled || pending || unchangedHouseholdName || Boolean(renameHint)}
+                  >
+                    {pending ? "保存中…" : "保存"}
+                  </button>
+                </div>
+              </form>
+            </SettingsEditorDialog>
+          )}
         </div>
       )}
       <div className={`panel-heading ${styles.panelHeading}`}>

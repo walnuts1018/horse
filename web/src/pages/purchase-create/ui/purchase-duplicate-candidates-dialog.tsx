@@ -122,7 +122,7 @@ export function PurchaseDuplicateCandidatesDialog({
         }
       }}
     >
-      <Dialog.Trigger className="button button-soft" type="button">
+      <Dialog.Trigger className="text-button" type="button">
         <Search size={16} aria-hidden="true" /> 重複を確認
       </Dialog.Trigger>
       <Dialog.Portal>
@@ -159,13 +159,13 @@ export function PurchaseDuplicateCandidatesDialog({
                   <input name="date" type="date" required defaultValue={date} readOnly={pending} />
                 </label>
                 <label>
-                  金額(円)
+                  金額
                   <input
                     ref={amountInput}
                     name="amount"
                     inputMode="numeric"
                     required
-                    defaultValue={amount}
+                    defaultValue={amount === undefined ? "" : String(amount)}
                     readOnly={pending}
                     aria-invalid={error === invalidAmount}
                     aria-describedby={

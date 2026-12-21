@@ -802,3 +802,114 @@
   color: var(--muted);
   font-size: 0.8125rem;
 }
+
+.settingIdentity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.settingIdentity :is(h2, strong) {
+  display: block;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settingIdentity h2 {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.settingIdentity > button {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+.settingsEmpty {
+  margin-block: 0.5rem 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.currentAllocation {
+  display: grid;
+  gap: 0.25rem;
+  margin-block: 0.75rem 1rem;
+}
+
+.currentAllocation > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+
+.currentAllocation dt {
+  overflow-wrap: anywhere;
+}
+
+.currentAllocation dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.allocationSchedule {
+  display: grid;
+  gap: 0.5rem;
+  margin-block-start: 0.75rem;
+}
+
+.allocationSchedule h3 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.dataDelete {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-start: 1rem;
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 0.5rem;
+}
+
+.dataDelete > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-block-size: 44px;
+}
+
+.settingsSearch {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 44px;
+  margin-block: 0.25rem 0.75rem;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  font-size: 1rem;
+}
+
+.settingTab {
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  padding-inline: 0.75rem;
+  color: var(--muted);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.settingTab:hover {
+  color: var(--ink);
+  background: var(--surface-tint);
+}
+
+.settingTab[aria-selected="true"] {
+  border-block-end-color: var(--accent);
+  color: var(--ink);
+  background: var(--surface-tint);
+}

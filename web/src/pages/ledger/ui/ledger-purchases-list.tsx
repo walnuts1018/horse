@@ -16,6 +16,8 @@ import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
 import { usePurchaseEvidence } from "../model/use-purchase-evidence";
 import { CorrectRecordedPurchaseForm } from "./correct-recorded-purchase-form";
 import { EditPendingPurchaseForm } from "./edit-pending-purchase-form";
+import { LedgerEditFeedback } from "./ledger-edit-feedback";
+import { LedgerEditSurface } from "./ledger-edit-surface";
 import { LedgerItemBurden } from "./ledger-item-burden";
 import { LedgerSelectionControls } from "./ledger-range-toggle";
 import { PurchaseCorrection } from "./purchase-correction";
@@ -100,6 +102,11 @@ export function LedgerPurchasesList({
   const listRegion = useRef<HTMLElement>(null);
   const restoreListFocus = useRef(false);
   const [editingPending, setEditingPending] = useState<string | null>(null);
+  const [pendingEditSaving, setPendingEditSaving] = useState(false);
+  const editorButton = useRef<HTMLButtonElement>(null);
+  const editSurfaceFocus = () =>
+    editorButton.current?.isConnected ? editorButton.current : expandedToggle.current;
+
   const [adjusting, setAdjusting] = useState<string | null>(null);
   const [editingRecordedDirty, setEditingRecordedDirty] = useState(false);
   const [memoEditingId, setMemoEditingId] = useState<string | null>(null);
@@ -109,6 +116,7 @@ export function LedgerPurchasesList({
     return () => onUnsavedChanges?.(false);
   }, [editingRecordedDirty, memoEditingId, onUnsavedChanges]);
   const discardRecordedEdit = async () => {
+    if (pendingEditSaving) return false;
     if (
       editingRecordedDirty &&
       !(await confirm({
@@ -217,7 +225,7 @@ export function LedgerPurchasesList({
       behavior: reduceMotion ? "instant" : "smooth",
       block: "nearest",
     });
-  }, [detachedId, expanded, openedId]);
+  }, [detachedId, expanded, expandedToggle, openedId]);
 
   useEffect(() => {
     if (reviewComplete) (nextReview.current ?? reviewResult.current)?.focus();
@@ -333,13 +341,13 @@ export function LedgerPurchasesList({
             <div className="ledger-purchase-items">
               <div className="ledger-purchase-detail-heading">
                 <h3>{purchase.effectiveSettlement ? "登録時の品目" : "品目"}</h3>
-                {((canEditPendingPurchase(purchase) && editingPending !== purchase.id) ||
-                  (canEditLegacyPurchase(purchase) && editing !== purchase.id)) && (
+                {(canEditPendingPurchase(purchase) || canEditLegacyPurchase(purchase)) && (
                   <button
                     className="text-button ledger-detail-edit"
                     type="button"
                     disabled={memoEditingId !== null}
-                    onClick={() => {
+                    onClick={(event) => {
+                      editorButton.current = event.currentTarget;
                       if (canEditPendingPurchase(purchase)) setEditingPending(purchase.id);
                       else startEditing(purchase);
                     }}
@@ -349,51 +357,71 @@ export function LedgerPurchasesList({
                 )}
               </div>
               <PurchaseOriginalAllocation purchase={purchase} members={household.members} />
-              {canEditPendingPurchase(purchase) && editingPending === purchase.id && (
-                <EditPendingPurchaseForm
-                  key={purchase.id}
-                  household={household}
-                  purchase={purchase}
-                  linkedItems={
-                    new Set(purchaseEvidence.flatMap(({ itemId }) => (itemId ? [itemId] : [])))
-                  }
-                  onDirty={() => setEditingRecordedDirty(true)}
-                  onCancel={() => void discardRecordedEdit()}
-                  onSaved={async () => {
-                    setEditingRecordedDirty(false);
-                    setEditingPending(null);
-                    await refresh();
-                  }}
-                />
-              )}
-              {editing === purchase.id && purchaseDraft ? (
-                <PurchaseEditForm
-                  purchase={purchase}
-                  draft={purchaseDraft}
-                  itemDrafts={itemDrafts}
-                  accounts={household.accounts}
-                  saveState={purchaseSaveState}
-                  onChange={updatePurchaseDraft}
-                  onCancel={cancelEditing}
-                  onSave={savePurchase}
+              {canEditPendingPurchase(purchase) && (
+                <LedgerEditSurface
+                  open={editingPending === purchase.id}
+                  title="買い物を編集"
+                  busy={pendingEditSaving}
+                  dirty={editingRecordedDirty}
+                  finalFocus={editSurfaceFocus}
+                  requestClose={discardRecordedEdit}
                 >
-                  <div className="purchase-edit-items">
-                    {purchase.items.map((item, index) => (
-                      <fieldset className="expanded-item-editor" key={item.id}>
-                        <legend>{`品目 ${index + 1}`}</legend>
-                        <PurchaseItemEditor
-                          item={item}
-                          draft={itemDrafts[item.id]}
-                          household={household}
-                          merchant={purchaseDraft.merchant}
-                          catalog={catalog}
-                          onChange={(updates) => updateItemDraft(item.id, updates)}
-                        />
-                      </fieldset>
-                    ))}
-                  </div>
-                </PurchaseEditForm>
-              ) : null}
+                  <EditPendingPurchaseForm
+                    key={purchase.id}
+                    household={household}
+                    purchase={purchase}
+                    linkedItems={
+                      new Set(purchaseEvidence.flatMap(({ itemId }) => (itemId ? [itemId] : [])))
+                    }
+                    onDirty={() => setEditingRecordedDirty(true)}
+                    onPendingChange={setPendingEditSaving}
+                    onCancel={() => void discardRecordedEdit()}
+                    onSaved={async () => {
+                      setEditingRecordedDirty(false);
+                      setEditingPending(null);
+                      await refresh();
+                    }}
+                  />
+                </LedgerEditSurface>
+              )}
+              <LedgerEditSurface
+                open={editing === purchase.id && purchaseDraft !== null}
+                title="買い物を編集"
+                busy={purchaseSaveState === "saving"}
+                dirty={purchaseSaveState === "unsaved" || purchaseSaveState === "conflict"}
+                finalFocus={editSurfaceFocus}
+                requestClose={cancelEditing}
+              >
+                <LedgerEditFeedback editor={purchaseEditor} />
+                {purchaseDraft && (
+                  <PurchaseEditForm
+                    purchase={purchase}
+                    draft={purchaseDraft}
+                    itemDrafts={itemDrafts}
+                    accounts={household.accounts}
+                    saveState={purchaseSaveState}
+                    onChange={updatePurchaseDraft}
+                    onCancel={cancelEditing}
+                    onSave={savePurchase}
+                  >
+                    <div className="purchase-edit-items">
+                      {purchase.items.map((item, index) => (
+                        <fieldset className="expanded-item-editor" key={item.id}>
+                          <legend>{`品目 ${index + 1}`}</legend>
+                          <PurchaseItemEditor
+                            item={item}
+                            draft={itemDrafts[item.id]}
+                            household={household}
+                            merchant={purchaseDraft.merchant}
+                            catalog={catalog}
+                            onChange={(updates) => updateItemDraft(item.id, updates)}
+                          />
+                        </fieldset>
+                      ))}
+                    </div>
+                  </PurchaseEditForm>
+                )}
+              </LedgerEditSurface>
               {(purchase.recordedAdjustments ?? []).map((adjustment) => (
                 <div className="purchase-correction-entry" key={adjustment.id}>
                   <span>{adjustment.reason}</span>

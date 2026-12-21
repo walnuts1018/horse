@@ -159,7 +159,7 @@ export function SettlementTransferForm({
         />
       </label>
       <label>
-        金額
+        金額 <small>円</small>
         <input
           inputMode="numeric"
           value={transferAmount}
@@ -170,7 +170,7 @@ export function SettlementTransferForm({
         />
       </label>
       <label className="transfer-description">
-        摘要
+        メモ <small>任意</small>
         <input
           value={transferDescription}
           disabled={readOnly}
@@ -183,7 +183,9 @@ export function SettlementTransferForm({
           open={accountsOpen}
           onToggle={(event) => setAccountsOpen(event.currentTarget.open)}
         >
-          <summary>支払・入金口座</summary>
+          <summary>
+            口座を指定 <small>任意</small>
+          </summary>
           <div className="transfer-form transfer-account-fields">
             <label>
               支払口座
@@ -226,7 +228,7 @@ export function SettlementTransferForm({
         disabled={pending || Boolean(submitReason)}
         aria-describedby={submitReason && !pending ? submitHintId : undefined}
       >
-        {pending ? "記録中…" : hasPendingTransfer ? "再試行" : "送金を記録"}
+        {pending ? "記録中…" : hasPendingTransfer ? "送金を再試行" : "送金を記録"}
       </button>
       <small id={submitHintId} className="settlement-action-hint">
         {pending ? "" : submitReason}

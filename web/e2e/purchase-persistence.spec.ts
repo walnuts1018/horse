@@ -408,7 +408,7 @@ test("旧形式の買い物を帳簿で編集し、再読み込み後も表示�
     .getByRole("button", { name: "適用" })
     .click();
   await expect(page.getByRole("dialog", { name: "絞り込み" })).toBeHidden();
-  await page.getByRole("button", { name: "条件をすべて解除" }).click();
+  await page.getByRole("button", { name: /^期間: .*を解除$/ }).click();
   await page.getByRole("button", { name: "品目", exact: true }).click();
   await expect(page.getByText("青りんご", { exact: true })).toBeVisible();
   await expect(page.getByText("牛乳").first()).toBeVisible();
@@ -549,13 +549,13 @@ test("精算で贈与を記録し、贈与の取引として保存する", async
   const transferForm = page.locator("form.settlement-transfer-entry-form");
   await transferForm.getByRole("radio", { name: "贈与", exact: true }).check();
   await expect(transferForm.getByRole("radio", { name: "贈与", exact: true })).toBeChecked();
-  const amount = transferForm.getByLabel("金額", { exact: true });
+  const amount = transferForm.getByLabel("金額 円", { exact: true });
   const saveTransfer = transferForm.getByRole("button", { name: "送金を記録" });
   await amount.fill("1.5");
   await expect(amount).toHaveValue("1.5");
   await expect(saveTransfer).toBeDisabled();
   await amount.fill("123");
-  await transferForm.getByLabel("摘要", { exact: true }).fill("確認用の贈与");
+  await transferForm.getByLabel("メモ 任意", { exact: true }).fill("確認用の贈与");
   const transferResponse = page.waitForResponse(
     (candidate) =>
       candidate.url().endsWith("/graphql") &&

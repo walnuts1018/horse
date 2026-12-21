@@ -48,3 +48,28 @@
     outline-offset: -1px;
   }
 }
+
+.invitation-prompt > strong {
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
+}
+
+.invitation-prompt .invitation-dismiss {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+@media (width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse) {
+  .main-area .invitation-prompt {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.375rem 0.5rem 0.375rem 0.75rem;
+  }
+
+  .invitation-prompt > .button {
+    padding-inline: 0.625rem;
+    white-space: nowrap;
+  }
+}

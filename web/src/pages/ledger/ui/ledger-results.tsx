@@ -3,7 +3,6 @@ import { useDeferredValue, useState } from "react";
 import type { Household, SourceKind, Tag, UnmatchedObservationState } from "../../../shared/api";
 
 import { useHouseholdPurchases, usePurchaseById } from "../../../entities/purchase";
-import { errorMessage } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { SwipeTabPanel } from "../../../shared/ui/swipe-tab-panel";
 import { useBulkDeletePurchaseItemsMutation } from "../api/bulk-delete-purchase-items";
@@ -214,15 +213,7 @@ function LedgerPurchaseResults({
     refresh,
     onDirtyChange: onPurchaseEditorDirty,
   });
-  const {
-    catalog,
-    conflict,
-    correctionTarget,
-    editError,
-    editing,
-    purchaseSaveState,
-    setEditError,
-  } = purchaseEditor;
+  const { catalog, correctionTarget, editError, editing } = purchaseEditor;
   const [highlightedEvidenceItem, setHighlightedEvidenceItem] = useState<string | null>(null);
   const changeSelectionMode = (target: LedgerSelectionTarget | null) => {
     ledgerItemBulkEdit.clearSelection();
@@ -331,36 +322,7 @@ function LedgerPurchaseResults({
           disabled={editing !== null || Boolean(correctionTarget)}
           showSelectionControls={!searchUpdating && selectionMode?.kind === "items"}
         />
-        {editError && <InlineError message={editError} />}
-        {conflict && (
-          <section className="panel conflict-panel" aria-live="polite">
-            <div>
-              <b>{conflict.label}が別の更新を受けています</b>
-              <span>あなたの変更: {conflict.localValue}</span>
-              <span>最新の記録: {conflict.serverValue}</span>
-            </div>
-            <div className="conflict-actions">
-              <button
-                className="button button-soft"
-                type="button"
-                disabled={purchaseSaveState === "saving"}
-                onClick={() => void conflict.discard()}
-              >
-                最新の記録を使う
-              </button>
-              <button
-                className="button button-primary"
-                type="button"
-                disabled={purchaseSaveState === "saving"}
-                onClick={() =>
-                  void conflict.retry().catch((reason) => setEditError(errorMessage(reason)))
-                }
-              >
-                自分の変更を再適用
-              </button>
-            </div>
-          </section>
-        )}
+        {!editing && editError && <InlineError message={editError} />}
         <SwipeTabPanel
           tabs={ledgerViewTabs}
           activeTab={viewMode}

@@ -15,16 +15,28 @@
 
 .names {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 0.125rem;
   min-inline-size: 0;
-  align-items: baseline;
-  gap: 8px;
   overflow-wrap: anywhere;
 }
 
-.names > svg {
-  flex: none;
+.aliasName {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
   color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.aliasName svg {
+  flex: none;
+  transform: rotate(180deg);
+}
+
+.staticAlias {
+  display: grid;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
 }
 
 .actions {

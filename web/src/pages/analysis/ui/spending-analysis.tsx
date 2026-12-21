@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useId, useState, type CSSProperties, type ReactNode, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
@@ -118,6 +118,7 @@ function SpendingMonthPicker({
   onChange: (month: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [currentMonth, setCurrentMonth] = useState("");
   const monthInput = useId();
   function apply(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -133,12 +134,19 @@ function SpendingMonthPicker({
     if (selection !== month) onChange(selection);
   }
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setCurrentMonth(japanMonth(new Date()));
+        setOpen(next);
+      }}
+    >
       <Dialog.Trigger
         className="spending-current-month"
         aria-label={`表示する月を選ぶ（${monthLabel(month)}）`}
       >
         <span aria-live="polite">{monthLabel(month)}</span>
+        <ChevronDown size={14} aria-hidden="true" />
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="dialog-backdrop" />
@@ -179,13 +187,15 @@ function SpendingMonthPicker({
                 </div>
               </div>
               <div className="confirm-dialog-actions">
-                <Dialog.Close
-                  type="button"
-                  className="button button-soft"
-                  onClick={() => onChange(japanMonth(new Date()))}
-                >
-                  今月
-                </Dialog.Close>
+                {month !== currentMonth && (
+                  <Dialog.Close
+                    type="button"
+                    className="button button-soft"
+                    onClick={() => onChange(currentMonth)}
+                  >
+                    今月
+                  </Dialog.Close>
+                )}
                 <button type="submit" className="button button-primary">
                   表示
                 </button>
@@ -237,13 +247,15 @@ export function SpendingCharts({
       <section className="spending-card" aria-labelledby={titleId}>
         <div className="spending-card-heading">
           <h2 id={titleId}>カテゴリ別</h2>
-          <div className="spending-totals">
-            <span className="spending-refund" aria-hidden={selected.refundYen <= 0}>
-              {selected.refundYen > 0
-                ? `返金・マイナス ${formatYen(-selected.refundYen)}`
-                : "\u00a0"}
-            </span>
-            <b>差引 {formatYen(selected.amountYen)}</b>
+          <div className="spending-totals spending-month-adjustments">
+            {selected.expenseYen > 0 && selected.refundYen > 0 && (
+              <>
+                <span className="spending-refund">
+                  返金・値引き {formatYen(-selected.refundYen)}
+                </span>
+                <b>差引 {formatYen(selected.amountYen)}</b>
+              </>
+            )}
           </div>
         </div>
         {includePending && (
@@ -308,10 +320,13 @@ function CategoryLinks({
   summary?: boolean;
 }) {
   const categories = data.categories.toSorted(
-    (a, b) => b.expenseYen + b.refundYen - (a.expenseYen + a.refundYen),
+    (a, b) => b.expenseYen - a.expenseYen || b.refundYen - a.refundYen,
   );
   return (
-    <ul className={summary ? "spending-legend spending-legend-summary" : "spending-legend"}>
+    <ul
+      className={summary ? "spending-legend spending-legend-summary" : "spending-legend"}
+      aria-label="カテゴリ別の支出と割合"
+    >
       {(summary ? categories.slice(0, 4) : categories).map((row) => (
         <li key={row.key}>
           <Link
@@ -326,7 +341,7 @@ function CategoryLinks({
               {row.expenseYen === 0 && row.refundYen > 0 ? (
                 <>
                   <strong>{formatYen(-row.refundYen)}</strong>
-                  <span>マイナス</span>
+                  <span>返金・値引き</span>
                 </>
               ) : (
                 <>
@@ -334,7 +349,7 @@ function CategoryLinks({
                   <span>{expenseShare(row.expenseYen, data.expenseYen)}</span>
                   {row.refundYen > 0 && (
                     <small className={summary ? "spending-legend-refund" : undefined}>
-                      マイナス {formatYen(-row.refundYen)}
+                      {formatYen(-row.refundYen)}
                     </small>
                   )}
                 </>
@@ -372,7 +387,26 @@ function CategoryPopup({
         {data.categories.length === 0 ? (
           <p className="spending-empty">この月の支出はありません</p>
         ) : (
-          <CategoryLinks householdId={householdId} data={data} includePending={includePending} />
+          <>
+            <p className="spending-month-detail">
+              {data.expenseYen > 0 && (
+                <span>
+                  支出 <b>{formatYen(data.expenseYen)}</b>
+                </span>
+              )}
+              {data.refundYen > 0 && (
+                <span>
+                  返金・値引き <b>{formatYen(-data.refundYen)}</b>
+                </span>
+              )}
+              {data.expenseYen > 0 && data.refundYen > 0 && (
+                <span>
+                  差引 <b>{formatYen(data.amountYen)}</b>
+                </span>
+              )}
+            </p>
+            <CategoryLinks householdId={householdId} data={data} includePending={includePending} />
+          </>
         )}
         {onShowMonth && (
           <Dialog.Close className="text-button spending-category-trigger" onClick={onShowMonth}>
@@ -410,8 +444,9 @@ function Donut({
   data: SeriesMonth;
   includePending: boolean;
 }) {
+  const refundOnly = data.expenseYen === 0 && data.refundYen > 0;
   return (
-    <div className="spending-donut">
+    <div className="spending-donut" data-empty={(!data.expenseYen && !data.refundYen) || undefined}>
       <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
         <circle className="spending-donut-track" cx="50" cy="50" r="39" />
         {donutSegments(data).map(({ row, portion, offset }) => (
@@ -437,8 +472,12 @@ function Donut({
         ))}
       </svg>
       <div className="spending-donut-total">
-        <span>支出</span>
-        <strong>{formatYen(data.expenseYen)}</strong>
+        {(data.expenseYen > 0 || refundOnly) && (
+          <>
+            <span>{refundOnly ? "返金・値引き" : "支出合計"}</span>
+            <strong>{formatYen(refundOnly ? -data.refundYen : data.expenseYen)}</strong>
+          </>
+        )}
       </div>
     </div>
   );
@@ -470,9 +509,9 @@ function MonthlyTrend({
     <section className="spending-card spending-trend" aria-labelledby={label}>
       <div className="spending-card-heading">
         <h2 id={label}>月別の推移</h2>
-        <div className="spending-totals">
-          <span>支出 ↑</span>
-          <span>返金・マイナス ↓</span>
+        <div className="spending-trend-legend">
+          {maxExpense > 0 && <span>支出 ↑</span>}
+          {maxRefund > 0 && <span>返金・値引き ↓</span>}
         </div>
       </div>
       <Dialog.Root<string>>
@@ -504,7 +543,7 @@ function MonthlyTrend({
                       className="spending-trend-trigger"
                       payload={entry.month}
                       aria-current={entry.month === month ? "date" : undefined}
-                      aria-label={`${monthLabel(entry.month)}のカテゴリ 支出${formatYen(entry.expenseYen)} 返金・マイナス${formatYen(entry.refundYen === 0 ? 0 : -entry.refundYen)}`}
+                      aria-label={trendMonthLabel(entry)}
                     >
                       {Number(entry.month.slice(5))}月
                     </Dialog.Trigger>
@@ -523,6 +562,13 @@ function MonthlyTrend({
       </Dialog.Root>
     </section>
   );
+}
+
+function trendMonthLabel(entry: SeriesMonth) {
+  const month = monthLabel(entry.month);
+  if (!entry.expenseYen && !entry.refundYen) return `${month}のカテゴリ・支出なし`;
+  const expense = `${month}のカテゴリ・支出 ${formatYen(entry.expenseYen)}`;
+  return entry.refundYen ? `${expense}・返金・値引き ${formatYen(-entry.refundYen)}` : expense;
 }
 
 function MonthlyStack({

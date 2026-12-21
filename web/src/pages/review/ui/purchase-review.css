@@ -256,14 +256,19 @@ output.review-queue-state {
 }
 
 .review-attachment-preview {
-  display: flex;
+  display: grid;
   min-inline-size: 0;
-  block-size: clamp(10rem, 45svh, 24rem);
-  justify-content: center;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+  min-block-size: 44px;
 }
 
 .review-attachment-preview > img {
-  max-inline-size: 100%;
+  inline-size: 3rem;
+  block-size: 3.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   object-fit: contain;
 }
 
@@ -303,4 +308,132 @@ output.review-queue-state {
 .review-evidence-target {
   color: var(--muted);
   font-size: 0.8125rem;
+}
+
+.review-feedback,
+.review-queue-tools {
+  display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.75rem;
+}
+
+.review-feedback button,
+.review-decision-menu [role="menuitem"] {
+  min-block-size: 44px;
+}
+
+.review-queue-tools {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 0.375rem;
+}
+
+.review-recovery small {
+  display: block;
+  color: var(--muted);
+}
+
+.review-edit-trigger {
+  margin-inline-start: auto;
+}
+
+.review-missing {
+  margin: 0;
+  color: var(--danger);
+}
+
+@media (width <= 420px) {
+  .review-card-heading {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.375rem;
+  }
+
+  .review-card-heading > div {
+    flex: 1 1 8rem;
+  }
+
+  .review-workbench {
+    gap: 0.5rem;
+  }
+}
+
+.review-edit-popup {
+  inline-size: min(44rem, var(--safe-dialog-width));
+}
+
+.review-edit-form {
+  min-inline-size: 0;
+}
+
+.review-edit-form > form {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.review-secondary-action {
+  min-block-size: 44px;
+}
+
+@media (width <= 760px) {
+  .review-edit-form .review-edit-actions {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
+    margin-inline: -0.25rem;
+    padding: 0.375rem 0.25rem;
+    border-block-start: 1px solid var(--line);
+    background: var(--paper);
+  }
+}
+
+.review-edit-form :is(.purchase-review-buttons, .purchase-edit-items, .expanded-item-editor) {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 0.625rem;
+}
+
+.review-edit-form .purchase-edit-items {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.review-edit-form .expanded-item-editor {
+  margin: 0;
+  padding: 0.625rem;
+  border-color: var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.review-edit-form :is(.purchase-review-buttons, .expanded-item-editor) > :is(label, details) {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.25rem;
+}
+
+.review-edit-form .expanded-item-editor > :is(label:first-child, details) {
+  grid-column: 1 / -1;
+}
+
+.review-edit-form :is(input:not([type="radio"], [type="checkbox"]), select) {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.review-edit-form .review-edit-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-block-start: 0.75rem;
+}
+
+.review-edit-form .review-edit-actions > button {
+  min-inline-size: 0;
+}
+
+.review-edit-form .review-edit-actions > button:first-child {
+  grid-column: 1 / -1;
+  justify-self: start;
 }

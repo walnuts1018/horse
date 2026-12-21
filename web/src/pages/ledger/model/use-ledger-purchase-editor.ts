@@ -99,6 +99,7 @@ export function useLedgerPurchaseEditor({
   const baselineItemDraftsRef = useRef<Record<string, LedgerItemDraft | undefined>>({});
   const inlineItemIdRef = useRef<string | null>(null);
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const checkingDiscard = useRef(false);
   const savingPurchaseRef = useRef(false);
 
   const changeConflict = (next: PurchaseConflict | null) => {
@@ -335,7 +336,7 @@ export function useLedgerPurchaseEditor({
   };
 
   function scheduleItemAutoSave() {
-    if (!inlineItemIdRef.current || conflictRef.current) return;
+    if (!inlineItemIdRef.current || conflictRef.current || checkingDiscard.current) return;
     clearAutoSaveTimer();
     autoSaveTimer.current = setTimeout(() => {
       autoSaveTimer.current = null;
@@ -434,22 +435,31 @@ export function useLedgerPurchaseEditor({
   };
 
   const cancelEditing = async () => {
-    if (savingPurchaseRef.current) return false;
+    if (savingPurchaseRef.current || checkingDiscard.current) return false;
+    const hadAutoSave = autoSaveTimer.current !== null;
+    clearAutoSaveTimer();
     const hasUnsavedChanges = isLedgerPurchaseEditorDirty(
       initialDraftSnapshot.current,
       latestPurchaseDraft.current,
       latestItemDrafts.current,
     );
-    if (
-      hasUnsavedChanges &&
-      !(await confirm({
-        title: "未保存の変更を破棄しますか？",
-        confirmLabel: "破棄する",
-        tone: "danger",
-      }))
-    )
-      return false;
-    clearAutoSaveTimer();
+    if (hasUnsavedChanges) {
+      checkingDiscard.current = true;
+      let discard: boolean;
+      try {
+        discard = await confirm({
+          title: "未保存の変更を破棄しますか？",
+          confirmLabel: "破棄する",
+          tone: "danger",
+        });
+      } finally {
+        checkingDiscard.current = false;
+      }
+      if (!discard) {
+        if (hadAutoSave) scheduleItemAutoSave();
+        return false;
+      }
+    }
     inlineItemIdRef.current = null;
     setEditing(null);
     initialDraftSnapshot.current = null;

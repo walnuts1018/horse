@@ -1,4 +1,4 @@
-import { Search, Timer, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { parseLedgerSearch } from "../model/ledger-search";
@@ -99,11 +99,10 @@ export const LedgerSearchInput = memo(function LedgerSearchInput({
     flushSearch("");
     searchField.current?.focus();
   };
-  const Icon = drafting ? Timer : Search;
   return (
     <div className={styles.search}>
       <label className={`input-with-icon ${styles.searchField}`}>
-        <Icon size={16} aria-hidden="true" />
+        <Search size={16} aria-hidden="true" />
         <input
           ref={searchField}
           aria-describedby={drafting ? pendingId : undefined}
@@ -132,6 +131,7 @@ export const LedgerSearchInput = memo(function LedgerSearchInput({
             }
           }}
           type="search"
+          enterKeyHint="search"
           name="search"
           autoComplete="off"
           placeholder="店名・品名"

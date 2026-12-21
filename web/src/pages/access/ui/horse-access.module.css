@@ -21,10 +21,20 @@
   flex-shrink: 0;
 }
 
-.options + .creation {
-  margin-top: 20px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
+.createDisclosure {
+  margin-block-start: 1rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.createDisclosure > summary {
+  min-block-size: 44px;
+  padding-block: 0.625rem;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.createDisclosure[open] > summary {
+  margin-block-end: 0.5rem;
 }
 
 .formRow {

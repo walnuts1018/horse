@@ -36,6 +36,8 @@ const reasons = [
 ] as const;
 
 const signed = (amount: number) => `${amount > 0 ? "+" : ""}${formatYen(amount)}`;
+const settlementDirection = (amount: number) =>
+  `${amount > 0 ? "受け取り" : "支払い"}方向に${formatYen(Math.abs(amount))}`;
 
 export function ReviewImpactDialog({ householdId }: { householdId: string }) {
   const [open, setOpen] = useState(false);
@@ -108,15 +110,15 @@ export function ReviewImpactDialog({ householdId }: { householdId: string }) {
         }
       }}
     >
-      <Dialog.Trigger className="button button-soft" type="button">
-        <Calculator size={16} aria-hidden="true" /> 精算影響を確認
+      <Dialog.Trigger className="text-button review-secondary-action" type="button">
+        <Calculator size={16} aria-hidden="true" /> 精算への影響
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="dialog-backdrop" />
         <Dialog.Popup className="panel dialog-popup" initialFocus={title}>
           <div className="dialog-header">
             <Dialog.Title ref={title} tabIndex={-1}>
-              未確認の精算影響
+              未確認分の精算への影響
             </Dialog.Title>
           </div>
           {open && (
@@ -172,7 +174,7 @@ export function ReviewImpactDialog({ householdId }: { householdId: string }) {
                   閉じる
                 </Dialog.Close>
                 <button className="button button-primary" type="submit" disabled={pending}>
-                  {pending ? "計算中…" : "一致する全件を計算"}
+                  {pending ? "計算中…" : "計算する"}
                 </button>
               </div>
             </form>
@@ -189,17 +191,21 @@ function Impact({ summary }: { summary: Summary }) {
   return (
     <section className={styles.result} aria-label="精算影響の計算結果" aria-live="polite">
       <div className={styles.line}>
-        <span>条件に一致した未確認</span>
+        <span>対象</span>
         <b>
           {summary.count}件 · {formatYen(summary.total_yen)}
         </b>
       </div>
+      {summary.count === 0 && <p>条件に合う取引はありません</p>}
+      {summary.count > 0 && members.length === 0 && shared === 0 && (
+        <p>支払い元が分かっている取引による精算額の変化はありません</p>
+      )}
       {(members.length > 0 || shared !== 0) && (
         <dl aria-label="精算の差引額の変化">
           {members.map((member) => (
             <div className={styles.line} key={member.member_id}>
               <dt>{member.member_name ?? "元メンバー"}</dt>
-              <dd>{signed(member.net_yen)}</dd>
+              <dd>{settlementDirection(member.net_yen)}</dd>
             </div>
           ))}
           {shared !== 0 && (

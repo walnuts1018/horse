@@ -1,4 +1,4 @@
-// horse-offline-generation: v14
+// horse-offline-generation: v15
 const scopeStorageKey = "horse:offline-draft-scope:v1";
 const databaseName = "horse-browser-data";
 const databaseVersion = 4;
@@ -189,6 +189,25 @@ function invalidItemField(row, recorded) {
   return undefined;
 }
 
+function draftItemRows(draft) {
+  if (!draft.itemName.trim() && !draft.itemAmount.trim()) return draft.items;
+  return [
+    ...draft.items,
+    {
+      name: draft.itemName,
+      amount: draft.itemAmount,
+      categoryId: draft.categoryId,
+      productVariantId: draft.selectedProductVariantId,
+      allocations: [],
+    },
+  ];
+}
+
+function sumItemAmounts(rows, amount) {
+  const total = rows.reduce((sum, row) => sum + amount(row), 0);
+  return Number.isSafeInteger(total) && Math.abs(total) <= 1_000_000_000_000 ? total : null;
+}
+
 function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
   const recorded = usesRecording(draft);
   if (!recorded && !scope.accounts.some(({ id }) => id === paymentAccountId))
@@ -198,16 +217,7 @@ function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
   if (!date || tokyoDateTimeLocal(date).slice(0, draft.occurredAt.length) !== draft.occurredAt) {
     throw new Error("購入日を確認してください。");
   }
-  const rows = draft.items.slice();
-  if (draft.itemName.trim() || draft.itemAmount.trim()) {
-    rows.push({
-      name: draft.itemName,
-      amount: draft.itemAmount,
-      categoryId: draft.categoryId,
-      productVariantId: draft.selectedProductVariantId,
-      allocations: [],
-    });
-  }
+  const rows = draftItemRows(draft);
   if (!rows.length) throw new Error("品目を入力してください。");
   const items = rows.map((row) => {
     const name = row.name.trim();
@@ -223,8 +233,8 @@ function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
       allocations: recorded ? undefined : allocations?.length ? allocations : null,
     };
   });
-  const amountYen = items.reduce((sum, item) => sum + item.amountYen, 0);
-  if (!Number.isSafeInteger(amountYen) || Math.abs(amountYen) > 1_000_000_000_000) {
+  const amountYen = sumItemAmounts(items, (item) => item.amountYen);
+  if (amountYen === null) {
     throw new Error("合計金額を確認してください。");
   }
   return {
@@ -502,6 +512,7 @@ async function start() {
       document.querySelector("#payment-field").hidden = false;
     }
     queueButton.hidden = !canQueuePurchase;
+    document.querySelector("#save-draft").classList.toggle("secondary", canQueuePurchase);
     const readEditedItems = () =>
       currentDraft.items.map((item, index) => ({
         ...item,
@@ -515,7 +526,7 @@ async function start() {
         const legend = document.createElement("legend");
         legend.textContent = `品目 ${index + 1}`;
         fieldset.append(legend);
-        addInput(fieldset, "商品名", `item-${index}-name`, item.name);
+        addInput(fieldset, "品目名", `item-${index}-name`, item.name);
         const amount = addInput(
           fieldset,
           "金額",
@@ -526,10 +537,9 @@ async function start() {
         );
         if (recorded) addAmountSignButton(amount);
         const remove = document.createElement("button");
-        remove.className = "secondary";
         remove.type = "button";
         remove.dataset.removeItem = String(index);
-        remove.textContent = "品目を削除";
+        remove.textContent = "削除";
         remove.setAttribute("aria-label", `品目 ${index + 1} を削除`);
         fieldset.append(remove);
         itemList.append(fieldset);
@@ -610,6 +620,17 @@ async function start() {
           paymentAmountManuallyEdited: false,
         }),
     });
+    const totalValue = document.querySelector("#draft-total-value");
+    const yenFormat = new Intl.NumberFormat("ja-JP");
+    const updateTotal = () => {
+      const rows = draftItemRows(readCurrentDraft());
+      const total =
+        rows.length && rows.every((row) => !invalidItemField(row, recorded))
+          ? sumItemAmounts(rows, (row) => Number(row.amount))
+          : null;
+      totalValue.textContent = total === null ? "—" : `${yenFormat.format(total)}円`;
+    };
+    updateTotal();
     const persistCurrentDraft = () => {
       const nextDraft = readCurrentDraft();
       const version = editVersion;
@@ -661,7 +682,8 @@ async function start() {
             );
             return false;
           }
-          lastSavedDraft = nextDraft;
+          // 保存後も画面では品目配列を編集するため、競合判定には編集前のコピーを保持する。
+          lastSavedDraft = structuredClone(nextDraft);
           return true;
         } finally {
           activeWrite = undefined;
@@ -684,6 +706,7 @@ async function start() {
     };
     const scheduleSave = () => {
       if (!active) return;
+      updateTotal();
       hasUnsavedChanges = true;
       editVersion += 1;
       status.textContent = "未保存の変更があります";

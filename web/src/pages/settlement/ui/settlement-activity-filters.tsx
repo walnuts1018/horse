@@ -9,9 +9,15 @@ import {
   defaultActivitySearch,
   type ActivitySearch,
 } from "../model/settlement-activity";
-import { normalizeSettlementYen, parseSettlementYen } from "../model/settlement-view";
+import {
+  formatSettlementYen,
+  normalizeSettlementYen,
+  parseSettlementYen,
+} from "../model/settlement-view";
 
 import styles from "./settlement-activity-filters.module.css";
+
+const displayDate = (date: string) => date.replaceAll("-", "/");
 
 export function SettlementActivityFilters({
   household,
@@ -28,6 +34,17 @@ export function SettlementActivityFilters({
   const statusId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const active = activitySearchActive(search);
+  const memberName = (id: string) =>
+    household.members.find(({ id: memberId }) => memberId === id)?.displayName ?? "元メンバー";
+  const conditions = [
+    (search.start || search.end) && `${displayDate(search.start)}〜${displayDate(search.end)}`,
+    search.fromMemberId && `${memberName(search.fromMemberId)}から`,
+    search.toMemberId && `${memberName(search.toMemberId)}へ`,
+    search.amountYen !== null && formatSettlementYen(search.amountYen),
+    !search.includeCancelled && "取消済みを除く",
+  ].filter(
+    (condition): condition is string => typeof condition === "string" && condition.length > 0,
+  );
 
   function apply(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -66,136 +83,147 @@ export function SettlementActivityFilters({
   }
 
   return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) setError(null);
-      }}
-    >
-      <Dialog.Trigger
-        type="button"
-        className="button button-soft"
-        aria-describedby={active ? statusId : undefined}
+    <>
+      <Dialog.Root
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (next) setError(null);
+        }}
       >
-        <ListFilter size={16} aria-hidden="true" /> 絞り込み
-        {active && (
-          <span id={statusId} className={styles.applied} aria-hidden="true">
-            適用中
-          </span>
-        )}
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="dialog-backdrop" />
-        <Dialog.Popup className="panel dialog-popup" initialFocus={title}>
-          <div className="dialog-header">
-            <Dialog.Title ref={title} tabIndex={-1}>
-              入出金の絞り込み
-            </Dialog.Title>
-            <Dialog.Close type="button" className="icon-button" aria-label="閉じる">
-              <X size={18} aria-hidden="true" />
-            </Dialog.Close>
-          </div>
-          {open && (
-            <form
-              onSubmit={apply}
-              className={styles.form}
-              onInput={(event) => {
-                if (
-                  event.target instanceof HTMLInputElement &&
-                  (event.target.name === error?.field ||
-                    (error?.field === "end" && event.target.name === "start"))
-                ) {
-                  setError(null);
-                }
-              }}
-            >
-              <div className={styles.fields}>
-                <label>
-                  開始日
-                  <input name="start" type="date" defaultValue={search.start} />
-                </label>
-                <label>
-                  終了日
-                  <input
-                    name="end"
-                    type="date"
-                    defaultValue={search.end}
-                    aria-invalid={error?.field === "end"}
-                    aria-describedby={error?.field === "end" ? errorId : undefined}
-                  />
-                </label>
-                <label>
-                  支払った人
-                  <select name="fromMember" defaultValue={search.fromMemberId}>
-                    <option value="">指定なし</option>
-                    {household.members.map((member) => (
-                      <option key={member.id} value={member.id}>
-                        {member.displayName}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  受け取った人
-                  <select name="toMember" defaultValue={search.toMemberId}>
-                    <option value="">指定なし</option>
-                    {household.members.map((member) => (
-                      <option key={member.id} value={member.id}>
-                        {member.displayName}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  金額(円)
-                  <input
-                    name="amount"
-                    type="text"
-                    inputMode="numeric"
-                    defaultValue={search.amountYen ?? ""}
-                    aria-invalid={error?.field === "amount"}
-                    aria-describedby={error?.field === "amount" ? errorId : undefined}
-                    onBlur={(event) => {
-                      event.currentTarget.value = normalizeSettlementYen(event.currentTarget.value);
-                    }}
-                  />
-                </label>
-              </div>
-              <label className={styles.cancelled}>
-                <input
-                  type="checkbox"
-                  name="includeCancelled"
-                  defaultChecked={search.includeCancelled}
-                />
-                取消済みを含める
-              </label>
-              {error && (
-                <div id={errorId} className={styles.fieldError} role="alert">
-                  {error.text}
-                </div>
-              )}
-              <div className="confirm-dialog-actions">
-                {active ? (
-                  <button
-                    type="button"
-                    className="button button-soft"
-                    onClick={() => {
-                      onSearch(defaultActivitySearch);
-                      setOpen(false);
-                    }}
-                  >
-                    絞り込みを解除
-                  </button>
-                ) : null}
-                <button type="submit" className="button button-primary">
-                  適用
-                </button>
-              </div>
-            </form>
+        <Dialog.Trigger
+          type="button"
+          className="button button-soft"
+          aria-describedby={active ? statusId : undefined}
+        >
+          <ListFilter size={16} aria-hidden="true" /> 絞り込み
+          {active && (
+            <span className={styles.applied} aria-hidden="true">
+              {conditions.length}
+            </span>
           )}
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </Dialog.Trigger>
+        <Dialog.Portal>
+          <Dialog.Backdrop className="dialog-backdrop" />
+          <Dialog.Popup className="panel dialog-popup" initialFocus={title}>
+            <div className="dialog-header">
+              <Dialog.Title ref={title} tabIndex={-1}>
+                入出金の絞り込み
+              </Dialog.Title>
+              <Dialog.Close type="button" className="icon-button" aria-label="閉じる">
+                <X size={18} aria-hidden="true" />
+              </Dialog.Close>
+            </div>
+            {open && (
+              <form
+                onSubmit={apply}
+                className={styles.form}
+                onInput={(event) => {
+                  if (
+                    event.target instanceof HTMLInputElement &&
+                    (event.target.name === error?.field ||
+                      (error?.field === "end" && event.target.name === "start"))
+                  ) {
+                    setError(null);
+                  }
+                }}
+              >
+                <div className={styles.fields}>
+                  <label>
+                    開始日
+                    <input name="start" type="date" defaultValue={search.start} />
+                  </label>
+                  <label>
+                    終了日
+                    <input
+                      name="end"
+                      type="date"
+                      defaultValue={search.end}
+                      aria-invalid={error?.field === "end"}
+                      aria-describedby={error?.field === "end" ? errorId : undefined}
+                    />
+                  </label>
+                  <label>
+                    送金元
+                    <select name="fromMember" defaultValue={search.fromMemberId}>
+                      <option value="">指定なし</option>
+                      {household.members.map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.displayName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    送金先
+                    <select name="toMember" defaultValue={search.toMemberId}>
+                      <option value="">指定なし</option>
+                      {household.members.map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.displayName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    金額(円)
+                    <input
+                      name="amount"
+                      type="text"
+                      inputMode="numeric"
+                      defaultValue={search.amountYen ?? ""}
+                      aria-invalid={error?.field === "amount"}
+                      aria-describedby={error?.field === "amount" ? errorId : undefined}
+                      onBlur={(event) => {
+                        event.currentTarget.value = normalizeSettlementYen(
+                          event.currentTarget.value,
+                        );
+                      }}
+                    />
+                  </label>
+                </div>
+                <label className={styles.cancelled}>
+                  <input
+                    type="checkbox"
+                    name="includeCancelled"
+                    defaultChecked={search.includeCancelled}
+                  />
+                  取消済みを含める
+                </label>
+                {error && (
+                  <div id={errorId} className={styles.fieldError} role="alert">
+                    {error.text}
+                  </div>
+                )}
+                <div className="confirm-dialog-actions">
+                  {active ? (
+                    <button
+                      type="button"
+                      className="button button-soft"
+                      onClick={() => {
+                        onSearch(defaultActivitySearch);
+                        setOpen(false);
+                      }}
+                    >
+                      絞り込みを解除
+                    </button>
+                  ) : null}
+                  <button type="submit" className="button button-primary">
+                    適用
+                  </button>
+                </div>
+              </form>
+            )}
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+      {active && (
+        <ul id={statusId} className={styles.conditions} aria-label="絞り込み条件">
+          {conditions.map((condition) => (
+            <li key={condition}>{condition}</li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }

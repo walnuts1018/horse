@@ -13,8 +13,8 @@ test("設定の履歴を開き、削除画面で添付の保存導線を確認�
     "データ",
   ]);
   await page.getByText("負担割合の履歴", { exact: true }).click();
-  await expect(page.getByText("2026-12-15", { exact: true })).toBeVisible();
-  await expect(page.getByText("2026-11-20", { exact: true })).toBeVisible();
+  await expect(page.locator(`time[datetime="2026-12-15"]`)).toBeVisible();
+  await expect(page.locator(`time[datetime="2026-11-20"]`)).toBeVisible();
   await expect(page.getByRole("tab", { name: "予算・予定" })).toHaveCount(0);
   await tabs.getByRole("tab", { name: "データ", exact: true }).click();
   await page.getByRole("button", { name: "家計簿を削除", exact: true }).click();
@@ -23,7 +23,7 @@ test("設定の履歴を開き、削除画面で添付の保存導線を確認�
     "download",
     "",
   );
-  await expect(confirm.getByRole("link", { name: "添付ファイルを開く" })).toHaveAttribute(
+  await expect(confirm.getByRole("link", { name: "添付ファイルを確認" })).toHaveAttribute(
     "href",
     /\/review\?tab=documents$/,
   );
@@ -39,14 +39,16 @@ test("適用前の負担割合を編集し、履歴を残して取り消せる",
   const edit = page.getByRole("button", { name: "2090-01-01の適用予定を編集" });
   await edit.click();
   await expect(page.getByLabel("適用開始日", { exact: true })).toHaveValue("2090-01-01");
-  await expect(page.getByRole("button", { name: "変更を保存", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "変更を破棄" }).click();
+  await expect(page.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
+  const editor = page.getByRole("dialog", { name: "適用予定を編集", exact: true });
+  await editor.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await expect(edit).toBeFocused();
   await page.getByRole("button", { name: "2090-01-01の適用予定を取り消す" }).click();
   const confirm = page.getByRole("alertdialog", { name: "適用予定を取り消す" });
   await confirm.getByRole("button", { name: "取り消す", exact: true }).click();
   await expect(page.getByText("適用予定を取り消しました。")).toBeVisible();
   await expect(edit).toHaveCount(0);
-  await expect(page.getByText("2090-01-01", { exact: true })).toBeVisible();
+  await expect(page.locator(`time[datetime="2090-01-01"]`)).toBeVisible();
 });
 
 test("上位カテゴリを保存して開き直すと選択した値が残る", async ({ page }) => {

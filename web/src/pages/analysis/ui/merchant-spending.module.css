@@ -1,6 +1,10 @@
-.panel > summary {
+.disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  list-style: none;
   min-block-size: 44px;
-  align-content: center;
   font-weight: 700;
   cursor: pointer;
 }
@@ -39,4 +43,12 @@
 
 .rows a:hover {
   background: var(--surface-tint);
+}
+
+.disclosure::-webkit-details-marker {
+  display: none;
+}
+
+.panel[open] > .disclosure > svg {
+  rotate: 180deg;
 }

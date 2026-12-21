@@ -207,7 +207,7 @@ export function PurchaseItemEntry({
               onCompositionEnd={onCompositionEnd}
               enterKeyHint="done"
               onPaste={onPaste}
-              placeholder="金額"
+              placeholder="金額(円)"
               aria-label="金額"
               aria-invalid={invalidEntryField === "amount"}
               aria-describedby={
@@ -247,13 +247,13 @@ export function PurchaseItemEntry({
           </small>
         ) : recentPurchasePrice ? (
           <div className="recent-price-action">
-            <span>{`${recentPurchasePrice.merchant} · ${dateLabel}`}</span>
             <button
               type="button"
               aria-label={`${dateLabel}の${recentPurchasePrice.merchant}での購入価格¥${amountLabel}を金額に適用`}
               onClick={onApplyRecentPrice}
             >
-              {`前回 ¥${amountLabel}`}
+              {`前回の価格 ¥${amountLabel}`}
+              <small>{dateLabel}</small>
             </button>
           </div>
         ) : null}

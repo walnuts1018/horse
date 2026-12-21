@@ -32,7 +32,7 @@ for (const story of ["overview", "first-purchase"]) {
     await expect(url).toHaveValue(`${origin()}/mcp`);
     await expect(url).not.toBeEditable();
     await expect(popup.getByText(/ZITADEL/)).toBeVisible();
-    await popup.getByRole("button", { name: "コピー" }).click();
+    await popup.getByRole("button", { name: "MCP URLをコピー" }).click();
     await expect(popup.getByRole("status")).toHaveText("コピーしました");
     await page.keyboard.press("Escape");
     await expect(popup).toBeHidden();
@@ -77,7 +77,7 @@ test("接続先の取得とコピーが失敗したとき、その場で復帰�
   await expect(url).toBeFocused();
   const readLayoutHeight = () => popup.evaluate((element) => getComputedStyle(element).height);
   const heightBefore = await readLayoutHeight();
-  await popup.getByRole("button", { name: "コピー" }).click();
+  await popup.getByRole("button", { name: "MCP URLをコピー" }).click();
   await expect(url).toBeFocused();
   const selection = await url.evaluate((element) => {
     if (!(element instanceof HTMLInputElement)) throw new Error("Expected URL input");
