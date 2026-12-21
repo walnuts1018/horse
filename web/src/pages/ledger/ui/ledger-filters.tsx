@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 
 import { Dialog } from "@base-ui/react/dialog";
 import { SlidersHorizontal, X } from "lucide-react";
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type { Household, Tag } from "../../../shared/api";
 
@@ -76,6 +76,32 @@ export function LedgerFilters({
     maximumAmount,
     amountBasis,
   } = filters;
+
+  const chipGroup = useRef<HTMLFieldSetElement>(null);
+  const removedFocus = useRef<{
+    removed: string;
+    nearby: string[];
+  }>(null);
+  useLayoutEffect(() => {
+    const pending = removedFocus.current;
+    if (!pending) return;
+    const choices = [
+      ...(chipGroup.current?.querySelectorAll<HTMLButtonElement>("[data-filter-chip]") ?? []),
+    ];
+    if (choices.some((choice) => choice.dataset.filterChip === pending.removed)) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (removedFocus.current !== pending) return;
+      removedFocus.current = null;
+      if (document.activeElement instanceof HTMLInputElement) return;
+      const next = pending.nearby
+        .map((label) =>
+          choices.find((choice) => choice.isConnected && choice.dataset.filterChip === label),
+        )
+        .find(Boolean);
+      (next ?? disclosureButton.current)?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [disclosureButton, filters]);
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filterEdits, setFilterEdits] = useState<Partial<LedgerSearch>>({});
@@ -652,22 +678,23 @@ export function LedgerFilters({
         </div>
       </div>
       {activeFilters.length > 0 && (
-        <fieldset className={styles.activeFilters} aria-label="適用中の条件">
+        <fieldset ref={chipGroup} className={styles.activeFilters} aria-label="適用中の条件">
           {activeFilters.map(({ label, updates }) => (
             <button
               key={label}
               className={styles.filterChip}
               type="button"
               aria-label={`${label}を解除`}
-              data-filter-chip
-              onClick={(event) => {
-                const chip = event.currentTarget;
-                const chips = Array.from(
-                  chip.parentElement?.querySelectorAll<HTMLButtonElement>("[data-filter-chip]") ??
-                    [],
-                );
-                const index = chips.indexOf(chip);
-                (chips[index + 1] ?? chips[index - 1] ?? disclosureButton.current)?.focus();
+              data-filter-chip={label}
+              onClick={() => {
+                const index = activeFilters.findIndex((entry) => entry.label === label);
+                removedFocus.current = {
+                  removed: label,
+                  nearby: [
+                    ...activeFilters.slice(index + 1),
+                    ...activeFilters.slice(0, index).reverse(),
+                  ].map((entry) => entry.label),
+                };
                 onFiltersChange(updates);
               }}
             >

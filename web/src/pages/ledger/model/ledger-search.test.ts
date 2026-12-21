@@ -144,6 +144,9 @@ it("店舗未入力を、店舗条件なしと区別してURLに残す", () => {
 it("既存URLの金額条件を変えず、明示したときだけ調整後の会計額を検索する", () => {
   const oldUrl = { minimumAmount: "500", maximumAmount: "750" };
   const parsed = parseLedgerSearch(oldUrl);
+  const pasted = parseLedgerSearch({ minimumAmount: "￥１，２８０", maximumAmount: "2,000円" });
+  expect(serializeLedgerSearch(pasted)).toEqual({ minimumAmount: "1280", maximumAmount: "2000" });
+  expect(parseLedgerSearch({ minimumAmount: "12,34円" }).minimumAmount).toBe("");
   expect(serializeLedgerSearch(parsed)).toEqual(oldUrl);
   expect(toPurchaseAmountVariables(parsed, "purchases")).toEqual({
     minimumAmount: 500,

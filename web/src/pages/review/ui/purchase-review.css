@@ -11,7 +11,7 @@
 }
 
 @media (width <= 760px) {
-  .review-page > .page-heading {
+  .main-area .review-page > .page-heading {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
