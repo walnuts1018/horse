@@ -142,8 +142,7 @@ export function EditPurchaseDetails({
                   key={purchase.id}
                   onClick={() => requestCopy(purchase)}
                 >
-                  {purchase.merchant || "店名未入力"} ·{" "}
-                  {new Date(purchase.occurredAt).toLocaleDateString("ja-JP")} ·{" "}
+                  {purchase.merchant || "店名未入力"} · {formatTokyoDate(purchase.occurredAt)} ·{" "}
                   {formatYen(purchase.totalYen)}
                 </button>
               ))}

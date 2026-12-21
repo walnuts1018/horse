@@ -46,6 +46,10 @@
   font-size: 12px;
 }
 
+.bulkActions > button {
+  min-block-size: 44px;
+}
+
 .selectionCount {
   color: var(--text-secondary);
   font-size: 12px;
@@ -83,6 +87,11 @@
 @media (width <= 760px) {
   .mobileSelectionToggle {
     display: inline-flex;
+  }
+
+  .mobileSelectionToggle[aria-pressed="true"] {
+    background: var(--accent-wash);
+    color: var(--accent-dark);
   }
 
   .bulkActions {

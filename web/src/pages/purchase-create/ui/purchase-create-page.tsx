@@ -21,6 +21,7 @@ import {
 } from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
 import { pendingPurchaseEntryAmount } from "../model/purchase-entry-total";
+import { invalidPurchaseItemField } from "../model/purchase-item-input";
 import {
   emptyPurchaseItemsValue,
   restorePurchaseItemsValue,
@@ -127,6 +128,8 @@ function PurchaseCreatePageContent({
   const [itemsValue, setItemsValue] = useState<PurchaseItemsValue>(emptyPurchaseItemsValue);
   const [historyAvailability, setHistoryAvailability] = useState({ undo: false, redo: false });
   const itemsCommands = useRef<EditPurchaseItemsCommands>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const redoButton = useRef<HTMLButtonElement>(null);
   const composerRef = useRef<HTMLFormElement>(null);
   const [history, setHistory] = useState<Purchase[]>([]);
   const markUnsavedRef = useRef<() => void>(() => {});
@@ -516,6 +519,7 @@ function PurchaseCreatePageContent({
               <button
                 type="button"
                 className="button button-soft composer-history-button"
+                ref={undoButton}
                 aria-label="元に戻す"
                 title="元に戻す"
                 onClick={() => {
@@ -524,6 +528,9 @@ function PurchaseCreatePageContent({
                     setMerchant(snapshot.merchant ?? "");
                   if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
                     setCopiedPurchase(snapshot.copiedPurchase ?? null);
+                  requestAnimationFrame(() => {
+                    if (document.activeElement === document.body) redoButton.current?.focus();
+                  });
                 }}
               >
                 <Undo2 size={16} aria-hidden />
@@ -533,6 +540,7 @@ function PurchaseCreatePageContent({
               <button
                 type="button"
                 className="button button-soft composer-history-button"
+                ref={redoButton}
                 aria-label="やり直す"
                 title="やり直す"
                 onClick={() => {
@@ -541,6 +549,9 @@ function PurchaseCreatePageContent({
                     setMerchant(snapshot.merchant ?? "");
                   if (snapshot && Object.hasOwn(snapshot, "copiedPurchase"))
                     setCopiedPurchase(snapshot.copiedPurchase ?? null);
+                  requestAnimationFrame(() => {
+                    if (document.activeElement === document.body) undoButton.current?.focus();
+                  });
                 }}
               >
                 <Redo2 size={16} aria-hidden />
@@ -645,7 +656,13 @@ function PurchaseCreatePageContent({
                 householdId={household.id}
                 date={allocationDate}
                 merchant={merchant}
-                amount={itemTotal >= 0 ? itemTotal : undefined}
+                amount={
+                  itemTotal >= 0 &&
+                  (items.length > 0 ||
+                    invalidPurchaseItemField({ name: itemName, amount: itemAmount }) === null)
+                    ? itemTotal
+                    : undefined
+                }
               />
             </div>
           </div>

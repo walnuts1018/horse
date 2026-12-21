@@ -95,7 +95,7 @@ export function usePurchaseItemBulkEdit({
   };
 
   const removeSelectedItems = async () => {
-    if (!selectedItems.length) return;
+    if (!selectedItems.length) return false;
     if (
       !(await confirm({
         title: `選択した${selectedItems.length}品目を削除しますか？`,
@@ -103,12 +103,13 @@ export function usePurchaseItemBulkEdit({
         tone: "danger",
       }))
     )
-      return;
+      return false;
     markDirty();
     recordUndo();
     const selectedKeys = new Set(selectedItems.map((item) => item.key));
     replaceItems(items.filter((item) => !selectedKeys.has(item.key)));
     clearSelection();
+    return true;
   };
 
   return {
