@@ -109,6 +109,8 @@ export function SettlementPage({
       : loanState.hasPendingRepayment
         ? "先に未送信の返済を再試行してください。"
         : "";
+  const showTransfer =
+    household.members.length >= 2 || transfer.hasPendingTransfer || transfer.hasUnsavedTransfer;
   const recordLoanBlocked =
     transferBlocked ||
     (transfer.hasPendingTransfer
@@ -137,119 +139,111 @@ export function SettlementPage({
         pending={pending}
         onOpenDeposit={funding.openSuggestedDeposit}
       />
-      <SettlementDeposits
-        household={household}
-        funding={funding}
-        pending={pending}
-        hasPrefill={hasPrefill}
-      />
-      <div className="settlement-panel">
-        <Dialog.Root
-          open={transfer.transferOpen}
-          onOpenChange={(open) => {
-            if (open !== transfer.transferOpen && !pending) transfer.toggle();
-          }}
-        >
-          <div className="settlement-actions">
-            <Dialog.Trigger
-              className="button button-soft"
-              type="button"
-              disabled={pending || Boolean(transferBlocked)}
-              aria-describedby={transferBlocked ? transferHintId : undefined}
+      <div className="settlement-entry-actions">
+        <SettlementDeposits
+          household={household}
+          funding={funding}
+          pending={pending}
+          hasPrefill={hasPrefill}
+        />
+        {showTransfer && (
+          <div className="settlement-panel">
+            <Dialog.Root
+              open={transfer.transferOpen}
+              onOpenChange={(open) => {
+                if (open !== transfer.transferOpen && !pending) transfer.toggle();
+              }}
             >
-              <Plus size={16} aria-hidden="true" />
-              {transfer.hasUnsavedTransfer ? "送金の入力を再開" : "送金を記録"}
-            </Dialog.Trigger>
-            {transferBlocked && (
-              <small id={transferHintId} className="settlement-action-hint">
-                {transferBlocked}
-              </small>
-            )}
-          </div>
-          <Dialog.Portal>
-            <Dialog.Backdrop className="dialog-backdrop" />
-            <Dialog.Popup className="panel dialog-popup" initialFocus={transferTitle}>
-              <div className="dialog-header">
-                <Dialog.Title ref={transferTitle} tabIndex={-1}>
-                  送金を記録
-                </Dialog.Title>
-                <Dialog.Close
-                  className="icon-button"
+              <div className="settlement-actions">
+                <Dialog.Trigger
+                  className="button button-soft"
                   type="button"
-                  aria-label="閉じる"
-                  disabled={pending}
+                  disabled={pending || Boolean(transferBlocked)}
+                  aria-describedby={transferBlocked ? transferHintId : undefined}
                 >
-                  <X size={18} aria-hidden="true" />
-                </Dialog.Close>
+                  <Plus size={16} aria-hidden="true" />
+                  {transfer.hasUnsavedTransfer ? "送金の入力を再開" : "送金を記録"}
+                </Dialog.Trigger>
+                {transferBlocked && (
+                  <small id={transferHintId} className="settlement-action-hint">
+                    {transferBlocked}
+                  </small>
+                )}
               </div>
-              {error && <InlineError message={error} />}
-              <SettlementTransferForm
-                household={household}
-                pending={pending}
-                hasPendingTransfer={hasPendingTransfer}
-                transferKind={transfer.transferKind}
-                transferFrom={transfer.transferFrom}
-                transferTo={transfer.transferTo}
-                transferPaymentAccountId={transfer.transferPaymentAccountId}
-                transferDestinationAccountId={transfer.transferDestinationAccountId}
-                transferAmount={transfer.transferAmount}
-                transferDate={transfer.transferDate}
-                maxTransferDate={transfer.maxTransferDate}
-                transferDescription={transfer.transferDescription}
-                invalidTransferAmount={invalidTransferAmount}
-                invalidTransferDate={transfer.invalidTransferDate}
-                onSubmit={transfer.save}
-                onKindChange={(kind) => {
-                  transfer.markUnsaved();
-                  transfer.setTransferKind(kind);
-                  setError("");
-                }}
-                onFromChange={(memberId) => {
-                  transfer.markUnsaved();
-                  transfer.setTransferFrom(memberId);
-                }}
-                onToChange={(memberId) => {
-                  transfer.markUnsaved();
-                  transfer.setTransferTo(memberId);
-                }}
-                onSwap={transfer.swapParticipants}
-                onDateChange={(date) => {
-                  transfer.markUnsaved();
-                  transfer.setTransferDate(date);
-                }}
-                onPaymentAccountChange={(accountId) => {
-                  transfer.markUnsaved();
-                  transfer.setTransferPaymentAccountId(accountId);
-                }}
-                onDestinationAccountChange={(accountId) => {
-                  transfer.markUnsaved();
-                  transfer.setTransferDestinationAccountId(accountId);
-                }}
-                onAmountChange={(amount) => {
-                  transfer.markUnsaved();
-                  transfer.setTransferAmount(amount);
-                }}
-                onDescriptionChange={(description) => {
-                  transfer.markUnsaved();
-                  transfer.setTransferDescription(description);
-                }}
-              />
-            </Dialog.Popup>
-          </Dialog.Portal>
-        </Dialog.Root>
+              <Dialog.Portal>
+                <Dialog.Backdrop className="dialog-backdrop" />
+                <Dialog.Popup className="panel dialog-popup" initialFocus={transferTitle}>
+                  <div className="dialog-header">
+                    <Dialog.Title ref={transferTitle} tabIndex={-1}>
+                      送金を記録
+                    </Dialog.Title>
+                    <Dialog.Close
+                      className="icon-button"
+                      type="button"
+                      aria-label="閉じる"
+                      disabled={pending}
+                    >
+                      <X size={18} aria-hidden="true" />
+                    </Dialog.Close>
+                  </div>
+                  {error && <InlineError message={error} />}
+                  <SettlementTransferForm
+                    household={household}
+                    pending={pending}
+                    hasPendingTransfer={hasPendingTransfer}
+                    transferKind={transfer.transferKind}
+                    transferFrom={transfer.transferFrom}
+                    transferTo={transfer.transferTo}
+                    transferPaymentAccountId={transfer.transferPaymentAccountId}
+                    transferDestinationAccountId={transfer.transferDestinationAccountId}
+                    transferAmount={transfer.transferAmount}
+                    transferDate={transfer.transferDate}
+                    maxTransferDate={transfer.maxTransferDate}
+                    transferDescription={transfer.transferDescription}
+                    invalidTransferAmount={invalidTransferAmount}
+                    invalidTransferDate={transfer.invalidTransferDate}
+                    onSubmit={transfer.save}
+                    onKindChange={(kind) => {
+                      transfer.markUnsaved();
+                      transfer.setTransferKind(kind);
+                      setError("");
+                    }}
+                    onFromChange={(memberId) => {
+                      transfer.markUnsaved();
+                      transfer.setTransferFrom(memberId);
+                    }}
+                    onToChange={(memberId) => {
+                      transfer.markUnsaved();
+                      transfer.setTransferTo(memberId);
+                    }}
+                    onSwap={transfer.swapParticipants}
+                    onDateChange={(date) => {
+                      transfer.markUnsaved();
+                      transfer.setTransferDate(date);
+                    }}
+                    onPaymentAccountChange={(accountId) => {
+                      transfer.markUnsaved();
+                      transfer.setTransferPaymentAccountId(accountId);
+                    }}
+                    onDestinationAccountChange={(accountId) => {
+                      transfer.markUnsaved();
+                      transfer.setTransferDestinationAccountId(accountId);
+                    }}
+                    onAmountChange={(amount) => {
+                      transfer.markUnsaved();
+                      transfer.setTransferAmount(amount);
+                    }}
+                    onDescriptionChange={(description) => {
+                      transfer.markUnsaved();
+                      transfer.setTransferDescription(description);
+                    }}
+                  />
+                </Dialog.Popup>
+              </Dialog.Portal>
+            </Dialog.Root>
+          </div>
+        )}
       </div>
-      <SettlementLoans
-        household={household}
-        intentScope={intentScope}
-        refreshSignal={loanState.refreshSignal}
-        pending={pending}
-        recordLoanBlocked={recordLoanBlocked}
-        canManageRepayments={!transfer.pendingTransfer}
-        onRecordLoan={transfer.prepareLoan}
-        onPendingIntentChange={loanState.setHasPendingRepayment}
-        onRecorded={loanState.onRepaymentRecorded}
-        onUnsavedChanges={loanState.setHasUnsavedRepayment}
-      />
       <SettlementLedger
         key={household.id}
         {...activity}
@@ -265,6 +259,18 @@ export function SettlementPage({
           );
           void load();
         }}
+      />
+      <SettlementLoans
+        household={household}
+        intentScope={intentScope}
+        refreshSignal={loanState.refreshSignal}
+        pending={pending}
+        recordLoanBlocked={recordLoanBlocked}
+        canManageRepayments={!transfer.pendingTransfer}
+        onRecordLoan={transfer.prepareLoan}
+        onPendingIntentChange={loanState.setHasPendingRepayment}
+        onRecorded={loanState.onRepaymentRecorded}
+        onUnsavedChanges={loanState.setHasUnsavedRepayment}
       />
     </>
   );

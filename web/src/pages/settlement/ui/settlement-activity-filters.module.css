@@ -37,3 +37,19 @@
   color: var(--danger);
   font-size: 0.875rem;
 }
+
+.conditions {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.conditions > li {
+  padding: 0.15rem 0.45rem;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+}

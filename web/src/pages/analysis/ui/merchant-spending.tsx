@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
 import { z } from "zod";
 
@@ -44,7 +44,10 @@ export function MerchantSpending({
       className={"spending-card " + css.panel}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary id={label}>店舗別</summary>
+      <summary id={label}>
+        店舗別
+        <ChevronDown size={18} aria-hidden="true" />
+      </summary>
       {open &&
         (result.isPending ? (
           <output>集計中…</output>
@@ -79,7 +82,7 @@ export function MerchantSpending({
             ))}
           </ul>
         ) : (
-          <p className="spending-empty">この月の支出はありません</p>
+          <p className="spending-empty">この月の店舗別集計はありません</p>
         ))}
     </details>
   );

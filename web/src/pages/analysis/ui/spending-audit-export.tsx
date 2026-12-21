@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Download } from "lucide-react";
+import { Download, X } from "lucide-react";
 import { useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage, isRecord } from "../../../shared/lib";
@@ -91,7 +91,7 @@ export function SpendingAuditExport({
         setError("");
       }}
     >
-      <Dialog.Trigger type="button" className="button button-soft">
+      <Dialog.Trigger type="button" className="text-button spending-export-trigger">
         <Download size={16} aria-hidden="true" /> 集計を書き出す
       </Dialog.Trigger>
       <Dialog.Portal>
@@ -99,6 +99,14 @@ export function SpendingAuditExport({
         <Dialog.Popup className="panel dialog-popup">
           <div className="dialog-header">
             <Dialog.Title>集計を書き出す</Dialog.Title>
+            <Dialog.Close
+              type="button"
+              className="icon-button"
+              aria-label="閉じる"
+              disabled={pending}
+            >
+              <X size={18} aria-hidden="true" />
+            </Dialog.Close>
           </div>
           {open && (
             <form className="spending-audit-form" onSubmit={download}>

@@ -1,4 +1,5 @@
-import { Pencil, Undo2 } from "lucide-react";
+import { Menu } from "@base-ui/react/menu";
+import { Ellipsis, Pencil, Undo2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import type { Household } from "../../../shared/api";
@@ -69,6 +70,11 @@ export function SettlementLedger({
   const rowBase = useId();
   const activityKind = useRef<HTMLSelectElement>(null);
   const filtered = filter !== "" || activitySearchActive(search);
+  const clearAll = () => {
+    activityKind.current?.focus();
+    onFilter("");
+    onSearch(defaultActivitySearch);
+  };
   const months = new Map<string, SettlementActivityEntry[]>();
   const seen = new Set<string>();
   for (const entry of entries) {
@@ -103,7 +109,7 @@ export function SettlementLedger({
               }
             }}
           >
-            <option value="">すべての入出金</option>
+            <option value="">すべて</option>
             <option value="SHARED_DEPOSIT">共用への入金</option>
             <option value="SETTLEMENT_TRANSFER">精算送金</option>
             <option value="GIFT">贈与</option>
@@ -120,15 +126,7 @@ export function SettlementLedger({
         (filtered ? (
           <div className="settlement-activity-controls">
             <output>条件に一致する履歴はありません</output>
-            <button
-              className="text-button"
-              type="button"
-              onClick={() => {
-                activityKind.current?.focus();
-                onFilter("");
-                onSearch(defaultActivitySearch);
-              }}
-            >
+            <button className="text-button" type="button" onClick={clearAll}>
               絞り込みを解除
             </button>
           </div>
@@ -140,7 +138,11 @@ export function SettlementLedger({
           <h3 id={`settlement-activity-${month}`}>{settlementPeriodLabel(month)}</h3>
           <ul>
             {records.map((entry) => (
-              <li className="settlement-activity-row" key={entry.id}>
+              <li
+                className="settlement-activity-row"
+                data-cancelled={entry.state === "CANCELLED" || undefined}
+                key={entry.id}
+              >
                 <div className="settlement-activity-detail" id={`${rowBase}-${entry.id}`}>
                   <div className="settlement-activity-title">
                     <b>{activityLabels[entry.kind]}</b>
@@ -154,9 +156,11 @@ export function SettlementLedger({
                     ) : null}
                   </div>
                   {(entry.fromMemberName || entry.toMemberName) && (
-                    <span>
-                      {entry.fromMemberName || "送金元"}
-                      {entry.toMemberName ? `から${entry.toMemberName}へ` : ""}
+                    <span className="settlement-activity-direction">
+                      {entry.fromMemberName || "送金元不明"}
+                      {entry.kind !== "SHARED_DEPOSIT" && entry.toMemberName && (
+                        <> → {entry.toMemberName}</>
+                      )}
                     </span>
                   )}
                 </div>
@@ -165,32 +169,11 @@ export function SettlementLedger({
                     {formatSettlementYen(entry.amountYen)}
                   </strong>
                   {entry.editable && entry.state === "ACTIVE" && (
-                    <div className="settlement-activity-actions">
-                      {entry.kind !== "REPAYMENT" && (
-                        <button
-                          className="icon-button"
-                          type="button"
-                          aria-label={`${activityLabels[entry.kind]}を編集`}
-                          aria-describedby={`${rowBase}-${entry.id}`}
-                          onClick={(event) =>
-                            setRevision({ entry, action: "update", trigger: event.currentTarget })
-                          }
-                        >
-                          <Pencil size={16} aria-hidden="true" />
-                        </button>
-                      )}
-                      <button
-                        className="icon-button"
-                        type="button"
-                        aria-label={`${activityLabels[entry.kind]}を取り消す`}
-                        aria-describedby={`${rowBase}-${entry.id}`}
-                        onClick={(event) =>
-                          setRevision({ entry, action: "cancel", trigger: event.currentTarget })
-                        }
-                      >
-                        <Undo2 size={16} aria-hidden="true" />
-                      </button>
-                    </div>
+                    <SettlementActivityMenu
+                      entry={entry}
+                      descriptionId={`${rowBase}-${entry.id}`}
+                      onAction={(action, trigger) => setRevision({ entry, action, trigger })}
+                    />
                   )}
                 </div>
                 {entry.description && (
@@ -227,10 +210,53 @@ export function SettlementLedger({
       {more && (
         <div className="settlement-activity-controls">
           <button className="text-button" type="button" disabled={loadingMore} onClick={loadMore}>
-            {loadingMore ? "読み込み中…" : moreError ? "続きの取得を再試行" : "さらに表示"}
+            {loadingMore ? "読み込み中…" : moreError ? "続きの取得を再試行" : "過去の入出金を表示"}
           </button>
         </div>
       )}
     </section>
+  );
+}
+
+function SettlementActivityMenu({
+  entry,
+  descriptionId,
+  onAction,
+}: {
+  entry: SettlementActivityEntry;
+  descriptionId: string;
+  onAction: (action: "update" | "cancel", trigger: HTMLElement) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const choose = (action: "update" | "cancel") => {
+    if (trigger.current) onAction(action, trigger.current);
+  };
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        ref={trigger}
+        className="icon-button settlement-activity-menu-trigger"
+        aria-label={`${activityLabels[entry.kind]}の操作`}
+        aria-describedby={descriptionId}
+      >
+        <Ellipsis size={18} aria-hidden="true" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner className="floating-positioner" align="end" sideOffset={4}>
+          <Menu.Popup className="household-menu settlement-activity-menu">
+            {entry.kind !== "REPAYMENT" && (
+              <Menu.Item onClick={() => choose("update")}>
+                <Pencil size={16} aria-hidden="true" />
+                編集
+              </Menu.Item>
+            )}
+            <Menu.Item onClick={() => choose("cancel")}>
+              <Undo2 size={16} aria-hidden="true" />
+              記録を取り消す
+            </Menu.Item>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }

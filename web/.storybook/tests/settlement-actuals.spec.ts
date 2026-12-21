@@ -29,16 +29,16 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   const loans = page.getByRole("region", { name: "貸付残高" });
   const [loanPanel, historyPanel] = await Promise.all([loans.boundingBox(), history.boundingBox()]);
   if (!loanPanel || !historyPanel) throw new Error("Settlement panels are not visible");
-  expect(historyPanel.y - loanPanel.y - loanPanel.height).toBeGreaterThanOrEqual(12);
+  expect(loanPanel.y - historyPanel.y - historyPanel.height).toBeGreaterThanOrEqual(12);
   const december = history.getByRole("region", { name: "2026年12月" });
   await expect(december.getByText("共用への入金", { exact: true })).toBeVisible();
   await expect(
     history.getByRole("region", { name: "2026年11月" }).getByText("取消済み"),
   ).toBeVisible();
-  await history.getByRole("button", { name: "さらに表示" }).click();
+  await history.getByRole("button", { name: "過去の入出金を表示" }).click();
   await expect(history.getByRole("region", { name: "2026年10月" }).getByText("貸付")).toBeVisible();
   await expect(december.getByText("精算送金")).toBeVisible();
-  await expect(history.getByRole("button", { name: "さらに表示" })).toHaveCount(0);
+  await expect(history.getByRole("button", { name: "過去の入出金を表示" })).toHaveCount(0);
 });
 
 test("入出金の絞り込みを0件から解除でき、登録済みの条件はダイアログを閉じても残る", async ({
@@ -60,7 +60,7 @@ test("入出金の絞り込みを0件から解除でき、登録済みの条件�
   await apply.click();
   await expect(dialog).toBeHidden();
   await expect(history.getByText("条件に一致する履歴はありません")).toBeVisible();
-  await expect(trigger).toHaveAccessibleDescription("適用中");
+  await expect(trigger).toHaveAccessibleDescription("￥1,230");
 
   await trigger.click();
   await expect(amount).toHaveValue("1230");
@@ -96,7 +96,7 @@ test("別の操作による精算更新で編集中の送金を維持する", as
   await expect(balance).toContainText("￥600");
   await page.getByRole("button", { name: "送金を記録" }).click();
   const dialog = page.getByRole("dialog", { name: "送金を記録", exact: true });
-  const amount = dialog.getByRole("textbox", { name: "金額", exact: true });
+  const amount = dialog.getByRole("textbox", { name: "金額 円", exact: true });
   await amount.fill("250");
 
   const settle = (netYen: number, type: string) =>
@@ -172,7 +172,7 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
   const from = form.getByRole("combobox", { name: "送金元" });
   const to = form.getByRole("combobox", { name: "送金先" });
   const date = form.getByLabel("送金日");
-  const amount = form.getByRole("textbox", { name: "金額", exact: true });
+  const amount = form.getByRole("textbox", { name: "金額 円", exact: true });
   const submit = form.getByRole("button", { name: "送金を記録", exact: true });
   await expect(submit).toBeDisabled();
   await expect(submit).toHaveAccessibleDescription("金額を入力してください。");
@@ -183,7 +183,7 @@ test("2人の送金を逆方向・過去の日付で記録し、入力を閉じ�
   await expect(to).toHaveValue("story-hanako");
   await date.fill("2026-12-10");
   await amount.fill("680");
-  const description = form.getByRole("textbox", { name: "摘要" });
+  const description = form.getByRole("textbox", { name: "メモ 任意" });
   await description.fill("送金の下書き");
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -210,7 +210,7 @@ test("確定分の共用入金を記録し、失敗後もメモを保つ", async
   await outstanding.getByRole("button", { name: "太郎の入金を記録" }).click();
   const dialog = page.getByRole("dialog", { name: "共用への入金" });
   await expect(dialog.getByRole("combobox", { name: "入金した人" })).toHaveValue("story-taro");
-  await expect(dialog.getByRole("textbox", { name: "入金額" })).toHaveValue("500");
+  await expect(dialog.getByRole("textbox", { name: "入金額（円）" })).toHaveValue("500");
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(page.viewportSize()?.width ?? 320);
@@ -227,7 +227,7 @@ test("確定分の共用入金を記録し、失敗後もメモを保つ", async
   await queued.getByRole("button", { name: "入金を再試行" }).click();
   await expect(outstanding.getByText("確定分の入金は不要です。")).toBeVisible();
   await expect(outstanding.getByText("共用口座の残り（記録上）")).toBeVisible();
-  await outstanding.getByText("立替・過入金の差額").click();
+  await outstanding.getByText("精算の内訳・別の送金方法").click();
   await expect(outstanding.getByRole("listitem").filter({ hasText: "花子" })).toContainText(
     "￥500",
   );
