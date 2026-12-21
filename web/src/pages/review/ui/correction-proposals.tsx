@@ -156,9 +156,9 @@ export function CorrectionProposalQueue({ household }: { household: Household })
           </button>
         </div>
       )}
-      {rows.length > 0 && (
+      {pending.length > 0 && (
         <div className="correction-proposal-actions">
-          <span>{selection.length}件選択</span>
+          <output>{selection.length}件選択</output>
           <button
             ref={previewButton}
             type="button"
@@ -179,54 +179,62 @@ export function CorrectionProposalQueue({ household }: { household: Household })
       {notice && <output>{notice}</output>}
       {rows.length > 0 && (
         <ul className="correction-proposal-list">
-          {rows.map((row) => (
-            <li key={row.id} className="correction-proposal-row">
-              <div className="correction-proposal-row-heading">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={row.status === "pending" && selected.has(row.id)}
-                    disabled={
-                      busy ||
-                      row.status !== "pending" ||
-                      (!selected.has(row.id) && selection.length >= CORRECTION_BATCH_LIMIT)
-                    }
-                    onChange={(event) => setOne(row.id, event.target.checked)}
-                  />
-                  <span>
-                    <strong>{row.merchant || "店舗名なし"}</strong>
-                    <small>
-                      {formatWhen(row.created_at)} · {statusLabels[row.status]}
-                    </small>
-                  </span>
-                </label>
-                {row.status !== "applied" && (
-                  <button
-                    type="button"
-                    className="button button-soft"
-                    aria-label={`${row.merchant || "店舗名なし"}の訂正提案を取り下げる`}
-                    disabled={busy}
-                    onClick={(event) => {
-                      withdrawalTrigger.current = event.currentTarget;
-                      resetNotice();
-                      withdraw.reset();
-                      setWithdrawTarget(row);
-                    }}
-                  >
-                    取り下げる
-                  </button>
-                )}
-              </div>
-              <ProposalVersions
-                merchant={row.merchant}
-                reason={row.reason}
-                previous={row.previous}
-                proposed={row.proposed}
-                members={household.members}
-                categories={household.categories}
-              />
-            </li>
-          ))}
+          {rows.map((row) => {
+            const rowName = (
+              <span className="correction-proposal-row-name">
+                <strong>{row.merchant || "店舗名なし"}</strong>
+                <small>
+                  {formatWhen(row.created_at)} · {statusLabels[row.status]}
+                </small>
+              </span>
+            );
+            return (
+              <li key={row.id} className="correction-proposal-row">
+                <div className="correction-proposal-row-heading">
+                  {row.status === "pending" ? (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(row.id)}
+                        disabled={
+                          busy ||
+                          (!selected.has(row.id) && selection.length >= CORRECTION_BATCH_LIMIT)
+                        }
+                        onChange={(event) => setOne(row.id, event.target.checked)}
+                      />
+                      {rowName}
+                    </label>
+                  ) : (
+                    rowName
+                  )}
+                  {row.status !== "applied" && (
+                    <button
+                      type="button"
+                      className="button button-soft"
+                      aria-label={`${row.merchant || "店舗名なし"}の訂正提案を取り下げる`}
+                      disabled={busy}
+                      onClick={(event) => {
+                        withdrawalTrigger.current = event.currentTarget;
+                        resetNotice();
+                        withdraw.reset();
+                        setWithdrawTarget(row);
+                      }}
+                    >
+                      取り下げる
+                    </button>
+                  )}
+                </div>
+                <ProposalVersions
+                  merchant={row.merchant}
+                  reason={row.reason}
+                  previous={row.previous}
+                  proposed={row.proposed}
+                  members={household.members}
+                  categories={household.categories}
+                />
+              </li>
+            );
+          })}
         </ul>
       )}
       {list.hasNextPage && (
@@ -256,7 +264,11 @@ export function CorrectionProposalQueue({ household }: { household: Household })
         cancelLabel="戻る"
         confirmDisabled={!ready || apply.isPending}
         cancelDisabled={apply.isPending}
-        finalFocus={() => previewButton.current}
+        finalFocus={() =>
+          previewButton.current && !previewButton.current.disabled
+            ? previewButton.current
+            : proposalHeading.current
+        }
         onConfirm={() => {
           if (attempt && ready && !apply.isPending) apply.mutate(attempt);
         }}
