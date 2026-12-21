@@ -1,4 +1,4 @@
-const OFFLINE_GENERATION = "v9";
+const OFFLINE_GENERATION = "v11";
 const CACHE_NAME = `horse-static-${OFFLINE_GENERATION}`;
 const OFFLINE_URL = "/offline.html";
 const OFFLINE_SCRIPT = "/offline-shell.js";

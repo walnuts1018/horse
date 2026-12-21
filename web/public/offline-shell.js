@@ -1,4 +1,4 @@
-// horse-offline-generation: v9
+// horse-offline-generation: v11
 const scopeStorageKey = "horse:offline-draft-scope:v1";
 const databaseName = "horse-browser-data";
 const databaseVersion = 4;
@@ -323,12 +323,26 @@ function showMessage(title, message) {
   document.querySelector("#offline-message").textContent = message;
 }
 
+function connectReturnLink() {
+  const link = document.querySelector("#return-online");
+  const connection = document.querySelector("#offline-connection");
+  link.href = location.href;
+  const update = () => {
+    link.textContent = navigator.onLine ? "アプリに戻る" : "再試行";
+    connection.textContent = navigator.onLine ? "オンラインに戻りました。" : "オフライン";
+    connection.hidden = false;
+  };
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  update();
+}
+
 async function start() {
+  connectReturnLink();
   const scope = readScope();
   const requestedHouseholdId = householdForDraftPath(location.pathname);
   const offlineEditor = document.querySelector("#offline-editor");
   const openDraft = document.querySelector("#open-draft");
-  const returnOnline = document.querySelector("#return-online");
   const form = document.querySelector("#draft-form");
   const queueButton = document.querySelector("#queue-purchase");
   const nextPurchase = document.querySelector("#next-purchase");
@@ -369,12 +383,11 @@ async function start() {
     hideDraft("下書きを隠しました", "端末内の下書きは削除されていません。");
   });
   if (!scope) {
-    showMessage("オフライン", "オンラインで家計簿を開いてください。");
+    showMessage("家計簿", "");
     return;
   }
 
   const target = `/households/${encodeURIComponent(scope.householdId)}/new`;
-  returnOnline.href = location.pathname;
   nextPurchase.href = target;
   window.addEventListener("storage", (event) => {
     if ((event.key === scopeStorageKey || event.key === null) && !scopesMatch(scope, readScope())) {

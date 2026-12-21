@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="horse-offline-generation" content="v9" />
+    <meta name="horse-offline-generation" content="v11" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f0f2f4" />
     <title>オフライン | horse</title>
@@ -108,8 +108,8 @@
   <body>
     <main>
       <img src="/icons/horse-192.png" width="64" height="64" alt="" />
-      <h1 id="offline-title">オフライン</h1>
-      <p id="offline-message" role="status">再接続すると家計簿を開けます。</p>
+      <h1 id="offline-title">家計簿</h1>
+      <p id="offline-message" role="status"></p>
       <a id="open-draft" href="/" hidden>買い物を記録</a>
       <section id="offline-editor" hidden>
         <form id="draft-form" hidden>
@@ -140,9 +140,12 @@
           <button id="offline-logout" class="secondary" type="button">
             この端末で下書きを隠す
           </button>
-          <a id="return-online" href="/">オンラインで開く</a>
         </div>
       </section>
+      <div class="offline-actions">
+        <a id="return-online" href="" aria-describedby="offline-connection">再試行</a>
+        <span id="offline-connection" role="status" hidden></span>
+      </div>
     </main>
     <script src="/offline-shell.js" defer></script>
   </body>
