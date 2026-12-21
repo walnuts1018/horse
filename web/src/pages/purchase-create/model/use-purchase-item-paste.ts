@@ -1,21 +1,23 @@
-import { useCallback, useState, type ClipboardEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type ClipboardEvent } from "react";
 
+import type { CategoryOption } from "../../../entities/household";
 import type { Purchase } from "../../../shared/api";
 import type { PurchaseDraftItem } from "../../../shared/lib";
 
 import {
+  isPurchaseItemTable,
   parsePastedPurchaseItems,
-  reviewedPurchaseItems,
-  type ParsedPurchaseItemPaste,
+  pasteCanAppend,
 } from "./parse-pasted-purchase-items";
 import { suggestedPurchaseItemCategory, type PurchaseItemsValue } from "./purchase-items";
 
-type PasteReview = { rawText: string; parsed: ParsedPurchaseItemPaste };
+type PasteSource = { text: string; excluded: ReadonlySet<number> };
 
 export function usePurchaseItemPaste({
   draft,
   effectiveCategoryId,
   categoryManuallySelected,
+  categories,
   history,
   isEnabledCategory,
   markDirty,
@@ -25,75 +27,77 @@ export function usePurchaseItemPaste({
   draft: PurchaseItemsValue;
   effectiveCategoryId: string;
   categoryManuallySelected: boolean;
+  categories: readonly CategoryOption[];
   history: Purchase[];
   isEnabledCategory: (id: string | null | undefined) => id is string;
   markDirty: () => void;
   recordUndo: (snapshot: { items: PurchaseDraftItem[] }) => void;
   replaceItems: (items: PurchaseDraftItem[]) => void;
 }) {
-  const [pasteReview, setPasteReview] = useState<PasteReview | null>(null);
+  const [source, setSource] = useState<PasteSource | null>(null);
+  const origin = useRef<HTMLInputElement>(null);
+  const parsed = useMemo(
+    () => source && parsePastedPurchaseItems(source.text, categories, source.excluded),
+    [source, categories],
+  );
+  const resolveCategory = useCallback(
+    ({ name, categoryId }: { name: string; categoryId?: string | null }) => {
+      if (categoryId !== undefined) return categoryId ?? "";
+      return categoryManuallySelected || draft.categoryId
+        ? effectiveCategoryId
+        : suggestedPurchaseItemCategory(name, "", false, history, isEnabledCategory);
+    },
+    [categoryManuallySelected, draft.categoryId, effectiveCategoryId, history, isEnabledCategory],
+  );
   const onPaste = useCallback((event: ClipboardEvent<HTMLInputElement>) => {
-    const text = event.clipboardData.getData("text");
-    const parsed = parsePastedPurchaseItems(text);
-    if (!parsed.structured) return;
+    const text = event.clipboardData.getData("text/plain");
+    if (!isPurchaseItemTable(text)) return;
     event.preventDefault();
-    setPasteReview({ rawText: text, parsed });
+    origin.current = event.currentTarget;
+    setSource({ text, excluded: new Set() });
   }, []);
-  const replaceRawText = useCallback((rawText: string) => {
-    setPasteReview({ rawText, parsed: parsePastedPurchaseItems(rawText) });
-  }, []);
-  const addPastedItems = useCallback(() => {
-    const itemsToAdd = pasteReview && reviewedPurchaseItems(pasteReview.parsed);
-    if (!itemsToAdd) return;
+  const onOpenChange = (open: boolean) => {
+    if (open) origin.current = null;
+    setSource(open ? { text: "", excluded: new Set() } : null);
+  };
+  const setText = (text: string) => setSource({ text, excluded: new Set() });
+  const setColumnExcluded = (column: number, excluded: boolean) => {
+    setSource((current) => {
+      if (!current) return null;
+      const next = new Set(current.excluded);
+      if (excluded) next.add(column);
+      else next.delete(column);
+      return { ...current, excluded: next };
+    });
+  };
+  const append = () => {
+    if (!parsed || !pasteCanAppend(parsed)) return;
     markDirty();
     recordUndo({ items: draft.items });
     replaceItems([
       ...draft.items,
-      ...itemsToAdd.map(({ name, amount }) => {
-        const categoryId =
-          categoryManuallySelected || draft.categoryId ? effectiveCategoryId : undefined;
-        return {
-          key: crypto.randomUUID(),
-          name,
-          amount,
-          categoryId:
-            categoryId ??
-            suggestedPurchaseItemCategory(name, "", false, history, isEnabledCategory),
-          allocations: [],
-        };
-      }),
+      ...parsed.items.map((item) => ({
+        key: crypto.randomUUID(),
+        name: item.name,
+        amount: item.amount,
+        categoryId: resolveCategory(item),
+        allocations: [],
+      })),
     ]);
-    setPasteReview(null);
-  }, [
-    pasteReview,
-    markDirty,
-    recordUndo,
-    draft.items,
-    draft.categoryId,
-    categoryManuallySelected,
-    effectiveCategoryId,
-    replaceItems,
-    history,
-    isEnabledCategory,
-  ]);
-  const updateInvalidRow = useCallback(
-    (index: number, field: "name" | "amount", nextValue: string) => {
-      setPasteReview((current) =>
-        current
-          ? {
-              ...current,
-              parsed: {
-                ...current.parsed,
-                invalidRows: current.parsed.invalidRows.map((item, itemIndex) =>
-                  itemIndex === index ? { ...item, [field]: nextValue } : item,
-                ),
-              },
-            }
-          : current,
-      );
-    },
-    [],
-  );
+    setSource(null);
+  };
 
-  return { pasteReview, setPasteReview, onPaste, addPastedItems, updateInvalidRow, replaceRawText };
+  return {
+    open: source !== null,
+    text: source?.text ?? "",
+    parsed,
+    finalFocus: () => origin.current ?? true,
+    categoryLabel: (row: { name: string; categoryId?: string | null }) =>
+      categories.find(({ id }) => id === resolveCategory(row))?.label,
+    onPaste,
+    onOpenChange,
+    setText,
+    setColumnExcluded,
+    append,
+  };
 }

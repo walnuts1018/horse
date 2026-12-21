@@ -6,6 +6,7 @@ import {
   AlertCircle,
   BookOpen,
   CloudUpload,
+  ChevronLeft,
   ChevronRight,
   ClipboardCheck,
   Ellipsis,
@@ -493,6 +494,8 @@ export function App() {
     </>
   );
 
+  const hasPurchaseHeader = page === "new" || page === "draft";
+
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -501,10 +504,29 @@ export function App() {
       {isMobileViewport !== true && (
         <aside className="sidebar desktop-sidebar">{sidebarContent}</aside>
       )}
-      <main className="main-area" id="main-content" ref={mainContentRef} tabIndex={-1}>
+      <main
+        className="main-area"
+        id="main-content"
+        ref={mainContentRef}
+        tabIndex={-1}
+        data-purchase-header={hasPurchaseHeader || undefined}
+      >
         <header className="topbar">
+          {hasPurchaseHeader && (
+            <button
+              className="icon-button topbar-purchase-back"
+              type="button"
+              aria-label="戻る"
+              onClick={onBackFromPurchase}
+            >
+              <ChevronLeft size={20} aria-hidden />
+            </button>
+          )}
           <div className="crumb">
-            <b>{pageTitle(page)}</b>
+            <b className={hasPurchaseHeader ? "topbar-purchase-desktop-title" : undefined}>
+              {pageTitle(page)}
+            </b>
+            {hasPurchaseHeader && <h1 className="topbar-purchase-title">{pageTitle(page)}</h1>}
           </div>
           <div className="topbar-actions">
             {syncLabel &&
