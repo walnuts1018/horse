@@ -179,6 +179,7 @@ details[open] > .settlement-disclosure-row > svg {
 
 .settlement-retries > li > div > span {
   display: block;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 0.8125rem;
 }
@@ -699,7 +700,6 @@ details[open] > .settlement-disclosure-row > svg {
   min-inline-size: 0;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
   gap: var(--space-2);
 }
 
@@ -716,9 +716,19 @@ details[open] > .settlement-disclosure-row > svg {
 }
 
 .settlement-activity-controls select {
-  flex: 1 1 8rem;
-  min-inline-size: 0;
+  flex: 1 0 9.5rem;
+  min-inline-size: min(100%, 9.5rem);
   max-inline-size: 100%;
+}
+
+.loan-panel + .settlement-activity {
+  margin-block-start: 1rem;
+}
+
+@media (width <= 26rem) {
+  .settlement-activity-controls {
+    flex-basis: 100%;
+  }
 }
 
 .settlement-activity-trailing {
