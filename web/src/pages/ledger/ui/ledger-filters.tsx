@@ -7,8 +7,9 @@ import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Household, Tag } from "../../../shared/api";
 
 import { categoryOptions } from "../../../entities/household";
-import { isOneOf } from "../../../shared/lib";
+import { formatYen, isOneOf } from "../../../shared/lib";
 import {
+  defaultLedgerFilters,
   getLedgerMonthPresetRange,
   parseLedgerAmount,
   parseLedgerSearch,
@@ -22,10 +23,26 @@ import { LedgerSearchInput } from "./ledger-search-input";
 import styles from "./ledger-search.module.css";
 
 export const ledgerViewTabs = ["purchases", "items"] as const;
+const originLabels = { AI: "AI入力", MANUAL: "手入力", UNKNOWN: "不明" } as const;
+const evidenceLabels = { true: "あり", false: "なし" } as const;
 const ledgerViewLabels = {
   purchases: "購入",
   items: "品目",
 } satisfies Record<LedgerSearch["viewMode"], string>;
+
+const advancedCount = (value: LedgerSearch) =>
+  [
+    value.sourceFilter,
+    value.originFilter,
+    value.pendingReasonFilter,
+    value.evidenceFilter,
+    value.tagFilter,
+  ].filter(Boolean).length;
+
+const displayMonth = (value: string) => {
+  const [year, month] = value.split("-");
+  return `${year}年${Number(month)}月`;
+};
 
 export function LedgerFilters({
   household,
@@ -104,6 +121,8 @@ export function LedgerFilters({
   });
 
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [customPeriodOpen, setCustomPeriodOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [filterEdits, setFilterEdits] = useState<Partial<LedgerSearch>>({});
   const rangeErrorId = useId();
   const filterCountId = useId();
@@ -134,19 +153,36 @@ export function LedgerFilters({
     { key: "lastMonth", label: "先月" },
     { key: "lastThreeMonths", label: "過去3か月" },
   ];
-  const activeMonthPreset = monthPresets.find(({ key }) => {
-    const range = getLedgerMonthPresetRange(key);
-    return draft.fromMonth === range.fromMonth && draft.toMonth === range.toMonth;
-  })?.key;
+  const monthPresetOf = (from: string, to: string) =>
+    monthPresets.find(({ key }) => {
+      const range = getLedgerMonthPresetRange(key);
+      return from === range.fromMonth && to === range.toMonth;
+    })?.key;
+  const activeMonthPreset = monthPresetOf(draft.fromMonth, draft.toMonth);
+  const hasCustomPeriod = Boolean((fromMonth || toMonth) && !monthPresetOf(fromMonth, toMonth));
+  const showPendingReasons =
+    draft.spendingScope !== "CONFIRMED" &&
+    (!draft.reviewStatusFilter || draft.reviewStatusFilter === "PENDING");
+  const draftAdvancedCount = advancedCount(draft);
   const activeFilters: { label: string; updates: Partial<LedgerSearch> }[] = [];
   const addActiveFilter = (label: string, updates: Partial<LedgerSearch>) =>
     activeFilters.push({ label, updates });
 
-  if (fromMonth && fromMonth === toMonth) {
-    addActiveFilter(`期間: ${fromMonth}`, { fromMonth: "", toMonth: "" });
-  } else {
-    if (fromMonth) addActiveFilter(`開始: ${fromMonth}`, { fromMonth: "" });
-    if (toMonth) addActiveFilter(`終了: ${toMonth}`, { toMonth: "" });
+  if (fromMonth || toMonth) {
+    const start = fromMonth ? displayMonth(fromMonth) : "";
+    const end = toMonth ? displayMonth(toMonth) : "";
+    const period =
+      fromMonth === toMonth
+        ? start
+        : start && end
+          ? `${start}〜${end}`
+          : start
+            ? `${start}以降`
+            : `${end}まで`;
+    addActiveFilter(`期間: ${period}`, {
+      fromMonth: "",
+      toMonth: "",
+    });
   }
   if (recordMode === "purchases") {
     if (merchantFilter !== undefined) {
@@ -175,7 +211,9 @@ export function LedgerFilters({
         allocationFilter: "",
       });
     }
-    if (sourceFilter) addActiveFilter(sourceLabels[sourceFilter], { sourceFilter: "" });
+    if (sourceFilter) {
+      addActiveFilter(`資料の種類: ${sourceLabels[sourceFilter]}`, { sourceFilter: "" });
+    }
     if (pendingReasonFilter)
       addActiveFilter(pendingReasonLabels[pendingReasonFilter], { pendingReasonFilter: "" });
     if (poolFilter) {
@@ -192,8 +230,7 @@ export function LedgerFilters({
       addActiveFilter(`タグ: ${tagName}`, { tagFilter: "" });
     }
     if (originFilter) {
-      const originName = { AI: "AI入力", MANUAL: "手入力", UNKNOWN: "不明" }[originFilter];
-      addActiveFilter(`入力元: ${originName}`, { originFilter: "" });
+      addActiveFilter(`入力方法: ${originLabels[originFilter]}`, { originFilter: "" });
     }
     if (spendingScope) {
       addActiveFilter(spendingScope === "CONFIRMED" ? "確定のみ" : "未確認を含む", {
@@ -209,17 +246,25 @@ export function LedgerFilters({
       addActiveFilter(`確認: ${statusName}`, { reviewStatusFilter: "" });
     }
     if (evidenceFilter) {
-      addActiveFilter(`原本: ${evidenceFilter === "true" ? "あり" : "なし"}`, {
+      addActiveFilter(`資料: ${evidenceLabels[evidenceFilter]}`, {
         evidenceFilter: "",
       });
     }
-    const adjustedAmount =
-      viewMode === "purchases" && amountBasis === "effective" ? "調整後の" : "";
-    if (minimumAmount) {
-      addActiveFilter(`${adjustedAmount}最低額: ${minimumAmount}円`, { minimumAmount: "" });
-    }
-    if (maximumAmount) {
-      addActiveFilter(`${adjustedAmount}最高額: ${maximumAmount}円`, { maximumAmount: "" });
+    if (minimumAmount || maximumAmount) {
+      const amountLabel =
+        viewMode === "items" ? "品目額" : amountBasis === "effective" ? "調整後の会計額" : "会計額";
+      const minimum = minimumAmount ? formatYen(Number(minimumAmount)) : "";
+      const maximum = maximumAmount ? formatYen(Number(maximumAmount)) : "";
+      const range =
+        minimum && maximum
+          ? `${minimum}〜${maximum}`
+          : minimum
+            ? `${minimum}以上`
+            : `${maximum}以下`;
+      addActiveFilter(`${amountLabel}: ${range}`, {
+        minimumAmount: "",
+        maximumAmount: "",
+      });
     }
   } else {
     if (observationStateFilter !== "UNMATCHED") {
@@ -227,14 +272,9 @@ export function LedgerFilters({
       addActiveFilter(`状態: ${stateName}`, { observationStateFilter: "UNMATCHED" });
     }
     if (observationSourceFilter) {
-      const sourceName = {
-        RECEIPT: "レシート",
-        ORDER: "注文",
-        EMAIL: "メール",
-        CARD: "カード",
-        BANK: "銀行",
-      }[observationSourceFilter];
-      addActiveFilter(`入力元: ${sourceName}`, { observationSourceFilter: "" });
+      addActiveFilter(`資料の種類: ${sourceLabels[observationSourceFilter]}`, {
+        observationSourceFilter: "",
+      });
     }
   }
 
@@ -262,7 +302,11 @@ export function LedgerFilters({
           <Dialog.Root
             open={filtersOpen}
             onOpenChange={(open) => {
-              if (open) setFilterEdits({});
+              if (open) {
+                setFilterEdits({});
+                setCustomPeriodOpen(hasCustomPeriod);
+                setAdvancedOpen(advancedCount(filters) > 0);
+              }
               setFiltersOpen(open);
             }}
           >
@@ -306,7 +350,7 @@ export function LedgerFilters({
                         ...filterEdits,
                         ...("minimumAmount" in filterEdits ? { minimumAmount: minYen } : {}),
                         ...("maximumAmount" in filterEdits ? { maximumAmount: maxYen } : {}),
-                        ...(draft.reviewStatusFilter && draft.reviewStatusFilter !== "PENDING"
+                        ...(!showPendingReasons && recordMode === "purchases"
                           ? { pendingReasonFilter: "" }
                           : {}),
                       });
@@ -323,37 +367,67 @@ export function LedgerFilters({
                             key={key}
                             type="button"
                             aria-pressed={activeMonthPreset === key}
-                            onClick={() => stageFilters(getLedgerMonthPresetRange(key))}
+                            onClick={() => {
+                              stageFilters(getLedgerMonthPresetRange(key));
+                              setCustomPeriodOpen(false);
+                            }}
                           >
                             {label}
                           </button>
                         ))}
+                        {(draft.fromMonth || draft.toMonth) && (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => stageFilters({ fromMonth: "", toMonth: "" })}
+                          >
+                            期間指定なし
+                          </button>
+                        )}
                       </fieldset>
-                      <label className={styles.field}>
-                        <span>開始</span>
-                        <input
-                          aria-label="開始月"
-                          type="month"
-                          value={draft.fromMonth}
-                          onChange={(event) => stageFilters({ fromMonth: event.target.value })}
-                        />
-                      </label>
-                      <label className={styles.field}>
-                        <span>終了</span>
-                        <input
-                          aria-label="終了月"
-                          type="month"
-                          value={draft.toMonth}
-                          aria-invalid={invalidMonths}
-                          aria-describedby={invalidMonths ? rangeErrorId : undefined}
-                          onChange={(event) => stageFilters({ toMonth: event.target.value })}
-                        />
-                      </label>
+                      <details
+                        className={styles.filterDetails}
+                        open={customPeriodOpen}
+                        onToggle={(event) => setCustomPeriodOpen(event.currentTarget.open)}
+                      >
+                        <summary>開始月と終了月を指定</summary>
+                        <div className={styles.monthFields}>
+                          <label className={styles.field}>
+                            <span>開始月</span>
+                            <input
+                              type="month"
+                              value={draft.fromMonth}
+                              onChange={(event) => stageFilters({ fromMonth: event.target.value })}
+                            />
+                          </label>
+                          <label className={styles.field}>
+                            <span>終了月</span>
+                            <input
+                              type="month"
+                              value={draft.toMonth}
+                              aria-invalid={invalidMonths}
+                              aria-describedby={invalidMonths ? rangeErrorId : undefined}
+                              onChange={(event) => stageFilters({ toMonth: event.target.value })}
+                            />
+                          </label>
+                        </div>
+                      </details>
                     </div>
 
                     <div className={styles.filters}>
                       {recordMode === "purchases" ? (
                         <>
+                          {draft.merchantFilter !== undefined && (
+                            <button
+                              className={styles.filterChip}
+                              type="button"
+                              aria-label={`店舗: ${draft.merchantFilter || "店舗未入力"}を解除`}
+                              onClick={() => stageFilters({ merchantFilter: undefined })}
+                            >
+                              店舗: {draft.merchantFilter || "店舗未入力"}
+                              <X size={14} aria-hidden="true" />
+                            </button>
+                          )}
                           <label className={styles.field}>
                             <span>確認状態</span>
                             <select
@@ -374,6 +448,9 @@ export function LedgerFilters({
                                         ? "CONFIRMED"
                                         : "INCLUDING_PENDING",
                                     reviewStatusFilter: "",
+                                    ...(status === "scope:CONFIRMED"
+                                      ? { pendingReasonFilter: "" }
+                                      : {}),
                                     purchaseId: "",
                                   });
                                 } else if (
@@ -383,6 +460,9 @@ export function LedgerFilters({
                                   stageFilters({
                                     reviewStatusFilter: status,
                                     spendingScope: "",
+                                    ...(status && status !== "PENDING"
+                                      ? { pendingReasonFilter: "" }
+                                      : {}),
                                     purchaseId: "",
                                   });
                                 }
@@ -451,111 +531,11 @@ export function LedgerFilters({
                               ))}
                             </select>
                           </label>
-                          <label className={styles.field}>
-                            <span>情報源</span>
-                            <select
-                              value={draft.sourceFilter}
-                              onChange={(event) =>
-                                stageFilters({
-                                  sourceFilter: parseLedgerSearch({
-                                    sourceFilter: event.target.value,
-                                  }).sourceFilter,
-                                })
-                              }
-                            >
-                              <option value="">すべて</option>
-                              {Object.entries(sourceLabels).map(([key, label]) => (
-                                <option key={key} value={key}>
-                                  {label}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          {(!draft.reviewStatusFilter ||
-                            draft.reviewStatusFilter === "PENDING") && (
-                            <label className={styles.field}>
-                              <span>未確認理由</span>
-                              <select
-                                value={draft.pendingReasonFilter}
-                                onChange={(event) =>
-                                  stageFilters({
-                                    pendingReasonFilter: parseLedgerSearch({
-                                      pendingReasonFilter: event.target.value,
-                                    }).pendingReasonFilter,
-                                  })
-                                }
-                              >
-                                <option value="">指定なし</option>
-                                {Object.entries(pendingReasonLabels).map(([key, label]) => (
-                                  <option key={key} value={key}>
-                                    {label}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                          )}
-                          {(selectableTags.length > 0 || draft.tagFilter) && (
-                            <label className={styles.field}>
-                              <span>タグ</span>
-                              <select
-                                value={draft.tagFilter}
-                                onChange={(event) =>
-                                  stageFilters({ tagFilter: event.target.value })
-                                }
-                              >
-                                <option value="">すべて</option>
-                                {selectableTags.map((tag) => (
-                                  <option key={tag.id} value={tag.id}>
-                                    {tag.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                          )}
-                          <label className={styles.field}>
-                            <span>入力元</span>
-                            <select
-                              value={draft.originFilter}
-                              onChange={(event) =>
-                                stageFilters({
-                                  originFilter: isOneOf(event.target.value, [
-                                    "AI",
-                                    "MANUAL",
-                                    "UNKNOWN",
-                                  ])
-                                    ? event.target.value
-                                    : "",
-                                })
-                              }
-                            >
-                              <option value="">すべて</option>
-                              <option value="AI">AI入力</option>
-                              <option value="MANUAL">手入力</option>
-                              <option value="UNKNOWN">不明</option>
-                            </select>
-                          </label>
-                          <label className={styles.field}>
-                            <span>原本</span>
-                            <select
-                              value={draft.evidenceFilter}
-                              onChange={(event) =>
-                                stageFilters({
-                                  evidenceFilter: isOneOf(event.target.value, ["true", "false"])
-                                    ? event.target.value
-                                    : "",
-                                })
-                              }
-                            >
-                              <option value="">すべて</option>
-                              <option value="true">あり</option>
-                              <option value="false">なし</option>
-                            </select>
-                          </label>
                           <fieldset className={styles.amountRange}>
                             <legend>{viewMode === "items" ? "品目額" : "会計額"}</legend>
                             {viewMode === "purchases" && (
                               <label className={`${styles.field} ${styles.amountBasis}`}>
-                                <span>基準</span>
+                                <span>会計額の基準</span>
                                 <select
                                   value={draft.amountBasis ?? ""}
                                   onChange={(event) =>
@@ -607,6 +587,116 @@ export function LedgerFilters({
                               />
                             </label>
                           </fieldset>
+                          <details
+                            className={styles.filterDetails}
+                            open={advancedOpen}
+                            onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+                          >
+                            <summary>
+                              その他の条件{draftAdvancedCount > 0 && ` (${draftAdvancedCount})`}
+                            </summary>
+                            <div className={styles.filters}>
+                              <label className={styles.field}>
+                                <span>資料の種類</span>
+                                <select
+                                  value={draft.sourceFilter}
+                                  onChange={(event) =>
+                                    stageFilters({
+                                      sourceFilter: parseLedgerSearch({
+                                        sourceFilter: event.target.value,
+                                      }).sourceFilter,
+                                    })
+                                  }
+                                >
+                                  <option value="">すべて</option>
+                                  {Object.entries(sourceLabels).map(([key, label]) => (
+                                    <option key={key} value={key}>
+                                      {label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              {showPendingReasons && (
+                                <label className={styles.field}>
+                                  <span>未確認理由</span>
+                                  <select
+                                    value={draft.pendingReasonFilter}
+                                    onChange={(event) =>
+                                      stageFilters({
+                                        pendingReasonFilter: parseLedgerSearch({
+                                          pendingReasonFilter: event.target.value,
+                                        }).pendingReasonFilter,
+                                      })
+                                    }
+                                  >
+                                    <option value="">指定なし</option>
+                                    {Object.entries(pendingReasonLabels).map(([key, label]) => (
+                                      <option key={key} value={key}>
+                                        {label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              )}
+                              {(selectableTags.length > 0 || draft.tagFilter) && (
+                                <label className={styles.field}>
+                                  <span>タグ</span>
+                                  <select
+                                    value={draft.tagFilter}
+                                    onChange={(event) =>
+                                      stageFilters({ tagFilter: event.target.value })
+                                    }
+                                  >
+                                    <option value="">すべて</option>
+                                    {selectableTags.map((tag) => (
+                                      <option key={tag.id} value={tag.id}>
+                                        {tag.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              )}
+                              <label className={styles.field}>
+                                <span>入力方法</span>
+                                <select
+                                  value={draft.originFilter}
+                                  onChange={(event) =>
+                                    stageFilters({
+                                      originFilter: isOneOf(event.target.value, [
+                                        "AI",
+                                        "MANUAL",
+                                        "UNKNOWN",
+                                      ])
+                                        ? event.target.value
+                                        : "",
+                                    })
+                                  }
+                                >
+                                  <option value="">すべて</option>
+                                  <option value="AI">AI入力</option>
+                                  <option value="MANUAL">手入力</option>
+                                  <option value="UNKNOWN">不明</option>
+                                </select>
+                              </label>
+                              <label className={styles.field}>
+                                <span>資料の有無</span>
+                                <select
+                                  value={draft.evidenceFilter}
+                                  onChange={(event) =>
+                                    stageFilters({
+                                      evidenceFilter: isOneOf(event.target.value, ["true", "false"])
+                                        ? event.target.value
+                                        : "",
+                                    })
+                                  }
+                                >
+                                  <option value="">すべて</option>
+                                  <option value="true">あり</option>
+                                  <option value="false">なし</option>
+                                </select>
+                              </label>
+                            </div>
+                          </details>
                         </>
                       ) : (
                         <>
@@ -631,7 +721,7 @@ export function LedgerFilters({
                             </select>
                           </label>
                           <label className={styles.field}>
-                            <span>入力元</span>
+                            <span>資料の種類</span>
                             <select
                               value={draft.observationSourceFilter}
                               onChange={(event) =>
@@ -649,11 +739,11 @@ export function LedgerFilters({
                               }
                             >
                               <option value="">すべて</option>
-                              <option value="RECEIPT">レシート</option>
-                              <option value="ORDER">注文</option>
-                              <option value="EMAIL">メール</option>
-                              <option value="CARD">カード</option>
-                              <option value="BANK">銀行</option>
+                              {Object.entries(sourceLabels).map(([kind, label]) => (
+                                <option key={kind} value={kind}>
+                                  {label}
+                                </option>
+                              ))}
                             </select>
                           </label>
                         </>
@@ -662,13 +752,28 @@ export function LedgerFilters({
                   </div>
                   <div className={styles.filterActions}>
                     {rangeError && <output id={rangeErrorId}>{rangeError}</output>}
-                    <button
-                      className="button button-primary"
-                      type="submit"
-                      disabled={Boolean(rangeError)}
-                    >
-                      適用
-                    </button>
+                    <div className={styles.filterButtons}>
+                      {(activeFilters.length > 0 || Object.keys(filterEdits).length > 0) && (
+                        <button
+                          className="text-button"
+                          type="button"
+                          onClick={() => {
+                            setFilterEdits({ ...defaultLedgerFilters, search: filters.search });
+                            setCustomPeriodOpen(false);
+                            setAdvancedOpen(false);
+                          }}
+                        >
+                          条件をリセット
+                        </button>
+                      )}
+                      <button
+                        className="button button-primary"
+                        type="submit"
+                        disabled={Boolean(rangeError)}
+                      >
+                        適用
+                      </button>
+                    </div>
                   </div>
                 </form>
               </Dialog.Popup>
@@ -701,9 +806,11 @@ export function LedgerFilters({
               <X size={14} aria-hidden="true" />
             </button>
           ))}
-          <button className="text-button" type="button" onClick={onClearFilters}>
-            条件をすべて解除
-          </button>
+          {(activeFilters.length > 1 || search) && (
+            <button className="text-button" type="button" onClick={onClearFilters}>
+              すべて解除
+            </button>
+          )}
         </fieldset>
       )}
     </>

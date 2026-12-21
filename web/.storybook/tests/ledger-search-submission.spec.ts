@@ -51,7 +51,7 @@ test("店舗別の条件で0件になっても一覧からすべての条件を�
   const filterButton = page.getByRole("button", { name: "絞り込み", exact: true });
   await expect(filterButton).toBeFocused();
   await filterButton.click();
-  await expect(page.getByRole("combobox", { name: "基準", exact: true })).toHaveValue("");
+  await expect(page.getByRole("combobox", { name: "会計額の基準", exact: true })).toHaveValue("");
 });
 
 test("月を一つの条件として解除し、残りの条件へキーボードフォーカスを渡す", async ({ page }) => {
@@ -66,7 +66,7 @@ test("月を一つの条件として解除し、残りの条件へキーボー�
   await expect(trigger).toHaveAccessibleDescription("3件の絞り込みを適用中");
   const period = page.getByRole("button", { name: /^期間:/ });
   const category = page.getByRole("button", { name: /^カテゴリ:/ });
-  const minimum = page.getByRole("button", { name: "最低額: 1280円を解除" });
+  const minimum = page.getByRole("button", { name: "会計額: ￥1,280以上を解除" });
   await expect(period).toHaveCount(1);
   await period.press("Enter");
   await expect(category).toBeFocused();

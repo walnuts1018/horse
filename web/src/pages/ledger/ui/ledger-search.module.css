@@ -240,10 +240,8 @@ div.filterDialog {
 }
 
 .filterActions {
-  display: flex;
+  display: grid;
   flex: none;
-  flex-direction: column;
-  align-items: end;
   gap: 8px;
   padding-block: 12px;
   border-block-start: 1px solid var(--line);
@@ -256,8 +254,43 @@ div.filterDialog {
   font-size: 13px;
 }
 
-.filterActions button {
+.filterButtons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.filterButtons button {
   min-block-size: 44px;
+}
+
+.filterDetails {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+
+.filterDetails summary {
+  display: list-item;
+  align-content: center;
+  min-block-size: 44px;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+
+.filterDetails summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.filterDetails[open] summary {
+  margin-block-end: 8px;
+}
+
+.monthFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+  gap: 8px;
 }
 
 .field {
@@ -356,11 +389,21 @@ div.filterDialog {
   }
 
   .filterActions {
-    align-items: stretch;
     padding-block-end: calc(12px + var(--safe-bottom));
+  }
+
+  .filterButtons > button[type="submit"] {
+    flex: 1;
   }
 
   :is(.toolbar, .activeFilters) :is(button, input, select) {
     scroll-margin-block: 12px calc(76px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (width <= 360px) {
+  .monthPresets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
