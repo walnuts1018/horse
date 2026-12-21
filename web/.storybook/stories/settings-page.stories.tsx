@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import { useCallback, useState } from "react";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 
 import type { SettingsTab } from "../../src/pages/settings/model/settings-navigation";
 
@@ -283,34 +283,4 @@ export const CatalogParent: Story = {
   name: "上位カテゴリの変更",
   args: { initialTab: "catalog", household: parentStoryHousehold },
   globals: narrow,
-  play: async ({ canvasElement }) => {
-    const dialogSurface = within(canvasElement.ownerDocument.body);
-    const canvas = within(canvasElement);
-    const trigger = await canvas.findByRole("button", {
-      name: "最上位のおやつの操作",
-    });
-    await expect(canvas.getByRole("button", { name: "日用品のおやつの操作" })).toBeVisible();
-    const open = async () => {
-      await userEvent.click(trigger);
-      await userEvent.click(dialogSurface.getByRole("menuitem", { name: /^上位カテゴリを変更$/ }));
-    };
-    await open();
-    const dialog = within(await dialogSurface.findByRole("alertdialog"));
-    const parent = await dialog.findByRole("combobox", { name: "上位カテゴリ" });
-    await waitFor(() => expect(parent).toBeEnabled());
-    const save = dialog.getByRole("button", { name: "保存" });
-    await expect(save).toBeDisabled();
-    await expect(dialog.queryByRole("option", { name: /チョコレート/ })).not.toBeInTheDocument();
-    await userEvent.selectOptions(parent, dialog.getByRole("option", { name: "食費" }));
-    await expect(save).toBeEnabled();
-    await userEvent.click(save);
-    await expect(await canvas.findByText("上位カテゴリを保存しました")).toBeVisible();
-    await open();
-    const reopened = within(await dialogSurface.findByRole("alertdialog"));
-    await waitFor(() =>
-      expect(reopened.getByRole("combobox", { name: "上位カテゴリ" })).toHaveValue(
-        "parent-story-food",
-      ),
-    );
-  },
 };

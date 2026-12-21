@@ -1,31 +1,55 @@
 import { expect, test } from "@playwright/test";
 
-test("店舗の別表記を登録し、解除できる", async ({ page }) => {
+test("店舗の別表記を登録・編集し、確認して解除できる", async ({ page }) => {
   const entry = { alias_name: "Ｍ北店", display_name: "スーパー北口" };
+  const updated = { ...entry, display_name: "北口スーパー" };
   const changes: unknown[] = [];
+  let saved: (typeof entry)[] = [];
   await page.route("**/purchases/merchant-aliases/*", async (route) => {
-    if (route.request().method() === "GET") {
-      await route.fulfill({ json: { aliases: [] } });
-      return;
+    if (route.request().method() !== "GET") {
+      changes.push(route.request().postDataJSON());
+      saved = changes.length === 1 ? [entry] : changes.length === 2 ? [updated] : [];
     }
-    const change = route.request().postDataJSON();
-    changes.push(change);
-    await route.fulfill({ json: { aliases: changes.length === 1 ? [entry] : [] } });
+    await route.fulfill({ json: { aliases: saved } });
   });
   await page.goto(
     "/iframe.html?id=" + encodeURIComponent("画面-設定--members") + "&viewMode=story",
   );
   await page.getByRole("tab", { name: "店舗" }).click();
-  await page.getByRole("textbox", { name: "別表記" }).fill(entry.alias_name);
-  await page.getByRole("textbox", { name: "集計名" }).fill(entry.display_name);
   await page.getByRole("button", { name: "追加", exact: true }).click();
+  const create = page.getByRole("dialog", { name: "店舗の別表記を追加" });
+  await create.getByRole("textbox", { name: "別表記" }).fill(entry.alias_name);
+  await create.getByRole("textbox", { name: "集計名" }).fill(entry.display_name);
+  await create.getByRole("button", { name: "追加", exact: true }).click();
+
   const aliases = page.getByRole("list", { name: "登録済みの別表記" });
+  const editAlias = aliases.getByRole("button", { name: entry.alias_name + "の集計名を編集" });
   await expect(aliases).toContainText(entry.display_name);
-  await aliases.getByRole("button", { name: entry.alias_name + "の登録を解除" }).click();
+  await editAlias.click();
+  const edit = page.getByRole("dialog", { name: "店舗の別表記を編集" });
+  const displayName = edit.getByRole("textbox", { name: "集計名" });
+  await expect(displayName).toHaveValue(entry.display_name);
+  await expect(edit.getByRole("button", { name: "変更なし" })).toBeDisabled();
+  await displayName.fill(updated.display_name);
+  await edit.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(aliases).toContainText(updated.display_name);
+
+  await editAlias.click();
+  const remove = edit.getByRole("button", { name: "登録を解除", exact: true });
+  const confirm = page.getByRole("alertdialog", { name: "店舗の別表記を解除しますか？" });
+  await remove.click();
+  await expect(confirm).toContainText(entry.alias_name);
+  await confirm.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await expect(edit).toBeVisible();
+  expect(changes).toHaveLength(2);
+
+  await remove.click();
+  await confirm.getByRole("button", { name: "解除する", exact: true }).click();
   await expect(aliases).toHaveCount(0);
   expect(changes).toEqual([
     { action: "save", ...entry },
-    { action: "remove", alias_name: entry.alias_name, expected_display_name: entry.display_name },
+    { action: "save", ...updated, expected_display_name: entry.display_name },
+    { action: "remove", alias_name: entry.alias_name, expected_display_name: updated.display_name },
   ]);
 });
 
