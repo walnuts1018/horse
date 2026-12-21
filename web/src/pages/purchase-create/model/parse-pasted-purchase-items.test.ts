@@ -7,9 +7,9 @@ import {
 } from "./parse-pasted-purchase-items";
 
 const categories = [
-  { id: "groceries", name: "食費", label: "食費" },
-  { id: "home-other", name: "その他", label: "住居のその他" },
-  { id: "transport-other", name: "その他", label: "交通のその他" },
+  { id: "groceries", name: "食費" },
+  { id: "home-other", name: "その他（住居）" },
+  { id: "transport-other", name: "その他（交通）" },
 ];
 
 describe("品目の貼り付け", () => {
@@ -80,7 +80,7 @@ describe("品目の貼り付け", () => {
       ],
     });
     const fixed = parsePastedPurchaseItems(
-      text.replace("その他\t不明", "交通のその他\t128").replace("不明カテゴリ", "未分類"),
+      text.replace("その他\t不明", "その他（交通）\t128").replace("不明カテゴリ", "未分類"),
       categories,
     );
     expect(pasteCanAppend(fixed)).toBe(true);

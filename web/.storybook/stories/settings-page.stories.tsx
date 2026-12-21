@@ -9,7 +9,13 @@ import { SettingsHouseholdSwitcher, SettingsPage } from "../../src/pages/setting
 import { householdMemberId, type Household } from "../../src/shared/api";
 import { isRecord } from "../../src/shared/lib";
 import { Notice, type NoticeKind } from "../../src/shared/ui";
-import { mockStoryApi, storyHousehold, storyViewerId, StorySurface } from "./fixtures";
+import {
+  mockStoryApi,
+  storyFoodCategoryId,
+  storyHousehold,
+  storyViewerId,
+  StorySurface,
+} from "./fixtures";
 
 const graphQL = {
   MemberAllocationDefaultsQuery: () => ({
@@ -76,64 +82,64 @@ const graphQL = {
   }),
 };
 
-const parentStoryHousehold = {
-  ...storyHousehold,
-  categories: [
-    { id: "parent-story-food", name: "食費", archived: false },
-    { id: "parent-story-snacks", name: "おやつ", archived: false },
-    { id: "parent-story-sundries", name: "日用品", archived: false },
-    {
-      id: "parent-story-other-snacks",
-      name: "おやつ",
-      parentId: "parent-story-sundries",
-      archived: false,
-    },
-    {
-      id: "parent-story-chocolate",
-      name: "チョコレート",
-      parentId: "parent-story-snacks",
-      archived: false,
-    },
-  ],
-} satisfies Household;
+let fixtureCategories = storyHousehold.categories;
 
 function setupSettings() {
   let scheduled = true;
-  let parent: string | null = null;
-  let revision = 1;
-  const categoryId = "parent-story-snacks";
+  let color: number | null = 0;
+  fixtureCategories = storyHousehold.categories;
   return mockStoryApi({
     graphql: {
       ...graphQL,
-      CategoryParentEditQuery: () => ({
-        categoryParentEdit: { categoryId, parentId: parent, revision },
-      }),
-      UpdateCategoryParentMutation: ({ input }: Record<string, unknown>) => {
-        if (
-          !isRecord(input) ||
-          input.categoryId !== categoryId ||
-          input.expectedRevision !== revision ||
-          input.parentId !== "parent-story-food"
-        ) {
+      CreateCategoryMutation: ({ input }) => {
+        if (!isRecord(input) || typeof input.name !== "string" || "parentId" in input) {
           return {
-            updateCategoryParent: {
-              __typename: "UpdateCategoryParentUserError",
-              code: "CONFLICT",
-              message: "カテゴリが更新されました",
+            createCategory: {
+              __typename: "CreateCategoryUserError",
+              code: "BAD_INPUT",
+              message: "カテゴリ名を確認してください。",
             },
           };
         }
-        parent = input.parentId;
-        revision += 1;
-        return {
-          updateCategoryParent: {
-            __typename: "UpdateCategoryParentSuccess",
-            result: { categoryId, parentId: parent, revision },
-          },
-        };
+        const id = "new-category";
+        fixtureCategories = [...fixtureCategories, { id, name: input.name, archived: false }];
+        return { createCategory: { __typename: "CreateCategorySuccess", result: { id } } };
+      },
+      DeleteCategoryMutation: ({ input }) => {
+        if (!isRecord(input) || input.categoryId !== "new-category") {
+          return {
+            deleteCategory: {
+              __typename: "DeleteCategoryUserError",
+              code: "CONFLICT",
+              message: "会計で使用中です。削除する代わりに非表示にできます。",
+            },
+          };
+        }
+        fixtureCategories = fixtureCategories.filter(({ id }) => id !== input.categoryId);
+        return { deleteCategory: { __typename: "DeleteCategorySuccess" } };
       },
     },
     http: (request) => {
+      if (new URL(request.url).pathname.startsWith("/purchases/category-colors/")) {
+        const row = () => ({
+          category_id: storyFoodCategoryId,
+          chart_color: color !== null && color <= 5 ? color : null,
+          chart_color_index: color,
+        });
+        if (request.method === "GET") return Response.json({ colors: [row()] });
+        return request.json().then((input: unknown) => {
+          if (
+            !isRecord(input) ||
+            input.category_id !== storyFoodCategoryId ||
+            !(typeof input.chart_color === "number" || input.chart_color === null)
+          ) {
+            return new Response(null, { status: 400 });
+          }
+          color = input.chart_color;
+          return Response.json(row());
+        });
+      }
+
       if (!new URL(request.url).pathname.startsWith("/purchases/member-allocation-schedule/")) {
         return undefined;
       }
@@ -167,8 +173,9 @@ function SettingsStory({
   viewerId?: string;
 }) {
   const [tab, setTab] = useState(initialTab);
+  const [categories, setCategories] = useState(household.categories);
   const households = [
-    household,
+    { ...household, categories },
     { ...household, id: "story-other-household", name: "もう一冊の家計簿" },
   ];
   const [activeHouseholdId, setActiveHouseholdId] = useState(household.id);
@@ -193,7 +200,7 @@ function SettingsStory({
         }
         viewerId={viewerId}
         onLeave={() => {}}
-        onRefresh={async () => {}}
+        onRefresh={async () => setCategories(fixtureCategories)}
         onNotice={onNotice}
         onUnsavedChanges={() => {}}
         activeTab={tab}
@@ -277,10 +284,4 @@ export const DeleteConfirmation: Story = {
     );
     await expect(within(dialog).getByRole("link", { name: "添付ファイルを確認" })).toBeVisible();
   },
-};
-
-export const CatalogParent: Story = {
-  name: "上位カテゴリの変更",
-  args: { initialTab: "catalog", household: parentStoryHousehold },
-  globals: narrow,
 };

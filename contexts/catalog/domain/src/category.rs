@@ -1,5 +1,3 @@
-use std::collections::{HashMap, HashSet};
-
 use uuid::Uuid;
 
 pub use crate::actor_id::ActorId;
@@ -8,7 +6,6 @@ pub use crate::actor_id::ActorId;
 pub struct CategoryView {
     pub id: CategoryId,
     pub household_id: HouseholdId,
-    pub parent_id: Option<CategoryId>,
     pub name: CategoryName,
     pub status: CategoryStatus,
 }
@@ -17,7 +14,6 @@ pub struct CategoryView {
 pub struct LoadedCategory {
     pub id: CategoryId,
     pub household_id: HouseholdId,
-    pub parent_id: Option<CategoryId>,
     pub name: CategoryName,
     pub status: CategoryStatus,
 }
@@ -47,7 +43,6 @@ impl LoadedCategory {
         CategoryView {
             id: self.id,
             household_id: self.household_id,
-            parent_id: self.parent_id,
             name: self.name,
             status: self.status,
         }
@@ -98,22 +93,14 @@ impl CategoryView {
     pub fn new(
         id: impl Into<String>,
         household_id: impl Into<String>,
-        parent_id: Option<String>,
         name: impl Into<String>,
         archived: bool,
     ) -> Result<Self, CategoryError> {
         let id = CategoryId::new(id).map_err(|_| CategoryError::InvalidCategoryId)?;
-        let parent_id = parent_id
-            .map(CategoryId::new)
-            .transpose()
-            .map_err(|_| CategoryError::InvalidParentId)?;
-        validate_parent(&id, parent_id.as_ref())?;
-
         Ok(Self {
             id,
             household_id: HouseholdId::new(household_id)
                 .map_err(|_| CategoryError::InvalidHouseholdId)?,
-            parent_id,
             name: CategoryName::new(name).map_err(|_| CategoryError::InvalidName)?,
             status: CategoryStatus::from_archived(archived),
         })
@@ -146,7 +133,6 @@ pub struct CreateCategoryCommand {
     pub actor_id: ActorId,
     pub household_id: HouseholdId,
     pub category_id: CategoryId,
-    pub parent_id: Option<CategoryId>,
     pub name: String,
 }
 
@@ -155,7 +141,6 @@ pub struct CreateCategoryDecision {
     pub actor_id: ActorId,
     pub household_id: HouseholdId,
     pub category_id: CategoryId,
-    pub parent_id: Option<CategoryId>,
     pub name: CategoryName,
     pub event: CategoryEvent,
 }
@@ -164,7 +149,6 @@ pub struct CreateCategoryDecision {
 pub enum CategoryEvent {
     Created { category_id: CategoryId },
     NameUpdated { category_id: CategoryId },
-    ParentUpdated { category_id: CategoryId },
     Archived { category_id: CategoryId },
     Unarchived { category_id: CategoryId },
 }
@@ -174,7 +158,6 @@ impl CategoryEvent {
         match self {
             Self::Created { category_id }
             | Self::NameUpdated { category_id }
-            | Self::ParentUpdated { category_id }
             | Self::Archived { category_id }
             | Self::Unarchived { category_id } => category_id,
         }
@@ -216,45 +199,7 @@ pub enum CategoryError {
     InvalidActorId,
     InvalidHouseholdId,
     InvalidCategoryId,
-    InvalidParentId,
-    ParentNotFound,
-    ArchivedParent,
-    ParentCycle,
     InvalidName,
-}
-
-fn validate_parent(
-    category_id: &CategoryId,
-    parent_id: Option<&CategoryId>,
-) -> Result<(), CategoryError> {
-    if parent_id == Some(category_id) {
-        return Err(CategoryError::InvalidParentId);
-    }
-    Ok(())
-}
-
-pub fn validate_parent_hierarchy(
-    moving_category: Option<Uuid>,
-    parent: Uuid,
-    hierarchy: impl IntoIterator<Item = (Uuid, Option<Uuid>, bool)>,
-) -> Result<(), CategoryError> {
-    let hierarchy: HashMap<_, _> = hierarchy
-        .into_iter()
-        .map(|(id, parent, archived)| (id, (parent, archived)))
-        .collect();
-    let mut visited = HashSet::new();
-    let mut candidate = Some(parent);
-    while let Some(id) = candidate {
-        if moving_category == Some(id) || !visited.insert(id) {
-            return Err(CategoryError::ParentCycle);
-        }
-        let (parent, archived) = hierarchy.get(&id).ok_or(CategoryError::ParentNotFound)?;
-        if *archived {
-            return Err(CategoryError::ArchivedParent);
-        }
-        candidate = *parent;
-    }
-    Ok(())
 }
 
 pub fn decide_create_category(
@@ -263,8 +208,6 @@ pub fn decide_create_category(
     let actor_id = command.actor_id;
     let household_id = command.household_id;
     let category_id = command.category_id;
-    let parent_id = command.parent_id;
-    validate_parent(&category_id, parent_id.as_ref())?;
     let name = CategoryName::new(command.name).map_err(|_| CategoryError::InvalidName)?;
     let event = CategoryEvent::Created {
         category_id: category_id.clone(),
@@ -273,7 +216,6 @@ pub fn decide_create_category(
         actor_id,
         household_id,
         category_id,
-        parent_id,
         name,
         event,
     })

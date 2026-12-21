@@ -1,6 +1,6 @@
 type Category implements Node & AllocationRuleTarget {
   id: ID!
   name: String!
-  parentId: ID
+  parentId: ID @deprecated(reason: "Categories are flat. This field always returns null.")
   archived: Boolean!
 }

@@ -4,10 +4,11 @@ import { Dialog } from "@base-ui/react/dialog";
 import { SlidersHorizontal, X } from "lucide-react";
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 
-import type { Household, Tag } from "../../../shared/api";
+import type { CategoryColors, Household, Tag } from "../../../shared/api";
 
 import { categoryOptions } from "../../../entities/household";
 import { formatYen, isOneOf } from "../../../shared/lib";
+import { CategoryColorLabel } from "../../../shared/ui";
 import {
   defaultLedgerFilters,
   getLedgerMonthPresetRange,
@@ -48,6 +49,7 @@ const displayMonth = (value: string) => {
 
 export function LedgerFilters({
   household,
+  categoryColors,
   filters,
   tags,
   onFiltersChange,
@@ -56,6 +58,7 @@ export function LedgerFilters({
   disclosureButton,
 }: {
   household: Household;
+  categoryColors?: CategoryColors;
   filters: LedgerSearch;
   tags: Tag[];
   onFiltersChange: (updates: Partial<LedgerSearch>) => void;
@@ -171,9 +174,10 @@ export function LedgerFilters({
     draft.spendingScope !== "CONFIRMED" &&
     (!draft.reviewStatusFilter || draft.reviewStatusFilter === "PENDING");
   const draftAdvancedCount = advancedCount(draft);
-  const activeFilters: { label: string; updates: Partial<LedgerSearch> }[] = [];
-  const addActiveFilter = (label: string, updates: Partial<LedgerSearch>) =>
-    activeFilters.push({ label, updates });
+  const activeFilters: { label: string; updates: Partial<LedgerSearch>; categoryId?: string }[] =
+    [];
+  const addActiveFilter = (label: string, updates: Partial<LedgerSearch>, categoryId?: string) =>
+    activeFilters.push({ label, updates, categoryId });
 
   if (fromMonth || toMonth) {
     const start = fromMonth ? displayMonth(fromMonth) : "";
@@ -200,7 +204,11 @@ export function LedgerFilters({
         categoryFilter === "__uncategorized"
           ? "未分類"
           : (categories.find((category) => category.id === categoryFilter)?.label ?? "カテゴリ");
-      addActiveFilter(`カテゴリ: ${categoryName}`, { categoryFilter: "" });
+      addActiveFilter(
+        `カテゴリ: ${categoryName}`,
+        { categoryFilter: "" },
+        categoryFilter === "__uncategorized" ? undefined : categoryFilter,
+      );
     }
     const memberName = (id: string) =>
       household.members.find((member) => member.id === id)?.displayName;
@@ -811,7 +819,7 @@ export function LedgerFilters({
       </div>
       {activeFilters.length > 0 && (
         <fieldset ref={chipGroup} className={styles.activeFilters} aria-label="適用中の条件">
-          {activeFilters.map(({ label, updates }) => (
+          {activeFilters.map(({ label, updates, categoryId }) => (
             <button
               key={label}
               className={styles.filterChip}
@@ -830,7 +838,7 @@ export function LedgerFilters({
                 onFiltersChange(updates);
               }}
             >
-              {label}
+              <CategoryColorLabel label={label} categoryId={categoryId} colors={categoryColors} />
               <X size={14} aria-hidden="true" />
             </button>
           ))}

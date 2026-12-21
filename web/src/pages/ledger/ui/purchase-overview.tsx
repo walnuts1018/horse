@@ -50,7 +50,6 @@ export function PurchaseOverview({
       className="purchase-overview"
       data-selecting={selecting || undefined}
       data-selected={selection?.checked || undefined}
-      data-has-action={Boolean(action) || undefined}
     >
       {selection && (
         <label className="purchase-select-control">
@@ -107,7 +106,7 @@ export function PurchaseOverview({
           )}
         </span>
       </button>
-      {action && <div className="purchase-overview-action">{action}</div>}
+      <div className="purchase-overview-action">{action}</div>
     </div>
   );
 }

@@ -17,7 +17,12 @@ export default defineConfig({
     { name: "390px", use: { viewport: { width: 390, height: 820 }, hasTouch: true } },
     {
       name: "1280px",
-      testMatch: ["**/spending-analysis-layout.spec.ts", "**/home-layout.spec.ts"],
+      testMatch: [
+        "**/spending-analysis-layout.spec.ts",
+        "**/home-layout.spec.ts",
+        "**/settings-categories.spec.ts",
+        "**/ledger-layout.spec.ts",
+      ],
       use: { viewport: { width: 1280, height: 900 } },
     },
   ],

@@ -30,6 +30,7 @@ test("凡例の件数が変わってもグラフが移動しない", async ({ pa
     .getByRole("link", { name: /^食費/ })
     .locator(".spending-swatch")
     .evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(fill).toBe("rgb(191, 118, 160)");
   expect(fill).toBe(bar);
   expect(fill).toBe(legendColor);
   const foodBarLink = page.locator(".spending-stack-positive .spending-stack-link[title^='食費']");

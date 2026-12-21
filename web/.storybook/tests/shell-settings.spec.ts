@@ -63,33 +63,3 @@ test("適用前の負担割合を編集し、履歴を残して取り消せる",
   await expect(edit).toHaveCount(0);
   await expect(page.locator(`time[datetime="2090-01-01"]`)).toBeVisible();
 });
-
-test("上位カテゴリを保存して開き直すと選択した値が残る", async ({ page }) => {
-  const story = encodeURIComponent("画面-設定--catalog-parent");
-  await page.goto(`/iframe.html?id=${story}&viewMode=story`);
-  const target = page.getByRole("button", { name: "最上位のおやつの操作" });
-  await expect(page.getByRole("button", { name: "日用品のおやつの操作" })).toBeVisible();
-  const openEditor = async () => {
-    await target.click();
-    await page.getByRole("menuitem", { name: "上位カテゴリを変更", exact: true }).click();
-  };
-  const dialog = page.getByRole("alertdialog", { name: "上位カテゴリを変更", exact: true });
-  const parent = dialog.getByRole("combobox", { name: "上位カテゴリ" });
-  const save = dialog.getByRole("button", { name: "保存", exact: true });
-
-  await openEditor();
-  await expect(parent).toBeEnabled();
-  await expect(parent).toHaveValue("");
-  await expect(save).toBeDisabled();
-  await expect(parent.getByRole("option", { name: /チョコレート/ })).toHaveCount(0);
-  await parent.selectOption({ label: "食費" });
-  await expect(save).toBeEnabled();
-  await save.click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText("上位カテゴリを保存しました")).toBeVisible();
-
-  await openEditor();
-  await expect(parent).toBeEnabled();
-  await expect(parent).toHaveValue("parent-story-food");
-  await expect(save).toBeDisabled();
-});

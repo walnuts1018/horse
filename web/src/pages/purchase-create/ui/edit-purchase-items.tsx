@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
@@ -15,7 +16,7 @@ import type { MemberAllocationPresentation } from "./purchase-recording-fields";
 
 import { categoryOptions } from "../../../entities/household";
 import { EditPurchaseItemAllocations } from "../../../entities/purchase";
-import { type Household, type Purchase } from "../../../shared/api";
+import { categoryColorQuery, type Household, type Purchase } from "../../../shared/api";
 import {
   readPurchaseAllocationData,
   type PurchaseAllocationData,
@@ -103,6 +104,7 @@ export function EditPurchaseItems({
   onDirty: () => void;
   onHistoryAvailabilityChange: (availability: { undo: boolean; redo: boolean }) => void;
 }) {
+  const { data: categoryColors } = useQuery(categoryColorQuery(householdId));
   const [draft, setDraft] = useState(value);
   const draftRef = useRef(draft);
   const undoGroup = useRef<UndoGroup | null>(null);
@@ -613,7 +615,7 @@ export function EditPurchaseItems({
         </h2>
         <div className={styles.selectionHeadingActions}>
           {itemActions}
-          <PurchaseItemPasteReview {...pasteReview} />
+          <PurchaseItemPasteReview {...pasteReview} colors={categoryColors} />
           {draft.items.length > 0 && (
             <button
               className={`button button-soft ${styles.mobileSelectionToggle}`}
@@ -635,6 +637,7 @@ export function EditPurchaseItems({
         itemAmount={draft.itemAmount}
         categoryId={effectiveCategoryId}
         categories={enabledCategories}
+        categoryColors={categoryColors}
         suggestions={suggestions}
         selectedProductVariantId={selectedProductVariantId}
         suggestionsDismissed={suggestionsDismissed}
@@ -765,6 +768,7 @@ export function EditPurchaseItems({
         allocationDefaultsForItem={allocationDefaultsForItem}
         memberAllocation={memberAllocation}
         enabledCategories={enabledCategories}
+        categoryColors={categoryColors}
         classNames={{ itemTable: classNames.itemTable, itemList: classNames.itemList }}
         selectedKeys={selectedItemKeys}
         mobileSelectionMode={mobileSelectionMode}

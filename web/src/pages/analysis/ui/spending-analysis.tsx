@@ -3,10 +3,10 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useId, useState, type CSSProperties, type ReactNode, type SubmitEvent } from "react";
 
-import type { Household } from "../../../shared/api";
+import type { CategoryColors, Household } from "../../../shared/api";
 
-import { categoryOptions } from "../../../entities/household";
 import { formatYen, japanMonth } from "../../../shared/lib";
+import { CategoryColorDot } from "../../../shared/ui";
 import {
   expenseShare,
   monthLabel,
@@ -223,22 +223,17 @@ export function SpendingCharts({
   rows: readonly SpendingRow[];
   months?: readonly string[];
   pendingWithoutItemsCount?: number;
-  colors?: Readonly<Record<string, number>>;
+  colors?: CategoryColors;
   categories?: Household["categories"];
 }) {
-  const labels = new Map(categoryOptions(categories ?? []).map(({ id, label }) => [id, label]));
+  const labels = new Map(categories?.map(({ id, name }) => [id, name]));
   const labeledRows = rows.map((row) => ({
     ...row,
     categoryName: row.categoryId
       ? (labels.get(row.categoryId) ?? row.categoryName)
       : row.categoryName,
   }));
-  const series = spendingSeries(
-    months ?? spendingMonths(month),
-    labeledRows,
-    colors,
-    categories?.map(({ id }) => id),
-  );
+  const series = spendingSeries(months ?? spendingMonths(month), labeledRows, colors);
   const selected = series.find((row) => row.month === month);
   const titleId = useId();
   if (!selected) return null;
@@ -341,7 +336,7 @@ function CategoryLinks({
             params={{ householdId }}
             search={spendingLedgerSearch(data.month, row.categoryId, includePending)}
           >
-            <span className="spending-swatch" style={categoryColor(row)} aria-hidden="true" />
+            <CategoryColorDot className="spending-swatch" color={row.color} />
             <span
               className="spending-category-name"
               title={summary ? (row.categoryName ?? "未分類") : undefined}
@@ -434,7 +429,7 @@ function CategoryPopup({
 }
 
 function categoryColor(category: Category): SpendingStyle {
-  return { "--spending-color": `var(--chart-${category.color})` };
+  return { "--spending-color": category.color };
 }
 
 function donutSegments(data: SeriesMonth) {

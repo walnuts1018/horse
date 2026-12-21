@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -5,6 +6,7 @@ import type { Household, Tag } from "../../../shared/api";
 import type { LedgerSearch } from "../model/ledger-search";
 
 import { readTags } from "../../../entities/tag";
+import { categoryColorQuery } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
 import { InlineError, LoadingState, RetryBoundary } from "../../../shared/ui";
 import { defaultLedgerFilters, serializeLedgerSearch } from "../model/ledger-search";
@@ -33,6 +35,9 @@ function LedgerContents({
   onAdd,
   onUnsavedChanges,
 }: LedgerPageProps) {
+  const { data: categoryColors } = useQuery(
+    categoryColorQuery(household.id, filters.recordMode === "purchases"),
+  );
   const dirtySources = useRef(new Set<string>());
   const reportDirtySource = useCallback(
     (source: string, dirty: boolean) => {
@@ -158,6 +163,7 @@ function LedgerContents({
       </div>
       <LedgerFilters
         household={household}
+        categoryColors={categoryColors}
         filters={effectiveFilters}
         tags={tags}
         onFiltersChange={onFiltersChange}
@@ -175,6 +181,7 @@ function LedgerContents({
           <Suspense fallback={<LoadingState label="帳簿を読み込んでいます" compact />}>
             <LedgerResults
               household={household}
+              categoryColors={categoryColors}
               filters={effectiveFilters}
               tags={tags}
               fetchKey={fetchKey}

@@ -1,4 +1,4 @@
-import { categoryColors } from "../../../shared/api";
+import { categoryColorForId, type CategoryColors } from "../../../shared/api";
 
 export type SpendingRow = {
   period: string;
@@ -53,7 +53,7 @@ export const spendingLedgerSearch = (
   return { ...period, categoryFilter: categoryId ?? "__uncategorized", spendingScope };
 };
 
-type SpendingCategory = SpendingRow & { key: string; color: number };
+type SpendingCategory = SpendingRow & { key: string; color: string };
 type SpendingTotals = { expenseYen: number; refundYen: number; amountYen: number };
 
 function add(
@@ -73,8 +73,7 @@ const categoryKey = (row: SpendingRow) => row.categoryId ?? "__uncategorized";
 export function spendingSeries(
   months: readonly string[],
   rows: readonly SpendingRow[],
-  colors: Readonly<Record<string, number>> = {},
-  knownCategoryIds: readonly string[] = [],
+  colors?: CategoryColors,
 ) {
   const byMonth = new Map(months.map((month) => [month, new Map<string, SpendingRow>()]));
   const categoryTotals = new Map<string, number>();
@@ -89,25 +88,11 @@ export function spendingSeries(
   const keysBySize = Array.from(categoryTotals.entries());
   keysBySize.sort(([a, av], [b, bv]) => bv - av || a.localeCompare(b));
   const categoryOrder = new Map(keysBySize.map(([key], index) => [key, index]));
-  const stableColorOrder = new Map(
-    knownCategoryIds
-      .toSorted((left, right) => left.localeCompare(right))
-      .map((id, index) => [id, index]),
-  );
-  const defaultColor = (key: string) => {
-    const position = stableColorOrder.get(key);
-    if (position !== undefined) return position % categoryColors.length;
-    const code = Array.from(key).reduce(
-      (index, char) => (index * 31 + (char.codePointAt(0) ?? 0)) % categoryColors.length,
-      0,
-    );
-    return code;
-  };
   return Array.from(byMonth, ([month, entries]) => {
     const categories: SpendingCategory[] = Array.from(entries, ([key, row]) => ({
       ...row,
       key,
-      color: colors[key] ?? defaultColor(key),
+      color: categoryColorForId(row.categoryId, colors),
     }));
     categories.sort((a, b) => (categoryOrder.get(a.key) ?? 0) - (categoryOrder.get(b.key) ?? 0));
     return { month, categories, ...categories.reduce(add, zero) };

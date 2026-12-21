@@ -159,9 +159,12 @@
     height: 18px;
   }
 
-  .itemList.mobileSelectionMode .selectionName,
-  .itemList.mobileSelectionMode .selectionCategory {
+  .itemList.mobileSelectionMode .selectionName {
     padding-left: 44px;
+  }
+
+  .itemList.mobileSelectionMode .selectionCategory {
+    --category-color-inset: 2.75rem;
   }
 }
 

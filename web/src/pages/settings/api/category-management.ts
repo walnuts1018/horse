@@ -1,13 +1,10 @@
-import { fetchQuery } from "react-relay";
-
 import {
+  assertGraphQLMutationSuccess,
   commitGraphQLMutation,
-  getRelayEnvironment,
-  type CategoryParentEditQuery,
-  type UpdateCategoryParentMutation,
-  type UpdateCategoryParentMutation$variables,
   readGraphQLMutationResult,
   type CreateCategoryMutation,
+  type DeleteCategoryMutation,
+  type DeleteCategoryMutation$variables,
   type CreateCategoryMutation$variables,
   type SetCategoryArchivedMutation,
   type SetCategoryArchivedMutation$variables,
@@ -17,9 +14,8 @@ import {
   type SetDefaultAllocationMutation$variables,
 } from "../../../shared/api";
 import {
-  categoryParentEditQuery,
   createCategoryMutation,
-  updateCategoryParentMutation,
+  deleteCategoryMutation,
   setCategoryArchivedMutation,
   updateCategoryNameMutation,
   setDefaultAllocationMutation,
@@ -91,30 +87,15 @@ export function setDefaultAllocation(
   );
 }
 
-export async function readCategoryParent(householdId: string, categoryId: string) {
-  const result = await fetchQuery<CategoryParentEditQuery>(
-    getRelayEnvironment(),
-    categoryParentEditQuery,
-    { householdId, categoryId },
-    { fetchPolicy: "network-only" },
-  ).toPromise();
-  if (!result?.categoryParentEdit) throw new Error("カテゴリが見つかりませんでした");
-  return result.categoryParentEdit;
-}
-
-export function updateCategoryParent(
-  input: UpdateCategoryParentMutation$variables["input"],
-): Promise<void> {
-  return commitGraphQLMutation<UpdateCategoryParentMutation, void>(
-    updateCategoryParentMutation,
+export function deleteCategory(input: DeleteCategoryMutation$variables["input"]): Promise<void> {
+  return commitGraphQLMutation<DeleteCategoryMutation, void>(
+    deleteCategoryMutation,
     { input },
-    (response) => {
-      readGraphQLMutationResult(
-        response.updateCategoryParent,
-        "UpdateCategoryParentSuccess",
-        "上位カテゴリを保存できませんでした",
-        "未対応のカテゴリ更新結果です",
-      );
-    },
+    (response) =>
+      assertGraphQLMutationSuccess(
+        response.deleteCategory,
+        "DeleteCategorySuccess",
+        "カテゴリを削除できませんでした",
+      ),
   );
 }

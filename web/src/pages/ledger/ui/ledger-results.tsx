@@ -1,6 +1,12 @@
 import { useDeferredValue, useState } from "react";
 
-import type { Household, SourceKind, Tag, UnmatchedObservationState } from "../../../shared/api";
+import type {
+  CategoryColors,
+  Household,
+  SourceKind,
+  Tag,
+  UnmatchedObservationState,
+} from "../../../shared/api";
 
 import { useHouseholdPurchases, usePurchaseById } from "../../../entities/purchase";
 import { InlineError } from "../../../shared/ui";
@@ -40,6 +46,7 @@ const nextMonth = (month: string) => {
 
 type LedgerResultsProps = {
   household: Household;
+  categoryColors?: CategoryColors;
   filters: LedgerSearch;
   tags: Tag[];
   fetchKey: number;
@@ -71,6 +78,7 @@ export function LedgerResults({ onObservationsDirty, ...props }: LedgerResultsPr
 
 function LedgerPurchaseResults({
   household,
+  categoryColors,
   filters,
   tags,
   fetchKey,
@@ -341,6 +349,7 @@ function LedgerPurchaseResults({
             <LedgerItemsList
               {...selectionProps}
               household={household}
+              categoryColors={categoryColors}
               purchases={purchases}
               editor={purchaseEditor}
               bulkEdit={ledgerItemBulkEdit}
@@ -365,6 +374,7 @@ function LedgerPurchaseResults({
             <LedgerPurchasesList
               {...selectionProps}
               household={household}
+              categoryColors={categoryColors}
               purchases={purchases}
               visibleSelectablePurchaseIds={selectablePurchaseIds}
               filters={filters}

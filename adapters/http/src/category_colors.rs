@@ -6,7 +6,7 @@ use axum::{
 };
 use catalog_postgres::{
     category::CategoryWorkflowError,
-    category_color::{self, CategoryColor},
+    category_color::{self, CategoryColor, MAX_CHART_COLOR},
 };
 use horse_graphql_api::node_id::{NodeKind, decode_category_id, encode};
 use horse_postgres_common::PgPool;
@@ -53,33 +53,40 @@ pub(super) async fn change(
         return StatusCode::BAD_REQUEST.into_response();
     };
     match category_color::set(&state.pool, household, actor.member_id, id, color).await {
-        Ok(row) => no_store(to_json(row)),
+        Ok(row) => no_store(to_web_json(row)),
         Err(error) => failure(error),
     }
 }
 
-pub(super) async fn list_payload(
+async fn list_payload(
     pool: &PgPool,
     household: Uuid,
     actor: Uuid,
 ) -> Result<Value, CategoryWorkflowError> {
     let rows = category_color::list(pool, household, actor).await?;
-    Ok(json!({"colors": rows.into_iter().map(to_json).collect::<Vec<_>>()}))
+    Ok(json!({"colors": rows.into_iter().map(to_web_json).collect::<Vec<_>>()}))
 }
 
 pub(super) fn parse_color(color: &Value) -> Option<Option<i16>> {
     match color {
         Value::Null => Some(None),
-        Value::Number(color) => match color.as_i64() {
-            Some(index @ 0..=5) => Some(Some(index as i16)),
-            _ => None,
-        },
+        Value::Number(color) => {
+            let index = i16::try_from(color.as_i64()?).ok()?;
+            (0..=MAX_CHART_COLOR)
+                .contains(&index)
+                .then_some(Some(index))
+        }
         _ => None,
     }
 }
 
-pub(super) fn to_json(row: CategoryColor) -> Value {
-    json!({"category_id": encode(NodeKind::Category, row.id).as_str(), "chart_color": row.chart_color})
+fn to_web_json(row: CategoryColor) -> Value {
+    // 0〜5に限定する旧Webは追加色を受け取ると一覧全体の検証に失敗するため、完全な値は別フィールドで返す。
+    json!({
+        "category_id": encode(NodeKind::Category, row.id).as_str(),
+        "chart_color_index": row.chart_color,
+        "chart_color": row.chart_color.filter(|index| *index < 6),
+    })
 }
 
 fn no_store(payload: Value) -> Response {

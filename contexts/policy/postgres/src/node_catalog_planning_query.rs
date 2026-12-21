@@ -176,14 +176,13 @@ impl PolicyNodeBatchQuery for PostgresPolicyNodeBatchQuery {
                         .select((
                             public::categories::id,
                             public::categories::name,
-                            public::categories::parent_id,
                             public::categories::archived,
                         ))
-                        .load::<(Uuid, String, Option<Uuid>, bool)>(&mut conn)
+                        .load::<(Uuid, String, bool)>(&mut conn)
                         .await
                         .map_err(|error| format!("{error:?}"))?
                         .into_iter()
-                        .map(|(id, name, parent_id, archived)| (id, (name, parent_id, archived)))
+                        .map(|(id, name, archived)| (id, (name, archived)))
                         .collect::<std::collections::HashMap<_, _>>()
                 };
                 let mut allocations_by_rule = std::collections::HashMap::new();
@@ -222,8 +221,7 @@ impl PolicyNodeBatchQuery for PostgresPolicyNodeBatchQuery {
                                 household_id,
                                 category_id,
                                 category_name: category.map(|value| value.0.clone()),
-                                category_parent_id: category.and_then(|value| value.1),
-                                category_archived: category.map(|value| value.2),
+                                category_archived: category.map(|value| value.1),
                                 merchant_key,
                                 revision,
                                 product_concept_id,

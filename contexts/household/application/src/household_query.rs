@@ -23,7 +23,6 @@ pub struct HouseholdAccountReadModel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HouseholdCategoryReadModel {
     pub id: Uuid,
-    pub parent_id: Option<Uuid>,
     pub name: String,
     pub archived: bool,
 }

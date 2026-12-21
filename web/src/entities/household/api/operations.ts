@@ -40,7 +40,6 @@ export const householdQuery = graphql`
       categories {
         id
         name
-        parentId
         archived
       }
       defaultAllocation {

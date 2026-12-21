@@ -2,9 +2,11 @@ import { Dialog } from "@base-ui/react/dialog";
 import { ClipboardPaste } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
+import type { CategoryColors } from "../../../shared/api";
 import type { usePurchaseItemPaste } from "../model/use-purchase-item-paste";
 
 import { formatYen } from "../../../shared/lib";
+import { CategoryColorLabel } from "../../../shared/ui";
 import { pasteCanAppend } from "../model/parse-pasted-purchase-items";
 
 import styles from "./purchase-item-paste-review.module.css";
@@ -17,11 +19,12 @@ export function PurchaseItemPasteReview({
   parsed,
   finalFocus,
   categoryLabel,
+  colors,
   onOpenChange,
   setText,
   setColumnExcluded,
   append,
-}: Omit<ReturnType<typeof usePurchaseItemPaste>, "onPaste">) {
+}: Omit<ReturnType<typeof usePurchaseItemPaste>, "onPaste"> & { colors?: CategoryColors }) {
   const source = useRef<HTMLTextAreaElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const reasonId = useId();
@@ -137,7 +140,15 @@ export function PurchaseItemPasteReview({
                     <li key={item.rowNumber}>
                       <span>{item.name}</span>
                       <span className={styles.amount}>{formatYen(Number(item.amount))}</span>
-                      {category && <small>{category}</small>}
+                      {category && (
+                        <small>
+                          <CategoryColorLabel
+                            categoryId={item.categoryId}
+                            colors={colors}
+                            label={category}
+                          />
+                        </small>
+                      )}
                     </li>
                   );
                 })}

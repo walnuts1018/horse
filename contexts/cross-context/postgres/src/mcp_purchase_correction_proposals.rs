@@ -463,11 +463,12 @@ async fn record_one(
     if active.len() != input.member_ids.len() {
         return Err(invalid());
     }
-    let category_count = categories::table
+    let category_ids = categories::table
         .filter(categories::household_id.eq(input.household_id))
         .filter(categories::id.eq_any(&input.category_ids))
-        .count()
-        .get_result::<i64>(conn)
+        .for_key_share()
+        .select(categories::id)
+        .load::<Uuid>(conn)
         .await?;
     let item_count = purchase_items::table
         .filter(purchase_items::household_id.eq(input.household_id))
@@ -476,7 +477,7 @@ async fn record_one(
         .count()
         .get_result::<i64>(conn)
         .await?;
-    if usize::try_from(category_count).ok() != Some(input.category_ids.len())
+    if category_ids.len() != input.category_ids.len()
         || usize::try_from(item_count).ok() != Some(input.item_ids.len())
     {
         return Err(invalid());

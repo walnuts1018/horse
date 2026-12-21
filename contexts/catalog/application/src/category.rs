@@ -18,11 +18,6 @@ pub trait CreateCategoryOperations {
         household_id: &HouseholdId,
         actor_id: &ActorId,
     ) -> Result<(), Self::Error>;
-    async fn load_parent(
-        &mut self,
-        household_id: &HouseholdId,
-        parent_id: &CategoryId,
-    ) -> Result<(), Self::Error>;
     async fn persist(
         &mut self,
         decision: CreateCategoryDecision,
@@ -38,11 +33,6 @@ pub async fn create_category<O: CreateCategoryOperations>(
     operations
         .require_member(&decision.household_id, &decision.actor_id)
         .await?;
-    if let Some(parent_id) = &decision.parent_id {
-        operations
-            .load_parent(&decision.household_id, parent_id)
-            .await?;
-    }
     operations.persist(decision).await
 }
 
@@ -114,50 +104,25 @@ pub async fn set_category_archived<O: SetCategoryArchivedOperations>(
     operations.persist(category, decision).await
 }
 
-pub struct CategoryParentQuery {
-    pub actor_id: ActorId,
-    pub household_id: HouseholdId,
-    pub category_id: CategoryId,
-}
-
-pub struct UpdateCategoryParentCommand {
-    pub category: CategoryParentQuery,
-    pub parent_id: Option<CategoryId>,
-    pub expected_revision: i64,
-}
-
-pub struct CategoryParentRevision {
-    pub category_id: CategoryId,
-    pub parent_id: Option<CategoryId>,
-    pub revision: i64,
-}
-
 #[derive(Debug)]
 pub enum CategoryMutationError {
     BadInput,
     NotFound,
-    ArchivedParent,
-    ArchivedCategory,
-    ParentCycle,
-    RevisionConflict,
-    DuplicateSibling,
+    DuplicateName,
     InvariantViolation(&'static str),
     Infrastructure(String),
 }
 
 pub trait CategoryMutation: Send + Sync {
-    fn parent(
+    fn delete(
         &self,
-        query: CategoryParentQuery,
+        command: crate::category_delete::DeleteCategoryCommand,
     ) -> Pin<
-        Box<dyn Future<Output = Result<CategoryParentRevision, CategoryMutationError>> + Send + '_>,
-    >;
-
-    fn update_parent(
-        &self,
-        command: UpdateCategoryParentCommand,
-    ) -> Pin<
-        Box<dyn Future<Output = Result<CategoryParentRevision, CategoryMutationError>> + Send + '_>,
+        Box<
+            dyn Future<Output = Result<(), crate::category_delete::DeleteCategoryError>>
+                + Send
+                + '_,
+        >,
     >;
 
     fn create<'a>(

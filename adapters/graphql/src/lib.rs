@@ -13,6 +13,7 @@ pub mod card_last4;
 pub mod catalog_mutations;
 pub mod catalog_queries;
 pub mod category;
+mod category_delete;
 pub mod financial_mutations;
 pub mod funding;
 pub mod funding_schedule_query;
@@ -397,15 +398,6 @@ impl QueryRoot {
         last: Option<i32>,
     ) -> Result<settlement_mutations::LoanBalanceConnection> {
         settlement_mutations::loan_balances(ctx, household_id, after, before, first, last).await
-    }
-
-    async fn category_parent_edit(
-        &self,
-        ctx: &Context<'_>,
-        household_id: ID,
-        category_id: ID,
-    ) -> Result<Option<category::CategoryParentEdit>> {
-        category::category_parent_edit(ctx, household_id, category_id).await
     }
 
     async fn monthly_category_spending(
@@ -824,12 +816,12 @@ impl MutationRoot {
         category::update_category_name(ctx, input).await
     }
 
-    async fn update_category_parent(
+    async fn delete_category(
         &self,
         ctx: &Context<'_>,
-        input: category::UpdateCategoryParentInput,
-    ) -> Result<category::UpdateCategoryParentResult> {
-        category::update_category_parent(ctx, input).await
+        input: category_delete::DeleteCategoryInput,
+    ) -> Result<category_delete::DeleteCategoryResult> {
+        category_delete::delete_category(ctx, input).await
     }
 
     async fn set_category_archived(
@@ -1364,7 +1356,7 @@ pub enum MutationError {
     CreateCategoryUserError(category::CreateCategoryUserError),
     UpdateCategoryNameUserError(category::UpdateCategoryNameUserError),
     SetCategoryArchivedUserError(category::SetCategoryArchivedUserError),
-    UpdateCategoryParentUserError(category::UpdateCategoryParentUserError),
+    DeleteCategoryUserError(category_delete::DeleteCategoryUserError),
     RecordAccountMovementUserError(account_mutations::RecordAccountMovementUserError),
     RecordExternalIncomeUserError(account_mutations::RecordExternalIncomeUserError),
     CreateAccountUserError(account_creation::CreateAccountUserError),

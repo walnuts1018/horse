@@ -290,14 +290,15 @@ export {
 
 export {
   categoryColorQuery,
-  categoryColors,
+  categoryColorPalette,
+  categoryColorForId,
   changeCategoryColor,
-  parseChartColor,
+  resolveCategoryColor,
+  type CategoryColors,
   type ChartColor,
 } from "./category-colors";
 
-export type { CategoryParentEditQuery } from "./__generated__/CategoryParentEditQuery.graphql";
 export type {
-  UpdateCategoryParentMutation,
-  UpdateCategoryParentMutation$variables,
-} from "./__generated__/UpdateCategoryParentMutation.graphql";
+  DeleteCategoryMutation,
+  DeleteCategoryMutation$variables,
+} from "./__generated__/DeleteCategoryMutation.graphql";

@@ -19,7 +19,6 @@ pub enum AllocationRuleTargetProjection {
     Category {
         id: Uuid,
         household_id: Uuid,
-        parent_id: Option<Uuid>,
         name: String,
         archived: bool,
     },
@@ -165,23 +164,21 @@ pub async fn load_allocation_rule_projection(
         return Err(AllocationRuleProjectionError::TargetNotFound);
     }
     let target = if let Some(target_id) = category_id {
-        let (target_household_id, parent_id, name, archived) = public::categories::table
+        let (target_household_id, name, archived) = public::categories::table
             .filter(public::categories::household_id.eq(household_id))
             .filter(public::categories::id.eq(target_id))
             .select((
                 public::categories::household_id,
-                public::categories::parent_id,
                 public::categories::name,
                 public::categories::archived,
             ))
-            .first::<(Uuid, Option<Uuid>, String, bool)>(&mut *conn)
+            .first::<(Uuid, String, bool)>(&mut *conn)
             .await
             .optional()?
             .ok_or(AllocationRuleProjectionError::TargetNotFound)?;
         AllocationRuleTargetProjection::Category {
             id: target_id,
             household_id: target_household_id,
-            parent_id,
             name,
             archived,
         }
@@ -483,26 +480,24 @@ pub async fn load_allocation_rule_projections(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let categories_by_id: HashMap<(Uuid, Uuid), (Option<Uuid>, String, bool)> =
-        if category_ids.is_empty() {
-            HashMap::new()
-        } else {
-            public::categories::table
-                .filter(public::categories::household_id.eq_any(&household_ids))
-                .filter(public::categories::id.eq_any(&category_ids))
-                .select((
-                    public::categories::household_id,
-                    public::categories::id,
-                    public::categories::parent_id,
-                    public::categories::name,
-                    public::categories::archived,
-                ))
-                .load::<(Uuid, Uuid, Option<Uuid>, String, bool)>(&mut *conn)
-                .await?
-                .into_iter()
-                .map(|(h, id, parent_id, name, archived)| ((h, id), (parent_id, name, archived)))
-                .collect()
-        };
+    let categories_by_id: HashMap<(Uuid, Uuid), (String, bool)> = if category_ids.is_empty() {
+        HashMap::new()
+    } else {
+        public::categories::table
+            .filter(public::categories::household_id.eq_any(&household_ids))
+            .filter(public::categories::id.eq_any(&category_ids))
+            .select((
+                public::categories::household_id,
+                public::categories::id,
+                public::categories::name,
+                public::categories::archived,
+            ))
+            .load::<(Uuid, Uuid, String, bool)>(&mut *conn)
+            .await?
+            .into_iter()
+            .map(|(h, id, name, archived)| ((h, id), (name, archived)))
+            .collect()
+    };
 
     let concept_ids: Vec<Uuid> = rule_rows
         .iter()
@@ -688,14 +683,13 @@ pub async fn load_allocation_rule_projections(
             return Err(AllocationRuleProjectionError::TargetNotFound);
         }
         let target = if let Some(target_id) = category_id {
-            let (parent_id, name, archived) = categories_by_id
+            let (name, archived) = categories_by_id
                 .get(&(household_id, target_id))
                 .cloned()
                 .ok_or(AllocationRuleProjectionError::TargetNotFound)?;
             AllocationRuleTargetProjection::Category {
                 id: target_id,
                 household_id,
-                parent_id,
                 name,
                 archived,
             }

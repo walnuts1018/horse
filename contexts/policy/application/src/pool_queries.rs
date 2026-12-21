@@ -32,7 +32,6 @@ pub enum AllocationRuleTarget {
     Category {
         id: Uuid,
         household_id: Uuid,
-        parent_id: Option<Uuid>,
         name: String,
         archived: bool,
     },

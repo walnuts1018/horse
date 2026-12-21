@@ -4,13 +4,14 @@ import { BarChart3 } from "lucide-react";
 
 import type { AnalyticsRow, Dimension } from "../model/purchase-analytics";
 
-import { EmptyState } from "../../../shared/ui";
+import { categoryColorForId, categoryColorPalette, type CategoryColors } from "../../../shared/api";
+import { CategoryColorDot, EmptyState } from "../../../shared/ui";
 import { yen } from "../model/format-yen";
 import { signedBarScale } from "../model/purchase-analytics";
 import { analysisDimensionLabels } from "./analysis-dimension-labels";
 
 type MonthTotal = { month: string; amount: number };
-type CategorySeries = { id: string; name: string; colorIndex: number };
+type CategorySeries = { id: string; name: string };
 
 const sum = (numbers: number[]) => numbers.reduce((total, value) => total + value, 0);
 const compactYen = new Intl.NumberFormat("ja-JP", {
@@ -34,6 +35,7 @@ export function AnalysisBreakdown({
   dimension,
   monthly,
   categorySeries,
+  colors,
   remainingCategories,
   categoryAmountsByMonth,
   max,
@@ -45,6 +47,7 @@ export function AnalysisBreakdown({
   dimension: Dimension;
   monthly: MonthTotal[];
   categorySeries: CategorySeries[];
+  colors?: CategoryColors;
   remainingCategories: AnalyticsRow[];
   categoryAmountsByMonth: Map<string, Map<string, number>>;
   max: number;
@@ -53,6 +56,8 @@ export function AnalysisBreakdown({
   rows: AnalyticsRow[];
   hasUnattributedPurchases: boolean;
 }) {
+  const categoryColor = (id: string) =>
+    categoryColorForId(id === "__other" || id === "uncategorized" ? null : id, colors);
   const maxRowMagnitude = Math.max(...rows.map((row) => Math.abs(row.amount)), 1);
   const maxNegative = Math.max(
     ...monthly.filter((item) => item.amount < 0).map((item) => -item.amount),
@@ -76,7 +81,7 @@ export function AnalysisBreakdown({
             <div className="chart-legend category-chart-legend">
               {categorySeries.map((category) => (
                 <span key={category.id}>
-                  <i className={`swatch-${category.colorIndex}`} />
+                  <CategoryColorDot color={categoryColor(category.id)} />
                   {category.name}
                 </span>
               ))}
@@ -154,9 +159,11 @@ export function AnalysisBreakdown({
                   >
                     {positiveSegments.map((segment) => (
                       <i
-                        className={`swatch-${segment.colorIndex}`}
                         key={segment.id}
-                        style={{ flexGrow: segment.amount }}
+                        style={{
+                          flexGrow: segment.amount,
+                          backgroundColor: categoryColor(segment.id),
+                        }}
                       />
                     ))}
                   </div>
@@ -169,9 +176,11 @@ export function AnalysisBreakdown({
                   >
                     {negativeSegments.map((segment) => (
                       <i
-                        className={`swatch-${segment.colorIndex}`}
                         key={segment.id}
-                        style={{ flexGrow: -segment.amount }}
+                        style={{
+                          flexGrow: -segment.amount,
+                          backgroundColor: categoryColor(segment.id),
+                        }}
                       />
                     ))}
                   </div>
@@ -192,13 +201,13 @@ export function AnalysisBreakdown({
           <EmptyState compact icon={<BarChart3 />} title="この期間の記録はありません" />
         ) : (
           rows.map((row, index) => {
-            const swatchIndex =
+            const color =
               dimension === "category"
-                ? (categorySeries.find((series) => series.id === row.id)?.colorIndex ?? 5)
-                : Math.min(index, 5);
+                ? categoryColor(row.id)
+                : (categoryColorPalette[Math.min(index, 5)]?.hex ?? categoryColorForId(null));
             return (
               <div className="category-row" key={row.id}>
-                <span className={`category-swatch swatch-${swatchIndex}`} />
+                <CategoryColorDot className="category-swatch" color={color} />
                 <span title={row.name}>{row.name}</span>
                 <i className="signed-breakdown-bar" aria-hidden="true">
                   <b

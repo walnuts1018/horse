@@ -235,28 +235,11 @@ export const setPoolFundingRuleMutation = graphql`
   }
 `;
 
-export const categoryParentEditQuery = graphql`
-  query CategoryParentEditQuery($householdId: ID!, $categoryId: ID!) {
-    categoryParentEdit(householdId: $householdId, categoryId: $categoryId) {
-      categoryId
-      parentId
-      revision
-    }
-  }
-`;
-
-export const updateCategoryParentMutation = graphql`
-  mutation UpdateCategoryParentMutation($input: UpdateCategoryParentInput!) {
-    updateCategoryParent(input: $input) {
+export const deleteCategoryMutation = graphql`
+  mutation DeleteCategoryMutation($input: DeleteCategoryInput!) {
+    deleteCategory(input: $input) {
       __typename
-      ... on UpdateCategoryParentSuccess {
-        result {
-          categoryId
-          parentId
-          revision
-        }
-      }
-      ... on MutationError {
+      ... on DeleteCategoryUserError {
         code
         message
       }

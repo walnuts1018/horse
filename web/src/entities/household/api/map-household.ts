@@ -37,7 +37,6 @@ export function mapHousehold(record: HouseholdRecord): Household {
     categories: record.categories.map((category) => ({
       id: category.id,
       name: category.name,
-      parentId: category.parentId,
       archived: category.archived,
     })),
     defaultAllocation,

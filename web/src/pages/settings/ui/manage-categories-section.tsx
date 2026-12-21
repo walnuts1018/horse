@@ -2,27 +2,26 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Plus, X } from "lucide-react";
-import { useId, useRef, useState, type SubmitEvent } from "react";
+import { useId, useRef, useState } from "react";
 
-import { categoryOptions, categoryParentOptions } from "../../../entities/household";
 import {
   categoryColorQuery,
-  categoryColors,
   changeCategoryColor,
-  parseChartColor,
+  resolveCategoryColor,
   type ChartColor,
   type Household,
 } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
-import { CategoryParentDialog } from "./category-parent-dialog";
+import { CategoryColorDot, EditSurface, InlineError } from "../../../shared/ui";
+import { CategoryColorEditor } from "./category-color-editor";
+import { CategoryEditorSurface } from "./category-editor-surface";
 import { SettingsEditorDialog } from "./settings-editor-dialog";
 
 import "./settings-page.css";
 import styles from "./settings-page.module.css";
 
-type Editor = { id: string; kind: "name" | "color" | "parent"; trigger: HTMLButtonElement | null };
-type Category = ReturnType<typeof categoryOptions>[number];
+type Editor = { id: string; kind: "name" | "color" | "delete"; trigger: HTMLButtonElement | null };
+type Category = Household["categories"][number];
 
 export function ManageCategoriesSection({
   householdId,
@@ -32,21 +31,17 @@ export function ManageCategoriesSection({
   onAdd,
   onArchive,
   onRename,
-  onCategoryParentSaved,
-  onCategoryParentPending,
-  onFormDirty,
+  onDelete,
   onFormClean,
 }: {
   householdId: string;
   categories: Household["categories"];
   disabled: boolean;
   hidden: boolean;
-  onAdd: (name: string, parentId: string | null) => Promise<void>;
+  onAdd: (name: string) => Promise<void>;
   onArchive: (categoryId: string, archived: boolean) => void;
   onRename: (categoryId: string, name: string) => Promise<boolean>;
-  onCategoryParentSaved: () => Promise<void>;
-  onCategoryParentPending: (pending: boolean) => void;
-  onFormDirty: (formID: string) => void;
+  onDelete: (categoryId: string) => Promise<void>;
   onFormClean: (formID: string) => void;
 }) {
   const client = useQueryClient();
@@ -66,55 +61,23 @@ export function ManageCategoriesSection({
     },
   });
   const [editor, setEditor] = useState<Editor | null>(null);
-  const options = categoryOptions(categories);
-  const selectedOption = options.find((option) => option.id === editor?.id);
+  const selectedOption = categories.find((option) => option.id === editor?.id);
   const formID = editor ? "category:" + editor.kind + ":" + editor.id : null;
-  const parents = categoryParentOptions(categories);
-  const activePaths = new Map(parents.map(({ id, label }) => [id, label] as const));
-  const active = options
-    .filter((category) => !category.archived)
-    .toSorted((a, b) =>
-      (activePaths.get(a.id) ?? a.label).localeCompare(activePaths.get(b.id) ?? b.label, "ja"),
-    );
+  const sorted = categories.toSorted((a, b) => a.name.localeCompare(b.name, "ja"));
+  const active = sorted.filter((category) => !category.archived);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
-  const [categoryName, setCategoryName] = useState("");
-  const [parentId, setParentId] = useState("");
-  const [addError, setAddError] = useState("");
-  const [adding, setAdding] = useState(false);
-  const addingRef = useRef(false);
-  const nameInput = useRef<HTMLInputElement>(null);
-  const nameHintId = useId();
-  const trimmedName = categoryName.trim();
-  const validName = trimmedName !== "" && Array.from(trimmedName).length <= 120;
-  const hasAncestors = parents.length > 0;
-  const add = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (addingRef.current || disabled || !validName) return;
-    addingRef.current = true;
-    setAdding(true);
-    setAddError("");
-    try {
-      await onAdd(trimmedName, parentId || null);
-      setCategoryName("");
-      setParentId("");
-      nameInput.current?.focus();
-    } catch (error) {
-      setAddError(errorMessage(error));
-    } finally {
-      addingRef.current = false;
-      setAdding(false);
-    }
+  const [creating, setCreating] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const closeCreate = () => {
+    onFormClean("create-category");
+    setCreating(false);
   };
   const term = query.trim().normalize("NFKC").toLocaleLowerCase("ja");
   const displayed = active.filter((category) =>
-    (activePaths.get(category.id) ?? category.label)
-      .normalize("NFKC")
-      .toLocaleLowerCase("ja")
-      .includes(term),
+    category.name.normalize("NFKC").toLocaleLowerCase("ja").includes(term),
   );
-  const archived = options.filter((category) => category.archived);
-  const addDisclosure = useRef<HTMLElement>(null);
+  const archived = sorted.filter((category) => category.archived);
   const close = () => {
     if (formID) onFormClean(formID);
     setEditor(null);
@@ -123,77 +86,32 @@ export function ManageCategoriesSection({
     updateColor.reset();
     setEditor(next);
   };
-  const finalFocus = () => (editor?.trigger?.isConnected ? editor.trigger : addDisclosure.current);
+  const finalFocus = () => (editor?.trigger?.isConnected ? editor.trigger : addButton.current);
 
   return (
     <section className={"panel " + styles.settingsSection} hidden={hidden}>
       <div className={"panel-heading " + styles.panelHeading}>
         <h2>カテゴリ</h2>
-      </div>
-      <details
-        className={styles.categoryAdd}
-        onToggle={(event) => {
-          if (event.currentTarget.open) nameInput.current?.focus();
-        }}
-      >
-        <summary ref={addDisclosure}>カテゴリを追加</summary>
-        <form
-          className={"category-create " + styles.settingsEditor}
-          data-unsaved-id="create-category"
-          onSubmit={(event) => void add(event)}
+        <button
+          ref={addButton}
+          type="button"
+          className="button button-soft"
+          aria-label="カテゴリを追加"
+          disabled={disabled}
+          onClick={() => setCreating(true)}
         >
-          <label>
-            カテゴリ名
-            <input
-              ref={nameInput}
-              value={categoryName}
-              onChange={(event) => {
-                setCategoryName(event.target.value);
-                setAddError("");
-              }}
-              aria-invalid={trimmedName !== "" && !validName}
-              aria-describedby={trimmedName !== "" && !validName ? nameHintId : undefined}
-              placeholder="カテゴリ名"
-              required
-              readOnly={disabled || adding}
-            />
-          </label>
-          {trimmedName !== "" && !validName && (
-            <small className={styles.categoryHint} id={nameHintId}>
-              カテゴリ名は120文字以内で入力してください。
-            </small>
-          )}
-          {hasAncestors && (
-            <label>
-              上位カテゴリ
-              <select
-                value={parentId}
-                disabled={disabled || adding}
-                onChange={(event) => {
-                  setParentId(event.currentTarget.value);
-                  setAddError("");
-                }}
-              >
-                <option value="">上位カテゴリなし</option>
-                {parents.map(({ id, label }) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {addError && <InlineError message={addError} />}
-          <button
-            type="submit"
-            className="button button-primary"
-            disabled={disabled || adding || !validName}
-          >
-            <Plus size={16} aria-hidden="true" />
-            {adding ? "追加中…" : !trimmedName ? "カテゴリ名を入力" : "追加"}
-          </button>
-        </form>
-      </details>
+          <Plus size={16} aria-hidden="true" />
+          追加
+        </button>
+      </div>
+      {!hidden && creating && (
+        <CategoryCreateEditor
+          finalFocus={() => addButton.current}
+          disabled={disabled}
+          onClose={closeCreate}
+          onAdd={onAdd}
+        />
+      )}
       {(active.length >= 10 || query !== "") && (
         <>
           <div className={styles.categorySearch}>
@@ -232,10 +150,6 @@ export function ManageCategoriesSection({
             <CategorySettingsRow
               key={category.id}
               category={category}
-              parentContext={
-                category.parentContext ??
-                (category.parentId ? (activePaths.get(category.parentId) ?? null) : null)
-              }
               color={colorsResult.data?.[category.id]}
               disabled={disabled}
               onOpen={open}
@@ -261,22 +175,6 @@ export function ManageCategoriesSection({
           </ul>
         </details>
       )}
-      {!hidden && editor?.kind === "parent" && selectedOption && formID && (
-        <CategoryParentDialog
-          key={editor.id}
-          householdId={householdId}
-          category={selectedOption}
-          categories={categories}
-          finalFocus={finalFocus}
-          onClose={close}
-          onSaved={onCategoryParentSaved}
-          onPendingChange={onCategoryParentPending}
-          onDirtyChange={(dirty) => {
-            if (dirty) onFormDirty(formID);
-            else onFormClean(formID);
-          }}
-        />
-      )}
       {!hidden && editor?.kind === "name" && selectedOption && formID && (
         <CategoryNameEditor
           key={editor.id}
@@ -291,7 +189,8 @@ export function ManageCategoriesSection({
       {!hidden && editor?.kind === "color" && selectedOption && formID && (
         <CategoryColorEditor
           key={editor.id}
-          category={selectedOption}
+          category={selectedOption.id}
+          label={selectedOption.name}
           color={colorsResult.data?.[selectedOption.id]}
           loaded={colorsResult.isSuccess}
           loading={colorsResult.isPending}
@@ -306,46 +205,62 @@ export function ManageCategoriesSection({
           }
         />
       )}
+      {!hidden && editor?.kind === "delete" && selectedOption && (
+        <CategoryDeleteEditor
+          key={selectedOption.id}
+          category={selectedOption}
+          finalFocus={finalFocus}
+          onClose={close}
+          onDeleted={() => {
+            addButton.current?.focus();
+            close();
+          }}
+          onDelete={onDelete}
+        />
+      )}
     </section>
   );
 }
 
 function CategorySettingsRow({
   category,
-  parentContext = category.parentContext,
   color,
   disabled,
   onOpen,
   onArchive,
 }: {
   category: Category;
-  parentContext?: string | null;
   color?: ChartColor;
   disabled: boolean;
   onOpen: (editor: Editor) => void;
   onArchive: (id: string, archived: boolean) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const swatch = useRef<HTMLButtonElement>(null);
   const edit = (kind: Editor["kind"]) =>
     onOpen({ id: category.id, kind, trigger: trigger.current });
   return (
     <li className={styles.categoryRow}>
       <div className={styles.categoryIdentity}>
-        <span
-          className={`category-tag ${color === undefined ? "swatch-auto" : "swatch-bg-" + color}`}
-          aria-hidden="true"
-        />
-        <div>
-          <strong>{category.name}</strong>
-          {parentContext && <small>{parentContext}</small>}
-        </div>
+        <button
+          ref={swatch}
+          type="button"
+          className={styles.categorySwatch}
+          aria-label={category.name + "の色を変更"}
+          aria-haspopup="dialog"
+          disabled={disabled}
+          onClick={() => onOpen({ id: category.id, kind: "color", trigger: swatch.current })}
+        >
+          <CategoryColorDot color={resolveCategoryColor(category.id, color)} />
+        </button>
+        <strong>{category.name}</strong>
       </div>
       <Menu.Root>
         <Menu.Trigger
           ref={trigger}
           type="button"
           className="button icon-button"
-          aria-label={category.label + "の操作"}
+          aria-label={category.name + "の操作"}
           disabled={disabled}
         >
           <Ellipsis size={18} aria-hidden="true" />
@@ -354,14 +269,11 @@ function CategorySettingsRow({
           <Menu.Positioner className="floating-positioner" align="end" sideOffset={6}>
             <Menu.Popup className={"household-menu " + styles.householdMenu}>
               <Menu.Item onClick={() => edit("name")}>カテゴリ名を編集</Menu.Item>
-              <Menu.Item onClick={() => edit("color")}>グラフの色を変更</Menu.Item>
-              {!category.archived && (
-                <Menu.Item onClick={() => edit("parent")}>上位カテゴリを変更</Menu.Item>
-              )}
               <Menu.Separator className="household-menu-divider" />
               <Menu.Item onClick={() => onArchive(category.id, !category.archived)}>
                 {category.archived ? "カテゴリを再表示" : "カテゴリを非表示にする"}
               </Menu.Item>
+              <Menu.Item onClick={() => edit("delete")}>カテゴリを削除</Menu.Item>
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
@@ -392,7 +304,7 @@ function CategoryNameEditor({
   return (
     <SettingsEditorDialog
       title="カテゴリ名を編集"
-      description={category.label}
+      description={category.name}
       initialFocus={nameInput}
       finalFocus={finalFocus}
       onDismiss={onClose}
@@ -440,97 +352,149 @@ function CategoryNameEditor({
   );
 }
 
-function CategoryColorEditor({
-  category,
-  color,
-  loaded,
-  loading,
-  saving,
-  failed,
-  onSave,
-  retry,
+function CategoryCreateEditor({
   finalFocus,
-  formID,
+  disabled,
   onClose,
+  onAdd,
+}: {
+  finalFocus: () => HTMLElement | null;
+  disabled: boolean;
+  onClose: () => void;
+  onAdd: (name: string) => Promise<void>;
+}) {
+  const nameInput = useRef<HTMLInputElement>(null);
+  const hintId = useId();
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const name = draft.trim();
+  const invalid = Array.from(name).length > 120;
+  const blocked = saving || disabled;
+
+  return (
+    <CategoryEditorSurface
+      title="カテゴリを追加"
+      initialFocus={nameInput}
+      finalFocus={finalFocus}
+      onDismiss={onClose}
+      pending={blocked}
+    >
+      <form
+        className={styles.settingsEditor}
+        data-unsaved-id="create-category"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (blocked || !name || invalid) return;
+          setSaving(true);
+          setError("");
+          try {
+            await onAdd(name);
+            onClose();
+          } catch (reason) {
+            setError(errorMessage(reason));
+            nameInput.current?.focus();
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <label>
+          カテゴリ名
+          <input
+            ref={nameInput}
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.currentTarget.value);
+              setError("");
+            }}
+            aria-invalid={invalid}
+            aria-describedby={invalid ? hintId : undefined}
+            required
+            readOnly={blocked}
+          />
+        </label>
+        {invalid && (
+          <small className={styles.categoryHint} id={hintId}>
+            カテゴリ名は120文字以内で入力してください。
+          </small>
+        )}
+        {error && <InlineError message={error} />}
+        <div className={styles.settingsEditorActions}>
+          <EditSurface.Close type="button" className="button button-soft" disabled={blocked}>
+            キャンセル
+          </EditSurface.Close>
+          <button
+            type="submit"
+            className="button button-primary"
+            disabled={blocked || !name || invalid}
+          >
+            {saving ? "追加中…" : "追加"}
+          </button>
+        </div>
+      </form>
+    </CategoryEditorSurface>
+  );
+}
+
+function CategoryDeleteEditor({
+  category,
+  finalFocus,
+  onClose,
+  onDeleted,
+  onDelete,
 }: {
   category: Category;
-  color?: ChartColor;
-  loaded: boolean;
-  loading: boolean;
-  saving: boolean;
-  failed: boolean;
-  onSave: (color: ChartColor | null) => void;
-  retry: () => void;
   finalFocus: () => HTMLElement | null;
-  formID: string;
   onClose: () => void;
+  onDeleted: () => void;
+  onDelete: (categoryId: string) => Promise<void>;
 }) {
-  const initial = color === undefined ? "" : String(color);
-  const input = useRef<HTMLSelectElement>(null);
-  const [draft, setDraft] = useState<string | null>(null);
-  const next = draft ?? initial;
-  const nextColor = parseChartColor(next);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   return (
-    <SettingsEditorDialog
-      title="グラフの色を変更"
-      description={category.label}
-      initialFocus={input}
+    <CategoryEditorSurface
+      title="カテゴリを削除"
+      description={category.name}
+      initialFocus={cancelButton}
       finalFocus={finalFocus}
       onDismiss={onClose}
       pending={saving}
     >
-      <form
-        className={styles.settingsEditor}
-        data-unsaved-id={formID}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!loaded || saving || next === initial) return;
-          onSave(parseChartColor(next));
-        }}
-      >
-        <label>
-          グラフの色
-          <span className={styles.categoryColorSelect}>
-            {loaded && (
-              <span
-                aria-hidden="true"
-                className={`category-tag ${nextColor === null ? "swatch-auto" : "swatch-bg-" + nextColor}`}
-              />
-            )}
-            <select
-              ref={input}
-              value={next}
-              disabled={!loaded || saving}
-              onChange={(event) => setDraft(event.currentTarget.value)}
-            >
-              <option value="">{loading ? "読み込み中…" : "自動"}</option>
-              {categoryColors.map((name, index) => (
-                <option key={name} value={index}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </span>
-        </label>
-        {failed && <InlineError message="グラフの色を保存できませんでした。" />}
-        {!loaded && !loading && (
-          <button type="button" className="button button-soft" onClick={retry}>
-            色を再読み込み
-          </button>
-        )}
+      <div className={styles.settingsEditor}>
+        {error && <InlineError message={error} />}
         <div className={styles.settingsEditorActions}>
-          <Dialog.Close type="button" className="button button-soft" disabled={saving}>
-            キャンセル
-          </Dialog.Close>
-          <button
-            type="submit"
-            className="button button-primary"
-            disabled={!loaded || saving || next === initial}
+          <EditSurface.Close
+            ref={cancelButton}
+            type="button"
+            className="button button-soft"
+            disabled={saving}
           >
-            {saving ? "保存中…" : next === initial && loaded ? "変更なし" : "保存"}
+            キャンセル
+          </EditSurface.Close>
+          <button
+            type="button"
+            className="button button-danger"
+            disabled={saving}
+            onClick={async () => {
+              if (saving) return;
+              setSaving(true);
+              setError("");
+              try {
+                await onDelete(category.id);
+                onDeleted();
+              } catch (reason) {
+                setError(errorMessage(reason));
+              } finally {
+                setSaving(false);
+              }
+            }}
+          >
+            {saving ? "削除中…" : "削除"}
           </button>
         </div>
-      </form>
-    </SettingsEditorDialog>
+      </div>
+    </CategoryEditorSurface>
   );
 }

@@ -1,8 +1,8 @@
 use catalog_application::category::{
-    self as application_category, CategoryMutation, CategoryMutationError, CategoryParentQuery,
-    CategoryParentRevision, CreateCategoryCommand, SetCategoryArchivedCommand,
-    UpdateCategoryNameCommand, UpdateCategoryParentCommand,
+    self as application_category, CategoryMutation, CategoryMutationError, CreateCategoryCommand,
+    SetCategoryArchivedCommand, UpdateCategoryNameCommand,
 };
+use catalog_application::category_delete::{DeleteCategoryCommand, DeleteCategoryError};
 use catalog_domain::category::CategoryView;
 
 use crate::{PgPool, category};
@@ -18,42 +18,13 @@ impl PostgresCategoryMutation {
 }
 
 impl CategoryMutation for PostgresCategoryMutation {
-    fn parent(
+    fn delete(
         &self,
-        query: CategoryParentQuery,
+        command: DeleteCategoryCommand,
     ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<CategoryParentRevision, CategoryMutationError>>
-                + Send
-                + '_,
-        >,
+        Box<dyn std::future::Future<Output = Result<(), DeleteCategoryError>> + Send + '_>,
     > {
-        Box::pin(async move {
-            category::with_transaction(&self.pool, move |conn| {
-                Box::pin(category::read_parent(conn, query))
-            })
-            .await
-            .map_err(map_error)
-        })
-    }
-
-    fn update_parent(
-        &self,
-        command: UpdateCategoryParentCommand,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<CategoryParentRevision, CategoryMutationError>>
-                + Send
-                + '_,
-        >,
-    > {
-        Box::pin(async move {
-            category::with_transaction(&self.pool, move |conn| {
-                Box::pin(category::update_parent(conn, command))
-            })
-            .await
-            .map_err(map_error)
-        })
+        Box::pin(crate::category_delete::run(&self.pool, command))
     }
 
     fn create<'a>(
@@ -126,19 +97,13 @@ impl CategoryMutation for PostgresCategoryMutation {
 fn map_error(error: category::CategoryWorkflowError) -> CategoryMutationError {
     use category::CategoryWorkflowError as E;
     match error {
-        E::InvalidActorId
-        | E::InvalidHouseholdId
-        | E::InvalidCategoryId
-        | E::InvalidParentId
-        | E::InvalidName => CategoryMutationError::BadInput,
-        E::HouseholdNotFound | E::CategoryNotFound | E::ParentNotFound | E::NotAMember => {
+        E::InvalidActorId | E::InvalidHouseholdId | E::InvalidCategoryId | E::InvalidName => {
+            CategoryMutationError::BadInput
+        }
+        E::HouseholdNotFound | E::CategoryNotFound | E::NotAMember => {
             CategoryMutationError::NotFound
         }
-        E::ArchivedParent => CategoryMutationError::ArchivedParent,
-        E::ArchivedCategory => CategoryMutationError::ArchivedCategory,
-        E::ParentCycle => CategoryMutationError::ParentCycle,
-        E::RevisionConflict => CategoryMutationError::RevisionConflict,
-        E::DuplicateSibling => CategoryMutationError::DuplicateSibling,
+        E::DuplicateName => CategoryMutationError::DuplicateName,
         E::InvariantViolation(message) => CategoryMutationError::InvariantViolation(message),
         E::Pool(error) => CategoryMutationError::Infrastructure(format!("{error:?}")),
         E::Database(error) => CategoryMutationError::Infrastructure(format!("{error:?}")),

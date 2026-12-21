@@ -63,34 +63,6 @@
   color: var(--muted);
 }
 
-.swatch-auto {
-  border: 1px solid var(--line);
-}
-
-.swatch-bg-0 {
-  background: var(--chart-0);
-}
-
-.swatch-bg-1 {
-  background: var(--chart-1);
-}
-
-.swatch-bg-2 {
-  background: var(--chart-2);
-}
-
-.swatch-bg-3 {
-  background: var(--chart-3);
-}
-
-.swatch-bg-4 {
-  background: var(--chart-4);
-}
-
-.swatch-bg-5 {
-  background: var(--chart-5);
-}
-
 @media (width <= 760px) {
   .inline-create {
     flex-wrap: wrap;
@@ -109,16 +81,4 @@
 
 .inline-create input::placeholder {
   color: var(--muted-subtle);
-}
-
-.category-parent-field {
-  display: grid;
-  min-inline-size: 0;
-  gap: 0.5rem;
-}
-
-.category-parent-field select {
-  inline-size: 100%;
-  min-inline-size: 0;
-  min-block-size: 44px;
 }

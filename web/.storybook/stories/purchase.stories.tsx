@@ -6,7 +6,7 @@ import { expect, fn, userEvent, within } from "storybook/test";
 import { PurchaseCreatePage } from "../../src/pages/purchase-create";
 import { japanMonth, listPurchaseOutbox, savePurchaseDraft } from "../../src/shared/lib";
 import { isRecord } from "../../src/shared/lib/guard";
-import { differentlyParentedCategories } from "./duplicate-category-data";
+import { similarNamedCategories } from "./duplicate-category-data";
 import {
   mockStoryApi,
   storyFoodCategoryId,
@@ -149,7 +149,7 @@ export const WithoutPaymentMethod: Story = {
 const categorizedHousehold = {
   ...storyHousehold,
   id: "story-purchase-category-choices",
-  categories: differentlyParentedCategories,
+  categories: similarNamedCategories,
 };
 
 function PurchaseCategoryStory(props: ComponentProps<typeof PurchaseCreatePage>) {

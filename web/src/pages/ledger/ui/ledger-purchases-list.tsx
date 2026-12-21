@@ -6,9 +6,14 @@ import type { LedgerSelectionProps } from "../model/ledger-selection-mode";
 
 import { categoryOptions } from "../../../entities/household";
 import { useHouseholdPurchases, usePurchaseById } from "../../../entities/purchase";
-import { makeIdempotencyKey, type Household, type Purchase } from "../../../shared/api";
+import {
+  makeIdempotencyKey,
+  type CategoryColors,
+  type Household,
+  type Purchase,
+} from "../../../shared/api";
 import { errorMessage, formatYen } from "../../../shared/lib";
-import { InlineError, useConfirm } from "../../../shared/ui";
+import { CategoryColorLabel, InlineError, useConfirm } from "../../../shared/ui";
 import { reviewPurchase } from "../api/review-purchase";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { usePurchaseBulkEdit } from "../model/purchase-bulk-edit";
@@ -45,6 +50,7 @@ function canEditLegacyPurchase({ payer, reviewStatus }: Purchase) {
 
 export function LedgerPurchasesList({
   household,
+  categoryColors,
   purchases,
   visibleSelectablePurchaseIds,
   filters,
@@ -77,6 +83,7 @@ export function LedgerPurchasesList({
   onUnsavedChanges,
 }: {
   household: Household;
+  categoryColors?: CategoryColors;
   purchases: Purchase[];
   visibleSelectablePurchaseIds: string[];
   filters: LedgerSearch;
@@ -496,8 +503,13 @@ export function LedgerPurchasesList({
                       ) && <small> 取消済み</small>}
                     </span>
                     <span className="expanded-item-category">
-                      {categories.find((category) => category.id === item.categoryId)?.label ??
-                        "未分類"}
+                      <CategoryColorLabel
+                        categoryId={item.categoryId}
+                        colors={categoryColors}
+                        label={
+                          categories.find(({ id }) => id === item.categoryId)?.label ?? "未分類"
+                        }
+                      />
                     </span>
                     <b className="expanded-item-amount">{formatYen(item.amountYen)}</b>
                     <span className="expanded-item-allocation">

@@ -1,5 +1,8 @@
 use async_graphql::{Request, Variables};
-use catalog_postgres::{category::CategoryWorkflowError, category_color};
+use catalog_postgres::{
+    category::CategoryWorkflowError,
+    category_color::{self, CategoryColor, MAX_CHART_COLOR},
+};
 use chrono::{DateTime, NaiveDate, Utc};
 use diesel::{ExpressionMethods, QueryDsl, dsl::exists};
 use diesel_async::RunQueryDsl;
@@ -69,15 +72,13 @@ impl ManagementTool {
         let node = json!({"type":"string","minLength":1,"maxLength":100,"description":"ID returned by get_household_context, or its UUID."});
         let (description, properties, required, destructive, idempotent) = match self {
             Self::Categories => (
-                "Create, rename, archive, restore, or move a category, or list or set chart colors, using the same household permissions as Horse Web. For move, read get_parent first and use the returned revision. Set parent_category_id to null or omit it to make a top-level category. Set chart_color to null to restore the automatic color. Archiving hides the category from new selections without deleting purchase history. Show the exact category and change to the user before applying it.",
+                "Create, rename, archive, restore, or delete a category, or list or set chart colors, using the same household permissions as Horse Web. Category names must be unique within the household. Set chart_color to a palette index or null to restore the automatic color. Archiving hides the category from new selections without deleting purchase history. Delete permanently removes an unused category only. Show the exact category and change to the user before applying it.",
                 json!({
                     "household_id": uuid,
-                    "action": {"type":"string","enum":["create","rename","archive","restore","list_colors","set_color","get_parent","move"]},
-                    "name": {"type":"string","minLength":1,"maxLength":80,"description":"Required when creating or renaming."},
+                    "action": {"type":"string","enum":["create","rename","archive","restore","delete","list_colors","set_color"]},
+                    "name": {"type":"string","minLength":1,"maxLength":120,"description":"Required when creating or renaming."},
                     "category_id": node,
-                    "parent_category_id": {"type":["string","null"],"description":"Active parent category ID, or null for a top-level category."},
-                    "expected_revision": {"type":"integer","minimum":1,"description":"Required for move. Copy the revision from get_parent."},
-                    "chart_color": {"type":["integer","null"],"minimum":0,"maximum":5,"description":"Required for set_color. Null restores the automatic chart color."},
+                    "chart_color": {"type":["integer","null"],"minimum":0,"maximum":MAX_CHART_COLOR,"description":"Required for set_color. Null restores the automatic chart color."},
                 }),
                 json!(["household_id", "action"]),
                 true,
@@ -225,28 +226,21 @@ enum CategoryArgs {
     Create {
         household_id: Uuid,
         name: String,
-        parent_category_id: Option<String>,
     },
     Rename {
         household_id: Uuid,
         category_id: String,
         name: String,
     },
-    GetParent {
-        household_id: Uuid,
-        category_id: String,
-    },
-    Move {
-        household_id: Uuid,
-        category_id: String,
-        parent_category_id: Option<String>,
-        expected_revision: i64,
-    },
     Archive {
         household_id: Uuid,
         category_id: String,
     },
     Restore {
+        household_id: Uuid,
+        category_id: String,
+    },
+    Delete {
         household_id: Uuid,
         category_id: String,
     },
@@ -361,7 +355,7 @@ pub(super) async fn execute(
     let input = Value::Object(input.unwrap_or_default());
     let payload = match tool {
         ManagementTool::Categories => {
-            run_category(schema, pool, households, arguments(input)?).await?
+            run_category(schema, pool, households, category_arguments(input)?).await?
         }
         ManagementTool::PaymentHints => run_hint(schema, households, arguments(input)?).await?,
         ManagementTool::BurdenDefaults => {
@@ -577,21 +571,29 @@ pub(super) fn union_result(result: Value) -> Result<Value, ErrorData> {
     }
 }
 
+const DELETE_CATEGORY: &str = "mutation($input: DeleteCategoryInput!) {
+    result:deleteCategory(input:$input) {
+        __typename
+        ... on DeleteCategorySuccess { deletedCategoryId }
+        ... on DeleteCategoryUserError { code message }
+    }
+}";
+
 const CREATE_CATEGORY: &str = "mutation($input: CreateCategoryInput!) {
   result:createCategory(input:$input) {
-    __typename ... on CreateCategorySuccess { result { id name archived parentId } }
+    __typename ... on CreateCategorySuccess { result { id name archived } }
     ... on MutationError { code message }
   }
 }";
 const RENAME_CATEGORY: &str = "mutation($input: UpdateCategoryNameInput!) {
   result:updateCategoryName(input:$input) {
-    __typename ... on UpdateCategoryNameSuccess { result { id name archived parentId } }
+    __typename ... on UpdateCategoryNameSuccess { result { id name archived } }
     ... on MutationError { code message }
   }
 }";
 const ARCHIVE_CATEGORY: &str = "mutation($input: SetCategoryArchivedInput!) {
   result:setCategoryArchived(input:$input) {
-    __typename ... on SetCategoryArchivedSuccess { result { id name archived parentId } }
+    __typename ... on SetCategoryArchivedSuccess { result { id name archived } }
     ... on MutationError { code message }
   }
 }";
@@ -643,6 +645,22 @@ const LOAN_BALANCES: &str = "query($household:ID!,$limit:Int!,$cursor:String) {
   }
 }";
 
+fn category_arguments(mut input: Value) -> Result<CategoryArgs, ErrorData> {
+    if matches!(input["action"].as_str(), Some("get_parent" | "move")) {
+        return Err(invalid(
+            "Categories are flat. Use get_household_context to see categories.",
+        ));
+    }
+    if let Some(parent) = input
+        .as_object_mut()
+        .and_then(|args| args.remove("parent_category_id"))
+        && !parent.is_null()
+    {
+        return Err(invalid("Categories are flat. Omit parent_category_id."));
+    }
+    arguments(input)
+}
+
 async fn run_category(
     schema: &Schema,
     pool: &PgPool,
@@ -653,9 +671,12 @@ async fn run_category(
     let (entry, document, data) = match args {
         CategoryArgs::ListColors { household_id } => {
             let entry = find_household(households, household_id)?;
-            return category_colors::list_payload(pool, household_id, entry.actor_id)
+            let colors = category_color::list(pool, household_id, entry.actor_id)
                 .await
-                .map_err(category_color_error);
+                .map_err(category_color_error)?;
+            return Ok(
+                json!({"colors": colors.into_iter().map(mcp_category_color).collect::<Vec<_>>()}),
+            );
         }
         CategoryArgs::SetColor {
             household_id,
@@ -665,89 +686,28 @@ async fn run_category(
             let entry = find_household(households, household_id)?;
             let id = checked_id(&category_id, NodeKind::Category)?;
             let color = category_colors::parse_color(&chart_color).ok_or_else(|| {
-                invalid("Use a chart_color from 0 to 5, or null for automatic color.")
+                ErrorData::invalid_params(
+                    format!(
+                        "Use chart_color from 0 to {MAX_CHART_COLOR}, or null for automatic color."
+                    ),
+                    None,
+                )
             })?;
             let row = category_color::set(pool, household_id, entry.actor_id, id, color)
                 .await
                 .map_err(category_color_error)?;
-            return Ok(category_colors::to_json(row));
+            return Ok(mcp_category_color(row));
         }
-        CategoryArgs::Create {
-            household_id,
-            name,
-            parent_category_id,
-        } => {
+        CategoryArgs::Create { household_id, name } => {
             let entry = find_household(households, household_id)?;
-            let parent_id = match parent_category_id {
-                Some(parent) => Some(checked_category(pool, household_id, &parent).await?),
-                None => None,
-            };
             (
                 entry,
                 CREATE_CATEGORY,
                 json!({
                     "householdId":encode_household_id(household_id).to_string(),
-                    "name":checked_text(&name,80)?,
-                    "parentId":parent_id,
+                    "name":checked_text(&name,120)?,
                 }),
             )
-        }
-        CategoryArgs::GetParent {
-            household_id,
-            category_id,
-        } => {
-            let entry = find_household(households, household_id)?;
-            let category_id = checked_category(pool, household_id, &category_id).await?;
-            let snapshot = run_graphql(
-                schema,
-                entry,
-                "query($household:ID!,$category:ID!) {
-                    result:categoryParentEdit(householdId:$household,categoryId:$category) {
-                        categoryId parentId revision
-                    }
-                }",
-                json!({"household":encode_household_id(household_id).to_string(),"category":category_id}),
-                "result",
-            ).await?;
-            return Ok(category_parent_payload(&snapshot));
-        }
-        CategoryArgs::Move {
-            household_id,
-            category_id,
-            parent_category_id,
-            expected_revision,
-        } => {
-            let entry = find_household(households, household_id)?;
-            let category_id = encode(
-                NodeKind::Category,
-                checked_id(&category_id, NodeKind::Category)?,
-            );
-            let parent = parent_category_id
-                .as_deref()
-                .map(|id| {
-                    checked_id(id, NodeKind::Category)
-                        .map(|id| encode(NodeKind::Category, id).to_string())
-                })
-                .transpose()?;
-            let outcome = category_mutation_result(run_graphql(
-                schema,
-                entry,
-                "mutation($input:UpdateCategoryParentInput!) {
-                    result:updateCategoryParent(input:$input) {
-                        __typename
-                        ... on UpdateCategoryParentSuccess { result { categoryId parentId revision } }
-                        ... on MutationError { code message }
-                    }
-                }",
-                json!({"input":{
-                    "householdId":encode_household_id(household_id).to_string(),
-                    "categoryId":category_id.as_str(),
-                    "parentId":parent,
-                    "expectedRevision":expected_revision,
-                }}),
-                "result",
-            ).await?)?;
-            return Ok(category_parent_payload(&outcome["result"]));
         }
         CategoryArgs::Rename {
             household_id,
@@ -759,8 +719,26 @@ async fn run_category(
             (
                 entry,
                 RENAME_CATEGORY,
-                json!({"categoryId":id,"name":checked_text(&name,80)?}),
+                json!({"categoryId":id,"name":checked_text(&name,120)?}),
             )
+        }
+        CategoryArgs::Delete {
+            household_id,
+            category_id,
+        } => {
+            let entry = find_household(households, household_id)?;
+            let id = checked_category(pool, household_id, &category_id).await?;
+            let outcome = category_mutation_result(
+                run_graphql(
+                    schema,
+                    entry,
+                    DELETE_CATEGORY,
+                    json!({"input":{"categoryId":id}}),
+                    "result",
+                )
+                .await?,
+            )?;
+            return Ok(json!({"deleted_category_id":outcome["deletedCategoryId"]}));
         }
         CategoryArgs::Archive {
             household_id,
@@ -793,11 +771,10 @@ fn category_mutation_result(result: Value) -> Result<Value, ErrorData> {
     })
 }
 
-fn category_parent_payload(snapshot: &Value) -> Value {
+fn mcp_category_color(row: CategoryColor) -> Value {
     json!({
-        "category_id":snapshot["categoryId"],
-        "parent_category_id":snapshot["parentId"],
-        "revision":snapshot["revision"],
+        "category_id": encode(NodeKind::Category, row.id).as_str(),
+        "chart_color": row.chart_color,
     })
 }
 
@@ -1208,6 +1185,10 @@ fn transfer_input(
 }
 
 #[cfg(test)]
+#[path = "mcp_category_delete_db_test.rs"]
+mod category_delete_tests;
+
+#[cfg(test)]
 #[path = "mcp_loan_db_test.rs"]
 mod loan_tests;
 
@@ -1405,6 +1386,15 @@ mod tests {
             call(member, colors, color_request(json!(5))).await.unwrap()["chart_color"],
             5
         );
+        let expanded = call(member, colors, color_request(json!(17)))
+            .await
+            .unwrap();
+        assert_eq!(expanded["chart_color"], 17);
+        assert!(
+            call(member, colors, color_request(json!(18)))
+                .await
+                .is_err()
+        );
         let listed = call(
             member,
             colors,
@@ -1412,7 +1402,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(listed["colors"][0]["chart_color"], 5);
+        assert_eq!(listed["colors"][0]["chart_color"], 17);
         assert_eq!(
             call(member, colors, color_request(Value::Null))
                 .await

@@ -3,6 +3,7 @@ import type { Household } from "../../../shared/api";
 import { errorMessage } from "../../../shared/lib";
 import {
   createCategory as createCategoryMutation,
+  deleteCategory as deleteCategoryMutation,
   setCategoryArchived as setCategoryArchivedMutation,
   updateCategoryName as updateCategoryNameMutation,
 } from "../api/category-management";
@@ -20,10 +21,10 @@ export function useSettingsMutations({
   markFormClean: (formID: string) => void;
   setPending: (operation: string, pending: boolean) => void;
 }) {
-  const addCategory = async (name: string, parentId: string | null) => {
+  const addCategory = async (name: string) => {
     setPending("settings", true);
     try {
-      await createCategoryMutation({ householdId: household.id, name, parentId });
+      await createCategoryMutation({ householdId: household.id, name });
       markFormClean("create-category");
       onNotice("カテゴリを追加しました", "success");
       try {
@@ -64,9 +65,25 @@ export function useSettingsMutations({
     }
   };
 
+  const deleteCategory = async (categoryId: string) => {
+    setPending("settings", true);
+    try {
+      await deleteCategoryMutation({ categoryId });
+      onNotice("カテゴリを削除しました", "success");
+      try {
+        await onRefresh();
+      } catch {
+        onNotice("カテゴリは削除されました。画面を再読み込みしてください。", "warning");
+      }
+    } finally {
+      setPending("settings", false);
+    }
+  };
+
   return {
     addCategory,
     archiveCategory,
     renameCategory,
+    deleteCategory,
   };
 }

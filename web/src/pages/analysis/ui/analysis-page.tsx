@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 
 import type { Household } from "../../../shared/api";
@@ -5,6 +6,7 @@ import type { AnalysisSearch } from "../model/analysis-search";
 import type { AnalyticsRow } from "../model/purchase-analytics";
 
 import { useHouseholdLedger } from "../../../entities/ledger";
+import { categoryColorQuery } from "../../../shared/api";
 import { japanMonth } from "../../../shared/lib";
 import { InlineError, LoadingState } from "../../../shared/ui";
 import { useAnalysisData } from "../model/use-analysis-data";
@@ -75,6 +77,7 @@ function AnalysisResults({
   renderItemLink?: RenderItemLink;
 }) {
   const { annual, annualYear, currentMonth, dimension, itemMetric, months, update } = period;
+  const { data: colors } = useQuery(categoryColorQuery(household.id, dimension === "category"));
   const ledger = useHouseholdLedger(household.id, 100);
   const {
     entries: ledgerEntries,
@@ -149,14 +152,13 @@ function AnalysisResults({
     ),
     (a, b) => b.amount - a.amount,
   );
-  const categorySeries = categories.slice(0, 5).map((category, index) => ({
+  const categorySeries = categories.slice(0, 5).map((category) => ({
     id: category.id,
     name: category.name,
-    colorIndex: index,
   }));
   const remainingCategories = categories.slice(5);
   if (remainingCategories.length > 0) {
-    categorySeries.push({ id: "__other", name: "その他", colorIndex: 5 });
+    categorySeries.push({ id: "__other", name: "その他" });
   }
   const categoryAmountsByMonth = new Map<string, Map<string, number>>();
   for (const entry of spending) {
@@ -281,6 +283,7 @@ function AnalysisResults({
         dimension={dimension}
         monthly={monthly}
         categorySeries={categorySeries}
+        colors={colors}
         remainingCategories={remainingCategories}
         categoryAmountsByMonth={categoryAmountsByMonth}
         max={max}

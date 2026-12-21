@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { categoryColorForId } from "../../../shared/api";
 import {
   expenseShare,
   shiftSpendingMonth,
@@ -72,11 +73,10 @@ describe("支出分析", () => {
       row("2026-11", "rent", 10),
     ];
     const colorFor = (period: string, id: string) =>
-      spendingSeries([period], rows, { food: 4 }, ["food", "rent"])[0]?.categories.find(
-        ({ key }) => key === id,
-      )?.color;
-    expect(colorFor("2026-10", "food")).toBe(4);
-    expect(colorFor("2026-11", "food")).toBe(4);
+      spendingSeries([period], rows, { food: 12 })[0]?.categories.find(({ key }) => key === id)
+        ?.color;
+    expect(colorFor("2026-10", "food")).toBe(categoryColorForId("food", { food: 12 }));
+    expect(colorFor("2026-11", "food")).toBe(categoryColorForId("food", { food: 12 }));
     expect(colorFor("2026-10", "rent")).toBe(colorFor("2026-11", "rent"));
   });
 

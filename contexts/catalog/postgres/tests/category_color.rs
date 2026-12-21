@@ -61,20 +61,20 @@ async fn custom_color_is_scoped_to_the_household_and_can_be_cleared() {
             .is_empty()
     );
     assert!(matches!(
-        category_color::set(&pool, other, actor, category, Some(4)).await,
+        category_color::set(&pool, other, actor, category, Some(17)).await,
         Err(CategoryWorkflowError::NotAMember)
     ));
     assert!(
-        category_color::set(&pool, home, actor, category, Some(6))
+        category_color::set(&pool, home, actor, category, Some(18))
             .await
             .is_err()
     );
-    category_color::set(&pool, home, actor, category, Some(4))
+    category_color::set(&pool, home, actor, category, Some(17))
         .await
         .unwrap();
     let colors = category_color::list(&pool, home, actor).await.unwrap();
     assert_eq!(colors.len(), 1);
-    assert_eq!((colors[0].id, colors[0].chart_color), (category, Some(4)));
+    assert_eq!((colors[0].id, colors[0].chart_color), (category, Some(17)));
     category_color::set(&pool, home, actor, category, None)
         .await
         .unwrap();

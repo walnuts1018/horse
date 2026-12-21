@@ -1,0 +1,18 @@
+extend type Mutation {
+  deleteCategory(input: DeleteCategoryInput!): DeleteCategoryResult!
+}
+
+input DeleteCategoryInput {
+  categoryId: ID! @nodeID(of: "Category")
+}
+
+union DeleteCategoryResult = DeleteCategorySuccess | DeleteCategoryUserError
+
+type DeleteCategorySuccess {
+  deletedCategoryId: ID!
+}
+
+type DeleteCategoryUserError implements MutationError {
+  code: MutationErrorCode!
+  message: String!
+}

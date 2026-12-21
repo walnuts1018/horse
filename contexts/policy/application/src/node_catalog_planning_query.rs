@@ -34,7 +34,6 @@ pub struct AllocationRuleProjection {
     pub household_id: Uuid,
     pub category_id: Option<Uuid>,
     pub category_name: Option<String>,
-    pub category_parent_id: Option<Uuid>,
     pub category_archived: Option<bool>,
     pub merchant_key: Option<String>,
     pub revision: i64,

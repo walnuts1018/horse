@@ -555,10 +555,6 @@ pub(crate) fn map_household(value: HouseholdReadModel) -> Result<Household> {
             Ok(crate::category::Category {
                 id: encode_node_id("Category", &category.id.to_string())?,
                 name: category.name,
-                parent_id: category
-                    .parent_id
-                    .map(|id| encode_node_id("Category", &id.to_string()))
-                    .transpose()?,
                 archived: category.archived,
             })
         })

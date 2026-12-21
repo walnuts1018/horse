@@ -147,19 +147,10 @@ pub(crate) fn allocation_rule_target_from_policy(
     match value {
         Target::Merchant { name } => Ok(AllocationRuleTarget::merchant(name)),
         Target::Category {
-            id,
-            parent_id,
-            name,
-            archived,
-            ..
+            id, name, archived, ..
         } => Ok(AllocationRuleTarget::category(crate::category::Category {
             id: encode_node_id("Category", &id.to_string()).map_err(crate::internal_error)?,
             name,
-            parent_id: parent_id
-                .map(|id| {
-                    encode_node_id("Category", &id.to_string()).map_err(crate::internal_error)
-                })
-                .transpose()?,
             archived,
         })),
         Target::ProductConcept(value) => {

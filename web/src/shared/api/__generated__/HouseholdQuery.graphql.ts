@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d9ebd2b1f59c7d91139fff0c26af7150>>
+ * @generated SignedSource<<095ff95c1950d5994b2d0947cb04b22e>>
  * @lightSyntaxTransform
  */
 
@@ -27,7 +27,6 @@ export type HouseholdQuery$data = {
       readonly archived: boolean;
       readonly id: string;
       readonly name: string;
-      readonly parentId: string | null | undefined;
     }>;
     readonly defaultAllocation: ReadonlyArray<{
       readonly poolId: string;
@@ -286,13 +285,6 @@ v5 = [
             "alias": null,
             "args": null,
             "kind": "ScalarField",
-            "name": "parentId",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
             "name": "archived",
             "storageKey": null
           }
@@ -334,16 +326,16 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "b2c3dbe8a767112e5a450e7e39764192",
+    "cacheID": "7dd2b9d776a2a5886777d5b87dd93563",
     "id": null,
     "metadata": {},
     "name": "HouseholdQuery",
     "operationKind": "query",
-    "text": "query HouseholdQuery(\n  $id: ID!\n) {\n  household(id: $id) {\n    id\n    name\n    revision\n    members {\n      id\n      displayName\n      loginLinked\n      role\n    }\n    pools {\n      id\n      name\n      defaultShareWeight\n      fundingShares {\n        memberId\n        memberName\n        weight\n      }\n      fundingRuleVersion\n      __typename\n      ... on PersonalPool {\n        ownerMemberId\n      }\n      ... on SharedPool {\n        settlementPolicy\n      }\n    }\n    accounts {\n      id\n      name\n      kind\n      cardLast4\n      poolId\n    }\n    categories {\n      id\n      name\n      parentId\n      archived\n    }\n    defaultAllocation {\n      poolId\n      weight\n    }\n  }\n}\n"
+    "text": "query HouseholdQuery(\n  $id: ID!\n) {\n  household(id: $id) {\n    id\n    name\n    revision\n    members {\n      id\n      displayName\n      loginLinked\n      role\n    }\n    pools {\n      id\n      name\n      defaultShareWeight\n      fundingShares {\n        memberId\n        memberName\n        weight\n      }\n      fundingRuleVersion\n      __typename\n      ... on PersonalPool {\n        ownerMemberId\n      }\n      ... on SharedPool {\n        settlementPolicy\n      }\n    }\n    accounts {\n      id\n      name\n      kind\n      cardLast4\n      poolId\n    }\n    categories {\n      id\n      name\n      archived\n    }\n    defaultAllocation {\n      poolId\n      weight\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "c1b1bc262e5e76f80208dbc8c2f8f838";
+(node as any).hash = "42dbff8f987d5fc5f5c0d4bf52f877f5";
 
 export default node;

@@ -22,11 +22,12 @@ const meta = {
       { month: "2026-06", amount: 145_900 },
     ],
     categorySeries: [
-      { id: "food", name: "食費", colorIndex: 0 },
-      { id: "daily", name: "日用品", colorIndex: 1 },
-      { id: "other", name: "その他", colorIndex: 2 },
+      { id: "food", name: "食費" },
+      { id: "daily", name: "日用品" },
+      { id: "other", name: "その他" },
     ],
     remainingCategories: [],
+    colors: { food: 0, daily: 1, other: 2 },
     categoryAmountsByMonth: new Map([
       [
         "2026-04",

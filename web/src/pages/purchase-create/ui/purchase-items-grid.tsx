@@ -2,10 +2,11 @@ import { X } from "lucide-react";
 import { useRef, type KeyboardEvent, type RefObject } from "react";
 
 import type { CategoryOption } from "../../../entities/household";
-import type { Household } from "../../../shared/api";
+import type { CategoryColors, Household } from "../../../shared/api";
 import type { PurchaseDraftItem } from "../../../shared/lib";
 import type { PurchaseItemTextField } from "../model/use-purchase-item-rows";
 
+import { CategoryColorSelect } from "../../../shared/ui";
 import {
   invalidPurchaseItemField,
   normalizeYenDigits,
@@ -27,6 +28,7 @@ export function PurchaseItemsGrid({
   allocationDefaultsForItem,
   memberAllocation,
   enabledCategories,
+  categoryColors,
   classNames,
   selectedKeys,
   mobileSelectionMode,
@@ -47,6 +49,7 @@ export function PurchaseItemsGrid({
   };
   memberAllocation?: MemberAllocationPresentation;
   enabledCategories: CategoryOption[];
+  categoryColors?: CategoryColors;
   classNames: { itemTable?: string; itemList?: string };
   selectedKeys: ReadonlySet<string>;
   mobileSelectionMode: boolean;
@@ -154,10 +157,11 @@ export function PurchaseItemsGrid({
                     onKeyDown={(event) => onKeyDown(event, index, "amount")}
                   />
                 </div>
-                <select
+                <CategoryColorSelect
                   className={styles.selectionCategory}
                   aria-label="カテゴリ"
-                  value={item.categoryId}
+                  categoryId={item.categoryId}
+                  colors={categoryColors}
                   onChange={(event) => onPatch(item.key, { categoryId: event.target.value })}
                 >
                   <option value="">未分類</option>
@@ -166,7 +170,7 @@ export function PurchaseItemsGrid({
                       {category.label}
                     </option>
                   ))}
-                </select>
+                </CategoryColorSelect>
                 {memberAllocation ? (
                   <MemberAllocationEditor
                     title={`${item.name || "品目"}の負担割合`}

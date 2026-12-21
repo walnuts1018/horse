@@ -1,6 +1,6 @@
 import { normalizeYenDigits, purchaseItemSchema } from "./purchase-item-input";
 
-type PasteCategory = { id: string; label: string; name: string };
+type PasteCategory = { id: string; name: string };
 
 type PastedRow = {
   rowNumber: number;
@@ -174,15 +174,14 @@ export function parsePastedPurchaseItems(
       errors.push({ row: rowNumber, column: fields.amount, message: "金額は整数円で入力" });
     }
 
-    const categoryLabel = normalizeLabel(row[fields.category] ?? "");
+    const categoryName = row[fields.category] ?? "";
+    const categoryLabel = normalizeLabel(categoryName);
     let categoryId: string | null | undefined = fields.category >= 0 ? null : undefined;
     let invalidCategory = false;
     if (categoryLabel) {
-      const exact = categories.filter(
-        (category) => normalizeLabel(category.label) === categoryLabel,
-      );
-      const matching = exact.length
-        ? exact
+      const exact = categories.find((category) => category.name === categoryName);
+      const matching = exact
+        ? [exact]
         : categories.filter((category) => normalizeLabel(category.name) === categoryLabel);
       if (matching.length === 1) categoryId = matching[0]?.id;
       else if (categoryLabel !== "未分類") {
@@ -191,7 +190,7 @@ export function parsePastedPurchaseItems(
           row: rowNumber,
           column: fields.category,
           message: matching.length
-            ? "同名のカテゴリがあります。上位カテゴリを含む名前を入力"
+            ? "似た名前のカテゴリがあります。一覧に表示された名前をそのまま入力"
             : "家計簿にあるカテゴリを入力",
         });
       }

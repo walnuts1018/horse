@@ -126,7 +126,7 @@ test("帳簿の絞り込みは一覧を動かさず、閉じると破棄され�
   await expect(trigger).toBeFocused();
 });
 
-test("同名カテゴリを新規品目と追加後の品目で区別し、選んだIDを送る", async ({ page }) => {
+test("似た名前のカテゴリを新規品目と追加後の品目で区別し、選んだIDを送る", async ({ page }) => {
   const story = encodeURIComponent("画面-買い物を追加--category-choices");
   await page.goto(`/iframe.html?id=${story}&viewMode=story`);
   await expect(page.getByRole("combobox", { name: "店名" })).toHaveValue("カテゴリ確認店");

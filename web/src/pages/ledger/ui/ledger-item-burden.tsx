@@ -45,17 +45,16 @@ export function LedgerItemBurden({
 
   return (
     <span className="ledger-item-burden">
-      {recorded && <span>登録時の負担</span>}
+      {recorded && <span className="ledger-item-burden-label">登録時の負担</span>}
       {shares.map(({ memberId, weight, amountYen }) => (
-        <span key={memberId}>
-          {members.find(({ id }) => id === memberId)?.displayName ?? "メンバー"}{" "}
-          <span className="ledger-item-burden-values">{formatShare(weight, totalWeight)}</span>
-          {item.amountYen !== 0 && (
-            <>
-              <wbr />
-              <span className="ledger-item-burden-values">（{formatYen(amountYen)}）</span>
-            </>
-          )}
+        <span className="ledger-item-burden-share" key={memberId}>
+          <span className="ledger-item-burden-name">
+            {members.find(({ id }) => id === memberId)?.displayName ?? "メンバー"}
+          </span>{" "}
+          <span className="ledger-item-burden-values">
+            {formatShare(weight, totalWeight)}
+            {item.amountYen !== 0 && `（${formatYen(amountYen)}）`}
+          </span>
         </span>
       ))}
     </span>

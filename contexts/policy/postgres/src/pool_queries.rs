@@ -144,13 +144,11 @@ fn map_allocation_rule(
             Target::Category {
                 id,
                 household_id,
-                parent_id,
                 name,
                 archived,
             } => AllocationRuleTarget::Category {
                 id,
                 household_id,
-                parent_id,
                 name,
                 archived,
             },

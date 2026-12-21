@@ -41,6 +41,7 @@ uuid = { workspace = true, features = ["serde"] }
 url = "2"
 
 [dev-dependencies]
+catalog-application = { path = "../../contexts/catalog/application" }
 cross-context-application = { path = "../../contexts/cross-context/application" }
 horse-test-infra = { path = "../../platform/test-infra" }
 tower = { version = "0.5", features = ["util"] }

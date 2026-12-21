@@ -32,12 +32,6 @@
   --notice-error-bg: #8e3e32;
   --notice-warning-bg: #73500e;
   --notice-info-bg: #334e63;
-  --chart-0: #4c8c72;
-  --chart-1: #c98f4a;
-  --chart-2: #5b74a8;
-  --chart-3: #b86b52;
-  --chart-4: #5a949a;
-  --chart-5: #8c867c;
   --z-topbar: 10;
   --z-dock: 18;
   --z-sidebar: 20;
@@ -1031,21 +1025,21 @@ a {
   min-width: 0;
 }
 
-.purchase-description b,
-.purchase-description span {
+.purchase-description > b,
+.purchase-description > span {
   display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.purchase-description b {
+.purchase-description > b {
   font-size: 14px;
   font-weight: 600;
   color: var(--ink);
 }
 
-.purchase-description span {
+.purchase-description > span {
   font-size: 12px;
   color: var(--muted);
   margin-top: 2px;

@@ -357,8 +357,6 @@
 .spending-swatch {
   inline-size: 0.7rem;
   block-size: 0.7rem;
-  border-radius: 2px;
-  background-color: var(--spending-color);
 }
 
 .spending-empty {

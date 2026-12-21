@@ -11,7 +11,7 @@ type CreateCategorySuccess {
 input CreateCategoryInput {
   householdId: ID! @nodeID(of: "Household")
   name: String!
-  parentId: ID @nodeID(of: "Category")
+  parentId: ID @deprecated(reason: "Categories are flat. Omit this field.")
 }
 
 type CreateCategoryUserError implements MutationError {

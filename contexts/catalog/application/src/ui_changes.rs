@@ -3,13 +3,10 @@ use horse_household_change::UiChangeDescriptor;
 pub fn category_event(event: &catalog_domain::category::CategoryEvent) -> UiChangeDescriptor {
     let (event_type, fields) = match event {
         catalog_domain::category::CategoryEvent::Created { .. } => {
-            ("category.created", ["name", "parentId"].as_slice())
+            ("category.created", ["name"].as_slice())
         }
         catalog_domain::category::CategoryEvent::NameUpdated { .. } => {
             ("category.name_updated", ["name"].as_slice())
-        }
-        catalog_domain::category::CategoryEvent::ParentUpdated { .. } => {
-            ("category.parent_updated", ["parentId"].as_slice())
         }
         catalog_domain::category::CategoryEvent::Archived { .. } => {
             ("category.archived", ["archived"].as_slice())

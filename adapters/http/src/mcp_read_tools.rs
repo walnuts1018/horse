@@ -579,7 +579,7 @@ const HOUSEHOLD_QUERY: &str = "query($id: ID!) {
         members { id displayName role loginLinked }
         accounts { id name kind poolId }
         pools { __typename id name fundingShares { memberId weight } }
-        categories { id name parentId archived }
+        categories { id name archived }
         defaultAllocation { poolId poolName weight }
     }
 }";

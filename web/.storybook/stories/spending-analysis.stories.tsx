@@ -58,7 +58,8 @@ const crowdedRows = [
   ...Array.from({ length: 15 }, (_, index) => ({
     period: december,
     categoryId: `sample-${index}`,
-    categoryName: index === 13 ? "カテゴリ12" : `カテゴリ${index}`,
+    categoryName:
+      index === 12 ? "個人のカテゴリ12" : index === 13 ? "共用のカテゴリ12" : `カテゴリ${index}`,
     amountYen: 100,
     expenseYen: 100,
     refundYen: 0,
@@ -67,8 +68,8 @@ const crowdedRows = [
 const categories: Household["categories"] = [
   { id: "personal", name: "個人", archived: false },
   { id: "shared", name: "共用", archived: false },
-  { id: "sample-12", name: "カテゴリ12", parentId: "personal", archived: false },
-  { id: "sample-13", name: "カテゴリ12", parentId: "shared", archived: false },
+  { id: "sample-12", name: "個人のカテゴリ12", archived: false },
+  { id: "sample-13", name: "共用のカテゴリ12", archived: false },
 ];
 const pendingRows = [
   ...rows,
@@ -93,7 +94,7 @@ function Screen({ crowded = false }: { crowded?: boolean }) {
         onSelection={setSelection}
         rows={crowded ? crowdedRows : selection.includePending ? pendingRows : rows}
         categories={categories}
-        colors={crowded ? { food: 4 } : undefined}
+        colors={crowded ? { food: 12 } : undefined}
         pendingWithoutItemsCount={selection.includePending && selection.month === january ? 1 : 0}
       />
       <MerchantSpending householdId={householdId} {...selection} />

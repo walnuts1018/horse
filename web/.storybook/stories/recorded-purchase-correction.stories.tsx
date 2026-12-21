@@ -6,7 +6,7 @@ import type { Purchase } from "../../src/shared/api";
 
 import { CorrectRecordedPurchaseForm } from "../../src/pages/ledger/ui/correct-recorded-purchase-form";
 import { isRecord } from "../../src/shared/lib";
-import { differentlyParentedCategories } from "./duplicate-category-data";
+import { similarNamedCategories } from "./duplicate-category-data";
 import {
   mockStoryApi,
   storyDailyCategoryId,
@@ -126,7 +126,7 @@ export const ClosedPurchase: Story = {
 };
 
 export const Detailed: Story = {
-  args: { household: { ...storyHousehold, categories: differentlyParentedCategories } },
+  args: { household: { ...storyHousehold, categories: similarNamedCategories } },
   beforeEach: () => {
     let itemsReplaced = false;
     let itemCancelled = false;

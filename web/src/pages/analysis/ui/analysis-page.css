@@ -63,30 +63,6 @@
   white-space: nowrap;
 }
 
-.analysis-page .category-chart-legend .swatch-0 {
-  background: var(--chart-0);
-}
-
-.analysis-page .category-chart-legend .swatch-1 {
-  background: var(--chart-1);
-}
-
-.analysis-page .category-chart-legend .swatch-2 {
-  background: var(--chart-2);
-}
-
-.analysis-page .category-chart-legend .swatch-3 {
-  background: var(--chart-3);
-}
-
-.analysis-page .category-chart-legend .swatch-4 {
-  background: var(--chart-4);
-}
-
-.analysis-page .category-chart-legend .swatch-5 {
-  background: var(--chart-5);
-}
-
 .analysis-page .monthly-chart {
   height: 215px;
   margin-top: 16px;
@@ -226,36 +202,6 @@
 .analysis-page .category-baseline {
   flex: 0 0 1px;
   background: var(--muted-subtle);
-}
-
-.analysis-page .category-stack .swatch-0,
-.analysis-page .swatch-0 {
-  background: var(--chart-0);
-}
-
-.analysis-page .category-stack .swatch-1,
-.analysis-page .swatch-1 {
-  background: var(--chart-1);
-}
-
-.analysis-page .category-stack .swatch-2,
-.analysis-page .swatch-2 {
-  background: var(--chart-2);
-}
-
-.analysis-page .category-stack .swatch-3,
-.analysis-page .swatch-3 {
-  background: var(--chart-3);
-}
-
-.analysis-page .category-stack .swatch-4,
-.analysis-page .swatch-4 {
-  background: var(--chart-4);
-}
-
-.analysis-page .category-stack .swatch-5,
-.analysis-page .swatch-5 {
-  background: var(--chart-5);
 }
 
 .analysis-page .category-row {

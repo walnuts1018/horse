@@ -166,23 +166,11 @@ async fn load_household_inner(
         .filter(categories::household_id.eq(household_id))
         .order_by(categories::name.asc())
         .then_order_by(categories::id.asc())
-        .select((
-            categories::id,
-            categories::parent_id,
-            categories::name,
-            categories::archived,
-        ))
-        .load::<(Uuid, Option<Uuid>, String, bool)>(&mut *conn)
+        .select((categories::id, categories::name, categories::archived))
+        .load::<(Uuid, String, bool)>(&mut *conn)
         .await?
         .into_iter()
-        .map(
-            |(id, parent_id, name, archived)| HouseholdCategoryReadModel {
-                id,
-                parent_id,
-                name,
-                archived,
-            },
-        )
+        .map(|(id, name, archived)| HouseholdCategoryReadModel { id, name, archived })
         .collect();
 
     let pool_rows = pools::table

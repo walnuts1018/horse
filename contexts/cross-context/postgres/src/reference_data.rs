@@ -649,6 +649,7 @@ impl SharedDraftReferenceData for SharedDraftReferences {
                 public::categories::table
                     .filter(public::categories::household_id.eq(household_id))
                     .filter(public::categories::id.eq_any(ids))
+                    .for_key_share()
                     .select(public::categories::id)
                     .load::<Uuid>(conn)
                     .await

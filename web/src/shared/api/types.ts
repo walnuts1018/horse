@@ -50,7 +50,7 @@ export type Account = {
   cardLast4?: string | null;
   poolId?: string | null;
 };
-export type Category = { id: string; name: string; parentId?: string | null; archived?: boolean };
+export type Category = { id: string; name: string; archived?: boolean };
 export type Allocation = { poolId: string; poolName: string; weight: number };
 export type PurchaseItemAllocation = Allocation & { amountYen: number };
 export type Tag = {

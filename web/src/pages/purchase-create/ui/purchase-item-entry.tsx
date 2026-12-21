@@ -3,12 +3,14 @@ import { Plus, X } from "lucide-react";
 import { type ClipboardEvent, type KeyboardEvent, type RefObject } from "react";
 
 import type { CategoryOption } from "../../../entities/household";
+import type { CategoryColors } from "../../../shared/api";
 import type { PurchaseEntrySuggestion, RecentPurchasePrice } from "../model/product-suggestions";
 
 import {
   ProductCandidateList,
   ProductCandidateOption,
 } from "../../../features/product-variant-select";
+import { CategoryColorSelect } from "../../../shared/ui";
 import { togglePurchaseAmountSign } from "../model/purchase-item-input";
 
 export function PurchaseItemEntry({
@@ -16,6 +18,7 @@ export function PurchaseItemEntry({
   itemAmount,
   categoryId,
   categories,
+  categoryColors,
   suggestions,
   selectedProductVariantId,
   suggestionsDismissed,
@@ -47,6 +50,7 @@ export function PurchaseItemEntry({
   itemAmount: string;
   categoryId: string;
   categories: CategoryOption[];
+  categoryColors?: CategoryColors;
   suggestions: PurchaseEntrySuggestion[];
   selectedProductVariantId: string;
   suggestionsDismissed: boolean;
@@ -218,9 +222,10 @@ export function PurchaseItemEntry({
         </div>
         {categories.length > 0 && (
           <div className="entry-category">
-            <select
+            <CategoryColorSelect
               aria-label="新しい品目のカテゴリ"
-              value={categoryId}
+              categoryId={categoryId}
+              colors={categoryColors}
               onChange={(event) => onCategoryChange(event.target.value)}
             >
               <option value="">未分類</option>
@@ -229,7 +234,7 @@ export function PurchaseItemEntry({
                   {category.label}
                 </option>
               ))}
-            </select>
+            </CategoryColorSelect>
           </div>
         )}
         <button type="button" className="button button-add" onClick={onAdd}>

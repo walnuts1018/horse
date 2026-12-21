@@ -144,10 +144,6 @@ pub(crate) async fn load(
                     name: row.category_name.ok_or_else(|| {
                         crate::internal_error("allocation rule category name is missing")
                     })?,
-                    parent_id: row
-                        .category_parent_id
-                        .map(|id| relay_id("Category", id))
-                        .transpose()?,
                     archived: row.category_archived.ok_or_else(|| {
                         crate::internal_error("allocation rule category state is missing")
                     })?,

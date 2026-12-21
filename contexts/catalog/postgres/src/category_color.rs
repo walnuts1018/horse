@@ -10,6 +10,8 @@ use crate::{
     category::{CategoryWorkflowError, require_member, with_transaction},
 };
 
+pub const MAX_CHART_COLOR: i16 = 17;
+
 #[derive(Clone, Copy, QueryableByName)]
 pub struct CategoryColor {
     #[diesel(sql_type = SqlUuid)]

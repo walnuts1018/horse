@@ -5,7 +5,7 @@ import { expect, fn, userEvent } from "storybook/test";
 
 import { LedgerPage, parseLedgerSearch, type LedgerSearch } from "../../src/pages/ledger";
 import { isRecord } from "../../src/shared/lib/guard";
-import { differentlyParentedCategories } from "./duplicate-category-data";
+import { similarNamedCategories } from "./duplicate-category-data";
 import {
   mockStoryApi,
   storyHousehold,
@@ -85,7 +85,7 @@ export const EmptyMerchantSearch: Story = {
 };
 
 export const CategoryFilters: Story = {
-  args: { household: { ...storyHousehold, categories: differentlyParentedCategories } },
+  args: { household: { ...storyHousehold, categories: similarNamedCategories } },
 };
 
 export const Mobile: Story = {
