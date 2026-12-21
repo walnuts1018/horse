@@ -301,6 +301,17 @@
   min-block-size: 44px;
 }
 
+@media (width <= 360px) {
+  .home-mcp-copy > button {
+    min-inline-size: 44px;
+    padding-inline: 0.5rem;
+  }
+
+  .home-mcp-copy > button > span {
+    display: none;
+  }
+}
+
 .home-mcp-status {
   display: flex;
   flex-wrap: wrap;

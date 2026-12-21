@@ -126,7 +126,7 @@ function McpConnectionDetails() {
           aria-label="MCP URLをコピー"
           onClick={() => void copy(url)}
         >
-          <Copy size={15} aria-hidden="true" /> コピー
+          <Copy size={17} aria-hidden="true" /> <span>コピー</span>
         </button>
       </div>
       <output className="home-mcp-feedback">{message}</output>

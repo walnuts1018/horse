@@ -40,6 +40,9 @@ test("オフラインで品目を訂正し、入力を失わず一度だけ送�
 
   await page.context().setOffline(true);
   await page.goto(`/households/${householdId}/new?offline=1`);
+  await page.getByRole("textbox", { name: "店舗", exact: true }).press("Enter");
+  await expect(page.locator("#offline-status")).toHaveText("保存しました");
+  await expect(page.getByRole("button", { name: "送信待ちに追加" })).toBeVisible();
   await page.getByRole("button", { name: "品目 1 を削除" }).focus();
   await page.keyboard.press("Enter");
   const remaining = page
