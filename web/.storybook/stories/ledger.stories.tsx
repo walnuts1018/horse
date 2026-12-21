@@ -386,3 +386,30 @@ export const UnavailableDirectPurchase: Story = {
       },
     }),
 };
+
+export const LegacyItemEditing: Story = {
+  args: { initialFilters: { viewMode: "items" } },
+  beforeEach: () => {
+    delete document.body.dataset.legacyItemSends;
+    let saves = 0;
+    return mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        SavePurchaseItemEditsMutation: async () => {
+          saves += 1;
+          document.body.dataset.legacyItemSends = String(saves);
+          await new Promise<void>((resolve) => {
+            window.addEventListener("horse:legacy-edit-response", () => resolve(), { once: true });
+          });
+          return {
+            savePurchaseItemEdits: {
+              __typename: "SavePurchaseItemEditsUserError",
+              code: "CONFLICT",
+              message: "別の端末で変更されました",
+            },
+          };
+        },
+      },
+    });
+  },
+};
