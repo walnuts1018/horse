@@ -135,10 +135,9 @@ export function SettlementLedger({
 }
 
 function SettlementCancellationHistory({ householdId }: { householdId: string }) {
-  const [open, setOpen] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   return (
-    <EditSurface.Root open={open} onOpenChange={setOpen}>
+    <EditSurface.Root>
       <EditSurface.Trigger type="button" className="text-button settlement-audit-trigger">
         取消履歴
       </EditSurface.Trigger>
@@ -153,7 +152,7 @@ function SettlementCancellationHistory({ householdId }: { householdId: string })
               <X size={18} aria-hidden="true" />
             </EditSurface.Close>
           </div>
-          {open && <CancelledActivityTimeline householdId={householdId} />}
+          <CancelledActivityTimeline householdId={householdId} />
         </EditSurface.Popup>
       </EditSurface.Portal>
     </EditSurface.Root>

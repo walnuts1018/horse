@@ -203,7 +203,7 @@ export function SettlementActuals({
             <div className="settlement-summary-details">
               {directPaymentPlan.length > 0 && (
                 <details>
-                  <summary>
+                  <summary className="settlement-summary-disclosure">
                     <span>個人へ直接送金する場合</span>
                     <ChevronDown size={16} aria-hidden="true" />
                   </summary>
@@ -215,7 +215,7 @@ export function SettlementActuals({
               )}
               {shared && credits.length > 0 && (
                 <details>
-                  <summary>
+                  <summary className="settlement-summary-disclosure">
                     <span>負担より多く支払った額</span>
                     <ChevronDown size={16} aria-hidden="true" />
                   </summary>

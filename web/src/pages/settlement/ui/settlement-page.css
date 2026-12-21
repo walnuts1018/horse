@@ -61,7 +61,6 @@
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  justify-content: space-between;
   gap: 0.75rem 1.5rem;
   padding-block: 0.5rem;
 }
@@ -181,7 +180,7 @@
   border-block-start: 1px solid var(--line);
 }
 
-.settlement-summary-details summary {
+.settlement-summary-disclosure {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -193,11 +192,11 @@
   list-style: none;
 }
 
-.settlement-summary-details summary::-webkit-details-marker {
+.settlement-summary-disclosure::-webkit-details-marker {
   display: none;
 }
 
-.settlement-summary-details details[open] > summary svg {
+details[open] > .settlement-summary-disclosure svg {
   rotate: 180deg;
 }
 
