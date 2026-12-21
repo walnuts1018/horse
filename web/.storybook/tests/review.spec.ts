@@ -350,8 +350,14 @@ test("除外した明細は除外済みに残り、照合を解除した明細�
   await openUnlink.click();
   await unlink.getByRole("button", { name: "未照合に戻す" }).click();
   await expect(unlink).toBeHidden();
+  const changed = matched.getByRole("alert").filter({ hasText: "明細が更新されました" });
+  await expect(changed).toBeVisible();
+  await expect(changed.locator("..")).toBeFocused();
+  await openUnlink.click();
+  await unlink.getByRole("button", { name: "未照合に戻す" }).click();
+  await expect(unlink).toBeHidden();
   await expect(matched.getByText("該当する明細がありません。")).toBeVisible();
-  await expect(matched).toBeFocused();
+  await expect(matched.getByText("未照合に戻しました。").locator("..")).toBeFocused();
   await expect(matched.getByText("中央薬局", { exact: true })).toHaveCount(0);
 
   await unmatched.click();
