@@ -157,6 +157,9 @@ jobs:
           - name: Install Chromium
             run: mise run ui:install
 
+          - name: Generate Relay artifacts
+            run: mise run web:relay
+
       - parallel:
           - name: Run browser end-to-end tests
             env:
