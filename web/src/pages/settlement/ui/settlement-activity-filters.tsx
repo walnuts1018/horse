@@ -4,7 +4,6 @@ import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import type { Household } from "../../../shared/api";
 
-import { InlineError } from "../../../shared/ui";
 import {
   activitySearchActive,
   defaultActivitySearch,
@@ -172,8 +171,8 @@ export function SettlementActivityFilters({
                 取消済みを含める
               </label>
               {error && (
-                <div id={errorId}>
-                  <InlineError message={error.text} />
+                <div id={errorId} className={styles.fieldError} role="alert">
+                  {error.text}
                 </div>
               )}
               <div className="confirm-dialog-actions">

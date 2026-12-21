@@ -32,3 +32,8 @@
   gap: 0.5rem;
   min-block-size: 44px;
 }
+
+.fieldError {
+  color: var(--danger);
+  font-size: 0.875rem;
+}
