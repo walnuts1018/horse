@@ -82,7 +82,7 @@
 .item-table-head,
 .item-edit-row {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1.7fr) minmax(11rem, 1fr) minmax(100px, 1fr) minmax(
+  grid-template-columns: 28px minmax(0, 1.7fr) minmax(12rem, 1fr) minmax(100px, 1fr) minmax(
       110px,
       1fr
     ) 27px;
@@ -102,7 +102,7 @@
 }
 
 .item-table-head span:nth-child(2) {
-  padding-inline-end: 0.5rem;
+  padding-inline-end: 0.375rem;
   text-align: end;
 }
 
@@ -187,6 +187,7 @@
 .yen-input > input {
   border: 0;
   background: transparent;
+  padding-inline: 0.25rem 0.375rem;
 }
 
 .item-edit-row > input:focus,
@@ -261,7 +262,7 @@
 .entry-form {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(11rem, 1fr) minmax(6.5rem, 8.5rem) auto;
+  grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr) minmax(6.5rem, 8.5rem) auto;
   align-items: center;
   gap: 8px;
   margin: 0;
@@ -525,7 +526,7 @@
 @media (width <= 1100px) {
   .item-table-head,
   .item-edit-row {
-    grid-template-columns: 24px minmax(0, 2fr) minmax(11rem, 1fr) minmax(70px, 0.9fr) minmax(
+    grid-template-columns: 24px minmax(0, 2fr) minmax(12rem, 1fr) minmax(70px, 0.9fr) minmax(
         95px,
         0.95fr
       ) 24px;
