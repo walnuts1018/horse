@@ -29,7 +29,7 @@ export function ObservationReviewQueue({
   const [dirty, setDirty] = useState(false);
   return (
     <>
-      <fieldset className="ledger-range-toggle" aria-label="照合状態">
+      <fieldset className="ledger-range-toggle observation-view-switch" aria-label="照合状態">
         {views.map(({ id, name }) => (
           <button
             key={id}

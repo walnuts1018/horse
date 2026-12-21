@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { z } from "zod";
 
 import { formatTokyoDate, formatYen } from "../../../shared/lib";
@@ -36,6 +36,9 @@ export function ReviewedObservations({
 }) {
   const endpoint = "/purchases/observation-review/" + encodeURIComponent(householdId);
   const [target, setTarget] = useState<Observation | null>(null);
+  const resultsRegion = useRef<HTMLElement>(null);
+  const unlinkButton = useRef<HTMLButtonElement>(null);
+  const focusResults = useRef(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
@@ -71,6 +74,7 @@ export function ReviewedObservations({
         }),
       });
       if (response.status === 409) {
+        focusResults.current = true;
         setTarget(null);
         setSaveError("明細が更新されました。照合状態を確認して、もう一度選んでください。");
         await result.refetch();
@@ -78,6 +82,7 @@ export function ReviewedObservations({
       }
       if (!response.ok) throw new Error("照合を解除できませんでした。");
       onUnlinked();
+      focusResults.current = true;
       setTarget(null);
       setNotice("未照合に戻しました。");
       await result.refetch();
@@ -89,7 +94,12 @@ export function ReviewedObservations({
   }
 
   return (
-    <section className="panel ledger-list" aria-label={view === "linked" ? "照合済み" : "除外済み"}>
+    <section
+      ref={resultsRegion}
+      tabIndex={-1}
+      className="panel ledger-list"
+      aria-label={view === "linked" ? "照合済み" : "除外済み"}
+    >
       {result.isPending && <output>読み込み中…</output>}
       {result.isError && (
         <div>
@@ -105,7 +115,7 @@ export function ReviewedObservations({
       {notice && <output>{notice}</output>}
       {saveError && !target && <InlineError message={saveError} />}
       {observations.map((entry) => (
-        <div className="ledger-entry" key={entry.observation_id}>
+        <div className="ledger-entry observation-entry" key={entry.observation_id}>
           <div className="purchase-description">
             <b>{entry.merchant || "店名なし"}</b>
             <span>
@@ -123,7 +133,9 @@ export function ReviewedObservations({
                 <button
                   type="button"
                   className="text-button"
-                  onClick={() => {
+                  onClick={(event) => {
+                    unlinkButton.current = event.currentTarget;
+                    focusResults.current = false;
                     setSaveError("");
                     setTarget(entry);
                   }}
@@ -158,6 +170,11 @@ export function ReviewedObservations({
         confirmLabel="未照合に戻す"
         confirmDisabled={saving}
         cancelDisabled={saving}
+        finalFocus={() =>
+          focusResults.current || !unlinkButton.current?.isConnected
+            ? resultsRegion.current
+            : unlinkButton.current
+        }
         onConfirm={() => void unlink()}
       >
         {saveError && <InlineError message={saveError} />}
