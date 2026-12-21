@@ -639,7 +639,7 @@ test("支払い方法がない新しい家計簿で、共用口座払いの買�
   let startY: number | undefined;
   try {
     await Promise.all([
-      page.waitForRequest((request) => request.postData()?.includes(dashboardOperation) ?? false),
+      page.waitForRequest((req) => req.postData()?.includes(dashboardOperation) ?? false),
       page.goto(homeUrl),
     ]);
     await expect(startPurchase).toBeInViewport();
