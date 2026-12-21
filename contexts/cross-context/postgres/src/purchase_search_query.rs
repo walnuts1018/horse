@@ -9,7 +9,7 @@ use diesel::{
     sql_types::{BigInt, Bool, Nullable, Text, Timestamptz, Uuid as SqlUuid},
 };
 use diesel_async::RunQueryDsl;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::{PgPool, schema::public};
@@ -77,12 +77,14 @@ pub struct PurchaseSearchCursor {
 pub struct PurchaseSearchRow {
     pub id: Uuid,
     pub occurred_at: DateTime<Utc>,
+    pub matching_item_ids: Option<HashSet<Uuid>>,
 }
 
 #[derive(Clone, Debug)]
 pub struct PurchaseSearchPage {
     pub rows: Vec<PurchaseSearchRow>,
     pub total_count: i64,
+    pub total_item_count: Option<i64>,
     pub sync_cursor: i64,
     pub has_extra: bool,
     pub backward: bool,
@@ -290,6 +292,7 @@ async fn hydrate_page(
         rows.push(ApplicationRow {
             id: row.id,
             occurred_at: row.occurred_at,
+            matching_item_ids: row.matching_item_ids,
             purchase: projections
                 .remove(&row.id)
                 .ok_or(PurchaseSearchQueryError::PurchaseNotFound)?,
@@ -298,6 +301,7 @@ async fn hydrate_page(
     Ok(ApplicationPage {
         rows,
         total_count: page.total_count,
+        total_item_count: page.total_item_count,
         sync_cursor: page.sync_cursor,
         has_extra: page.has_extra,
         backward: page.backward,
@@ -576,11 +580,10 @@ async fn purchases(
         .map(escape_like_pattern)
         .map(|value| format!("%{value}%"));
     let item_target = filter.amount_target == PurchaseAmountTarget::Item;
-    let other_item_constraints = filter.tag_id.is_some()
+    let other_item_constraints = item_target
+        || filter.tag_id.is_some()
         || filter.pool_id.is_some()
-        || filter.allocation_member_id.is_some()
-        || (item_target && (filter.minimum_amount.is_some() || filter.maximum_amount.is_some()))
-        || (item_target && search.is_some());
+        || filter.allocation_member_id.is_some();
     if let Some(scope) = filter.spending_scope {
         query = query.filter(
             sql::<Bool>(
@@ -606,10 +609,11 @@ async fn purchases(
     let has_item_constraints = other_item_constraints
         || (filter.spending_scope.is_none()
             && (filter.category_id.is_some() || filter.uncategorized));
-    if has_item_constraints {
+    let matching_items = || {
         let mut items = purchase_items::table
             .inner_join(purchases::table.on(purchases::id.eq(purchase_items::purchase_id)))
             .filter(purchases::household_id.eq(filter.household_id))
+            .filter(purchase_items::household_id.eq(filter.household_id))
             .filter(sql::<Bool>(
                 "EXISTS (SELECT 1 FROM active_purchase_items a WHERE a.id = purchase_items.id)",
             ))
@@ -654,7 +658,7 @@ async fn purchases(
                     .filter(purchase_item_member_allocations::amount_yen.ne(0)),
             ));
         }
-        if item_target && let Some(pattern) = search.clone() {
+        if item_target && let Some(pattern) = search.as_ref() {
             items = items.filter(
                 sql::<Bool>("merchant_matches_search(purchases.household_id, purchases.merchant, ")
                     .bind::<Text, _>(pattern.clone())
@@ -662,7 +666,10 @@ async fn purchases(
                     .or(purchase_items::name.ilike(pattern.clone())),
             );
         }
-        let purchase_ids = items
+        items
+    };
+    if has_item_constraints {
+        let purchase_ids = matching_items()
             .select(purchase_items::purchase_id)
             .distinct()
             .load::<Uuid>(conn)
@@ -701,6 +708,17 @@ async fn purchases(
     let matching_purchase_ids = query.select(purchases::id).load::<Uuid>(conn).await?;
     let total_count =
         i64::try_from(matching_purchase_ids.len()).expect("PostgreSQL row count fits in i64");
+    let total_item_count = if item_target {
+        Some(
+            matching_items()
+                .filter(purchase_items::purchase_id.eq_any(&matching_purchase_ids))
+                .count()
+                .get_result::<i64>(conn)
+                .await?,
+        )
+    } else {
+        None
+    };
     let mut query = purchases::table
         .filter(purchases::household_id.eq(filter.household_id))
         .filter(purchases::id.eq_any(matching_purchase_ids))
@@ -781,12 +799,29 @@ async fn purchases(
     if backward {
         rows.reverse();
     }
+    let mut page_items: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+    if item_target && !rows.is_empty() {
+        let purchase_ids = rows.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        for (purchase_id, item_id) in matching_items()
+            .filter(purchase_items::purchase_id.eq_any(purchase_ids))
+            .select((purchase_items::purchase_id, purchase_items::id))
+            .load::<(Uuid, Uuid)>(conn)
+            .await?
+        {
+            page_items.entry(purchase_id).or_default().insert(item_id);
+        }
+    }
     Ok(PurchaseSearchPage {
         rows: rows
             .into_iter()
-            .map(|(id, occurred_at)| PurchaseSearchRow { id, occurred_at })
+            .map(|(id, occurred_at)| PurchaseSearchRow {
+                id,
+                occurred_at,
+                matching_item_ids: item_target.then(|| page_items.remove(&id).unwrap_or_default()),
+            })
             .collect(),
         total_count,
+        total_item_count,
         sync_cursor,
         has_extra,
         backward,

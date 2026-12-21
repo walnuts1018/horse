@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
 
@@ -15,6 +15,7 @@ export function PurchaseOverview({
   detailsId,
   selecting,
   selection,
+  action,
   onToggle,
   toggleRef,
 }: {
@@ -24,6 +25,7 @@ export function PurchaseOverview({
   detailsId: string;
   selecting: boolean;
   selection?: { checked: boolean; disabled: boolean; onChange: (withRange: boolean) => void };
+  action?: ReactNode;
   onToggle: () => void;
   toggleRef?: Ref<HTMLButtonElement>;
 }) {
@@ -44,6 +46,7 @@ export function PurchaseOverview({
       className="purchase-overview"
       data-selecting={selecting || undefined}
       data-selected={selection?.checked || undefined}
+      data-has-action={Boolean(action) || undefined}
     >
       {selection && (
         <label className="purchase-select-control">
@@ -93,6 +96,7 @@ export function PurchaseOverview({
           )}
         </span>
       </button>
+      {action && <div className="purchase-overview-action">{action}</div>}
     </div>
   );
 }

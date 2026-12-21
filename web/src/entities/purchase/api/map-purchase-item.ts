@@ -1,7 +1,8 @@
 import type { PurchaseItem, PurchaseListFragment$data } from "../../../shared/api";
 
-type PurchaseListItem =
-  PurchaseListFragment$data["purchases"]["edges"][number]["node"]["items"][number];
+type PurchaseListItem = NonNullable<
+  PurchaseListFragment$data["purchases"]["edges"][number]["node"]["items"]
+>[number];
 
 export function mapPurchaseItem(item: PurchaseListItem): PurchaseItem {
   return {

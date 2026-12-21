@@ -144,6 +144,7 @@ function LedgerPurchaseResults({
     hasNextPage,
     pageCursor,
     totalCount,
+    totalItemCount,
     correctionPages,
     loadCorrections,
     loadMore,
@@ -261,12 +262,13 @@ function LedgerPurchaseResults({
     changeSelectionMode(null);
     refresh();
   };
-  const recordCount =
-    viewMode === "items"
-      ? `${purchases.reduce((count, purchase) => count + purchase.items.length, 0)}品目${purchases.length < totalCount ? "（読み込み済み）" : ""}`
-      : purchases.length < totalCount
-        ? `${purchases.length} / ${totalCount}件`
-        : `${totalCount}件`;
+  const recordCount = showingItems
+    ? totalItemCount == null
+      ? undefined
+      : `${totalItemCount.toLocaleString("ja-JP")}品目`
+    : purchases.length < totalCount
+      ? `${purchases.length} / ${totalCount}件`
+      : `${totalCount}件`;
   return (
     <>
       <LedgerSelectionControls

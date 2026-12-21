@@ -16,6 +16,7 @@ import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
 import { usePurchaseEvidence } from "../model/use-purchase-evidence";
 import { CorrectRecordedPurchaseForm } from "./correct-recorded-purchase-form";
 import { EditPendingPurchaseForm } from "./edit-pending-purchase-form";
+import { LedgerItemBurden } from "./ledger-item-burden";
 import { LedgerSelectionControls } from "./ledger-range-toggle";
 import { PurchaseCorrection } from "./purchase-correction";
 import { PurchaseEditForm } from "./purchase-edit-form";
@@ -298,6 +299,28 @@ export function LedgerPurchasesList({
             : undefined
         }
         onToggle={() => void openPurchase(expanded === purchase.id ? "" : purchase.id)}
+        action={
+          expanded === purchase.id && purchase.payer && purchase.reviewStatus === "CONFIRMED" ? (
+            <CorrectRecordedPurchaseForm
+              key={purchase.id}
+              household={household}
+              purchase={purchase}
+              open={adjusting === purchase.id}
+              disabled={memoEditingId !== null}
+              onOpen={() => setAdjusting(purchase.id)}
+              onDirty={() => setEditingRecordedDirty(true)}
+              onCancel={() => {
+                setEditingRecordedDirty(false);
+                setAdjusting(null);
+              }}
+              onSaved={async () => {
+                setEditingRecordedDirty(false);
+                setAdjusting(null);
+                await refresh();
+              }}
+            />
+          ) : null
+        }
       />
       {expanded === purchase.id && (
         <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>
@@ -310,7 +333,6 @@ export function LedgerPurchasesList({
             <div className="ledger-purchase-items">
               <div className="ledger-purchase-detail-heading">
                 <h3>{purchase.effectiveSettlement ? "登録時の品目" : "品目"}</h3>
-                {purchase.origin === "AI" && <small>AI入力</small>}
                 {((canEditPendingPurchase(purchase) && editingPending !== purchase.id) ||
                   (canEditLegacyPurchase(purchase) && editing !== purchase.id)) && (
                   <button
@@ -372,26 +394,6 @@ export function LedgerPurchasesList({
                   </div>
                 </PurchaseEditForm>
               ) : null}
-              {purchase.payer && purchase.reviewStatus === "CONFIRMED" && (
-                <CorrectRecordedPurchaseForm
-                  key={purchase.id}
-                  household={household}
-                  purchase={purchase}
-                  open={adjusting === purchase.id}
-                  disabled={memoEditingId !== null}
-                  onOpen={() => setAdjusting(purchase.id)}
-                  onDirty={() => setEditingRecordedDirty(true)}
-                  onCancel={() => {
-                    setEditingRecordedDirty(false);
-                    setAdjusting(null);
-                  }}
-                  onSaved={async () => {
-                    setEditingRecordedDirty(false);
-                    setAdjusting(null);
-                    await refresh();
-                  }}
-                />
-              )}
               {(purchase.recordedAdjustments ?? []).map((adjustment) => (
                 <div className="purchase-correction-entry" key={adjustment.id}>
                   <span>{adjustment.reason}</span>
@@ -509,20 +511,11 @@ export function LedgerPurchasesList({
                     </span>
                     <b>{formatYen(item.amountYen)}</b>
                     <span className="expanded-item-allocation">
-                      {purchase.payer
-                        ? item.memberAllocations
-                            ?.map(({ memberId, amountYen }) => {
-                              const name =
-                                household.members.find(({ id }) => id === memberId)?.displayName ??
-                                "メンバー";
-                              return `${name} ${formatYen(amountYen)}`;
-                            })
-                            .join(" / ")
-                        : item.allocations.length === 1 && item.allocations[0]
-                          ? item.allocations[0].poolName
-                          : item.allocations
-                              .map((allocation) => `${allocation.poolName} ${allocation.weight}`)
-                              .join(" / ")}
+                      <LedgerItemBurden
+                        item={item}
+                        members={household.members}
+                        usesMemberBurden={Boolean(purchase.payer)}
+                      />
                     </span>
                     {item.tags.length > 0 && (
                       <span className="item-tag-list">

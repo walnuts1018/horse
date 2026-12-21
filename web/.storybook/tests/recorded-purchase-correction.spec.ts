@@ -5,6 +5,7 @@ test("会計の訂正は現在値から始まり、理由だけ・元に戻し�
   await page.goto(`/iframe.html?id=${id}&viewMode=story`);
   const trigger = page.getByRole("button", { name: "会計を訂正" });
   const before = await trigger.boundingBox();
+  expect(before).toMatchObject({ width: 44, height: 44 });
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "会計の訂正", exact: true });
   await expect(dialog.getByLabel("訂正後の合計", { exact: true })).toHaveValue("100");
@@ -13,7 +14,7 @@ test("会計の訂正は現在値から始まり、理由だけ・元に戻し�
   );
   await expect(dialog.getByRole("spinbutton", { name: "花子", exact: true })).toHaveValue("100");
   await expect(dialog.getByRole("spinbutton", { name: "太郎", exact: true })).toHaveValue("0");
-  expect(await page.getByText("会計を訂正", { exact: true }).boundingBox()).toEqual(before);
+  expect(await trigger.boundingBox()).toEqual(before);
 
   const next = dialog.getByRole("button", { name: "確認", exact: true });
   await dialog.getByLabel("訂正理由").fill("領収書に合わせる");

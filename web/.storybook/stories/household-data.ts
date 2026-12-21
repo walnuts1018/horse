@@ -91,7 +91,7 @@ const recentPurchases = () => [
   purchase("story-purchase-a", 2, "ドラッグストア", "食器用洗剤", 438, storyDailyCategoryId),
 ];
 
-const purchases = ({ filter }: Record<string, unknown>) => {
+const purchases = ({ filter, itemMode }: Record<string, unknown>) => {
   const conditions = (filter ?? {}) as {
     householdId?: string;
     search?: string;
@@ -111,7 +111,17 @@ const purchases = ({ filter }: Record<string, unknown>) => {
     .map((entry) =>
       Object.assign(entry, { householdId: conditions.householdId ?? storyHousehold.id }),
     );
-  return { purchases: { ...pageConnection(matches), syncCursor: "story-cursor" } };
+  const connection = pageConnection(matches);
+  return {
+    purchases: {
+      ...connection,
+      ...(itemMode === true && {
+        totalItemCount: matches.reduce((count, entry) => count + entry.items.length, 0),
+        edges: connection.edges.map((edge) => ({ ...edge, matchingItems: edge.node.items })),
+      }),
+      syncCursor: "story-cursor",
+    },
+  };
 };
 
 const storyLines = [

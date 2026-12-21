@@ -99,12 +99,14 @@ input PurchaseFilter {
 type PurchaseEdge {
   cursor: String!
   node: Purchase!
+  matchingItems: [PurchaseItem!]
 }
 
 type PurchaseConnection {
   edges: [PurchaseEdge!]!
   pageInfo: PageInfo!
   totalCount: Int!
+  totalItemCount: Int
   syncCursor: String!
 }
 

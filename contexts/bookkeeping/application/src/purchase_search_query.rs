@@ -1,4 +1,4 @@
-use std::{future::Future, pin::Pin};
+use std::{collections::HashSet, future::Future, pin::Pin};
 
 use bookkeeping_domain::{purchase_payer::PurchasePayer, review::ReviewStatus};
 use chrono::{DateTime, Utc};
@@ -85,6 +85,7 @@ pub struct PurchaseSearchRow {
     pub id: Uuid,
     pub occurred_at: DateTime<Utc>,
     pub purchase: PurchaseProjection,
+    pub matching_item_ids: Option<HashSet<Uuid>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -170,6 +171,7 @@ pub struct PurchasePaymentProjection {
 pub struct PurchaseSearchPage {
     pub rows: Vec<PurchaseSearchRow>,
     pub total_count: i64,
+    pub total_item_count: Option<i64>,
     pub sync_cursor: i64,
     pub has_extra: bool,
     pub backward: bool,

@@ -932,3 +932,97 @@ test("帳簿の検索エラーから入力欄を維持したまま再試行で�
   await expect(search).toHaveAttribute("data-e2e-preserved", "yes");
   expect(attempts).toBe(2);
 });
+
+test("帳簿の品目数は全ページの一致件数を示し、負担は品目ごとに表示する", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 820 });
+  const householdId = await createAuthenticatedHousehold(
+    page,
+    request,
+    baseURL!,
+    "品目の全件数",
+    true,
+  );
+  const { household } = await graphql(
+    request,
+    "query ($id: ID!) { household(id: $id) { members { id role } } }",
+    z.object({
+      household: z.object({
+        members: z.array(z.object({ id: z.string(), role: z.enum(["OWNER", "MEMBER"]) })),
+      }),
+    }),
+    { id: householdId },
+  );
+  const owner = household.members.find(({ role }) => role === "OWNER")!;
+  const partner = household.members.find(({ role }) => role === "MEMBER")!;
+  const ownerOnly = [{ memberId: owner.id, weight: 1 }];
+  const partnerOnly = [{ memberId: partner.id, weight: 1 }];
+  const purchaseCount = 101;
+  const testDate = new Date("2026-01-01T00:00:00Z").valueOf();
+  for (let start = 1; start <= purchaseCount; start += 10) {
+    await Promise.all(
+      Array.from({ length: Math.min(10, purchaseCount - start + 1) }, (_, offset) => {
+        const number = start + offset;
+        const last = number === purchaseCount;
+        return postPurchase(request, {
+          householdId,
+          idempotencyKey: crypto.randomUUID(),
+          occurredAt: new Date(testDate + number * 60_000).toISOString(),
+          merchant: "試験用スーパー",
+          recording: { payer: { kind: "SHARED" } },
+          items: [
+            {
+              name: `豆腐${number}`,
+              amountYen: 300,
+              memberAllocations: last
+                ? [...ownerOnly, { memberId: partner.id, weight: 2 }]
+                : ownerOnly,
+            },
+            ...(last
+              ? [
+                  { name: "緑茶", amountYen: 100, memberAllocations: ownerOnly },
+                  { name: "豆腐値引き", amountYen: -30, memberAllocations: partnerOnly },
+                  { name: "試供品", amountYen: 0 },
+                ]
+              : []),
+          ],
+        });
+      }),
+    );
+  }
+
+  await page.goto(`/households/${householdId}/ledger?viewMode=items`);
+  const summary = page.locator(".ledger-selection-controls").getByText("104品目", { exact: true });
+  await expect(summary).toBeVisible();
+  await expect(page.getByText("豆腐1", { exact: true })).toHaveCount(0);
+  await page
+    .getByText("豆腐2", { exact: true })
+    .evaluate((item) => item.scrollIntoView({ block: "end" }));
+  await expect(page.getByText("豆腐1", { exact: true })).toBeVisible();
+  await expect(summary).toBeVisible();
+
+  const search = page.getByRole("searchbox", { name: "店名・品名で検索" });
+  await search.fill("豆腐");
+  await search.press("Enter");
+  await expect(page.getByText("102品目", { exact: true })).toBeVisible();
+  await expect(search).toBeFocused();
+  await expect(page.getByText("緑茶", { exact: true })).toHaveCount(0);
+  const item = page.locator(".ledger-item-row").filter({ hasText: "豆腐101" });
+  const discount = page.locator(".ledger-item-row").filter({ hasText: "豆腐値引き" });
+  await expect(item).toContainText(/E2E Tester 33\.3%（[¥￥]100）/);
+  await expect(item).toContainText(/E2E Partner 66\.7%（[¥￥]200）/);
+  await expect(discount).toContainText(/E2E Partner 100%（-[¥￥]30）/);
+  expect(await page.locator("html").evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+    390,
+  );
+
+  await item.getByRole("button", { name: "購入を開く", exact: true }).click();
+  await expect(page.getByText("緑茶", { exact: true })).toBeVisible();
+  const details = page.locator(".expanded-item").filter({ hasText: "豆腐101" });
+  await expect(details).toContainText(/E2E Tester 33\.3%（[¥￥]100）/);
+  await expect(page.locator(".expanded-item").filter({ hasText: "試供品" })).not.toContainText("%");
+});

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<27e357b438dab17201ac1c79a424f093>>
+ * @generated SignedSource<<434e84ad83efd4615f001c60f26315c0>>
  * @lightSyntaxTransform
  */
 
@@ -19,6 +19,51 @@ export type PurchaseListFragment$data = {
   readonly purchases: {
     readonly edges: ReadonlyArray<{
       readonly cursor: string;
+      readonly matchingItems?: ReadonlyArray<{
+        readonly allocations: ReadonlyArray<{
+          readonly amountYen: number;
+          readonly poolId: string;
+          readonly poolName: string;
+          readonly weight: number;
+        }>;
+        readonly amountYen: number;
+        readonly categoryId: string | null | undefined;
+        readonly currency: string;
+        readonly effectiveUnitPrice: {
+          readonly denominatorYen: string;
+          readonly numeratorYen: string;
+        } | null | undefined;
+        readonly id: string;
+        readonly memberAllocations: ReadonlyArray<{
+          readonly amountYen: number;
+          readonly memberId: string;
+          readonly weight: number;
+        }>;
+        readonly name: string;
+        readonly printedUnitPrice: {
+          readonly amountYen: number;
+          readonly basis: {
+            readonly denominator: string;
+            readonly numerator: string;
+            readonly unit: string;
+          };
+        } | null | undefined;
+        readonly productVariantId: string | null | undefined;
+        readonly quantity: {
+          readonly denominator: string;
+          readonly numerator: string;
+          readonly unit: string;
+        } | null | undefined;
+        readonly remainingRefundableAmountYen: number;
+        readonly revision: number;
+        readonly tags: ReadonlyArray<{
+          readonly archived: boolean;
+          readonly householdId: string;
+          readonly id: string;
+          readonly name: string;
+          readonly revision: number;
+        }>;
+      }> | null | undefined;
       readonly node: {
         readonly correctionAmountYen: number;
         readonly correctionCount: number;
@@ -38,7 +83,7 @@ export type PurchaseListFragment$data = {
         readonly hasEvidence: boolean;
         readonly householdId: string;
         readonly id: string;
-        readonly items: ReadonlyArray<{
+        readonly items?: ReadonlyArray<{
           readonly allocations: ReadonlyArray<{
             readonly amountYen: number;
             readonly poolId: string;
@@ -122,6 +167,7 @@ export type PurchaseListFragment$data = {
     };
     readonly syncCursor: string;
     readonly totalCount: number;
+    readonly totalItemCount?: number | null | undefined;
   };
   readonly " $fragmentType": "PurchaseListFragment";
 };
@@ -211,7 +257,14 @@ v9 = {
   "name": "remainingRefundableAmountYen",
   "storageKey": null
 },
-v10 = [
+v10 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "revision",
+  "storageKey": null
+},
+v11 = [
   {
     "alias": null,
     "args": null,
@@ -234,20 +287,161 @@ v10 = [
     "storageKey": null
   }
 ],
-v11 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "revision",
-  "storageKey": null
-},
 v12 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "weight",
   "storageKey": null
-};
+},
+v13 = [
+  (v1/*:: as any*/),
+  (v8/*:: as any*/),
+  (v7/*:: as any*/),
+  (v9/*:: as any*/),
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "currency",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "PurchaseQuantity",
+    "kind": "LinkedField",
+    "name": "quantity",
+    "plural": false,
+    "selections": (v11/*:: as any*/),
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "PrintedUnitPrice",
+    "kind": "LinkedField",
+    "name": "printedUnitPrice",
+    "plural": false,
+    "selections": [
+      (v7/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "PurchaseQuantity",
+        "kind": "LinkedField",
+        "name": "basis",
+        "plural": false,
+        "selections": (v11/*:: as any*/),
+        "storageKey": null
+      }
+    ],
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "EffectiveUnitPrice",
+    "kind": "LinkedField",
+    "name": "effectiveUnitPrice",
+    "plural": false,
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "numeratorYen",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "denominatorYen",
+        "storageKey": null
+      }
+    ],
+    "storageKey": null
+  },
+  (v10/*:: as any*/),
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "categoryId",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "productVariantId",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "MemberPurchaseAllocation",
+    "kind": "LinkedField",
+    "name": "memberAllocations",
+    "plural": true,
+    "selections": [
+      (v4/*:: as any*/),
+      (v12/*:: as any*/),
+      (v7/*:: as any*/)
+    ],
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "PurchaseItemAllocation",
+    "kind": "LinkedField",
+    "name": "allocations",
+    "plural": true,
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "poolId",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "poolName",
+        "storageKey": null
+      },
+      (v12/*:: as any*/),
+      (v7/*:: as any*/)
+    ],
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "Tag",
+    "kind": "LinkedField",
+    "name": "tags",
+    "plural": true,
+    "selections": [
+      (v1/*:: as any*/),
+      (v2/*:: as any*/),
+      (v8/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "archived",
+        "storageKey": null
+      },
+      (v10/*:: as any*/)
+    ],
+    "storageKey": null
+  }
+];
 return {
   "argumentDefinitions": [
     {
@@ -264,6 +458,11 @@ return {
       "defaultValue": 100,
       "kind": "LocalArgument",
       "name": "first"
+    },
+    {
+      "defaultValue": false,
+      "kind": "LocalArgument",
+      "name": "itemMode"
     }
   ],
   "kind": "Fragment",
@@ -459,163 +658,6 @@ return {
                   ],
                   "storageKey": null
                 },
-                {
-                  "alias": null,
-                  "args": null,
-                  "concreteType": "PurchaseItem",
-                  "kind": "LinkedField",
-                  "name": "items",
-                  "plural": true,
-                  "selections": [
-                    (v1/*:: as any*/),
-                    (v8/*:: as any*/),
-                    (v7/*:: as any*/),
-                    (v9/*:: as any*/),
-                    {
-                      "alias": null,
-                      "args": null,
-                      "kind": "ScalarField",
-                      "name": "currency",
-                      "storageKey": null
-                    },
-                    {
-                      "alias": null,
-                      "args": null,
-                      "concreteType": "PurchaseQuantity",
-                      "kind": "LinkedField",
-                      "name": "quantity",
-                      "plural": false,
-                      "selections": (v10/*:: as any*/),
-                      "storageKey": null
-                    },
-                    {
-                      "alias": null,
-                      "args": null,
-                      "concreteType": "PrintedUnitPrice",
-                      "kind": "LinkedField",
-                      "name": "printedUnitPrice",
-                      "plural": false,
-                      "selections": [
-                        (v7/*:: as any*/),
-                        {
-                          "alias": null,
-                          "args": null,
-                          "concreteType": "PurchaseQuantity",
-                          "kind": "LinkedField",
-                          "name": "basis",
-                          "plural": false,
-                          "selections": (v10/*:: as any*/),
-                          "storageKey": null
-                        }
-                      ],
-                      "storageKey": null
-                    },
-                    {
-                      "alias": null,
-                      "args": null,
-                      "concreteType": "EffectiveUnitPrice",
-                      "kind": "LinkedField",
-                      "name": "effectiveUnitPrice",
-                      "plural": false,
-                      "selections": [
-                        {
-                          "alias": null,
-                          "args": null,
-                          "kind": "ScalarField",
-                          "name": "numeratorYen",
-                          "storageKey": null
-                        },
-                        {
-                          "alias": null,
-                          "args": null,
-                          "kind": "ScalarField",
-                          "name": "denominatorYen",
-                          "storageKey": null
-                        }
-                      ],
-                      "storageKey": null
-                    },
-                    (v11/*:: as any*/),
-                    {
-                      "alias": null,
-                      "args": null,
-                      "kind": "ScalarField",
-                      "name": "categoryId",
-                      "storageKey": null
-                    },
-                    {
-                      "alias": null,
-                      "args": null,
-                      "kind": "ScalarField",
-                      "name": "productVariantId",
-                      "storageKey": null
-                    },
-                    {
-                      "alias": null,
-                      "args": null,
-                      "concreteType": "MemberPurchaseAllocation",
-                      "kind": "LinkedField",
-                      "name": "memberAllocations",
-                      "plural": true,
-                      "selections": [
-                        (v4/*:: as any*/),
-                        (v12/*:: as any*/),
-                        (v7/*:: as any*/)
-                      ],
-                      "storageKey": null
-                    },
-                    {
-                      "alias": null,
-                      "args": null,
-                      "concreteType": "PurchaseItemAllocation",
-                      "kind": "LinkedField",
-                      "name": "allocations",
-                      "plural": true,
-                      "selections": [
-                        {
-                          "alias": null,
-                          "args": null,
-                          "kind": "ScalarField",
-                          "name": "poolId",
-                          "storageKey": null
-                        },
-                        {
-                          "alias": null,
-                          "args": null,
-                          "kind": "ScalarField",
-                          "name": "poolName",
-                          "storageKey": null
-                        },
-                        (v12/*:: as any*/),
-                        (v7/*:: as any*/)
-                      ],
-                      "storageKey": null
-                    },
-                    {
-                      "alias": null,
-                      "args": null,
-                      "concreteType": "Tag",
-                      "kind": "LinkedField",
-                      "name": "tags",
-                      "plural": true,
-                      "selections": [
-                        (v1/*:: as any*/),
-                        (v2/*:: as any*/),
-                        (v8/*:: as any*/),
-                        {
-                          "alias": null,
-                          "args": null,
-                          "kind": "ScalarField",
-                          "name": "archived",
-                          "storageKey": null
-                        },
-                        (v11/*:: as any*/)
-                      ],
-                      "storageKey": null
-                    }
-                  ],
-                  "storageKey": null
-                },
                 (v6/*:: as any*/),
                 {
                   "alias": null,
@@ -632,7 +674,7 @@ return {
                   "storageKey": null
                 },
                 (v9/*:: as any*/),
-                (v11/*:: as any*/),
+                (v10/*:: as any*/),
                 {
                   "alias": null,
                   "args": null,
@@ -662,6 +704,23 @@ return {
                   "storageKey": null
                 },
                 {
+                  "condition": "itemMode",
+                  "kind": "Condition",
+                  "passingValue": false,
+                  "selections": [
+                    {
+                      "alias": null,
+                      "args": null,
+                      "concreteType": "PurchaseItem",
+                      "kind": "LinkedField",
+                      "name": "items",
+                      "plural": true,
+                      "selections": (v13/*:: as any*/),
+                      "storageKey": null
+                    }
+                  ]
+                },
+                {
                   "alias": null,
                   "args": null,
                   "kind": "ScalarField",
@@ -670,6 +729,23 @@ return {
                 }
               ],
               "storageKey": null
+            },
+            {
+              "condition": "itemMode",
+              "kind": "Condition",
+              "passingValue": true,
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "concreteType": "PurchaseItem",
+                  "kind": "LinkedField",
+                  "name": "matchingItems",
+                  "plural": true,
+                  "selections": (v13/*:: as any*/),
+                  "storageKey": null
+                }
+              ]
             }
           ],
           "storageKey": null
@@ -721,6 +797,20 @@ return {
           "storageKey": null
         },
         {
+          "condition": "itemMode",
+          "kind": "Condition",
+          "passingValue": true,
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "totalItemCount",
+              "storageKey": null
+            }
+          ]
+        },
+        {
           "alias": null,
           "args": null,
           "kind": "ScalarField",
@@ -736,6 +826,6 @@ return {
 };
 })();
 
-(node as any).hash = "8aa32758b4a7b583ba948e1f42c07caf";
+(node as any).hash = "8650e367f05d328e6d052fcc7b15de7f";
 
 export default node;

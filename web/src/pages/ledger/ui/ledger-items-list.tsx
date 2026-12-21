@@ -10,6 +10,7 @@ import { formatYen } from "../../../shared/lib";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
 import { purchaseReviewLabel } from "../model/purchase-row-summary";
 import { useLedgerPurchaseEditor } from "../model/use-ledger-purchase-editor";
+import { LedgerItemBurden } from "./ledger-item-burden";
 import { PurchaseItemEditor } from "./purchase-item-editor";
 
 type LedgerItemBulkEditState = ReturnType<typeof useLedgerItemBulkEdit>;
@@ -179,12 +180,16 @@ export function LedgerItemsList({
                       {purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)} ·{" "}
                       {categories.find((category) => category.id === item.categoryId)?.label ??
                         "未分類"}
-                      {item.allocations.length > 0 &&
-                        ` · ${item.allocations.map((allocation) => allocation.poolName).join("・")}`}
                       {item.tags.length > 0 && ` · ${item.tags.map((tag) => tag.name).join("・")}`}
                       {" · "}
                       {purchaseReviewLabel(purchase.reviewStatus)}
                     </span>
+                    <LedgerItemBurden
+                      item={item}
+                      members={household.members}
+                      usesMemberBurden={Boolean(purchase.payer)}
+                      recorded={Boolean(purchase.effectiveSettlement)}
+                    />
                   </div>
                   <div className="purchase-meta">
                     <b>{formatYen(item.amountYen)}</b>

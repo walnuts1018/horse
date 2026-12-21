@@ -1,3 +1,8 @@
+.trigger {
+  inline-size: 44px;
+  block-size: 44px;
+}
+
 .popup {
   width: min(540px, var(--safe-dialog-width));
 }

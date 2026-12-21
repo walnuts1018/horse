@@ -52,9 +52,9 @@ describe("purchaseChangeAffectsMembership", () => {
 
   it("refetches for new purchases and item deletion under item filters", () => {
     expect(purchaseChangeAffectsMembership(purchaseChange("CREATED", []), {})).toBe(true);
-    expect(purchaseChangeAffectsMembership(purchaseChange("ITEM_DELETED", ["DELETED"]), {})).toBe(
-      false,
-    );
+    const deleted = purchaseChange("ITEM_DELETED", ["DELETED"]);
+    expect(purchaseChangeAffectsMembership(deleted, {})).toBe(false);
+    expect(purchaseChangeAffectsMembership(deleted, { itemMode: true })).toBe(true);
     expect(
       purchaseChangeAffectsMembership(purchaseChange("ITEM_DELETED", ["DELETED"]), {
         tagId: "tag",

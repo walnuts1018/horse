@@ -121,6 +121,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
         highestAmountFirst: options.highestAmountFirst,
       },
       first,
+      itemMode: options.amountTarget === "ITEM",
     }),
     [
       householdId,
@@ -152,6 +153,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
   const membershipFilters = useMemo(
     () => ({
       categoryId: options.categoryId,
+      itemMode: variables.itemMode,
       from: options.from,
       hasEvidence: options.hasEvidence,
       maximumAmount: options.maximumAmount,
@@ -174,6 +176,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     }),
     [
       options.categoryId,
+      variables.itemMode,
       options.from,
       options.hasEvidence,
       options.maximumAmount,
@@ -246,7 +249,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
   const subscriptionRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadingCorrectionPages = useRef(new Set<string>());
   const correctionVersions = useRef(new Map<string, number>());
-  const purchases: Purchase[] = data.purchases.edges.map(({ node }) => {
+  const purchases: Purchase[] = data.purchases.edges.map(({ node, matchingItems }) => {
     return {
       ...node,
       origin: isOneOf(node.origin, ["AI", "MANUAL", "UNKNOWN"]) ? node.origin : "UNKNOWN",
@@ -254,7 +257,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
       paymentAllocations: [...node.paymentAllocations],
       status: node.status,
       corrections: correctionPages[node.id]?.corrections ?? [],
-      items: node.items.map(mapPurchaseItem),
+      items: (variables.itemMode ? (matchingItems ?? []) : (node.items ?? [])).map(mapPurchaseItem),
     };
   });
   const loadCorrections = useCallback(
@@ -435,6 +438,7 @@ export function useHouseholdPurchases(householdId: string, first = 100, options:
     hasNextPage: hasNext,
     pageCursor: data.purchases.pageInfo.endCursor ?? null,
     totalCount: data.purchases.totalCount,
+    totalItemCount: data.purchases.totalItemCount,
     correctionPages,
     loadCorrections,
     loadMore,

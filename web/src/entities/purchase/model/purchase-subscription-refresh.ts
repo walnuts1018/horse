@@ -9,6 +9,7 @@ export type PurchaseChangeFilters = {
   reviewStatus?: string;
   hasEvidence?: boolean;
   hasLedgerFilter?: boolean;
+  itemMode?: boolean;
   search?: string;
   categoryId?: string;
   uncategorized?: boolean;
@@ -56,6 +57,7 @@ export function purchaseChangeAffectsMembership(
     case "ITEM_UPDATED":
     case "ITEM_DELETED":
       return (
+        (filters.itemMode === true && change.kind === "ITEM_DELETED") ||
         (hasSearch && hasField("NAME")) ||
         (hasAmountFilter && (hasField("AMOUNT_YEN") || hasField("DELETED"))) ||
         (hasCategoryFilter && (hasField("CATEGORY_ID") || hasField("DELETED"))) ||

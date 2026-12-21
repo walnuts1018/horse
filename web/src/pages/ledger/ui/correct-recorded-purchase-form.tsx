@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQuery } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { Pencil, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -336,8 +336,15 @@ export function CorrectRecordedPurchaseForm({
         onOpen();
       }}
     >
-      <Dialog.Trigger ref={trigger} className="text-button" type="button" disabled={disabled}>
-        会計を訂正
+      <Dialog.Trigger
+        ref={trigger}
+        className={`icon-button ${styles.trigger}`}
+        type="button"
+        aria-label="会計を訂正"
+        title={disabled ? "メモの編集を終えてから会計を訂正" : "会計を訂正"}
+        disabled={disabled}
+      >
+        <Pencil aria-hidden="true" size={18} />
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="dialog-backdrop" />

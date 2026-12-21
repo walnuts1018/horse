@@ -19,6 +19,8 @@ test("帳簿の末尾に近づくと次の会計を自動で表示する", async
 test("品目の次ページ取得に失敗したら自動取得を止め、再試行できる", async ({ page }) => {
   await page.goto(story("items"));
   const lastItem = page.getByText("品目32", { exact: true });
+  const total = page.getByText("33品目", { exact: true });
+  await expect(total).toBeVisible();
   await expect(lastItem).toBeAttached();
   await lastItem.evaluate((element) => element.scrollIntoView({ block: "end" }));
   const retry = page.getByRole("button", { name: "取得を再試行" });
@@ -26,6 +28,7 @@ test("品目の次ページ取得に失敗したら自動取得を止め、再�
   await expect(page.getByText("品目33", { exact: true })).toHaveCount(0);
   await retry.click();
   await expect(page.getByText("品目33", { exact: true })).toBeVisible();
+  await expect(total).toBeVisible();
   await expect(retry).toHaveCount(0);
 });
 

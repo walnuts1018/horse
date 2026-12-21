@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<dc3e5044a952c4fba2be3652be3d9a90>>
+ * @generated SignedSource<<6cb10f266cbdb3144bd9727a9d15bff2>>
  * @lightSyntaxTransform
  */
 
@@ -191,7 +191,14 @@ v8 = {
   "name": "remainingRefundableAmountYen",
   "storageKey": null
 },
-v9 = [
+v9 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "revision",
+  "storageKey": null
+},
+v10 = [
   {
     "alias": null,
     "args": null,
@@ -214,13 +221,6 @@ v9 = [
     "storageKey": null
   }
 ],
-v10 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "revision",
-  "storageKey": null
-},
 v11 = {
   "alias": null,
   "args": null,
@@ -365,6 +365,51 @@ return {
       ],
       "storageKey": null
     },
+    (v5/*:: as any*/),
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "correctionAmountYen",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "correctionCount",
+      "storageKey": null
+    },
+    (v8/*:: as any*/),
+    (v9/*:: as any*/),
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "status",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "reviewStatus",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "createdAt",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "updatedAt",
+      "storageKey": null
+    },
     {
       "alias": null,
       "args": null,
@@ -391,7 +436,7 @@ return {
           "kind": "LinkedField",
           "name": "quantity",
           "plural": false,
-          "selections": (v9/*:: as any*/),
+          "selections": (v10/*:: as any*/),
           "storageKey": null
         },
         {
@@ -410,7 +455,7 @@ return {
               "kind": "LinkedField",
               "name": "basis",
               "plural": false,
-              "selections": (v9/*:: as any*/),
+              "selections": (v10/*:: as any*/),
               "storageKey": null
             }
           ],
@@ -441,7 +486,7 @@ return {
           ],
           "storageKey": null
         },
-        (v10/*:: as any*/),
+        (v9/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -515,56 +560,11 @@ return {
               "name": "archived",
               "storageKey": null
             },
-            (v10/*:: as any*/)
+            (v9/*:: as any*/)
           ],
           "storageKey": null
         }
       ],
-      "storageKey": null
-    },
-    (v5/*:: as any*/),
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "correctionAmountYen",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "correctionCount",
-      "storageKey": null
-    },
-    (v8/*:: as any*/),
-    (v10/*:: as any*/),
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "status",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "reviewStatus",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "createdAt",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "updatedAt",
       "storageKey": null
     }
   ],
@@ -573,6 +573,6 @@ return {
 };
 })();
 
-(node as any).hash = "9046936a5ef257b67b93ac10a62226ae";
+(node as any).hash = "1aaf51a41064cce17cba186dae4215d7";
 
 export default node;

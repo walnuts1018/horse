@@ -1,8 +1,8 @@
 import { graphql } from "react-relay";
 
 export const purchasesQuery = graphql`
-  query PurchasesQuery($filter: PurchaseFilter!, $first: Int) {
-    ...PurchaseListFragment @arguments(filter: $filter, first: $first)
+  query PurchasesQuery($filter: PurchaseFilter!, $first: Int, $itemMode: Boolean = false) {
+    ...PurchaseListFragment @arguments(filter: $filter, first: $first, itemMode: $itemMode)
   }
 `;
 
@@ -18,6 +18,15 @@ export const purchaseByIdQuery = graphql`
 
 export const purchaseSummaryFields = graphql`
   fragment PurchaseSummaryFields on Purchase {
+    ...PurchaseMetadataFields @relay(mask: false)
+    items {
+      ...PurchaseItemFields @relay(mask: false)
+    }
+  }
+`;
+
+export const purchaseMetadataFields = graphql`
+  fragment PurchaseMetadataFields on Purchase {
     id
     householdId
     occurredAt
@@ -55,9 +64,6 @@ export const purchaseSummaryFields = graphql`
         id
         name
       }
-    }
-    items {
-      ...PurchaseItemFields @relay(mask: false)
     }
     totalYen
     correctionAmountYen
@@ -131,6 +137,7 @@ export const purchaseListFragment = graphql`
     filter: { type: "PurchaseFilter!" }
     first: { type: "Int", defaultValue: 100 }
     after: { type: "String" }
+    itemMode: { type: "Boolean", defaultValue: false }
   )
   @refetchable(queryName: "PurchasePaginationQuery") {
     purchases(filter: $filter, after: $after, first: $first)
@@ -138,7 +145,13 @@ export const purchaseListFragment = graphql`
       edges {
         cursor
         node {
-          ...PurchaseSummaryFields @relay(mask: false)
+          ...PurchaseMetadataFields @relay(mask: false)
+          items @skip(if: $itemMode) {
+            ...PurchaseItemFields @relay(mask: false)
+          }
+        }
+        matchingItems @include(if: $itemMode) {
+          ...PurchaseItemFields @relay(mask: false)
         }
       }
       pageInfo {
@@ -148,6 +161,7 @@ export const purchaseListFragment = graphql`
         hasPreviousPage
       }
       totalCount
+      totalItemCount @include(if: $itemMode)
       syncCursor
     }
   }

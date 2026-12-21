@@ -62,7 +62,11 @@ function mockLedgerPages(failFirstAttempt: boolean) {
       purchases: {
         ...result.purchases,
         totalCount: pageSize + 1,
-        edges,
+        ...(variables.itemMode === true && { totalItemCount: pageSize + 1 }),
+        edges: edges.map((edge) => ({
+          ...edge,
+          ...(variables.itemMode === true && { matchingItems: edge.node.items }),
+        })),
         pageInfo: {
           startCursor: edges[0]?.cursor ?? null,
           endCursor: edges.at(-1)?.cursor ?? null,

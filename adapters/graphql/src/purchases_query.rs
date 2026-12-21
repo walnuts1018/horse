@@ -1,4 +1,4 @@
-use async_graphql::{Context, Enum, Error, ID, InputObject, Result, SimpleObject};
+use async_graphql::{ComplexObject, Context, Enum, Error, ID, InputObject, Result, SimpleObject};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bookkeeping_application::purchase_search_query as search;
 use bookkeeping_domain::purchase_payer::PurchasePayer;
@@ -57,9 +57,19 @@ pub struct PurchaseFilter {
 }
 
 #[derive(Clone, Debug, SimpleObject)]
+#[graphql(complex)]
 pub struct PurchaseEdge {
     cursor: String,
     node: purchase_mutations::PurchaseObject,
+    #[graphql(skip)]
+    item_filtered: bool,
+}
+
+#[ComplexObject]
+impl PurchaseEdge {
+    async fn matching_items(&self) -> Option<&Vec<purchase_mutations::PurchaseItem>> {
+        self.item_filtered.then_some(&self.node.items)
+    }
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -67,6 +77,7 @@ pub struct PurchaseConnection {
     edges: Vec<PurchaseEdge>,
     page_info: PageInfo,
     total_count: i32,
+    total_item_count: Option<i32>,
     sync_cursor: String,
 }
 
@@ -214,23 +225,12 @@ pub async fn graphql_purchases(
     .map_err(map_query_error)?;
     let mut edges = Vec::with_capacity(page.rows.len());
     for row in &page.rows {
-        let mut node = purchase_mutations::PurchaseObject::try_from(row.purchase.clone())
-            .map_err(crate::internal_error)?;
-        if amount_target
-            == bookkeeping_application::purchase_search_query::PurchaseAmountTarget::Item
-            && (allocation_member_id.is_some()
-                || has_item_filters(&filter, category_id, uncategorized))
-        {
-            filter_purchase_items(
-                &mut node,
-                &filter,
-                category_id,
-                tag_id,
-                pool_id,
-                uncategorized,
-                allocation_member_id,
-            );
+        let mut purchase = row.purchase.clone();
+        if let Some(ids) = &row.matching_item_ids {
+            purchase.items.retain(|item| ids.contains(&item.id));
         }
+        let node = purchase_mutations::PurchaseObject::try_from(purchase)
+            .map_err(crate::internal_error)?;
         edges.push(PurchaseEdge {
             cursor: encode_purchase_cursor(
                 row.occurred_at,
@@ -241,10 +241,16 @@ pub async fn graphql_purchases(
                     .then_some(row.purchase.total_yen),
             ),
             node,
+            item_filtered: row.matching_item_ids.is_some(),
         });
     }
     let total_count = i32::try_from(page.total_count)
         .map_err(|_| crate::internal_error("purchase count exceeds GraphQL Int"))?;
+    let total_item_count = page
+        .total_item_count
+        .map(i32::try_from)
+        .transpose()
+        .map_err(|_| crate::internal_error("purchase item count exceeds GraphQL Int"))?;
     let mut page_info = PageInfo {
         has_next_page: !page.backward && page.has_extra,
         has_previous_page: page.backward && page.has_extra,
@@ -261,6 +267,7 @@ pub async fn graphql_purchases(
         edges,
         page_info,
         total_count,
+        total_item_count,
         sync_cursor: page.sync_cursor.to_string(),
     })
 }
@@ -337,99 +344,6 @@ fn encode_purchase_cursor(
         Some(total_yen) => format!("Purchase:Amount:{total_yen}|{position}|{id}"),
         None => format!("Purchase:{position}|{id}"),
     })
-}
-
-fn has_item_filters(
-    filter: &PurchaseFilter,
-    category_id: Option<Uuid>,
-    uncategorized: bool,
-) -> bool {
-    filter.minimum_amount.is_some()
-        || filter.maximum_amount.is_some()
-        || category_id.is_some()
-        || uncategorized
-        || filter.tag_id.is_some()
-        || filter.pool_id.is_some()
-        || filter
-            .search
-            .as_deref()
-            .is_some_and(|value| !value.trim().is_empty())
-}
-
-fn filter_purchase_items(
-    purchase: &mut purchase_mutations::PurchaseObject,
-    filter: &PurchaseFilter,
-    category_id: Option<Uuid>,
-    tag_id: Option<Uuid>,
-    pool_id: Option<Uuid>,
-    uncategorized: bool,
-    allocation_member_id: Option<Uuid>,
-) {
-    let merchant_matches = filter.search.as_deref().is_some_and(|search| {
-        let search = search.trim().to_lowercase();
-        !search.is_empty() && purchase.merchant.to_lowercase().contains(&search)
-    });
-    let search = filter
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_lowercase);
-    let allocation_member_id = allocation_member_id.map(|id| encode_node_id("Member", id));
-    purchase.items.retain(|item| {
-        if let Some(id) = &allocation_member_id
-            && !item
-                .member_allocations
-                .iter()
-                .any(|allocation| allocation.member_id == *id && allocation.amount_yen.0 != 0)
-        {
-            return false;
-        }
-        if filter
-            .minimum_amount
-            .is_some_and(|minimum| item.amount_yen.0 < minimum.0)
-            || filter
-                .maximum_amount
-                .is_some_and(|maximum| item.amount_yen.0 > maximum.0)
-        {
-            return false;
-        }
-        if let Some(category_id) = category_id {
-            let expected = encode_node_id("Category", category_id);
-            if item.category_id.as_ref() != Some(&expected) {
-                return false;
-            }
-        } else if uncategorized && item.category_id.is_some() {
-            return false;
-        }
-        if let Some(tag_id) = tag_id {
-            let expected = encode_node_id("Tag", tag_id);
-            if !item.tags.iter().any(|tag| tag.id == expected) {
-                return false;
-            }
-        }
-        if let Some(pool_id) = pool_id {
-            let expected = encode_node_id("Pool", pool_id);
-            if !item
-                .allocations
-                .iter()
-                .any(|allocation| allocation.pool_id == expected)
-            {
-                return false;
-            }
-        }
-        if let Some(search) = &search
-            && !merchant_matches
-            && !item.name.to_lowercase().contains(search)
-        {
-            return false;
-        }
-        true
-    });
-}
-
-fn encode_node_id(kind: &str, id: Uuid) -> ID {
-    crate::node_id::encode_uuid(kind, id)
 }
 
 fn map_query_error(

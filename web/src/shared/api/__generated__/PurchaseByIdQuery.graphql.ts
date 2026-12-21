@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e2a0c5c3cd517fa8e9cd2570fe739970>>
+ * @generated SignedSource<<8d3a1a721003669647b9c5030b4fb0df>>
  * @lightSyntaxTransform
  */
 
@@ -334,10 +334,59 @@ v18 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "correctionAmountYen",
+  "storageKey": null
+},
+v19 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "correctionCount",
+  "storageKey": null
+},
+v20 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "remainingRefundableAmountYen",
   "storageKey": null
 },
-v19 = [
+v21 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "revision",
+  "storageKey": null
+},
+v22 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "status",
+  "storageKey": null
+},
+v23 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "reviewStatus",
+  "storageKey": null
+},
+v24 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "createdAt",
+  "storageKey": null
+},
+v25 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "updatedAt",
+  "storageKey": null
+},
+v26 = [
   {
     "alias": null,
     "args": null,
@@ -360,21 +409,14 @@ v19 = [
     "storageKey": null
   }
 ],
-v20 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "revision",
-  "storageKey": null
-},
-v21 = {
+v27 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "weight",
   "storageKey": null
 },
-v22 = {
+v28 = {
   "alias": null,
   "args": null,
   "concreteType": "PurchaseItem",
@@ -385,7 +427,7 @@ v22 = {
     (v2/*:: as any*/),
     (v16/*:: as any*/),
     (v13/*:: as any*/),
-    (v18/*:: as any*/),
+    (v20/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -400,7 +442,7 @@ v22 = {
       "kind": "LinkedField",
       "name": "quantity",
       "plural": false,
-      "selections": (v19/*:: as any*/),
+      "selections": (v26/*:: as any*/),
       "storageKey": null
     },
     {
@@ -419,7 +461,7 @@ v22 = {
           "kind": "LinkedField",
           "name": "basis",
           "plural": false,
-          "selections": (v19/*:: as any*/),
+          "selections": (v26/*:: as any*/),
           "storageKey": null
         }
       ],
@@ -450,7 +492,7 @@ v22 = {
       ],
       "storageKey": null
     },
-    (v20/*:: as any*/),
+    (v21/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -474,7 +516,7 @@ v22 = {
       "plural": true,
       "selections": [
         (v10/*:: as any*/),
-        (v21/*:: as any*/),
+        (v27/*:: as any*/),
         (v13/*:: as any*/)
       ],
       "storageKey": null
@@ -501,7 +543,7 @@ v22 = {
           "name": "poolName",
           "storageKey": null
         },
-        (v21/*:: as any*/),
+        (v27/*:: as any*/),
         (v13/*:: as any*/)
       ],
       "storageKey": null
@@ -524,53 +566,11 @@ v22 = {
           "name": "archived",
           "storageKey": null
         },
-        (v20/*:: as any*/)
+        (v21/*:: as any*/)
       ],
       "storageKey": null
     }
   ],
-  "storageKey": null
-},
-v23 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "correctionAmountYen",
-  "storageKey": null
-},
-v24 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "correctionCount",
-  "storageKey": null
-},
-v25 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "status",
-  "storageKey": null
-},
-v26 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "reviewStatus",
-  "storageKey": null
-},
-v27 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "createdAt",
-  "storageKey": null
-},
-v28 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "updatedAt",
   "storageKey": null
 };
 return {
@@ -604,15 +604,15 @@ return {
                 (v14/*:: as any*/),
                 (v15/*:: as any*/),
                 (v17/*:: as any*/),
-                (v22/*:: as any*/),
                 (v12/*:: as any*/),
+                (v18/*:: as any*/),
+                (v19/*:: as any*/),
+                (v20/*:: as any*/),
+                (v21/*:: as any*/),
+                (v22/*:: as any*/),
                 (v23/*:: as any*/),
                 (v24/*:: as any*/),
-                (v18/*:: as any*/),
-                (v20/*:: as any*/),
                 (v25/*:: as any*/),
-                (v26/*:: as any*/),
-                (v27/*:: as any*/),
                 (v28/*:: as any*/)
               ],
               "type": "Purchase",
@@ -664,15 +664,15 @@ return {
               (v14/*:: as any*/),
               (v15/*:: as any*/),
               (v17/*:: as any*/),
-              (v22/*:: as any*/),
               (v12/*:: as any*/),
+              (v18/*:: as any*/),
+              (v19/*:: as any*/),
+              (v20/*:: as any*/),
+              (v21/*:: as any*/),
+              (v22/*:: as any*/),
               (v23/*:: as any*/),
               (v24/*:: as any*/),
-              (v18/*:: as any*/),
-              (v20/*:: as any*/),
               (v25/*:: as any*/),
-              (v26/*:: as any*/),
-              (v27/*:: as any*/),
               (v28/*:: as any*/)
             ],
             "type": "Purchase",
@@ -684,12 +684,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "8ecd0cde8ff6b3b06e31d7692ca39c80",
+    "cacheID": "181a9727bd84ebf24423cb657ce4e44f",
     "id": null,
     "metadata": {},
     "name": "PurchaseByIdQuery",
     "operationKind": "query",
-    "text": "query PurchaseByIdQuery(\n  $id: ID!\n) {\n  node(id: $id) {\n    __typename\n    ... on Purchase {\n      id\n      householdId\n      occurredAt\n      datePrecision\n      merchant\n      origin\n      hasEvidence\n      sourceKinds\n      payer {\n        kind\n        memberId\n      }\n      effectiveSettlement {\n        payer {\n          kind\n          memberId\n        }\n        totalYen\n        memberAmounts {\n          memberId\n          amountYen\n        }\n      }\n      recordedAdjustments {\n        id\n        cancelledItemId\n        occurredAt\n        amountDeltaYen\n        reason\n      }\n      paymentAllocations {\n        paymentAccountId\n        amountYen\n        account {\n          id\n          name\n        }\n      }\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        memberAllocations {\n          memberId\n          weight\n          amountYen\n        }\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n      totalYen\n      correctionAmountYen\n      correctionCount\n      remainingRefundableAmountYen\n      revision\n      status\n      reviewStatus\n      createdAt\n      updatedAt\n    }\n    id\n  }\n}\n"
+    "text": "query PurchaseByIdQuery(\n  $id: ID!\n) {\n  node(id: $id) {\n    __typename\n    ... on Purchase {\n      id\n      householdId\n      occurredAt\n      datePrecision\n      merchant\n      origin\n      hasEvidence\n      sourceKinds\n      payer {\n        kind\n        memberId\n      }\n      effectiveSettlement {\n        payer {\n          kind\n          memberId\n        }\n        totalYen\n        memberAmounts {\n          memberId\n          amountYen\n        }\n      }\n      recordedAdjustments {\n        id\n        cancelledItemId\n        occurredAt\n        amountDeltaYen\n        reason\n      }\n      paymentAllocations {\n        paymentAccountId\n        amountYen\n        account {\n          id\n          name\n        }\n      }\n      totalYen\n      correctionAmountYen\n      correctionCount\n      remainingRefundableAmountYen\n      revision\n      status\n      reviewStatus\n      createdAt\n      updatedAt\n      items {\n        id\n        name\n        amountYen\n        remainingRefundableAmountYen\n        currency\n        quantity {\n          numerator\n          denominator\n          unit\n        }\n        printedUnitPrice {\n          amountYen\n          basis {\n            numerator\n            denominator\n            unit\n          }\n        }\n        effectiveUnitPrice {\n          numeratorYen\n          denominatorYen\n        }\n        revision\n        categoryId\n        productVariantId\n        memberAllocations {\n          memberId\n          weight\n          amountYen\n        }\n        allocations {\n          poolId\n          poolName\n          weight\n          amountYen\n        }\n        tags {\n          id\n          householdId\n          name\n          archived\n          revision\n        }\n      }\n    }\n    id\n  }\n}\n"
   }
 };
 })();
