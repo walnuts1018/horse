@@ -490,12 +490,6 @@ function PurchaseCreatePageContent({
           recentMerchants={recentMerchants}
           onMerchantChange={updateMerchant}
         />
-        <PurchaseDuplicateCandidatesDialog
-          householdId={household.id}
-          date={allocationDate}
-          merchant={merchant}
-          amount={itemTotal >= 0 ? itemTotal : undefined}
-        />
       </div>
       <PurchaseItemsComposer
         householdId={household.id}
@@ -646,6 +640,14 @@ function PurchaseCreatePageContent({
               }}
               onCopyPurchase={copyPurchaseItems}
             />
+            <div>
+              <PurchaseDuplicateCandidatesDialog
+                householdId={household.id}
+                date={allocationDate}
+                merchant={merchant}
+                amount={itemTotal >= 0 ? itemTotal : undefined}
+              />
+            </div>
           </div>
         }
         onChange={setItemsValue}
