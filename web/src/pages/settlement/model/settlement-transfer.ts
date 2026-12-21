@@ -92,11 +92,10 @@ export function useSettlementTransfer({
   };
   const prepareLoan = () => {
     setToday(formatTokyoDate(new Date().toISOString()));
-    markUnsaved();
-    setTransferKind("LOAN");
-    setTransferAmount("");
-    setTransferDescription("");
-    setError("");
+    if (!hasUnsavedTransfer) {
+      setTransferKind("LOAN");
+      setError("");
+    }
     setTransferOpen(true);
   };
   const save = async (event: SubmitEvent<HTMLFormElement>) => {

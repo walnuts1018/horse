@@ -154,6 +154,18 @@ export function SettlementDeposits({
                     }
                   />
                 </label>
+                <label className="settlement-account-select">
+                  <span>メモ</span>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={funding.description}
+                    disabled={pending}
+                    onChange={(event) =>
+                      funding.patchDraft({ description: event.currentTarget.value })
+                    }
+                  />
+                </label>
                 {funding.entryError && <InlineError message={funding.entryError} />}
                 <div className="settlement-deposit-submit">
                   <button
@@ -185,6 +197,11 @@ export function SettlementDeposits({
               <div>
                 <b>{member.displayName}</b>
                 <span>{settlementPeriodLabel(japanMonth(new Date(intent.input.occurredAt)))}</span>
+                {"description" in intent.input && intent.input.description && (
+                  <span className="settlement-activity-description">
+                    {intent.input.description}
+                  </span>
+                )}
               </div>
               <b className="settlement-number">{formatSettlementYen(intent.input.amountYen)}</b>
               <button

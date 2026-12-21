@@ -1,12 +1,8 @@
-type SharedDepositInput = {
-  householdId: string;
-  memberId: string;
-  amountYen: number;
-  occurredAt: string;
-  idempotencyKey: string;
-};
+import type { SettlementRecordSharedDepositMutation } from "../../../shared/api";
 
-type FundingMutationInput = SharedDepositInput & {
+type SharedDepositInput = SettlementRecordSharedDepositMutation["variables"]["input"];
+
+type FundingMutationInput = Omit<SharedDepositInput, "description"> & {
   poolId: string;
   sourceAccountId?: string;
   destinationAccountId?: string;
@@ -81,7 +77,11 @@ function isFundingIntent(value: unknown): value is FundingIntent {
     typeof input.householdId === "string" &&
     "memberId" in input &&
     typeof input.memberId === "string" &&
-    (!("poolId" in input) || typeof input.poolId === "string") &&
+    ("poolId" in input
+      ? typeof input.poolId === "string" && !("description" in input)
+      : !("description" in input) ||
+        input.description === null ||
+        typeof input.description === "string") &&
     "amountYen" in input &&
     typeof input.amountYen === "number" &&
     "occurredAt" in input &&
