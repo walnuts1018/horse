@@ -211,7 +211,9 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
           </small>
         </div>
         <div>
-          <b>{candidate.amount_yen === null ? "金額なし" : formatYen(candidate.amount_yen)}</b>
+          <b className={styles.duplicateAmount}>
+            {candidate.amount_yen === null ? "金額なし" : formatYen(candidate.amount_yen)}
+          </b>
           {differences.length > 0 && <small>{differences.join(" · ")}</small>}
         </div>
       </div>
@@ -228,7 +230,7 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
           {candidate.items.map((item) => (
             <div key={item.id} className={styles.duplicateItem}>
               <span>{item.name}</span>
-              <span>{formatYen(item.amount_yen)}</span>
+              <span className={styles.duplicateAmount}>{formatYen(item.amount_yen)}</span>
             </div>
           ))}
           {sources.map((id, i) => {

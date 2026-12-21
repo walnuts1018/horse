@@ -217,7 +217,7 @@ export function PurchaseItemEntry({
           </div>
         </div>
         {categories.length > 0 && (
-          <div className={`entry-category ${categoryId ? "" : "entry-category-uncategorized"}`}>
+          <div className="entry-category">
             <select
               aria-label="新しい品目のカテゴリ"
               value={categoryId}

@@ -19,8 +19,64 @@
   font-size: 0.875rem;
 }
 
+.trigger > svg {
+  flex: none;
+}
+
+.summary {
+  display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.625rem;
+  padding-block: 0.25rem;
+}
+
+.share {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.share > b {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.editRow {
+  min-inline-size: 0;
+  flex-wrap: wrap;
+}
+
+.editRow > span:first-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.popup .editRow .numberField {
+  inline-size: min(100%, 10.5rem);
+  min-block-size: 44px;
+  margin-inline-start: auto;
+}
+
+.numberField input {
+  min-inline-size: 0;
+  font-size: 1rem;
+}
+
+@media (width <= 480px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .popup {
-  max-width: min(22rem, calc(100vw - 1rem));
+  inline-size: min(22rem, calc(100vw - 1rem));
+  max-block-size: var(--available-height, 75dvh);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.popup :is(b, output) {
+  font-variant-numeric: tabular-nums;
 }
 
 .actions {

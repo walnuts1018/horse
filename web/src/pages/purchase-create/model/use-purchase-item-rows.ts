@@ -220,12 +220,19 @@ export function usePurchaseItemRows({
 
   const removeItem = useCallback(
     (key: string) => {
-      if (!draft.items.some((item) => item.key === key)) return;
+      const index = draft.items.findIndex((item) => item.key === key);
+      if (index < 0) return;
       markDirty();
       recordUndo({ items: draft.items });
       replaceItems(draft.items.filter((item) => item.key !== key));
+      requestAnimationFrame(() => {
+        const buttons =
+          itemGridRef.current?.querySelectorAll<HTMLButtonElement>("[data-item-remove]");
+        const next = buttons?.[index] ?? buttons?.[index - 1] ?? nameRef.current;
+        if (document.activeElement === document.body) next?.focus({ preventScroll: true });
+      });
     },
-    [draft.items, markDirty, recordUndo, replaceItems],
+    [draft.items, markDirty, recordUndo, replaceItems, itemGridRef, nameRef],
   );
 
   return { addItem, onItemGridKey, patchItem, removeItem };
