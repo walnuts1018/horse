@@ -538,16 +538,25 @@ export function App() {
         )}
         {pendingInvitation && (
           <section className="invitation-prompt" aria-label="家計簿への招待">
-            <p>家計簿への招待が届いています。参加しますか？</p>
+            <output>
+              {acceptingInvitation
+                ? "家計簿に参加中です。"
+                : "家計簿への招待が届いています。参加しますか？"}
+            </output>
             <button
               className="button button-primary"
               type="button"
-              disabled={acceptingInvitation}
+              aria-disabled={acceptingInvitation}
               onClick={() => void acceptInvitation()}
             >
-              {acceptingInvitation ? "参加中" : "招待を受け入れる"}
+              招待を受け入れる
             </button>
-            <button className="text-button" type="button" onClick={dismissPendingInvitation}>
+            <button
+              className="text-button"
+              type="button"
+              disabled={acceptingInvitation}
+              onClick={dismissPendingInvitation}
+            >
               閉じる
             </button>
           </section>
