@@ -829,6 +829,17 @@ a {
   color: var(--ink);
 }
 
+.topbar .crumb {
+  min-inline-size: 0;
+}
+
+.topbar-desktop-context {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-mobile-context,
 .topbar-purchase-title,
 .topbar-purchase-back {
   display: none;
@@ -1408,8 +1419,12 @@ a {
     grid-area: 1 / 2;
   }
 
-  .topbar-purchase-desktop-title {
+  .topbar-desktop-context {
     display: none;
+  }
+
+  .topbar-mobile-context {
+    display: block;
   }
 
   .topbar-purchase-title {

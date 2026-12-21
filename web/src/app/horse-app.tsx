@@ -520,6 +520,9 @@ export function App() {
   );
 
   const hasPurchaseHeader = page === "new" || page === "draft";
+  const currentPageTitle = activeHousehold || hasPurchaseHeader ? pageTitle(page) : "家計簿";
+  const desktopContext =
+    page !== "home" && activeHousehold ? activeHousehold.name : currentPageTitle;
 
   return (
     <div className="app-shell">
@@ -548,10 +551,14 @@ export function App() {
             </button>
           )}
           <div className="crumb">
-            <b className={hasPurchaseHeader ? "topbar-purchase-desktop-title" : undefined}>
-              {activeHousehold || hasPurchaseHeader ? pageTitle(page) : "家計簿"}
+            <b className="topbar-desktop-context" title={desktopContext}>
+              {desktopContext}
             </b>
-            {hasPurchaseHeader && <h1 className="topbar-purchase-title">{pageTitle(page)}</h1>}
+            {hasPurchaseHeader ? (
+              <h1 className="topbar-purchase-title">{currentPageTitle}</h1>
+            ) : (
+              <b className="topbar-mobile-context">{currentPageTitle}</b>
+            )}
           </div>
           <div className="topbar-actions">
             {syncLabel &&
