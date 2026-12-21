@@ -1,4 +1,4 @@
-// horse-offline-generation: v11
+// horse-offline-generation: v12
 const scopeStorageKey = "horse:offline-draft-scope:v1";
 const databaseName = "horse-browser-data";
 const databaseVersion = 4;
@@ -324,11 +324,11 @@ function showMessage(title, message) {
 }
 
 function connectReturnLink() {
-  const link = document.querySelector("#return-online");
+  const retry = document.querySelector("#return-online");
   const connection = document.querySelector("#offline-connection");
-  link.href = location.href;
+  retry.addEventListener("click", () => location.reload());
   const update = () => {
-    link.textContent = navigator.onLine ? "アプリに戻る" : "再試行";
+    retry.textContent = navigator.onLine ? "アプリに戻る" : "再試行";
     connection.textContent = navigator.onLine ? "オンラインに戻りました。" : "オフライン";
     connection.hidden = false;
   };
