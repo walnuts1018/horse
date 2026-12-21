@@ -8,7 +8,7 @@ import { normalizeSettlementYen } from "../model/settlement-view";
 import "./settlement-transfer-form.css";
 
 const transferActions = [
-  { kind: "ADVANCE", label: "立替" },
+  { kind: "ADVANCE", label: "精算送金" },
   { kind: "LOAN", label: "貸付" },
   { kind: "GIFT", label: "贈与" },
 ] as const;
@@ -184,7 +184,12 @@ export function SettlementTransferForm({
           onToggle={(event) => setAccountsOpen(event.currentTarget.open)}
         >
           <summary>
-            口座を指定 <small>任意</small>
+            口座を指定{" "}
+            <small>
+              {[transferPaymentAccountId, transferDestinationAccountId].filter(Boolean).length
+                ? "指定済み"
+                : "任意"}
+            </small>
           </summary>
           <div className="transfer-form transfer-account-fields">
             <label>
@@ -223,12 +228,20 @@ export function SettlementTransferForm({
         </details>
       )}
       <button
-        className="button button-primary"
+        className="button button-primary transfer-submit"
         type="submit"
         disabled={pending || Boolean(submitReason)}
         aria-describedby={submitReason && !pending ? submitHintId : undefined}
       >
-        {pending ? "記録中…" : hasPendingTransfer ? "送金を再試行" : "送金を記録"}
+        {pending
+          ? "記録中…"
+          : hasPendingTransfer
+            ? "送金を再試行"
+            : transferKind === "LOAN"
+              ? "貸付を記録"
+              : transferKind === "GIFT"
+                ? "贈与を記録"
+                : "送金を記録"}
       </button>
       <small id={submitHintId} className="settlement-action-hint">
         {pending ? "" : submitReason}

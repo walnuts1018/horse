@@ -26,7 +26,7 @@ export const ledgerViewTabs = ["purchases", "items"] as const;
 const originLabels = { AI: "AI入力", MANUAL: "手入力", UNKNOWN: "不明" } as const;
 const evidenceLabels = { true: "あり", false: "なし" } as const;
 const ledgerViewLabels = {
-  purchases: "購入",
+  purchases: "会計",
   items: "品目",
 } satisfies Record<LedgerSearch["viewMode"], string>;
 
@@ -37,6 +37,8 @@ const advancedCount = (value: LedgerSearch) =>
     value.pendingReasonFilter,
     value.evidenceFilter,
     value.tagFilter,
+    value.poolFilter,
+    value.accountFilter,
   ].filter(Boolean).length;
 
 const displayMonth = (value: string) => {
@@ -51,7 +53,6 @@ export function LedgerFilters({
   onFiltersChange,
   onClearFilters,
   onViewModeChange,
-  filtersReset,
   disclosureButton,
 }: {
   household: Household;
@@ -60,7 +61,6 @@ export function LedgerFilters({
   onFiltersChange: (updates: Partial<LedgerSearch>) => void;
   onClearFilters: () => void;
   onViewModeChange: (mode: LedgerSearch["viewMode"]) => void;
-  filtersReset: number;
   disclosureButton: RefObject<HTMLButtonElement | null>;
 }) {
   const categories = categoryOptions(household.categories);
@@ -205,7 +205,7 @@ export function LedgerFilters({
     const memberName = (id: string) =>
       household.members.find((member) => member.id === id)?.displayName;
     if (payerFilter) {
-      const names: Record<string, string> = { SHARED: "共用", UNKNOWN: "未確認" };
+      const names: Record<string, string> = { SHARED: "共用口座", UNKNOWN: "未確認" };
       addActiveFilter(
         `登録時の支払い元: ${names[payerFilter] ?? memberName(payerFilter) ?? "メンバー"}`,
         {
@@ -303,7 +303,7 @@ export function LedgerFilters({
         </fieldset>
         <div className={styles.controls}>
           {recordMode === "purchases" && (
-            <LedgerSearchInput search={search} reset={filtersReset} onSearchChange={submitSearch} />
+            <LedgerSearchInput search={search} onSearchChange={submitSearch} />
           )}
 
           <Dialog.Root
@@ -515,7 +515,7 @@ export function LedgerFilters({
                                   {displayName}
                                 </option>
                               ))}
-                              <option value="SHARED">共用</option>
+                              <option value="SHARED">共用口座</option>
                               <option value="UNKNOWN">未確認</option>
                             </select>
                           </label>
@@ -659,6 +659,31 @@ export function LedgerFilters({
                                     ))}
                                   </select>
                                 </label>
+                              )}
+                              {draft.poolFilter && (
+                                <button
+                                  className={styles.filterChip}
+                                  type="button"
+                                  onClick={() => stageFilters({ poolFilter: "" })}
+                                >
+                                  負担先:{" "}
+                                  {household.pools.find(({ id }) => id === draft.poolFilter)?.name}
+                                  <X aria-hidden="true" size={14} />
+                                </button>
+                              )}
+                              {draft.accountFilter && (
+                                <button
+                                  className={styles.filterChip}
+                                  type="button"
+                                  onClick={() => stageFilters({ accountFilter: "" })}
+                                >
+                                  決済元:{" "}
+                                  {
+                                    household.accounts.find(({ id }) => id === draft.accountFilter)
+                                      ?.name
+                                  }
+                                  <X aria-hidden="true" size={14} />
+                                </button>
                               )}
                               <label className={styles.field}>
                                 <span>入力方法</span>
@@ -809,9 +834,9 @@ export function LedgerFilters({
               <X size={14} aria-hidden="true" />
             </button>
           ))}
-          {(activeFilters.length > 1 || search) && (
+          {activeFilters.length > 1 && (
             <button className="text-button" type="button" onClick={onClearFilters}>
-              すべて解除
+              条件をすべて解除
             </button>
           )}
         </fieldset>

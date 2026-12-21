@@ -60,10 +60,10 @@ test("オフラインで品目を訂正し、入力を失わず一度だけ送�
   await expect(amount).toHaveAttribute("aria-invalid", "true");
   await expect(remaining).toHaveCount(1);
   await expect(total).toHaveText("—");
-  await amount.fill("180");
+  await amount.fill("１，１８０");
   await amount.press("Enter");
   await expect(remaining).toHaveCount(2);
-  await expect(total).toHaveText("330円");
+  await expect(total).toHaveText("1,330円");
 
   await page.getByRole("button", { name: "送信待ちに追加" }).focus();
   await page.keyboard.press("Enter");
@@ -85,7 +85,7 @@ test("オフラインで品目を訂正し、入力を失わず一度だけ送�
     recording: { payer: { kind: "SHARED" } },
     items: [
       { name: "お茶", amountYen: 150 },
-      { name: "りんご", amountYen: 180 },
+      { name: "りんご", amountYen: 1180 },
     ],
   });
 });

@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 
 test("帳簿は通常表示で選択欄を隠し、会計と品目の選択を切り分ける", async ({ page }) => {
   await page.goto("/iframe.html?id=" + encodeURIComponent("画面-帳簿--mobile") + "&viewMode=story");
-  const purchase = page.getByRole("checkbox", { name: "駅前スーパーの購入を選択" });
-  const milk = page.getByRole("checkbox", { name: "牛乳を選択" });
+  const purchase = page.getByRole("checkbox", { name: /^駅前スーパー.*を選択$/ });
+  const milk = page.getByRole("checkbox", { name: /^牛乳.*を選択$/ });
   await page.getByRole("button", { name: /駅前スーパー/ }).tap();
   await expect(purchase).toHaveCount(0);
   await expect(milk).toHaveCount(0);

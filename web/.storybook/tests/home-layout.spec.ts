@@ -30,7 +30,11 @@ test("長い家計簿名と大きな支出を表示し、主要導線を順に�
         const fits = fragments.every(
           ({ left, right }) => left >= bounds.left && right <= bounds.right,
         );
-        return fragments.length && singleLine && fits ? [] : [text.textContent];
+        return fragments.length &&
+          (singleLine || text.classList.contains("home-spending-label")) &&
+          fits
+          ? []
+          : [text.textContent];
       });
     });
     expect(clippedText).toEqual([]);
@@ -45,8 +49,8 @@ test("長い家計簿名と大きな支出を表示し、主要導線を順に�
   const recent = page.getByRole("region", { name: "最近の買い物" });
   const noMerchant = recent.getByRole("link", { name: /牛乳/ });
   await expect(noMerchant).toBeVisible();
-  await expect(noMerchant.getByText(/\d{4}\/2\/3/)).toBeVisible();
-  const ledger = recent.getByRole("link", { name: "帳簿へ" });
+  await expect(recent.getByRole("heading", { level: 3, name: /\d{4}年2月3日/ })).toBeVisible();
+  const ledger = recent.getByRole("link", { name: "帳簿を見る" });
   expect((await ledger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(ledger).toHaveAttribute("href", /\/ledger$/);
 });
@@ -55,6 +59,6 @@ test("買い物が空なら帳簿への補助リンクを表示しない", async
   await page.goto(homeStory("first-purchase"));
   const recent = page.getByRole("region", { name: "最近の買い物" });
   await expect(recent.getByText("買い物はまだありません")).toBeVisible();
-  await expect(recent.getByRole("link", { name: "帳簿へ" })).toHaveCount(0);
+  await expect(recent.getByRole("link", { name: "帳簿を見る" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "買い物を追加" })).toBeVisible();
 });

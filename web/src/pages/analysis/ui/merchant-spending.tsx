@@ -63,27 +63,80 @@ export function MerchantSpending({
             </button>
           </div>
         ) : result.data.length ? (
-          <ul className={css.rows} aria-labelledby={label}>
-            {result.data.map(({ name, amount_yen }) => (
-              <li key={name}>
-                <Link
-                  to="/households/$householdId/ledger"
-                  params={{ householdId }}
-                  search={{
-                    ...spendingLedgerPeriod(month, includePending),
-                    merchantFilter: name,
-                  }}
-                >
-                  <span>{name || "店舗未入力"}</span>
-                  <strong>{formatYen(amount_yen)}</strong>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <MerchantRows
+            key={`${householdId}:${month}:${includePending}`}
+            householdId={householdId}
+            month={month}
+            includePending={includePending}
+            label={label}
+            merchants={result.data}
+          />
         ) : (
           <p className="spending-empty">この月の店舗別集計はありません</p>
         ))}
     </details>
+  );
+}
+
+const normalize = (value: string) => value.normalize("NFKC").toLocaleLowerCase("ja").trim();
+
+type Merchant = z.infer<typeof merchantSpending>["merchants"][number];
+
+function MerchantRows({
+  householdId,
+  month,
+  includePending,
+  label,
+  merchants,
+}: {
+  householdId: string;
+  month: string;
+  includePending: boolean;
+  label: string;
+  merchants: Merchant[];
+}) {
+  const [filter, setFilter] = useState("");
+  const search = normalize(filter);
+  const shown = search
+    ? merchants.filter((merchant) => normalize(merchant.name || "店舗未入力").includes(search))
+    : merchants;
+  return (
+    <>
+      {merchants.length > 8 && (
+        <label className={css.search}>
+          店舗名で絞り込む
+          <input
+            type="search"
+            value={filter}
+            onChange={(event) => setFilter(event.currentTarget.value)}
+          />
+        </label>
+      )}
+      {shown.length > 0 ? (
+        <ul className={css.rows} aria-labelledby={label}>
+          {shown.map(({ name, amount_yen }) => (
+            <li key={name}>
+              <Link
+                to="/households/$householdId/ledger"
+                params={{ householdId }}
+                search={{
+                  ...spendingLedgerPeriod(month, includePending),
+                  merchantFilter: name,
+                }}
+              >
+                <span>{name || "店舗未入力"}</span>
+                <span className={css.amount}>
+                  <strong>{formatYen(amount_yen)}</strong>
+                  {amount_yen < 0 && <small>返金超過</small>}
+                </span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <output className="spending-empty">一致する店舗はありません</output>
+      )}
+    </>
   );
 }

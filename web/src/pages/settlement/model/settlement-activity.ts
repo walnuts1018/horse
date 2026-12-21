@@ -159,6 +159,10 @@ export function useSettlementActivity(
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+  const { fetchNextPage, hasNextPage, isFetchingNextPage } = result;
+  const loadMore = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage({ cancelRefetch: false });
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
   return {
     entries: result.data?.pages.flatMap((page) => page.edges.map(({ node }) => node)) ?? [],
     error: result.isError,
@@ -166,7 +170,7 @@ export function useSettlementActivity(
     loading: result.isPending,
     loadingMore: result.isFetchingNextPage,
     more: result.hasNextPage,
-    loadMore: () => void result.fetchNextPage(),
+    loadMore,
     retry: () => void result.refetch(),
     refresh,
   };

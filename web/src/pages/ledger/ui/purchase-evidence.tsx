@@ -55,6 +55,7 @@ export function PurchaseEvidence({
   members,
   evidence,
   error,
+  onRetry,
   highlightedItemId,
   onHighlightItem,
   memoEditingId,
@@ -66,6 +67,7 @@ export function PurchaseEvidence({
   members: Household["members"];
   evidence: PurchaseEvidenceEntry[];
   error: string;
+  onRetry?: () => void;
   highlightedItemId: string | null;
   onHighlightItem: (itemId: string | null) => void;
   memoEditingId: string | null;
@@ -234,7 +236,16 @@ export function PurchaseEvidence({
           )}
         </div>
       </div>
-      {error && <InlineError message={error} />}
+      {error && (
+        <>
+          <InlineError message={error} />
+          {onRetry && (
+            <button className="text-button" type="button" onClick={onRetry}>
+              資料の取得を再試行
+            </button>
+          )}
+        </>
+      )}
       {documents.map(({ documentId, entry, entries, note, notes }) => {
         if (note || isReceiptImage(entry)) return null;
         const inline = entry.inline;
@@ -256,12 +267,12 @@ export function PurchaseEvidence({
             ) : (
               <div className="ledger-attachment">
                 <div className="ledger-attachment-title">
-                  <strong>{source}</strong>
-                  {title !== source && <span>{title}</span>}
+                  <strong>{title}</strong>
+                  {title !== source && <span>{source}</span>}
                 </div>
                 {pdf ? (
                   <details className="ledger-evidence-preview">
-                    <summary>プレビュー</summary>
+                    <summary>PDFを表示</summary>
                     <iframe
                       className="evidence-pdf-preview"
                       title={title}
@@ -274,7 +285,12 @@ export function PurchaseEvidence({
                 {plainText ? (
                   <SavedText url={contentUrl} />
                 ) : (
-                  <a className="text-button" href={contentUrl} download={title}>
+                  <a
+                    className="text-button"
+                    href={contentUrl}
+                    download={title}
+                    aria-label={`${title}をダウンロード`}
+                  >
                     ダウンロード
                   </a>
                 )}
@@ -321,7 +337,12 @@ function SavedText({ url }: { url: string }) {
       <summary>保存元のテキスト</summary>
       {open &&
         (original.isError ? (
-          <InlineError message={original.error.message} />
+          <>
+            <InlineError message={original.error.message} />
+            <button className="text-button" type="button" onClick={() => void original.refetch()}>
+              再試行
+            </button>
+          </>
         ) : (
           <p>{original.data ?? "読み込み中…"}</p>
         ))}

@@ -15,14 +15,33 @@ import "./home-page.css";
 
 const countFormat = new Intl.NumberFormat("ja-JP");
 const shortDateFormat = new Intl.DateTimeFormat("ja-JP", {
-  month: "numeric",
+  month: "long",
   day: "numeric",
+  weekday: "short",
   timeZone: "Asia/Tokyo",
 });
 const longDateFormat = new Intl.DateTimeFormat("ja-JP", {
   year: "numeric",
-  month: "numeric",
+  month: "long",
   day: "numeric",
+  timeZone: "Asia/Tokyo",
+});
+const dateKeyFormat = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  timeZone: "Asia/Tokyo",
+});
+function japanDateKey(date: Date) {
+  const parts = dateKeyFormat.formatToParts(date);
+  return ["year", "month", "day"]
+    .map((type) => parts.find((part) => part.type === type)?.value)
+    .join("-");
+}
+const timeFormat = new Intl.DateTimeFormat("ja-JP", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
   timeZone: "Asia/Tokyo",
 });
 const sum = (numbers: number[]) => numbers.reduce((total, value) => total + value, 0);
@@ -112,12 +131,15 @@ export function HomePage({
 }
 
 const spendingMonthLabel = (month: string) => `${Number(month.slice(5))}月の支出`;
+const reviewStatusLabels = { PENDING: "未確認", REJECTED: "却下" } as const;
 
 function HomeMetricsPlaceholder({ currentMonth }: { currentMonth: string }) {
   return (
     <output className="home-metrics-placeholder" aria-label="今月の集計を取得中">
       <span className="home-metric">
-        <span>{spendingMonthLabel(currentMonth)}</span>
+        <span className="home-spending-label">
+          {spendingMonthLabel(currentMonth)} <small>確定分</small>
+        </span>
         <strong>—</strong>
       </span>
       <span className="home-metric home-review-metric">
@@ -163,7 +185,9 @@ function HomeMetrics({
         params={{ householdId }}
         search={{ month: currentMonth }}
       >
-        <span>{spendingMonthLabel(currentMonth)}</span>
+        <span className="home-spending-label">
+          {spendingMonthLabel(currentMonth)} <small>確定分</small>
+        </span>
         <strong>{formatYen(monthTotal)}</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </Link>
@@ -195,23 +219,42 @@ function RecentPurchases({
   currentYear: string;
 }) {
   const { purchases } = useHouseholdPurchases(householdId, 8);
-  return purchases.length ? (
+  const byDate = new Map<string, Purchase[]>();
+  for (const purchase of purchases) {
+    const dateKey = japanDateKey(new Date(purchase.occurredAt));
+    const entries = byDate.get(dateKey);
+    if (entries) entries.push(purchase);
+    else byDate.set(dateKey, [purchase]);
+  }
+  return byDate.size ? (
     <>
       <Link
         className="text-button home-recent-all"
-        aria-label="帳簿へ"
         to="/households/$householdId/ledger"
         params={{ householdId }}
       >
-        帳簿へ <ChevronRight size={15} aria-hidden="true" />
+        帳簿を見る <ChevronRight size={15} aria-hidden="true" />
       </Link>
-      <ul className="panel recent-panel">
-        {purchases.slice(0, 8).map((purchase) => (
-          <li key={purchase.id}>
-            <PurchaseRow householdId={householdId} purchase={purchase} currentYear={currentYear} />
-          </li>
-        ))}
-      </ul>
+      <div className="panel recent-panel">
+        {Array.from(byDate, ([dateKey, entries]) => {
+          const date = new Date(`${dateKey}T00:00:00+09:00`);
+          const dateFormat = dateKey.startsWith(currentYear) ? shortDateFormat : longDateFormat;
+          return (
+            <div key={dateKey} className="home-recent-day">
+              <h3>
+                <time dateTime={dateKey}>{dateFormat.format(date)}</time>
+              </h3>
+              <ul>
+                {entries.map((purchase) => (
+                  <li key={purchase.id}>
+                    <PurchaseRow householdId={householdId} purchase={purchase} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
     </>
   ) : (
     <p className="home-recent-status">買い物はまだありません</p>
@@ -237,15 +280,7 @@ function AddPurchaseLink({
   );
 }
 
-function PurchaseRow({
-  householdId,
-  purchase,
-  currentYear,
-}: {
-  householdId: string;
-  purchase: Purchase;
-  currentYear: string;
-}) {
+function PurchaseRow({ householdId, purchase }: { householdId: string; purchase: Purchase }) {
   const merchant = purchase.merchant.trim();
   const [firstItem] = purchase.items;
   const remainingItems = merchant ? purchase.items : purchase.items.slice(1);
@@ -257,9 +292,7 @@ function PurchaseRow({
   const summary = [itemSummary, extraItemCount > 0 ? `ほか${extraItemCount}品` : ""]
     .filter(Boolean)
     .join(" ");
-  const occurredAt = new Date(purchase.occurredAt);
-  const dateFormat =
-    japanMonth(occurredAt).slice(0, 4) === currentYear ? shortDateFormat : longDateFormat;
+  const status = purchase.reviewStatus;
   return (
     <Link
       className="purchase-row"
@@ -270,11 +303,19 @@ function PurchaseRow({
       <div className="purchase-description">
         <b>{merchant || firstItem?.name || "買い物"}</b>
         {summary && <span>{summary}</span>}
+        {(status === "PENDING" || status === "REJECTED") && (
+          <small className="purchase-state" data-status={status}>
+            {reviewStatusLabels[status]}
+          </small>
+        )}
       </div>
       <div className="purchase-meta">
         <b>{formatYen(purchase.totalYen)}</b>
-        <time dateTime={purchase.occurredAt}>{dateFormat.format(occurredAt)}</time>
-        {purchase.reviewStatus === "PENDING" && <small className="purchase-state">未確認</small>}
+        {purchase.datePrecision === "DATE_TIME" && (
+          <time dateTime={purchase.occurredAt}>
+            {timeFormat.format(new Date(purchase.occurredAt))}
+          </time>
+        )}
       </div>
     </Link>
   );

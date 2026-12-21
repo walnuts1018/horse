@@ -1,4 +1,4 @@
-// horse-offline-generation: v15
+// horse-offline-generation: v16
 const scopeStorageKey = "horse:offline-draft-scope:v1";
 const databaseName = "horse-browser-data";
 const databaseVersion = 4;
@@ -148,12 +148,16 @@ function usesRecording(draft) {
   );
 }
 
+function recordingInputIsAllowed(recording, scope) {
+  const payer = recording?.payer ?? { kind: "UNKNOWN" };
+  return payer.kind === "MEMBER"
+    ? scope.members?.some(({ id }) => id === payer.memberId)
+    : payer.kind === "SHARED" || payer.kind === "UNKNOWN";
+}
+
 function recordingInput(recording, scope) {
   const payer = recording?.payer ?? { kind: "UNKNOWN" };
-  if (
-    (payer.kind === "MEMBER" && !scope.members?.some(({ id }) => id === payer.memberId)) ||
-    !["MEMBER", "SHARED", "UNKNOWN"].includes(payer.kind)
-  ) {
+  if (!recordingInputIsAllowed(recording, scope)) {
     throw new Error("支払い元を選び直してください。");
   }
   return {
@@ -174,19 +178,18 @@ function recordedWeights(weights, scope) {
   return positive?.length ? positive : undefined;
 }
 
+function parseItemAmount(input, recorded) {
+  const amount = input.normalize("NFKC").trim().replace(/^−/, "-");
+  if (!/^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(amount)) return undefined;
+  const yen = Number(amount.replaceAll(",", ""));
+  if (!Number.isSafeInteger(yen) || Math.abs(yen) > 1_000_000_000_000) return undefined;
+  return recorded || yen >= 1 ? yen : undefined;
+}
+
 function invalidItemField(row, recorded) {
   const name = row.name.trim();
   if (!name || Array.from(name).length > 240) return "name";
-  const amount = row.amount.trim();
-  const amountYen = Number(amount);
-  if (
-    !(recorded ? /^-?\d+$/.test(amount) : /^\d+$/.test(amount)) ||
-    !Number.isSafeInteger(amountYen) ||
-    (!recorded && amountYen < 1) ||
-    Math.abs(amountYen) > 1_000_000_000_000
-  )
-    return "amount";
-  return undefined;
+  return parseItemAmount(row.amount, recorded) === undefined ? "amount" : undefined;
 }
 
 function draftItemRows(draft) {
@@ -221,8 +224,9 @@ function purchaseInput(draft, scope, paymentAccountId, idempotencyKey) {
   if (!rows.length) throw new Error("品目を入力してください。");
   const items = rows.map((row) => {
     const name = row.name.trim();
-    const amountYen = Number(row.amount);
-    if (invalidItemField(row, recorded)) throw new Error("品目名と金額を確認してください。");
+    const amountYen = parseItemAmount(row.amount, recorded);
+    if (amountYen === undefined || invalidItemField(row, recorded))
+      throw new Error("品目名と金額を確認してください。");
     const allocations = row.allocations?.filter(({ weight }) => weight > 0);
     return {
       name,
@@ -329,7 +333,8 @@ function addAmountSignButton(input) {
   controls.append(button, input);
   field.append(label, controls);
   button.addEventListener("click", () => {
-    input.value = input.value.startsWith("-") ? input.value.slice(1) : `-${input.value}`;
+    const text = input.value.trimStart().normalize("NFKC").replace(/^−/, "-");
+    input.value = text.startsWith("-") ? text.slice(1) : `-${text}`;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.focus();
   });
@@ -464,6 +469,7 @@ async function start() {
     if (!active || !scopesMatch(scope, readScope())) return;
     const updateOutboxStatus = () => {
       outboxStatus.textContent = outboxStatusLabel(outboxCounts);
+      outboxStatus.toggleAttribute("data-failed", outboxCounts.failed > 0);
     };
     updateOutboxStatus();
 
@@ -477,13 +483,17 @@ async function start() {
     let submitting = false;
     const itemList = document.querySelector("#draft-items");
     const status = document.querySelector("#offline-status");
+    function setStatus(message, error = false) {
+      status.textContent = message;
+      status.toggleAttribute("data-error", error);
+    }
     const payment = form.elements.namedItem("paymentAccountId");
     const payer = form.elements.namedItem("payer");
     const recorded = usesRecording(currentDraft);
     const canQueuePurchase =
       (recorded || scope.accounts.length > 0) && !requiresOnlineReview(currentDraft);
     if (recorded) {
-      payer.append(new Option("未確認", "UNKNOWN"), new Option("共用", "SHARED"));
+      payer.append(new Option("未確認", "UNKNOWN"), new Option("共用口座", "SHARED"));
       for (const { id, name } of scope.members) payer.append(new Option(name, `member:${id}`));
       const previous = currentDraft.recording?.payer;
       if (previous?.kind === "MEMBER") {
@@ -521,15 +531,17 @@ async function start() {
       }));
     const renderItems = () => {
       itemList.replaceChildren();
+      document.querySelector("#new-item-legend").textContent =
+        `品目${currentDraft.items.length + 1}`;
       currentDraft.items.forEach((item, index) => {
         const fieldset = document.createElement("fieldset");
         const legend = document.createElement("legend");
-        legend.textContent = `品目 ${index + 1}`;
+        legend.textContent = `品目${index + 1}`;
         fieldset.append(legend);
         addInput(fieldset, "品目名", `item-${index}-name`, item.name);
         const amount = addInput(
           fieldset,
-          "金額",
+          "金額（円）",
           `item-${index}-amount`,
           item.amount,
           "text",
@@ -565,6 +577,9 @@ async function start() {
     seconds.maxLength = 2;
     seconds.pattern = "[0-5]?[0-9]";
     const writeDate = (date) => {
+      document.querySelector("#offline-date-label").textContent = includeTime.checked
+        ? "購入日時"
+        : "購入日";
       occurredAt.type = includeTime.checked ? "datetime-local" : "date";
       occurredAt.value = includeTime.checked && date ? `${date}T${time}` : date;
       secondsField.hidden = !includeTime.checked;
@@ -624,17 +639,19 @@ async function start() {
     const yenFormat = new Intl.NumberFormat("ja-JP");
     const updateTotal = () => {
       const rows = draftItemRows(readCurrentDraft());
-      const total =
-        rows.length && rows.every((row) => !invalidItemField(row, recorded))
-          ? sumItemAmounts(rows, (row) => Number(row.amount))
-          : null;
-      totalValue.textContent = total === null ? "—" : `${yenFormat.format(total)}円`;
+      const complete = rows.length > 0 && rows.every((row) => !invalidItemField(row, recorded));
+      const total = complete
+        ? sumItemAmounts(rows, (row) => parseItemAmount(row.amount, recorded))
+        : null;
+      totalValue.parentElement.toggleAttribute("data-invalid", complete && total === null);
+      totalValue.textContent =
+        total === null ? (complete ? "上限超過" : "—") : `${yenFormat.format(total)}円`;
     };
     updateTotal();
     const persistCurrentDraft = () => {
       const nextDraft = readCurrentDraft();
       const version = editVersion;
-      status.textContent = "保存中";
+      setStatus("保存中");
       const write = writeQueue.then(async () => {
         if (!active || !scopesMatch(scope, readScope())) return false;
         const writeDatabase = await openExistingDatabase();
@@ -696,11 +713,11 @@ async function start() {
           if (!saved || !active || editVersion !== version) return false;
           currentDraft = nextDraft;
           hasUnsavedChanges = false;
-          status.textContent = recoveryId ? "別の下書きとして保存しました" : "保存しました";
+          setStatus(recoveryId ? "別の下書きとして保存しました" : "保存しました");
           return true;
         })
         .catch(() => {
-          if (active && editVersion === version) status.textContent = "保存できませんでした";
+          if (active && editVersion === version) setStatus("保存できませんでした", true);
           return false;
         });
     };
@@ -709,7 +726,7 @@ async function start() {
       updateTotal();
       hasUnsavedChanges = true;
       editVersion += 1;
-      status.textContent = "未保存の変更があります";
+      setStatus("未保存の変更があります");
       if (saveTimer !== undefined) window.clearTimeout(saveTimer);
       saveTimer = window.setTimeout(() => {
         saveTimer = undefined;
@@ -733,7 +750,13 @@ async function start() {
       errorMessage.className = "offline-field-error";
       errorMessage.id = "offline-validation";
       errorMessage.textContent =
-        reason === "name" ? "品目名を確認してください。" : "金額を確認してください。";
+        reason === "name"
+          ? field.value.trim()
+            ? "品目名は240文字まで入力できます。"
+            : "品目名を入力してください。"
+          : field.value.trim()
+            ? "金額は円単位で入力してください。"
+            : "金額を入力してください。";
       const fieldGroup = field.closest(".offline-field") ?? field.closest("label");
       fieldGroup.after(errorMessage);
       field.setAttribute("aria-invalid", "true");
@@ -767,7 +790,13 @@ async function start() {
       try {
         input = purchaseInput(nextDraft, currentScope, payment.value, crypto.randomUUID());
       } catch (error) {
-        status.textContent = error.message;
+        const missingAccount = !recorded && !scope.accounts.some(({ id }) => id === payment.value);
+        const missingPayer =
+          recorded && !recordingInputIsAllowed(nextDraft.recording, currentScope);
+        if (!occurredAt.value) occurredAt.focus();
+        else if (missingAccount) payment.focus();
+        else if (missingPayer) payer.focus();
+        setStatus(error.message, true);
         return;
       }
       const restoreFocus = form.contains(document.activeElement);
@@ -818,11 +847,10 @@ async function start() {
             if (await persistCurrentDraft()) {
               if (active) {
                 queueButton.hidden = true;
-                status.textContent = "別の下書きとして保存しました。確定はオンラインで行えます。";
+                setStatus("別の下書きとして保存しました。確定はオンラインで行えます。");
               }
             } else if (active) {
-              status.textContent =
-                "下書きを保存できませんでした。通信状態を確認して再試行してください。";
+              setStatus("端末に保存できませんでした。もう一度お試しください。", true);
             }
             return;
           }
@@ -844,7 +872,7 @@ async function start() {
           outboxDatabase.close();
         }
       } catch {
-        if (active) status.textContent = "送信待ちに保存できませんでした。";
+        if (active) setStatus("送信待ちに保存できませんでした。", true);
       } finally {
         submitting = false;
         form.inert = false;

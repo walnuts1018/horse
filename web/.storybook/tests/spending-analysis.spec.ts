@@ -21,7 +21,9 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
 
   await page.getByRole("button", { name: "未確認を含む" }).click();
   await expect(food).toContainText("60%");
-  await expect(page.getByText("品目なしの未確認 1件")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "品目のない未確認の会計1件は集計外" }),
+  ).toHaveAttribute("href", /fromMonth=2027-01.*reviewStatusFilter=PENDING/);
   const all = page.getByRole("button", { name: "すべてのカテゴリ" });
   await all.click();
   const categories = page.getByRole("dialog", { name: "2027年1月のカテゴリ" });
@@ -48,7 +50,9 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
   if (!bounds) throw new Error("The December bar is not visible");
   await page.touchscreen.tap(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await months.getByRole("button", { name: "この月の分析" }).click();
-  await expect(page.getByText("2026年12月", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "表示する月を選ぶ（2026年12月）", exact: true }),
+  ).toBeVisible();
   await expect(months).toBeHidden();
   const refund = page
     .getByRole("region", { name: "カテゴリ別" })
@@ -57,7 +61,9 @@ test("支出の割合、負の金額、未確認と帳簿の絞り込み", async
   await expect(refund).toContainText(/[-−]￥/);
   await expect(refund).not.toContainText("—");
   await page.getByRole("button", { name: "翌月", exact: true }).click();
-  await expect(page.getByText("2027年1月", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "表示する月を選ぶ（2027年1月）", exact: true }),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: "表示する月を選ぶ（2027年1月）" }).click();
   const picker = page.getByRole("dialog", { name: "表示する月を選ぶ" });

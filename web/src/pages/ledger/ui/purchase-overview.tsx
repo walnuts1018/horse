@@ -6,7 +6,11 @@ import type { Household, Purchase } from "../../../shared/api";
 
 import { purchaseOccurredAtLabel } from "../../../entities/purchase";
 import { formatYen } from "../../../shared/lib";
-import { purchaseReviewLabel, purchaseRowSummary } from "../model/purchase-row-summary";
+import {
+  purchaseHeading,
+  purchaseReviewLabel,
+  purchaseRowSummary,
+} from "../model/purchase-row-summary";
 
 export function PurchaseOverview({
   purchase,
@@ -29,7 +33,7 @@ export function PurchaseOverview({
   onToggle: () => void;
   toggleRef?: Ref<HTMLButtonElement>;
 }) {
-  const merchant = purchase.merchant || "店舗未入力";
+  const heading = purchaseHeading(purchase);
   const cancelled = new Set(
     purchase.recordedAdjustments?.flatMap(({ cancelledItemId }) =>
       cancelledItemId ? [cancelledItemId] : [],
@@ -37,7 +41,7 @@ export function PurchaseOverview({
   );
   const allItemsCancelled =
     purchase.items.length > 0 && purchase.items.every(({ id }) => cancelled.has(id));
-  const state = allItemsCancelled ? "全品目取消済み" : purchaseReviewLabel(purchase.reviewStatus);
+  const state = allItemsCancelled ? "取消済み" : purchaseReviewLabel(purchase.reviewStatus);
   const { payer, shares, reasons, evidence, totalYen } = purchaseRowSummary(purchase, members);
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
@@ -52,7 +56,7 @@ export function PurchaseOverview({
         <label className="purchase-select-control">
           <input
             type="checkbox"
-            aria-label={`${merchant}の購入を選択`}
+            aria-label={`${heading}・${purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)}・${formatYen(totalYen)}を選択`}
             checked={selection.checked}
             disabled={selection.disabled}
             onChange={(event) =>
@@ -72,12 +76,16 @@ export function PurchaseOverview({
         onClick={onToggle}
       >
         <span className="purchase-overview-summary">
-          <strong title={merchant}>{merchant}</strong>
-          <span>{purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)}</span>
+          <strong>{heading}</strong>
+          <time dateTime={purchase.occurredAt}>
+            {purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)}
+          </time>
         </span>
         <span className="purchase-overview-value">
           <strong>{formatYen(totalYen)}</strong>
-          <span data-review-status={purchase.reviewStatus}>{state}</span>
+          <span data-review-status={allItemsCancelled ? "CANCELLED" : purchase.reviewStatus}>
+            {state}
+          </span>
         </span>
         <Chevron aria-hidden size={16} />
         <span className="purchase-overview-facts">
@@ -85,12 +93,15 @@ export function PurchaseOverview({
             支払い <b>{payer}</b>
           </span>
           <span className="purchase-overview-shares">
-            負担 {shares.length ? shares.join(" · ") : "なし"}
+            <span>負担</span>
+            {shares.length ? shares.map(({ id, label }) => <b key={id}>{label}</b>) : <b>なし</b>}
           </span>
-          <span className="purchase-overview-evidence">
-            {purchase.hasEvidence && <Paperclip aria-hidden="true" size={13} />}
-            {evidence}
-          </span>
+          {evidence && (
+            <span className="purchase-overview-evidence">
+              <Paperclip aria-hidden="true" size={13} />
+              {evidence}
+            </span>
+          )}
           {reasons.length > 0 && (
             <span className="purchase-overview-reasons">{reasons.join(" · ")}</span>
           )}
@@ -114,7 +125,10 @@ export function PurchaseOriginalAllocation({
   return (
     <p className="purchase-overview-facts">
       <span>登録時の支払い {original.payer}</span>
-      <span>登録時の負担 {original.shares.length ? original.shares.join(" · ") : "なし"}</span>
+      <span>
+        登録時の負担{" "}
+        {original.shares.length ? original.shares.map(({ label }) => label).join(" · ") : "なし"}
+      </span>
       <span>登録時の合計 {formatYen(original.totalYen)}</span>
     </p>
   );

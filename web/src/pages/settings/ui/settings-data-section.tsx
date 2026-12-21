@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Download, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { errorMessage } from "../../../shared/lib";
 import { ConfirmDialog, InlineError } from "../../../shared/ui";
@@ -8,7 +8,10 @@ import { deleteHousehold } from "../api/household-members";
 
 import styles from "./settings-page.module.css";
 
-type ExportFormat = "csv" | "json";
+const exportFormats = [
+  { format: "csv", description: "表計算で開く" },
+  { format: "json", description: "データとして保存" },
+] as const;
 
 export function SettingsDataSection({
   householdId,
@@ -26,6 +29,8 @@ export function SettingsDataSection({
   const [deleteError, setDeleteError] = useState("");
   const deleteButton = useRef<HTMLButtonElement>(null);
   const pending = useRef(false);
+  const exportHeading = useId();
+  const deleteHeading = useId();
 
   if (!isOwner) return <p className="panel">書き出しと削除はオーナーのみ利用できます。</p>;
 
@@ -46,27 +51,38 @@ export function SettingsDataSection({
     }
   }
 
-  const exportButtons = (["csv", "json"] satisfies ExportFormat[]).map((format) => (
-    <a
-      className="button button-soft"
-      href={`/exports/households/${encodeURIComponent(householdId)}?format=${format}`}
-      download
-      aria-label={format.toUpperCase() + "を書き出す"}
-      key={format}
-    >
-      <Download size={16} aria-hidden="true" />
-      {format.toUpperCase()}
-    </a>
-  ));
+  const exportButtons = (compact = false) =>
+    exportFormats.map(({ format, description }) => (
+      <a
+        className={compact ? "button button-soft" : styles.exportChoice}
+        href={`/exports/households/${encodeURIComponent(householdId)}?format=${format}`}
+        download
+        aria-label={format.toUpperCase() + "を書き出す"}
+        key={format}
+      >
+        <Download size={16} aria-hidden="true" />
+        <span>
+          {format.toUpperCase()}
+          {!compact && <small>{description}</small>}
+        </span>
+      </a>
+    ));
 
   return (
     <>
-      <section className={`panel ${styles.settingsSection}`} aria-labelledby="export-heading">
-        <div className={`panel-heading ${styles.panelHeading}`}>
-          <h2 id="export-heading">書き出し</h2>
-        </div>
-        <div className={styles.exportActions}>{exportButtons}</div>
-        <div className={styles.dataDelete}>
+      <div className={styles.dataSections}>
+        <section className={`panel ${styles.settingsSection}`} aria-labelledby={exportHeading}>
+          <div className={`panel-heading ${styles.panelHeading}`}>
+            <h2 id={exportHeading}>書き出し</h2>
+          </div>
+          <div className={styles.exportActions}>{exportButtons()}</div>
+          <p className={styles.settingsEmpty}>書き出しに添付ファイルは含まれません。</p>
+        </section>
+        <section
+          className={`panel ${styles.settingsSection} ${styles.dataDelete}`}
+          aria-labelledby={deleteHeading}
+        >
+          <h2 id={deleteHeading}>{householdName}</h2>
           <button
             ref={deleteButton}
             type="button"
@@ -80,8 +96,8 @@ export function SettingsDataSection({
             <Trash2 size={16} aria-hidden="true" />
             家計簿を削除
           </button>
-        </div>
-      </section>
+        </section>
+      </div>
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={(open) => {
@@ -99,7 +115,7 @@ export function SettingsDataSection({
         {deleteError && <InlineError message={deleteError} />}
         <p className={styles.settingsEmpty}>書き出しには添付ファイルが含まれません。</p>
         <div className={styles.dataActions}>
-          {exportButtons}
+          {exportButtons(true)}
           <Link
             className="button button-soft"
             to="/households/$householdId/review"

@@ -124,11 +124,10 @@ function LedgerContents({
       active = false;
     };
   }, [household.id]);
-  const [filtersReset, setFiltersReset] = useState(0);
   const filterButton = useRef<HTMLButtonElement>(null);
   const clearFilters = useCallback(() => {
-    setFiltersReset((current) => current + 1);
-    onFiltersChange(defaultLedgerFilters);
+    const { search: _, ...criteria } = defaultLedgerFilters;
+    onFiltersChange(criteria);
     filterButton.current?.focus();
   }, [onFiltersChange]);
   const changeViewMode = useCallback(
@@ -163,7 +162,6 @@ function LedgerContents({
         tags={tags}
         onFiltersChange={onFiltersChange}
         onClearFilters={clearFilters}
-        filtersReset={filtersReset}
         disclosureButton={filterButton}
         onViewModeChange={changeViewMode}
       />

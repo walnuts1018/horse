@@ -40,7 +40,7 @@ test("取り消した検索と同じ語をEnterで再試行できる", async ({ 
 
 test("店舗別の条件で0件になっても一覧からすべての条件を解除できる", async ({ page }) => {
   await page.goto("/iframe.html?id=画面-帳簿--empty-merchant-search&viewMode=story");
-  await expect(page.getByText("条件に一致する買い物がありません")).toBeVisible();
+  await expect(page.getByText("条件に一致する会計はありません")).toBeVisible();
   const filters = page.getByRole("group", { name: "適用中の条件" });
   await expect(filters.getByRole("button", { name: "店舗: 閉店した店舗を解除" })).toBeVisible();
   await expect(filters.getByRole("button", { name: "確定のみを解除" })).toBeVisible();
@@ -105,4 +105,16 @@ test("狭い画面で期間を選び直しても適用ボタンと検索欄が�
   await apply.click();
   await expect(page.getByRole("button", { name: /^期間: .*を解除$/ })).toBeVisible();
   expect((await search.evaluate(layoutBox)).width).toBe(initialSearchWidth);
+});
+
+test("絞り込み条件を解除しても検索語は残り、Escapeで検索語だけを消せる", async ({ page }) => {
+  await page.goto("/iframe.html?id=pages-ledger-filters--filtered-purchases&viewMode=story");
+  const search = page.getByRole("searchbox", { name: "店名・品名で検索" });
+  await expect(search).toHaveValue("牛乳");
+  await page.getByRole("button", { name: "条件をすべて解除" }).click();
+  await expect(search).toHaveValue("牛乳");
+  await expect(page.getByRole("group", { name: "適用中の条件" })).toHaveCount(0);
+  await search.press("Escape");
+  await expect(search).toBeEmpty();
+  await expect(search).toBeFocused();
 });

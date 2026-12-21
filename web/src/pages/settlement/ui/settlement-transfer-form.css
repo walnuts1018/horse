@@ -88,3 +88,13 @@
   inline-size: 44px;
   block-size: 44px;
 }
+
+.transfer-form > .transfer-submit + .settlement-action-hint {
+  grid-column: 1 / -1;
+}
+
+@media (width < 28rem) {
+  .transfer-form > .transfer-submit {
+    inline-size: 100%;
+  }
+}

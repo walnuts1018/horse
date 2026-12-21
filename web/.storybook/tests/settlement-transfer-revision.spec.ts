@@ -22,6 +22,7 @@ test("精算履歴から入金を訂正し、取消も明示操作で行える",
   await expect(dialog.getByText(/2,400/)).toBeVisible();
   await expect(dialog.getByText("変更前", { exact: true })).toBeVisible();
   await expect(dialog.getByText("変更後", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("明細と照合", { exact: true })).toBeVisible();
   expect(submitted).toHaveLength(0);
   await dialog.getByRole("button", { name: "保存" }).click();
   await expect(dialog).toBeHidden();

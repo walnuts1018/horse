@@ -1,5 +1,3 @@
-import { useState, type SubmitEvent } from "react";
-
 import type { Household } from "../../../shared/api";
 
 import { errorMessage } from "../../../shared/lib";
@@ -22,39 +20,20 @@ export function useSettingsMutations({
   markFormClean: (formID: string) => void;
   setPending: (operation: string, pending: boolean) => void;
 }) {
-  const [categoryName, setCategoryName] = useState("");
-
-  const saveMutation = async (mutation: () => Promise<void>, formID: string): Promise<boolean> => {
+  const addCategory = async (name: string, parentId: string | null) => {
     setPending("settings", true);
     try {
-      await mutation();
-      await onRefresh();
-      markFormClean(formID);
-      onNotice("設定を保存しました", "success");
-      return true;
-    } catch (reason) {
-      onNotice(errorMessage(reason), "error");
-      return false;
+      await createCategoryMutation({ householdId: household.id, name, parentId });
+      markFormClean("create-category");
+      onNotice("カテゴリを追加しました", "success");
+      try {
+        await onRefresh();
+      } catch {
+        onNotice("カテゴリは追加されました。画面を再読み込みしてください。", "warning");
+      }
     } finally {
       setPending("settings", false);
     }
-  };
-
-  const addCategory = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const parent = new FormData(form).get("parentId");
-    const parentId = typeof parent === "string" && parent !== "" ? parent : null;
-    void saveMutation(
-      () =>
-        createCategoryMutation({ householdId: household.id, name: categoryName.trim(), parentId }),
-      "create-category",
-    ).then((saved) => {
-      if (saved) {
-        form.reset();
-        setCategoryName("");
-      }
-    });
   };
 
   const archiveCategory = async (categoryId: string, archived: boolean) => {
@@ -88,8 +67,6 @@ export function useSettingsMutations({
   return {
     addCategory,
     archiveCategory,
-    categoryName,
     renameCategory,
-    setCategoryName,
   };
 }

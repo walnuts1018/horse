@@ -1,7 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { purchaseOccurredAtLabel, readLinkablePurchases } from "../../../entities/purchase";
 import { errorMessage, formatYen } from "../../../shared/lib";
@@ -26,6 +26,9 @@ export function AttachEvidenceForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const choicesHeading = useRef<HTMLLegendElement>(null);
+  const selectionHelpId = useId();
 
   const purchases = useInfiniteQuery({
     queryKey: ["linkable-purchases", householdId, search],
@@ -82,7 +85,7 @@ export function AttachEvidenceForm({
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="dialog-backdrop" />
-        <Dialog.Popup className="panel dialog-popup">
+        <Dialog.Popup className="panel dialog-popup" initialFocus={searchInput}>
           <div className="dialog-header">
             <Dialog.Title>会計に添付</Dialog.Title>
           </div>
@@ -94,20 +97,46 @@ export function AttachEvidenceForm({
                 onSubmit={(event) => {
                   event.preventDefault();
                   const value = new FormData(event.currentTarget).get("search");
-                  setSearch(typeof value === "string" ? value.trim() : "");
-                  setSelected(null);
+                  const keyword = typeof value === "string" ? value.trim() : "";
+                  if (keyword !== search) {
+                    setSearch(keyword);
+                    setSelected(null);
+                  }
                 }}
               >
                 <label>
                   会計を検索
-                  <input type="search" name="search" defaultValue={search} readOnly={pending} />
+                  <input
+                    ref={searchInput}
+                    type="search"
+                    name="search"
+                    defaultValue={search}
+                    readOnly={pending}
+                  />
                 </label>
                 <button type="submit" className="button button-soft" disabled={pending}>
                   検索
                 </button>
               </form>
+              {search && (
+                <button
+                  type="button"
+                  className="text-button evidence-clear-search"
+                  disabled={pending}
+                  onClick={() => {
+                    setSearch("");
+                    setSelected(null);
+                    if (searchInput.current) {
+                      searchInput.current.value = "";
+                      searchInput.current.focus();
+                    }
+                  }}
+                >
+                  検索条件を解除
+                </button>
+              )}
               {purchases.isPending && <output>会計を読み込み中…</output>}
-              {purchases.isError && (
+              {purchases.isError && !choices?.length && (
                 <>
                   <InlineError message={errorMessage(purchases.error)} />
                   <button
@@ -121,7 +150,9 @@ export function AttachEvidenceForm({
               )}
               {!!choices?.length && (
                 <fieldset className="evidence-attach-choices" disabled={pending}>
-                  <legend>添付先</legend>
+                  <legend ref={choicesHeading} tabIndex={-1}>
+                    添付先
+                  </legend>
                   {choices.map((purchase) => (
                     <label key={purchase.id}>
                       <input
@@ -134,7 +165,8 @@ export function AttachEvidenceForm({
                         <strong>{purchase.merchant || "店舗不明"}</strong>
                         <small>
                           {purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision)} ·{" "}
-                          {formatYen(purchase.totalYen)}
+                          {formatYen(purchase.totalYen)} ·{" "}
+                          {purchase.reviewStatus === "PENDING" ? "未確認" : "確定"}
                         </small>
                       </span>
                     </label>
@@ -144,6 +176,9 @@ export function AttachEvidenceForm({
               {!purchases.isPending && !purchases.isError && !choices?.length && (
                 <p>該当する会計はありません。</p>
               )}
+              {purchases.isFetchNextPageError && (
+                <InlineError message="続きの会計を読み込めませんでした。" />
+              )}
               {purchases.hasNextPage && (
                 <button
                   type="button"
@@ -151,13 +186,18 @@ export function AttachEvidenceForm({
                   disabled={pending || purchases.isFetchingNextPage}
                   onClick={() => void purchases.fetchNextPage()}
                 >
-                  {purchases.isFetchingNextPage ? "読み込み中…" : "さらに表示"}
+                  {purchases.isFetchingNextPage
+                    ? "読み込み中…"
+                    : purchases.isFetchNextPageError
+                      ? "再試行"
+                      : "さらに表示"}
                 </button>
               )}
               {selectedPurchase && (
                 <label>
                   関連付けの理由(任意)
-                  <input
+                  <textarea
+                    rows={2}
                     value={rationale}
                     maxLength={2000}
                     readOnly={pending}
@@ -166,6 +206,11 @@ export function AttachEvidenceForm({
                 </label>
               )}
               {error && <InlineError message={error} />}
+              {!selectedPurchase && (
+                <span id={selectionHelpId} className="sr-only">
+                  添付先の会計を選んでください。
+                </span>
+              )}
               <div className="confirm-dialog-actions">
                 <Dialog.Close type="button" className="button button-soft" disabled={pending}>
                   キャンセル
@@ -173,8 +218,13 @@ export function AttachEvidenceForm({
                 <button
                   type="button"
                   className="button button-primary"
-                  disabled={pending || !selectedPurchase}
-                  onClick={() => void attach()}
+                  disabled={pending}
+                  aria-disabled={!selectedPurchase || pending}
+                  aria-describedby={selectedPurchase ? undefined : selectionHelpId}
+                  onClick={() => {
+                    if (selectedPurchase) void attach();
+                    else (choicesHeading.current ?? searchInput.current)?.focus();
+                  }}
                 >
                   {pending ? "添付中…" : "添付する"}
                 </button>

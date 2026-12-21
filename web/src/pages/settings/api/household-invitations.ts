@@ -18,6 +18,7 @@ export type HouseholdInvitation = {
     | "ExpiredHouseholdInvitation";
   id: string;
   expiresAt: string;
+  createdAt: string;
 };
 
 export type HouseholdInvitationPage = {
@@ -116,6 +117,7 @@ function mapHouseholdInvitation(record: HouseholdInvitationRecord): HouseholdInv
         __typename: record.__typename,
         id: record.id,
         expiresAt: record.expiresAt,
+        createdAt: record.createdAt,
       };
     default:
       throw new Error(`未対応の招待型です: ${record.__typename}`);

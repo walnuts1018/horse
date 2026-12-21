@@ -7,54 +7,45 @@ import styles from "./ledger-search.module.css";
 
 export const LedgerSearchInput = memo(function LedgerSearchInput({
   search,
-  reset,
   onSearchChange,
 }: {
   search: string;
-  reset: number;
   onSearchChange: (search: string) => void;
 }) {
   const [searchInput, setSearchInput] = useState({
     source: search,
     value: search,
     submitted: null as string | null,
-    reset,
   });
   const localNavigation = searchInput.submitted === search;
-  const clearing = searchInput.reset !== reset;
-  if (clearing || searchInput.source !== search) {
+  if (searchInput.source !== search) {
     setSearchInput({
       source: search,
-      value: clearing ? "" : localNavigation ? searchInput.value : search,
+      value: localNavigation ? searchInput.value : search,
       submitted: null,
-      reset,
     });
   }
-  const searchDraft = clearing
-    ? ""
-    : searchInput.source === search || localNavigation
-      ? searchInput.value
-      : search;
+  const searchDraft = searchInput.source === search || localNavigation ? searchInput.value : search;
   const pendingId = useId();
   const searchField = useRef<HTMLInputElement>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSearch = useRef<string | null>(null);
   const submittedSearch = useRef<string | null>(null);
   const searchComposing = useRef(false);
-  const committed = useRef({ search, reset, onSearchChange });
+  const committed = useRef({ search, onSearchChange });
 
   useLayoutEffect(() => {
     const previous = committed.current;
-    committed.current = { search, reset, onSearchChange };
-    if (previous.search === search && previous.reset === reset) return;
+    committed.current = { search, onSearchChange };
+    if (previous.search === search) return;
     const acknowledgedSubmission = submittedSearch.current === search;
     submittedSearch.current = null;
-    if (acknowledgedSubmission && previous.reset === reset) return;
+    if (acknowledgedSubmission) return;
     pendingSearch.current = null;
     searchComposing.current = false;
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = null;
-  }, [onSearchChange, reset, search]);
+  }, [onSearchChange, search]);
 
   useEffect(
     () => () => {
@@ -121,6 +112,15 @@ export const LedgerSearchInput = memo(function LedgerSearchInput({
           }}
           onBlur={() => flushSearch()}
           onKeyDown={(event) => {
+            if (
+              event.key === "Escape" &&
+              canClear &&
+              !searchComposing.current &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              clearSearch();
+            }
             if (
               event.key === "Enter" &&
               !searchComposing.current &&

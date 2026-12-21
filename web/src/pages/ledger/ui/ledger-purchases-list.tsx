@@ -1,3 +1,4 @@
+import { ArrowLeft, Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { LedgerSearch } from "../model/ledger-search";
@@ -6,7 +7,7 @@ import type { LedgerSelectionProps } from "../model/ledger-selection-mode";
 import { categoryOptions } from "../../../entities/household";
 import { useHouseholdPurchases, usePurchaseById } from "../../../entities/purchase";
 import { makeIdempotencyKey, type Household, type Purchase } from "../../../shared/api";
-import { errorMessage, formatTokyoDateTimeLocal, formatYen } from "../../../shared/lib";
+import { errorMessage, formatYen } from "../../../shared/lib";
 import { InlineError, useConfirm } from "../../../shared/ui";
 import { reviewPurchase } from "../api/review-purchase";
 import { useLedgerItemBulkEdit } from "../model/ledger-item-bulk-edit";
@@ -18,9 +19,11 @@ import { CorrectRecordedPurchaseForm } from "./correct-recorded-purchase-form";
 import { EditPendingPurchaseForm } from "./edit-pending-purchase-form";
 import { LedgerEditFeedback } from "./ledger-edit-feedback";
 import { LedgerEditSurface } from "./ledger-edit-surface";
+import { LedgerEmptyState } from "./ledger-empty-state";
 import { LedgerItemBurden } from "./ledger-item-burden";
 import { LedgerSelectionControls } from "./ledger-range-toggle";
 import { PurchaseCorrection } from "./purchase-correction";
+import { PurchaseCorrectionHistory } from "./purchase-correction-history";
 import { PurchaseEditForm } from "./purchase-edit-form";
 import { PurchaseEvidence } from "./purchase-evidence";
 import { PurchaseItemEditor } from "./purchase-item-editor";
@@ -47,6 +50,9 @@ export function LedgerPurchasesList({
   filters,
   onFiltersChange,
   onClearFilters,
+  onClearSearch,
+  search,
+  onReturnToItems,
   purchaseBulkEdit,
   ledgerItemBulkEdit,
   selectionMode,
@@ -76,6 +82,9 @@ export function LedgerPurchasesList({
   filters: LedgerSearch;
   onFiltersChange: (updates: Partial<LedgerSearch>) => void;
   onClearFilters: () => void;
+  onClearSearch: () => void;
+  search: string;
+  onReturnToItems?: () => void;
   purchaseBulkEdit: ReturnType<typeof usePurchaseBulkEdit>;
   ledgerItemBulkEdit: ReturnType<typeof useLedgerItemBulkEdit>;
   purchaseEditor: ReturnType<typeof useLedgerPurchaseEditor>;
@@ -188,6 +197,7 @@ export function LedgerPurchasesList({
   const {
     evidence: purchaseEvidence,
     error: evidenceError,
+    retry: retryEvidence,
     updateMemo,
     updateRationale,
   } = usePurchaseEvidence(
@@ -195,9 +205,6 @@ export function LedgerPurchasesList({
     refreshing || memoEditingId !== null,
     openedPurchase?.hasEvidence,
   );
-  useEffect(() => {
-    if (openedId && !Object.hasOwn(correctionPages, openedId)) void loadCorrections(openedId);
-  }, [correctionPages, loadCorrections, openedId]);
   const pendingPurchases = inReviewQueue
     ? purchases.filter(
         ({ reviewStatus, status }) => reviewStatus === "PENDING" && status !== "CLOSED",
@@ -248,7 +255,7 @@ export function LedgerPurchasesList({
     updatePurchaseDraft,
     cancelEditing,
   } = purchaseEditor;
-  const openPurchase = async (purchaseId: string) => {
+  const openPurchase = async (purchaseId: string, onChanged?: () => void) => {
     if ((editingPending || adjusting) && !(await discardRecordedEdit())) return;
     if (
       memoEditingId &&
@@ -267,13 +274,8 @@ export function LedgerPurchasesList({
     }
     restoreListFocus.current =
       !purchaseId && Boolean(detachedPurchase || linkedPurchase.unavailable);
-    onFiltersChange({ purchaseId });
-    if (
-      purchaseId &&
-      (!Object.hasOwn(correctionPages, purchaseId) || correctionPages[purchaseId]?.error)
-    ) {
-      void loadCorrections(purchaseId);
-    }
+    if (onChanged) onChanged();
+    else onFiltersChange({ purchaseId });
   };
 
   const { pending: bulkPending, selectedItems, toggleSelection } = ledgerItemBulkEdit;
@@ -332,7 +334,17 @@ export function LedgerPurchasesList({
       />
       {expanded === purchase.id && (
         <div className="expanded-items" id={`ledger-purchase-detail-${purchase.id}`}>
-          {detachedId === purchase.id && (
+          {onReturnToItems && (
+            <button
+              className="text-button ledger-back-to-items"
+              type="button"
+              onClick={() => void openPurchase("", onReturnToItems)}
+            >
+              <ArrowLeft size={16} aria-hidden="true" />
+              品目一覧に戻る
+            </button>
+          )}
+          {!onReturnToItems && detachedId === purchase.id && (
             <button className="text-button" type="button" onClick={() => void openPurchase("")}>
               帳簿一覧に戻る
             </button>
@@ -340,11 +352,15 @@ export function LedgerPurchasesList({
           <div className="ledger-purchase-columns">
             <div className="ledger-purchase-items">
               <div className="ledger-purchase-detail-heading">
-                <h3>{purchase.effectiveSettlement ? "登録時の品目" : "品目"}</h3>
+                <h3>
+                  {purchase.recordedAdjustments?.length ? "登録時の品目" : "品目"}{" "}
+                  <span>{purchase.items.length}品目</span>
+                </h3>
                 {(canEditPendingPurchase(purchase) || canEditLegacyPurchase(purchase)) && (
                   <button
-                    className="text-button ledger-detail-edit"
+                    className="icon-button ledger-detail-edit"
                     type="button"
+                    aria-label="買い物を編集"
                     disabled={memoEditingId !== null}
                     onClick={(event) => {
                       editorButton.current = event.currentTarget;
@@ -352,11 +368,10 @@ export function LedgerPurchasesList({
                       else startEditing(purchase);
                     }}
                   >
-                    買い物を編集
+                    <Pencil size={16} aria-hidden="true" />
                   </button>
                 )}
               </div>
-              <PurchaseOriginalAllocation purchase={purchase} members={household.members} />
               {canEditPendingPurchase(purchase) && (
                 <LedgerEditSurface
                   open={editingPending === purchase.id}
@@ -422,60 +437,6 @@ export function LedgerPurchasesList({
                   </PurchaseEditForm>
                 )}
               </LedgerEditSurface>
-              {(purchase.recordedAdjustments ?? []).map((adjustment) => (
-                <div className="purchase-correction-entry" key={adjustment.id}>
-                  <span>{adjustment.reason}</span>
-                  <b>{formatYen(adjustment.amountDeltaYen)}</b>
-                  <time dateTime={adjustment.occurredAt}>
-                    {formatTokyoDateTimeLocal(adjustment.occurredAt).slice(0, 10)}
-                  </time>
-                </div>
-              ))}
-              {(purchase.corrections ?? []).map((correction) => (
-                <div className="purchase-correction-entry" key={correction.id}>
-                  <span>
-                    {correction.__typename === "PurchaseItemCorrection" ? "品目返品" : "購入訂正"}
-                  </span>
-                  <b className={correction.amountDeltaYen < 0 ? "settlement-credit" : undefined}>
-                    {formatYen(correction.amountDeltaYen)}
-                  </b>
-                  <small>{correction.reason}</small>
-                </div>
-              ))}
-              {correctionPages[purchase.id]?.loading && <small>訂正履歴を取得中</small>}
-              {(() => {
-                const correctionPage = correctionPages[purchase.id];
-                if (!correctionPage) return null;
-                return (
-                  <>
-                    {correctionPage.error && (
-                      <>
-                        <InlineError message={correctionPage.error} />
-                        <button
-                          className="text-button"
-                          type="button"
-                          disabled={correctionPage.loading}
-                          onClick={() => void loadCorrections(purchase.id)}
-                        >
-                          再試行
-                        </button>
-                      </>
-                    )}
-                    {correctionPage.hasNextPage && (
-                      <button
-                        className="text-button"
-                        type="button"
-                        disabled={correctionPage.loading}
-                        onClick={() =>
-                          void loadCorrections(purchase.id, correctionPage.after ?? undefined)
-                        }
-                      >
-                        {correctionPage.loading ? "読み込み中" : "過去の訂正を読み込む"}
-                      </button>
-                    )}
-                  </>
-                );
-              })()}
               {!selectingPurchases &&
                 editing !== purchase.id &&
                 (selectingItems ||
@@ -506,6 +467,7 @@ export function LedgerPurchasesList({
                     className={`expanded-item ${highlightedEvidenceItem === item.id ? "evidence-item-highlighted" : ""}`}
                     key={item.id}
                     data-selecting={selectingItems || undefined}
+                    data-selected={selectedItems.has(item.id) || undefined}
                   >
                     {selectingItems && ledgerItemBulkEdit.selectionModes.has(item.id) && (
                       <label className="ledger-item-select-control">
@@ -537,7 +499,7 @@ export function LedgerPurchasesList({
                       {categories.find((category) => category.id === item.categoryId)?.label ??
                         "未分類"}
                     </span>
-                    <b>{formatYen(item.amountYen)}</b>
+                    <b className="expanded-item-amount">{formatYen(item.amountYen)}</b>
                     <span className="expanded-item-allocation">
                       <LedgerItemBurden
                         item={item}
@@ -548,7 +510,7 @@ export function LedgerPurchasesList({
                     {item.tags.length > 0 && (
                       <span className="item-tag-list">
                         {item.tags.map((tag) => (
-                          <i key={tag.id}>{tag.name}</i>
+                          <span key={tag.id}>{tag.name}</span>
                         ))}
                       </span>
                     )}
@@ -586,6 +548,7 @@ export function LedgerPurchasesList({
               members={household.members}
               evidence={purchaseEvidence}
               error={evidenceError}
+              onRetry={retryEvidence}
               highlightedItemId={highlightedEvidenceItem}
               onHighlightItem={setHighlightedEvidenceItem}
               memoEditingId={memoEditingId}
@@ -594,6 +557,13 @@ export function LedgerPurchasesList({
               onRationaleSaved={updateRationale}
             />
           </div>
+          <PurchaseCorrectionHistory
+            purchase={purchase}
+            page={correctionPages[purchase.id]}
+            load={(after) => void loadCorrections(purchase.id, after)}
+          >
+            <PurchaseOriginalAllocation purchase={purchase} members={household.members} />
+          </PurchaseCorrectionHistory>
           {purchase.reviewStatus === "PENDING" && purchase.status !== "CLOSED" && (
             <PurchaseReviewActions
               purchase={purchase}
@@ -738,24 +708,15 @@ export function LedgerPurchasesList({
             <i />
           </div>
         ) : purchases.length === 0 ? (
-          <div className="panel empty-state">
-            <p style={{ margin: 0 }}>
-              {inReviewQueue && !refreshError && !hasNextPage
-                ? "条件に一致する未確認の買い物はありません"
-                : filtersActive
-                  ? "条件に一致する買い物がありません"
-                  : "まだ買い物が記録されていません"}
-            </p>
-            {filtersActive ? (
-              <button className="button button-soft" type="button" onClick={onClearFilters}>
-                絞り込みを解除
-              </button>
-            ) : onAdd && !inReviewQueue ? (
-              <button className="button button-primary" type="button" onClick={onAdd}>
-                買い物を追加
-              </button>
-            ) : null}
-          </div>
+          <LedgerEmptyState
+            noun="会計"
+            search={search}
+            hasFilters={filtersActive}
+            onClearSearch={onClearSearch}
+            onClearFilters={onClearFilters}
+            inReviewQueue={inReviewQueue}
+            onAdd={onAdd}
+          />
         ) : (
           purchases.map((purchase) => renderPurchase(purchase))
         )}

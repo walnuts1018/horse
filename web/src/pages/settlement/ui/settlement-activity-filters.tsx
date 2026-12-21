@@ -36,15 +36,30 @@ export function SettlementActivityFilters({
   const active = activitySearchActive(search);
   const memberName = (id: string) =>
     household.members.find(({ id: memberId }) => memberId === id)?.displayName ?? "元メンバー";
-  const conditions = [
-    (search.start || search.end) && `${displayDate(search.start)}〜${displayDate(search.end)}`,
-    search.fromMemberId && `${memberName(search.fromMemberId)}から`,
-    search.toMemberId && `${memberName(search.toMemberId)}へ`,
-    search.amountYen !== null && formatSettlementYen(search.amountYen),
-    !search.includeCancelled && "取消済みを除く",
-  ].filter(
-    (condition): condition is string => typeof condition === "string" && condition.length > 0,
-  );
+  const trigger = useRef<HTMLButtonElement>(null);
+  const conditions: { label: string; clear: Partial<ActivitySearch> }[] = [];
+  if (search.start || search.end) {
+    conditions.push({
+      label:
+        search.start && search.end
+          ? `${displayDate(search.start)}〜${displayDate(search.end)}`
+          : search.start
+            ? `${displayDate(search.start)}以降`
+            : `${displayDate(search.end)}まで`,
+      clear: { start: "", end: "" },
+    });
+  }
+  if (search.fromMemberId)
+    conditions.push({
+      label: `${memberName(search.fromMemberId)}から`,
+      clear: { fromMemberId: "" },
+    });
+  if (search.toMemberId)
+    conditions.push({ label: `${memberName(search.toMemberId)}へ`, clear: { toMemberId: "" } });
+  if (search.amountYen !== null)
+    conditions.push({ label: formatSettlementYen(search.amountYen), clear: { amountYen: null } });
+  if (!search.includeCancelled)
+    conditions.push({ label: "取消済みを除く", clear: { includeCancelled: true } });
   const conditionIds = conditions.map((_, i) => `${statusId}-${i}`);
 
   function apply(event: SubmitEvent<HTMLFormElement>) {
@@ -93,6 +108,7 @@ export function SettlementActivityFilters({
         }}
       >
         <Dialog.Trigger
+          ref={trigger}
           type="button"
           className="button button-soft"
           aria-describedby={active ? conditionIds.join(" ") : undefined}
@@ -220,9 +236,20 @@ export function SettlementActivityFilters({
       </Dialog.Root>
       {active && (
         <ul className={styles.conditions} aria-label="絞り込み条件">
-          {conditions.map((condition, i) => (
-            <li id={conditionIds[i]} key={condition}>
-              {condition}
+          {conditions.map(({ label, clear }, i) => (
+            <li key={Object.keys(clear).join("-")}>
+              <button
+                type="button"
+                className={styles.condition}
+                aria-label={`${label}を解除`}
+                onClick={() => {
+                  trigger.current?.focus();
+                  onSearch({ ...search, ...clear });
+                }}
+              >
+                <span id={conditionIds[i]}>{label}</span>
+                <X size={13} aria-hidden="true" />
+              </button>
             </li>
           ))}
         </ul>

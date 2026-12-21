@@ -1,8 +1,8 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ellipsis } from "lucide-react";
-import { useRef, useState, type SubmitEvent } from "react";
+import { Ellipsis, Plus, X } from "lucide-react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import { categoryOptions, categoryParentOptions } from "../../../entities/household";
 import {
@@ -13,6 +13,7 @@ import {
   type ChartColor,
   type Household,
 } from "../../../shared/api";
+import { errorMessage } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
 import { CategoryParentDialog } from "./category-parent-dialog";
 import { SettingsEditorDialog } from "./settings-editor-dialog";
@@ -26,10 +27,8 @@ type Category = ReturnType<typeof categoryOptions>[number];
 export function ManageCategoriesSection({
   householdId,
   categories,
-  categoryName,
   disabled,
   hidden,
-  onCategoryNameChange,
   onAdd,
   onArchive,
   onRename,
@@ -40,11 +39,9 @@ export function ManageCategoriesSection({
 }: {
   householdId: string;
   categories: Household["categories"];
-  categoryName: string;
   disabled: boolean;
   hidden: boolean;
-  onCategoryNameChange: (value: string) => void;
-  onAdd: (event: SubmitEvent<HTMLFormElement>) => void;
+  onAdd: (name: string, parentId: string | null) => Promise<void>;
   onArchive: (categoryId: string, archived: boolean) => void;
   onRename: (categoryId: string, name: string) => Promise<boolean>;
   onCategoryParentSaved: () => Promise<void>;
@@ -80,6 +77,35 @@ export function ManageCategoriesSection({
       (activePaths.get(a.id) ?? a.label).localeCompare(activePaths.get(b.id) ?? b.label, "ja"),
     );
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const [categoryName, setCategoryName] = useState("");
+  const [parentId, setParentId] = useState("");
+  const [addError, setAddError] = useState("");
+  const [adding, setAdding] = useState(false);
+  const addingRef = useRef(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const nameHintId = useId();
+  const trimmedName = categoryName.trim();
+  const validName = trimmedName !== "" && Array.from(trimmedName).length <= 120;
+  const hasAncestors = parents.length > 0;
+  const add = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (addingRef.current || disabled || !validName) return;
+    addingRef.current = true;
+    setAdding(true);
+    setAddError("");
+    try {
+      await onAdd(trimmedName, parentId || null);
+      setCategoryName("");
+      setParentId("");
+      nameInput.current?.focus();
+    } catch (error) {
+      setAddError(errorMessage(error));
+    } finally {
+      addingRef.current = false;
+      setAdding(false);
+    }
+  };
   const term = query.trim().normalize("NFKC").toLocaleLowerCase("ja");
   const displayed = active.filter((category) =>
     (activePaths.get(category.id) ?? category.label)
@@ -104,53 +130,101 @@ export function ManageCategoriesSection({
       <div className={"panel-heading " + styles.panelHeading}>
         <h2>カテゴリ</h2>
       </div>
-      <details className={styles.categoryAdd}>
+      <details
+        className={styles.categoryAdd}
+        onToggle={(event) => {
+          if (event.currentTarget.open) nameInput.current?.focus();
+        }}
+      >
         <summary ref={addDisclosure}>カテゴリを追加</summary>
         <form
           className={"category-create " + styles.settingsEditor}
           data-unsaved-id="create-category"
-          onSubmit={onAdd}
+          onSubmit={(event) => void add(event)}
         >
           <label>
             カテゴリ名
             <input
+              ref={nameInput}
               value={categoryName}
-              onChange={(event) => onCategoryNameChange(event.target.value)}
+              onChange={(event) => {
+                setCategoryName(event.target.value);
+                setAddError("");
+              }}
+              aria-invalid={trimmedName !== "" && !validName}
+              aria-describedby={trimmedName !== "" && !validName ? nameHintId : undefined}
               placeholder="カテゴリ名"
               required
-              disabled={disabled}
+              readOnly={disabled || adding}
             />
           </label>
-          <label>
-            上位カテゴリ
-            <select name="parentId" disabled={disabled}>
-              <option value="">なし</option>
-              {parents.map(({ id, label }) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="submit" className="button button-soft" disabled={disabled}>
-            追加
+          {trimmedName !== "" && !validName && (
+            <small className={styles.categoryHint} id={nameHintId}>
+              カテゴリ名は120文字以内で入力してください。
+            </small>
+          )}
+          {hasAncestors && (
+            <label>
+              上位カテゴリ
+              <select
+                value={parentId}
+                disabled={disabled || adding}
+                onChange={(event) => {
+                  setParentId(event.currentTarget.value);
+                  setAddError("");
+                }}
+              >
+                <option value="">上位カテゴリなし</option>
+                {parents.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {addError && <InlineError message={addError} />}
+          <button
+            type="submit"
+            className="button button-primary"
+            disabled={disabled || adding || !validName}
+          >
+            <Plus size={16} aria-hidden="true" />
+            {adding ? "追加中…" : !trimmedName ? "カテゴリ名を入力" : "追加"}
           </button>
         </form>
       </details>
       {(active.length >= 10 || query !== "") && (
-        <input
-          type="search"
-          className={styles.settingsSearch}
-          aria-label="使用中のカテゴリを検索"
-          placeholder="使用中のカテゴリを検索"
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-        />
+        <>
+          <div className={styles.categorySearch}>
+            <input
+              ref={search}
+              className={styles.settingsSearch}
+              aria-label="使用中のカテゴリを検索"
+              placeholder="カテゴリを検索"
+              value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+            />
+            {query !== "" && (
+              <button
+                type="button"
+                className="button icon-button"
+                aria-label="カテゴリの検索をクリア"
+                title="検索をクリア"
+                onClick={() => {
+                  setQuery("");
+                  search.current?.focus();
+                }}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <output className={styles.categorySearchCount}>{displayed.length}件</output>
+        </>
       )}
       {active.length === 0 ? (
         <p className={styles.settingsEmpty}>使用中のカテゴリはありません</p>
-      ) : displayed.length === 0 ? (
-        <p className={styles.settingsEmpty}>一致するカテゴリはありません</p>
       ) : null}
       {displayed.length > 0 && (
         <ul className={styles.categoryList} aria-label="使用中のカテゴリ">
@@ -172,7 +246,7 @@ export function ManageCategoriesSection({
       )}
       {archived.length > 0 && (
         <details className={styles.settingsHistory}>
-          <summary>非表示のカテゴリ</summary>
+          <summary>非表示のカテゴリ ({archived.length})</summary>
           <ul className={styles.categoryList} aria-label="非表示のカテゴリ">
             {archived.map((category) => (
               <CategorySettingsRow
@@ -395,6 +469,7 @@ function CategoryColorEditor({
   const input = useRef<HTMLSelectElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const next = draft ?? initial;
+  const nextColor = parseChartColor(next);
   return (
     <SettingsEditorDialog
       title="グラフの色を変更"
@@ -415,19 +490,27 @@ function CategoryColorEditor({
       >
         <label>
           グラフの色
-          <select
-            ref={input}
-            value={next}
-            disabled={!loaded || saving}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-          >
-            <option value="">{loading ? "読み込み中…" : "自動"}</option>
-            {categoryColors.map((name, index) => (
-              <option key={name} value={index}>
-                {name}
-              </option>
-            ))}
-          </select>
+          <span className={styles.categoryColorSelect}>
+            {loaded && (
+              <span
+                aria-hidden="true"
+                className={`category-tag ${nextColor === null ? "swatch-auto" : "swatch-bg-" + nextColor}`}
+              />
+            )}
+            <select
+              ref={input}
+              value={next}
+              disabled={!loaded || saving}
+              onChange={(event) => setDraft(event.currentTarget.value)}
+            >
+              <option value="">{loading ? "読み込み中…" : "自動"}</option>
+              {categoryColors.map((name, index) => (
+                <option key={name} value={index}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </span>
         </label>
         {failed && <InlineError message="グラフの色を保存できませんでした。" />}
         {!loaded && !loading && (

@@ -16,7 +16,8 @@ export function usePurchaseEvidence(
   refreshing: boolean,
   hasEvidence: boolean | undefined,
 ) {
-  const requestKey = JSON.stringify([purchaseId, hasEvidence]);
+  const [attempt, setAttempt] = useState(0);
+  const requestKey = JSON.stringify([purchaseId, hasEvidence, attempt]);
   const [result, setResult] = useState<PurchaseEvidenceResult>(() => ({
     requestKey,
     evidence: [],
@@ -64,5 +65,11 @@ export function usePurchaseEvidence(
         : current,
     );
   };
-  return { evidence, error, updateMemo, updateRationale };
+  return {
+    evidence,
+    error,
+    updateMemo,
+    updateRationale,
+    retry: () => setAttempt((value) => value + 1),
+  };
 }

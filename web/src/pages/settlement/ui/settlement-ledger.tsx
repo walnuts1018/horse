@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { Ellipsis, Pencil, Undo2 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 
 import type { Household } from "../../../shared/api";
 import type {
@@ -75,6 +75,27 @@ export function SettlementLedger({
     onFilter("");
     onSearch(defaultActivitySearch);
   };
+  const observeHistoryEnd = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node || !more || loadingMore || error) return;
+      let active = true;
+      const observer = new IntersectionObserver(
+        (records) => {
+          if (!active || !records.some(({ isIntersecting }) => isIntersecting)) return;
+          active = false;
+          observer.disconnect();
+          loadMore();
+        },
+        { rootMargin: "0px 0px 240px" },
+      );
+      observer.observe(node);
+      return () => {
+        active = false;
+        observer.disconnect();
+      };
+    },
+    [error, loadMore, loadingMore, more],
+  );
   const months = new Map<string, SettlementActivityEntry[]>();
   const seen = new Set<string>();
   for (const entry of entries) {
@@ -158,9 +179,9 @@ export function SettlementLedger({
                   {(entry.fromMemberName || entry.toMemberName) && (
                     <span className="settlement-activity-direction">
                       {entry.fromMemberName || "送金元不明"}
-                      {entry.kind !== "SHARED_DEPOSIT" && entry.toMemberName && (
-                        <> → {entry.toMemberName}</>
-                      )}
+                      {entry.kind === "SHARED_DEPOSIT"
+                        ? " → 共用口座"
+                        : entry.toMemberName && <> → {entry.toMemberName}</>}
                     </span>
                   )}
                 </div>
@@ -200,18 +221,19 @@ export function SettlementLedger({
           <InlineError
             message={moreError ? "続きの履歴を取得できませんでした" : "履歴を取得できませんでした"}
           />
-          {!moreError && (
-            <button className="text-button" type="button" onClick={retry}>
-              再試行
-            </button>
-          )}
+          <button
+            className="text-button"
+            type="button"
+            disabled={loadingMore}
+            onClick={moreError ? loadMore : retry}
+          >
+            {moreError ? "続きの取得を再試行" : "再試行"}
+          </button>
         </div>
       )}
-      {more && (
-        <div className="settlement-activity-controls">
-          <button className="text-button" type="button" disabled={loadingMore} onClick={loadMore}>
-            {loadingMore ? "読み込み中…" : moreError ? "続きの取得を再試行" : "過去の入出金を表示"}
-          </button>
+      {more && !error && (
+        <div ref={observeHistoryEnd} className="settlement-activity-end">
+          <output>{loadingMore ? "過去の入出金を読み込み中…" : ""}</output>
         </div>
       )}
     </section>

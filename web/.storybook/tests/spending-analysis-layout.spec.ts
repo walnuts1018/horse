@@ -9,7 +9,9 @@ test("凡例の件数が変わってもグラフが移動しない", async ({ pa
   await page.setViewportSize({ width, height: 900 });
   await page.goto("/iframe.html?id=画面-支出分析--category-density&viewMode=story");
   const selectPrevious = page.getByRole("button", { name: "前月", exact: true });
-  await expect(page.getByText("2027年1月", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "表示する月を選ぶ（2027年1月）", exact: true }),
+  ).toBeVisible();
   const donut = page.locator(".spending-donut");
   const trend = page.locator(".spending-card").nth(1);
   await page.evaluate(() => document.fonts.ready);
@@ -38,7 +40,9 @@ test("凡例の件数が変わってもグラフが移動しない", async ({ pa
     await expect(foodBarLink).toBeHidden();
   }
   await selectPrevious.click();
-  await expect(page.getByText("2026年12月", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "表示する月を選ぶ（2026年12月）", exact: true }),
+  ).toBeVisible();
   const legend = page.locator(".spending-legend-summary");
   await expect(legend.getByRole("link")).toHaveCount(width < 384 ? 2 : width < 672 ? 3 : 4);
   expect(await legend.evaluate((node) => node.scrollHeight)).toBeLessThanOrEqual(

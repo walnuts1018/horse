@@ -164,7 +164,26 @@
 }
 
 .spending-coverage {
-  font-size: 0.875rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-block-size: 44px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.spending-coverage svg {
+  flex: none;
+}
+
+.spending-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .spending-month-breakdown {
@@ -203,6 +222,12 @@
 .spending-donut-segment {
   stroke: var(--spending-color);
   cursor: pointer;
+}
+
+@media (hover: hover) {
+  .spending-donut a:hover .spending-donut-segment {
+    filter: brightness(0.84);
+  }
 }
 
 .spending-donut-total {
@@ -359,6 +384,9 @@
 }
 
 .spending-trend-trigger {
+  display: grid;
+  place-content: center;
+  gap: 0.1rem;
   inline-size: 100%;
   min-block-size: 44px;
   padding: 0;
@@ -371,6 +399,26 @@
 
 .spending-trend-trigger:hover {
   text-decoration: underline;
+}
+
+.spending-trend-year {
+  font-size: 0.6875rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.spending-trend-refund-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.spending-trend-refund-key::before {
+  inline-size: 0.7rem;
+  block-size: 0.7rem;
+  border-radius: 2px;
+  background-image: repeating-linear-gradient(130deg, var(--line) 0 3px, var(--muted) 3px 5px);
+  content: "";
 }
 
 .spending-trajectories {

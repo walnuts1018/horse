@@ -38,6 +38,7 @@ export function ManageHouseholdInvitations({
   const [invitationsCursor, setInvitationsCursor] = useState<string | null>(null);
   const [invitationsHasNextPage, setInvitationsHasNextPage] = useState(false);
   const [invitationsPageLoading, setInvitationsPageLoading] = useState(false);
+  const [pageError, setPageError] = useState("");
   const [issued, setIssued] = useState<{ invitation: HouseholdInvitation; link: string } | null>(
     null,
   );
@@ -54,6 +55,8 @@ export function ManageHouseholdInvitations({
   const issuedTitleId = useId();
   const expiryId = useId();
   const [expiresInDays, setExpiresInDays] = useState("7");
+  const [checkedAt, setCheckedAt] = useState(0);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<HouseholdInvitation | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | { error: string }>("loading");
   const [issueError, setIssueError] = useState("");
@@ -69,16 +72,12 @@ export function ManageHouseholdInvitations({
     setOperation(null);
     onPendingChange(false);
   };
-  const onNoticeRef = useRef(onNotice);
   const invitationsRequestSequence = useRef(0);
-
-  useEffect(() => {
-    onNoticeRef.current = onNotice;
-  }, [onNotice]);
 
   const refreshInvitations = useCallback(async () => {
     const requestId = ++invitationsRequestSequence.current;
     setLoadState("loading");
+    setPageError("");
     try {
       const page = await readHouseholdInvitations(householdId);
       if (invitationsRequestSequence.current !== requestId) return;
@@ -96,6 +95,7 @@ export function ManageHouseholdInvitations({
     if (!invitationsCursor || invitationsPageLoading) return;
     const requestId = invitationsRequestSequence.current;
     setInvitationsPageLoading(true);
+    setPageError("");
     try {
       const page = await readHouseholdInvitations(householdId, invitationsCursor);
       if (invitationsRequestSequence.current !== requestId) return;
@@ -104,7 +104,7 @@ export function ManageHouseholdInvitations({
       setInvitationsHasNextPage(page.hasNextPage);
     } catch (reason) {
       if (invitationsRequestSequence.current !== requestId) return;
-      onNoticeRef.current(errorMessage(reason), "error");
+      setPageError(errorMessage(reason));
     } finally {
       setInvitationsPageLoading(false);
     }
@@ -129,6 +129,7 @@ export function ManageHouseholdInvitations({
       const created = await createHouseholdInvitation({ householdId, expiresAt });
       issueSucceeded.current = true;
       closeIssue();
+      setCopyFailed(false);
       setIssued({
         invitation: created.invitation,
         link: `${window.location.origin}/#invite=${encodeURIComponent(created.token)}`,
@@ -173,21 +174,41 @@ export function ManageHouseholdInvitations({
       ? [issued.invitation, ...invitations]
       : invitations;
 
-  const activeInvitations = listedInvitations.filter(
-    (invitation) => invitation.__typename === "PendingHouseholdInvitation",
-  );
-  const pastInvitations = listedInvitations.filter(
-    (invitation) => invitation.__typename !== "PendingHouseholdInvitation",
+  const activeInvitations: HouseholdInvitation[] = [];
+  const pastInvitations: HouseholdInvitation[] = [];
+  for (const invitation of listedInvitations) {
+    if (invitation.__typename !== "PendingHouseholdInvitation") {
+      pastInvitations.push(invitation);
+    } else if (Date.parse(invitation.expiresAt) <= checkedAt) {
+      pastInvitations.push({ ...invitation, __typename: "ExpiredHouseholdInvitation" });
+    } else {
+      activeInvitations.push(invitation);
+    }
+  }
+  const nextExpiry = activeInvitations.reduce(
+    (soonest, invitation) => Math.min(soonest, Date.parse(invitation.expiresAt)),
+    Infinity,
   );
 
+  useEffect(() => {
+    if (hidden || !Number.isFinite(nextExpiry)) return;
+    const remaining = Math.max(0, nextExpiry - Math.max(Date.now(), checkedAt));
+    const timer = window.setTimeout(
+      () => setCheckedAt(Date.now()),
+      Math.min(remaining + 1, 2 ** 31 - 1),
+    );
+    return () => window.clearTimeout(timer);
+  }, [checkedAt, hidden, nextExpiry]);
+
   const copyInvitation = async (link: string) => {
+    setCopyFailed(false);
     try {
       await navigator.clipboard.writeText(link);
       onNotice("招待リンクをコピーしました", "success");
     } catch {
       copyInput.current?.focus();
       copyInput.current?.select();
-      onNotice("自動でコピーできませんでした。選択したリンクをコピーしてください。", "error");
+      setCopyFailed(true);
     }
   };
 
@@ -286,6 +307,9 @@ export function ManageHouseholdInvitations({
                       <time dateTime={invitation.expiresAt}>
                         {invitationExpiry(invitation.expiresAt)}
                       </time>
+                      <small className={invitationStyles.issuedDate}>
+                        発行 {invitationExpiry(invitation.createdAt)}
+                      </small>
                     </div>
                     <button
                       type="button"
@@ -312,14 +336,19 @@ export function ManageHouseholdInvitations({
                       <button
                         ref={copyButton}
                         type="button"
-                        className="button icon-button"
+                        className="button button-soft"
                         aria-label="リンクをコピー"
-                        title="リンクをコピー"
                         disabled={disabled}
                         onClick={() => void copyInvitation(shareable)}
                       >
-                        <Copy size={18} aria-hidden="true" />
+                        <Copy size={16} aria-hidden="true" />
+                        コピー
                       </button>
+                      {copyFailed && (
+                        <p className={invitationStyles.copyHint} role="alert">
+                          自動でコピーできませんでした。招待リンクを選択したので、手動でコピーしてください。
+                        </p>
+                      )}
                     </div>
                   )}
                 </li>
@@ -356,6 +385,7 @@ export function ManageHouseholdInvitations({
           </ul>
         </details>
       )}
+      {pageError && <InlineError message={pageError} />}
       {invitationsHasNextPage && (
         <button
           className="text-button"
@@ -363,7 +393,7 @@ export function ManageHouseholdInvitations({
           disabled={invitationsPageLoading}
           onClick={() => void loadMoreInvitations()}
         >
-          {invitationsPageLoading ? "読み込み中" : "さらに表示"}
+          {invitationsPageLoading ? "読み込み中…" : pageError ? "続きを読み込み直す" : "さらに表示"}
         </button>
       )}
       <ConfirmDialog
@@ -372,7 +402,11 @@ export function ManageHouseholdInvitations({
           if (!open && operationRef.current !== "revoke") setRevokeTarget(null);
         }}
         title="招待リンクを無効にしますか？"
-        description={revokeTarget ? `有効期限: ${invitationExpiry(revokeTarget.expiresAt)}` : ""}
+        description={
+          revokeTarget
+            ? `${invitationExpiry(revokeTarget.createdAt)}に発行したリンクは、共有済みの場合も使えなくなります。`
+            : ""
+        }
         confirmLabel={operation === "revoke" ? "無効化中…" : "無効にする"}
         tone="danger"
         confirmDisabled={disabled || operation === "revoke"}

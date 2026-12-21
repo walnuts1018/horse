@@ -26,7 +26,7 @@ async function swipe(page: Page, from: { x: number; y: number }, to: { x: number
 
 test("帳簿の購入と品目をスワイプとタップで切り替える", async ({ page }) => {
   await openStory(page, "画面-帳簿--mobile");
-  const purchase = page.getByRole("button", { name: "購入", exact: true });
+  const purchase = page.getByRole("button", { name: "会計", exact: true });
   const items = page.getByRole("button", { name: "品目", exact: true });
   await expect(purchase).toHaveAttribute("aria-pressed", "true");
   const panel = await page.locator(".swipe-tab-panel").boundingBox();

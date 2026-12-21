@@ -49,8 +49,36 @@
 }
 
 .conditions > li {
+  min-inline-size: 0;
+}
+
+.condition {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 36px;
+  max-inline-size: 100%;
   padding: 0.15rem 0.45rem;
-  overflow-wrap: anywhere;
   border: 1px solid var(--line);
-  border-radius: 0.35rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.condition:hover {
+  background-color: var(--surface-tint);
+}
+
+.condition svg {
+  flex: none;
+}
+
+@media (pointer: coarse) {
+  .condition {
+    min-block-size: 44px;
+  }
 }

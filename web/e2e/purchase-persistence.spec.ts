@@ -495,7 +495,7 @@ test("ホームの月支出から分析へ移り、カテゴリ別の帳簿を�
   );
   await expect(page.getByRole("heading", { name: "帳簿", exact: true })).toBeVisible();
   await expect(page.getByRole("group", { name: "表示" }).getByRole("button")).toHaveText([
-    "購入",
+    "会計",
     "品目",
   ]);
   await expect(
@@ -542,7 +542,7 @@ test("精算で贈与を記録し、贈与の取引として保存する", async
   await transferForm.getByRole("radio", { name: "贈与", exact: true }).check();
   await expect(transferForm.getByRole("radio", { name: "贈与", exact: true })).toBeChecked();
   const amount = transferForm.getByLabel("金額 円", { exact: true });
-  const saveTransfer = transferForm.getByRole("button", { name: "送金を記録" });
+  const saveTransfer = transferForm.getByRole("button", { name: "贈与を記録", exact: true });
   await amount.fill("1.5");
   await expect(amount).toHaveValue("1.5");
   await expect(saveTransfer).toBeDisabled();
@@ -833,7 +833,7 @@ test("帳簿検索は変換中に更新せず、結果を待つ間も入力欄�
   await page.goto(`/households/${householdId}`);
   await page.getByRole("link", { name: "帳簿", exact: true }).click();
   const searchInput = page.getByRole("searchbox", { name: "店名・品名で検索" });
-  const oldResults = page.getByText("まだ買い物が記録されていません");
+  const oldResults = page.getByText("まだ会計がありません");
   await expect(oldResults).toBeVisible();
   let releaseSearch!: () => void;
   const holdSearch = new Promise<void>((resolve) => {
@@ -865,13 +865,13 @@ test("帳簿検索は変換中に更新せず、結果を待つ間も入力欄�
     await expect(searchInput).toHaveAttribute("data-e2e-preserved", "yes");
     await expect(oldResults).toBeVisible();
     await expect(
-      page.locator("[inert][aria-busy=true]").getByText("まだ買い物が記録されていません"),
+      page.locator("[inert][aria-busy=true]").getByText("まだ会計がありません"),
     ).toBeVisible();
     await searchInput.evaluate((input: HTMLInputElement) => input.setSelectionRange(1, 1));
   } finally {
     releaseSearch();
   }
-  await expect(page.getByText("条件に一致する買い物がありません")).toBeVisible();
+  await expect(page.getByText("「牛乳」に一致する会計はありません")).toBeVisible();
   await expect(searchInput).toBeFocused();
   await expect(searchInput).toHaveJSProperty("selectionStart", 1);
   await searchInput.fill("milk");
@@ -895,7 +895,7 @@ test("帳簿の検索エラーから入力欄を維持したまま再試行で�
   );
   await page.goto(`/households/${householdId}`);
   await page.getByRole("link", { name: "帳簿", exact: true }).click();
-  await expect(page.getByText("まだ買い物が記録されていません")).toBeVisible();
+  await expect(page.getByText("まだ会計がありません")).toBeVisible();
   const search = page.getByRole("searchbox", { name: "店名・品名で検索" });
   await search.evaluate((input) => input.setAttribute("data-e2e-preserved", "yes"));
   let attempts = 0;
@@ -919,7 +919,7 @@ test("帳簿の検索エラーから入力欄を維持したまま再試行で�
   await expect(search).toHaveAttribute("data-e2e-preserved", "yes");
   await expect(page.getByRole("heading", { name: "帳簿", exact: true })).toBeVisible();
   await error.getByRole("button", { name: "再試行" }).click();
-  await expect(page.getByText("条件に一致する買い物がありません")).toBeVisible();
+  await expect(page.getByText("「米」に一致する会計はありません")).toBeVisible();
   await expect(error).toHaveCount(0);
   await expect(search).toHaveAttribute("data-e2e-preserved", "yes");
   expect(attempts).toBe(2);
@@ -1065,7 +1065,7 @@ test("帳簿の品目数は全ページの一致件数を示し、負担は品�
     390,
   );
 
-  await item.getByRole("button", { name: "購入を開く", exact: true }).click();
+  await item.getByRole("button", { name: "豆腐101の会計を開く", exact: true }).click();
   await expect(page.getByText("緑茶", { exact: true })).toBeVisible();
   const details = page.locator(".expanded-item").filter({ hasText: "豆腐101" });
   await expect(details).toContainText(/E2E Tester 33\.3%（[¥￥]100）/);
@@ -1075,4 +1075,10 @@ test("帳簿の品目数は全ページの一致件数を示し、負担は品�
   await expect(sampleBurden).toContainText("E2E Tester 50%");
   await expect(sampleBurden).toContainText("E2E Partner 50%");
   await expect(sampleBurden).not.toContainText(/[¥￥]0/);
+  await page.getByRole("button", { name: "品目一覧に戻る", exact: true }).click();
+  await expect(
+    item.getByRole("button", { name: "豆腐101の会計を開く", exact: true }),
+  ).toBeFocused();
+  await expect(search).toHaveValue("豆腐");
+  await expect(summary).toHaveText("102品目");
 });

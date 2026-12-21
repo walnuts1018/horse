@@ -35,10 +35,9 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   await expect(
     history.getByRole("region", { name: "2026年11月" }).getByText("取消済み"),
   ).toBeVisible();
-  await history.getByRole("button", { name: "過去の入出金を表示" }).click();
+  await history.getByRole("region", { name: "2026年11月" }).scrollIntoViewIfNeeded();
   await expect(history.getByRole("region", { name: "2026年10月" }).getByText("貸付")).toBeVisible();
   await expect(december.getByText("精算送金")).toBeVisible();
-  await expect(history.getByRole("button", { name: "過去の入出金を表示" })).toHaveCount(0);
 });
 
 test("入出金の絞り込みを0件から解除でき、登録済みの条件はダイアログを閉じても残る", async ({
@@ -68,8 +67,8 @@ test("入出金の絞り込みを0件から解除でき、登録済みの条件�
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(trigger).toBeFocused();
   await expect(history.getByText("条件に一致する履歴はありません")).toBeVisible();
-  await history.getByRole("button", { name: "絞り込みを解除" }).click();
-  await expect(history.getByRole("combobox", { name: "入出金の種類で絞り込む" })).toBeFocused();
+  await history.getByRole("button", { name: "￥1,230を解除" }).click();
+  await expect(trigger).toBeFocused();
   await expect(history.getByRole("listitem").filter({ hasText: "精算送金" }).first()).toBeVisible();
 });
 

@@ -146,8 +146,11 @@ test("帳簿は調整後の負担と登録時の品目配分を区別する", as
   await expect(unadjusted.getByText(/支払い 共用/)).toBeVisible();
 
   await row.click();
-  await expect(page.getByRole("heading", { name: "登録時の品目" })).toBeVisible();
-  await expect(page.getByText("登録時の支払い 共用")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^登録時の品目/ })).toBeVisible();
+  const history = page.locator(".ledger-correction-history");
+  await expect(history.getByText("登録時の支払い 共用口座")).toBeHidden();
+  await history.locator("summary").click();
+  await expect(history.getByText("登録時の支払い 共用口座")).toBeVisible();
   await expect(page.getByText(/登録時の負担 花子 [¥￥]372 · 太郎 [¥￥]744/)).toBeVisible();
   await expect(row.getByText(/負担 太郎 [¥￥]1,116/)).toBeVisible();
 });

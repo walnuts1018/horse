@@ -42,26 +42,32 @@ function HouseholdLedger() {
   });
   const changeFilters = useCallback(
     (updates: Partial<LedgerSearch>) => {
-      const onlySelection = Object.keys(updates).length === 1 && "purchaseId" in updates;
       const onlySearch = Object.keys(updates).length === 1 && "search" in updates;
-      const opening = onlySelection && Boolean(updates.purchaseId);
+      const changingDetail =
+        "purchaseId" in updates &&
+        Object.keys(updates).every((key) => key === "purchaseId" || key === "viewMode");
+      const opening = changingDetail && Boolean(updates.purchaseId);
       const listKey = JSON.stringify([
         householdId,
         serializeLedgerSearch({ ...filters, purchaseId: "" }),
       ]);
+      const destinationListKey = JSON.stringify([
+        householdId,
+        serializeLedgerSearch({ ...filters, ...updates, purchaseId: "" }),
+      ]);
       // 明細を直接開いた場合は一覧の履歴がないため、一覧から開いた明細だけ履歴を戻す。
-      if (onlySelection && !opening && filters.purchaseId && detailOrigin === listKey) {
+      if (changingDetail && !opening && filters.purchaseId && detailOrigin === destinationListKey) {
         router.history.back();
         return;
       }
       const push = opening && !filters.purchaseId;
       void navigate({
         replace: !push,
-        resetScroll: !onlySelection && !onlySearch,
+        resetScroll: !changingDetail && !onlySearch,
         search: (previous) => serializeLedgerSearch({ ...parseLedgerSearch(previous), ...updates }),
         state: (previous) => ({
           ...previous,
-          ledgerDetailOrigin: opening && (push || detailOrigin === listKey) ? listKey : undefined,
+          ledgerDetailOrigin: opening ? (push ? listKey : detailOrigin) : undefined,
         }),
       });
     },

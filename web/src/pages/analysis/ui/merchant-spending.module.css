@@ -30,15 +30,35 @@
   border-radius: var(--radius-sm);
 }
 
-.rows a > span {
+.rows a > span:first-child {
   flex: 1;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 
-.rows a > strong {
+.amount {
+  display: grid;
   flex: none;
+  text-align: end;
   font-variant-numeric: tabular-nums;
+}
+
+.amount small {
+  color: var(--muted);
+}
+
+.search {
+  display: grid;
+  gap: 0.35rem;
+  min-inline-size: 0;
+  max-inline-size: 30rem;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.search input {
+  min-inline-size: 0;
+  min-block-size: 44px;
 }
 
 .rows a:hover {

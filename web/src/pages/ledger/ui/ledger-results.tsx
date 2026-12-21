@@ -113,7 +113,6 @@ function LedgerPurchaseResults({
   const displayedSearch = filters.purchaseId ? search : deferredSearch;
   const searchUpdating = search !== displayedSearch;
   const filtersActive = Boolean(
-    displayedSearch ||
     fromMonth ||
     toMonth ||
     categoryFilter ||
@@ -215,6 +214,17 @@ function LedgerPurchaseResults({
   });
   const { catalog, correctionTarget, editError, editing } = purchaseEditor;
   const [highlightedEvidenceItem, setHighlightedEvidenceItem] = useState<string | null>(null);
+  const [itemPurchase, setItemPurchase] = useState<{
+    purchaseId: string;
+    itemId: string;
+    opened: boolean;
+  } | null>(null);
+  const fromItems = viewMode === "purchases" && itemPurchase?.purchaseId === filters.purchaseId;
+  if (fromItems && !itemPurchase.opened) {
+    setItemPurchase({ ...itemPurchase, opened: true });
+  }
+  const returnItem = viewMode === "items" && itemPurchase?.opened ? itemPurchase.itemId : undefined;
+  const clearSearch = () => onFiltersChange({ search: "" });
   const changeSelectionMode = (target: LedgerSelectionTarget | null) => {
     ledgerItemBulkEdit.clearSelection();
     purchaseBulkEdit.clearSelection();
@@ -257,9 +267,7 @@ function LedgerPurchaseResults({
     ? totalItemCount == null
       ? undefined
       : `${totalItemCount.toLocaleString("ja-JP")}品目`
-    : purchases.length < totalCount
-      ? `${purchases.length} / ${totalCount}件`
-      : `${totalCount}件`;
+    : `${totalCount.toLocaleString("ja-JP")}件`;
   return (
     <>
       <LedgerSelectionControls
@@ -337,13 +345,20 @@ function LedgerPurchaseResults({
               editor={purchaseEditor}
               bulkEdit={ledgerItemBulkEdit}
               loadingMore={loadingMore}
-              moreError={moreError ?? ""}
+              moreError={moreError}
               hasNextPage={hasNextPage}
               filtersActive={filtersActive}
               onClearFilters={onClearFilters}
               onAdd={onAdd}
-              updateFilters={onFiltersChange}
-              setHighlightedEvidenceItem={setHighlightedEvidenceItem}
+              search={displayedSearch}
+              onClearSearch={clearSearch}
+              returnItem={returnItem}
+              onReturnHandled={() => setItemPurchase(null)}
+              onOpenItemPurchase={(purchaseId, itemId) => {
+                setItemPurchase({ purchaseId, itemId, opened: false });
+                setHighlightedEvidenceItem(itemId);
+                onFiltersChange({ purchaseId, viewMode: "purchases" });
+              }}
             />
           )}
           {viewMode === "purchases" && (
@@ -359,6 +374,11 @@ function LedgerPurchaseResults({
               ledgerItemBulkEdit={ledgerItemBulkEdit}
               purchaseEditor={purchaseEditor}
               linkedPurchase={linkedPurchase}
+              search={displayedSearch}
+              onClearSearch={clearSearch}
+              onReturnToItems={
+                fromItems ? () => onFiltersChange({ purchaseId: "", viewMode: "items" }) : undefined
+              }
               correctionPages={correctionPages}
               loadCorrections={loadCorrections}
               refresh={refresh}
@@ -370,7 +390,7 @@ function LedgerPurchaseResults({
               setHighlightedEvidenceItem={setHighlightedEvidenceItem}
               filtersActive={filtersActive}
               loadingMore={loadingMore}
-              moreError={moreError ?? ""}
+              moreError={moreError}
               hasNextPage={hasNextPage}
               onAdd={onAdd}
               onUnsavedChanges={onRecordedPurchaseDirty}
@@ -381,7 +401,7 @@ function LedgerPurchaseResults({
           hasNextPage={hasNextPage}
           cursor={pageCursor}
           busy={loadingMore || refreshing || searchUpdating}
-          error={moreError ?? ""}
+          error={moreError}
           loadMore={loadMore}
           refresh={refresh}
         />

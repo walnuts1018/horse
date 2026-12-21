@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="horse-offline-generation" content="v15" />
+    <meta name="horse-offline-generation" content="v16" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f5f6f7" />
     <title>オフライン | horse</title>
@@ -22,6 +22,9 @@
         box-sizing: border-box;
         padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px))
           max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
+      }
+      body:has(#offline-editor:not([hidden])) {
+        align-items: start;
       }
       main {
         width: min(100%, 42rem);
@@ -110,6 +113,28 @@
       #add-item {
         justify-self: start;
       }
+      .offline-new-item {
+        border-color: #9caab9;
+        background: #fff;
+      }
+      .offline-form-actions {
+        border-block-start: 1px solid #c5cec8;
+        padding-block-start: 0.75rem;
+      }
+      #draft-total[data-invalid] {
+        color: #8e3025;
+      }
+      #offline-status[data-error] {
+        color: #8e3025;
+      }
+      #outbox-status:not(:empty) {
+        display: block;
+        margin-block-end: 0.5rem;
+        font-size: 0.875rem;
+      }
+      #outbox-status[data-failed] {
+        color: #8e3025;
+      }
       #offline-logout {
         justify-self: start;
         background: transparent;
@@ -194,13 +219,16 @@
         box-sizing: border-box;
         min-block-size: 2.75rem;
       }
-      #offline-connection {
-        min-block-size: 1.5rem;
+      #offline-connection:not(:empty) {
+        display: block;
+        margin-block-start: 0.25rem;
+        color: #495663;
+        font-size: 0.875rem;
       }
       .offline-actions:has(#offline-logout) {
         margin-block-start: 1rem;
       }
-      input[aria-invalid="true"] {
+      :is(input, select)[aria-invalid="true"] {
         border-color: #b5382a;
       }
       .offline-field-error {
@@ -230,9 +258,17 @@
         background: #1d3557;
         color: white;
       }
-      .offline-recovery :is(a, button):focus-visible {
+      :is(a, button, input, select):focus-visible {
         outline: 2px solid #1d3557;
         outline-offset: 2px;
+      }
+      button:active:not(:disabled) {
+        box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 35%, transparent);
+      }
+      input,
+      select,
+      button {
+        scroll-margin-block: 1.25rem;
       }
       #offline-status {
         display: block;
@@ -246,20 +282,30 @@
     <main>
       <header class="offline-heading">
         <img src="/icons/horse-192.png" width="44" height="44" alt="" />
-        <h1 id="offline-title">家計簿</h1>
+        <div>
+          <h1 id="offline-title">家計簿</h1>
+          <output id="offline-connection"></output>
+        </div>
       </header>
       <p id="offline-message" role="status"></p>
       <section id="offline-editor" hidden>
+        <output id="outbox-status" aria-live="polite"></output>
         <form id="draft-form" hidden>
           <label>店舗<input name="merchant" autocomplete="organization" /></label>
-          <label>購入日<input name="occurredAt" type="date" /></label>
+          <label
+            ><span id="offline-date-label">購入日</span
+            ><input name="occurredAt" type="date" required
+          /></label>
           <label class="offline-time-option"
             ><input name="includeTime" type="checkbox" />時刻を指定</label
           >
           <div id="draft-items"></div>
-          <label>品目名<input name="itemName" /></label>
-          <label>金額<input name="itemAmount" inputmode="numeric" /></label>
-          <button id="add-item" class="secondary" type="button">品目を追加</button>
+          <fieldset class="offline-new-item">
+            <legend id="new-item-legend">品目1</legend>
+            <label>品目名<input name="itemName" /></label>
+            <label>金額（円）<input name="itemAmount" inputmode="numeric" /></label>
+            <button id="add-item" class="secondary" type="button">品目を追加</button>
+          </fieldset>
           <div class="offline-field" id="payer-field" hidden>
             <label for="offline-payer">支払い元</label>
             <select id="offline-payer" name="payer"></select>
@@ -272,13 +318,16 @@
             <span>合計</span>
             <strong id="draft-total-value">—</strong>
           </div>
-          <div class="draft-actions">
-            <button id="save-draft" class="secondary" type="submit">下書きを保存</button>
-            <button id="queue-purchase" type="submit" hidden>送信待ちに追加</button>
+          <div class="offline-form-actions">
+            <div class="draft-actions">
+              <button id="save-draft" class="secondary" type="submit" formnovalidate>
+                下書きを保存
+              </button>
+              <button id="queue-purchase" type="submit" hidden>送信待ちに追加</button>
+            </div>
+            <output id="offline-status" aria-live="polite"></output>
           </div>
-          <output id="offline-status" aria-live="polite"></output>
         </form>
-        <output id="outbox-status" aria-live="polite"></output>
         <a id="next-purchase" href="/" hidden>続けて入力</a>
         <div class="offline-actions">
           <button id="offline-logout" class="secondary" type="button">
@@ -291,7 +340,6 @@
           再試行
         </button>
         <a id="open-draft" href="/" hidden>買い物を記録</a>
-        <output id="offline-connection"></output>
       </div>
     </main>
     <script src="/offline-shell.js" defer></script>

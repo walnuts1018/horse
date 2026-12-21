@@ -91,7 +91,7 @@ export function ReviewBatch({
       >
         {submitting && !selected ? "計算中…" : `${eligible.length}件を一括確定`}
       </button>
-      {error && <InlineError message={error} />}
+      {error && !selected && <InlineError message={error} />}
       <ConfirmDialog
         open={Boolean(selected)}
         onOpenChange={(open) => {
@@ -100,7 +100,7 @@ export function ReviewBatch({
         title={`${impact?.count ?? 0}件を確定`}
         description={
           stale
-            ? "取引が変わりました。見積りを取り直してください。"
+            ? "取引が変更されました。閉じてから、一括確定をやり直してください。"
             : impact
               ? `合計 ${formatYen(impact.totalYen)}`
               : ""
@@ -111,9 +111,10 @@ export function ReviewBatch({
         cancelDisabled={submitting}
         onConfirm={() => void apply()}
       >
+        {error && <InlineError message={error} />}
         {impact && (
           <>
-            <h3>確定前 → 確定後</h3>
+            <h3>精算額の変化</h3>
             <dl>
               {impact.lines.map(({ memberId, beforeYen, afterYen }) => (
                 <div key={memberId}>

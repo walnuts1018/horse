@@ -243,6 +243,7 @@ export function SpendingCharts({
   const titleId = useId();
   if (!selected) return null;
   const hasAdjustments = selected.expenseYen > 0 && selected.refundYen > 0;
+  const hasOmittedPending = includePending && pendingWithoutItemsCount > 0;
   return (
     <div className="spending-cards">
       <section className="spending-card" aria-labelledby={titleId}>
@@ -255,13 +256,6 @@ export function SpendingCharts({
             <b>{hasAdjustments ? `差引 ${formatYen(selected.amountYen)}` : "\u00a0"}</b>
           </div>
         </div>
-        {includePending && (
-          <p className="spending-empty spending-coverage" aria-hidden={!pendingWithoutItemsCount}>
-            {pendingWithoutItemsCount > 0
-              ? `品目なしの未確認 ${pendingWithoutItemsCount}件`
-              : "\u00a0"}
-          </p>
-        )}
         <div className="spending-month-breakdown">
           <Donut householdId={householdId} data={selected} includePending={includePending} />
           <div
@@ -301,6 +295,21 @@ export function SpendingCharts({
         selected={selected}
         onMonth={(next) => onSelection({ month: next, includePending })}
       />
+      {hasOmittedPending && (
+        <Link
+          className="spending-coverage"
+          to="/households/$householdId/ledger"
+          params={{ householdId }}
+          search={{
+            fromMonth: month,
+            toMonth: month,
+            reviewStatusFilter: "PENDING",
+          }}
+        >
+          品目のない未確認の会計{pendingWithoutItemsCount}件は集計外
+          <ChevronRight size={16} aria-hidden="true" />
+        </Link>
+      )}
     </div>
   );
 }
@@ -333,19 +342,27 @@ function CategoryLinks({
             search={spendingLedgerSearch(data.month, row.categoryId, includePending)}
           >
             <span className="spending-swatch" style={categoryColor(row)} aria-hidden="true" />
-            <span className="spending-category-name">{row.categoryName ?? "未分類"}</span>
+            <span
+              className="spending-category-name"
+              title={summary ? (row.categoryName ?? "未分類") : undefined}
+            >
+              {row.categoryName ?? "未分類"}
+            </span>
             <span className="spending-category-values">
               {row.expenseYen === 0 && row.refundYen > 0 ? (
                 <>
                   <strong>{formatYen(-row.refundYen)}</strong>
                   <span>返金・値引き</span>
                 </>
+              ) : row.expenseYen === 0 ? (
+                <strong>{formatYen(0)}</strong>
               ) : (
                 <>
                   <strong>{formatYen(row.expenseYen)}</strong>
                   <span>{expenseShare(row.expenseYen, data.expenseYen)}</span>
                   {row.refundYen > 0 && (
                     <small className={summary ? "spending-legend-refund" : undefined}>
+                      <span className="spending-visually-hidden">返金・値引き </span>
                       {formatYen(-row.refundYen)}
                     </small>
                   )}
@@ -455,6 +472,7 @@ function Donut({
             search={spendingLedgerSearch(data.month, row.categoryId, includePending)}
             tabIndex={-1}
           >
+            <title>{`${row.categoryName ?? "未分類"} ${formatYen(row.expenseYen)}（${expenseShare(row.expenseYen, data.expenseYen)}）`}</title>
             <circle
               className="spending-donut-segment"
               cx="50"
@@ -507,7 +525,7 @@ function MonthlyTrend({
         <h2 id={label}>月別の推移</h2>
         <div className="spending-trend-legend">
           {maxExpense > 0 && <span>支出 ↑</span>}
-          {maxRefund > 0 && <span>返金・値引き ↓</span>}
+          {maxRefund > 0 && <span className="spending-trend-refund-key">返金・値引き ↓</span>}
         </div>
       </div>
       <Dialog.Root<string>>
@@ -516,7 +534,7 @@ function MonthlyTrend({
           return (
             <>
               <ol className="spending-trend-list" style={ratios}>
-                {series.map((entry) => (
+                {series.map((entry, index) => (
                   <li key={entry.month}>
                     <div className="spending-trajectories">
                       <MonthlyStack
@@ -541,7 +559,12 @@ function MonthlyTrend({
                       aria-current={entry.month === month ? "date" : undefined}
                       aria-label={trendMonthLabel(entry)}
                     >
-                      {Number(entry.month.slice(5))}月
+                      <span className="spending-trend-year" aria-hidden="true">
+                        {index === 0 || entry.month.endsWith("-01")
+                          ? `${entry.month.slice(0, 4)}年`
+                          : "\u00a0"}
+                      </span>
+                      <span>{Number(entry.month.slice(5))}月</span>
                     </Dialog.Trigger>
                   </li>
                 ))}
@@ -563,8 +586,14 @@ function MonthlyTrend({
 function trendMonthLabel(entry: SeriesMonth) {
   const month = monthLabel(entry.month);
   if (!entry.expenseYen && !entry.refundYen) return `${month}のカテゴリ・支出なし`;
-  const expense = `${month}のカテゴリ・支出 ${formatYen(entry.expenseYen)}`;
-  return entry.refundYen ? `${expense}・返金・値引き ${formatYen(-entry.refundYen)}` : expense;
+  return [
+    `${month}のカテゴリ`,
+    entry.expenseYen > 0 && `支出 ${formatYen(entry.expenseYen)}`,
+    entry.refundYen > 0 && `返金・値引き ${formatYen(-entry.refundYen)}`,
+    entry.expenseYen > 0 && entry.refundYen > 0 && `差引 ${formatYen(entry.amountYen)}`,
+  ]
+    .filter(Boolean)
+    .join("・");
 }
 
 function MonthlyStack({

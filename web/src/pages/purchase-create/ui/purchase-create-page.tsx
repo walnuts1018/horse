@@ -685,15 +685,16 @@ function PurchaseCreatePageContent({
         )}
       </PurchaseItemsComposer>
       {householdOutbox.length > 0 && (
-        <section className={`panel purchase-outbox ${styles.outbox}`}>
+        <section id="purchase-outbox" className={`panel purchase-outbox ${styles.outbox}`}>
           <div className={`panel-heading ${styles.outboxHeading}`}>
             <div>
-              <h2 className={styles.outboxCount}>送信待ち {householdOutbox.length}件</h2>
+              <h2 className={styles.outboxCount}>未送信 {householdOutbox.length}件</h2>
             </div>
           </div>
           {householdOutbox.map((entry) => {
             const failed = entry.status === "FAILED";
             const sending = (entry.leaseUntil ?? 0) > now;
+            const queuedMerchant = entry.input.merchant || "店名未入力";
             const status = failed
               ? "送信失敗"
               : sending
@@ -704,7 +705,7 @@ function PurchaseCreatePageContent({
             return (
               <div className={styles.outboxRow} key={entry.input.idempotencyKey}>
                 <div>
-                  <b>{entry.input.merchant || "店名未入力"}</b>
+                  <b>{queuedMerchant}</b>
                   <small>
                     {status} ·{" "}
                     {formatYen(
@@ -720,6 +721,7 @@ function PurchaseCreatePageContent({
                     <button
                       type="button"
                       className="text-button"
+                      aria-label={`${queuedMerchant}の会計を再送`}
                       onClick={() =>
                         void outbox
                           .retry(entry.input.idempotencyKey)
@@ -733,6 +735,7 @@ function PurchaseCreatePageContent({
                     type="button"
                     className="text-button"
                     disabled={sending}
+                    aria-label={`${queuedMerchant}の会計を破棄`}
                     onClick={() => setDiscardOutboxKey(entry.input.idempotencyKey)}
                   >
                     破棄

@@ -92,6 +92,8 @@ const dockItems = navigationItems.filter(({ mobile }) => mobile === "dock");
 const mobileMenuItems = navigationItems.filter(({ mobile }) => mobile === "menu");
 const isMobileMenuPage = (page: AppPage) => mobileMenuItems.some((item) => item.page === page);
 
+const numberFormat = new Intl.NumberFormat("ja-JP");
+
 const mobileViewportQuery =
   "(width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse)";
 
@@ -284,19 +286,22 @@ export function App() {
   );
   const failedOutboxCount = currentOutbox.filter((entry) => entry.status === "FAILED").length;
   const pendingOutboxCount = currentOutbox.filter((entry) => entry.status === "PENDING").length;
+  const hasOutboxEntries = failedOutboxCount > 0 || pendingOutboxCount > 0;
+  const outboxSummary = [
+    failedOutboxCount > 0 && `送信失敗 ${numberFormat.format(failedOutboxCount)}件`,
+    pendingOutboxCount > 0 && `送信待ち ${numberFormat.format(pendingOutboxCount)}件`,
+  ]
+    .filter(Boolean)
+    .join("・");
   const syncLabel = !outbox.online
-    ? "オフライン"
-    : failedOutboxCount > 0
-      ? `送信失敗 ${failedOutboxCount}件`
-      : pendingOutboxCount > 0
-        ? `送信待ち ${pendingOutboxCount}件`
-        : "";
+    ? ["オフライン", outboxSummary].filter(Boolean).join("・")
+    : outboxSummary;
   const SyncIcon = !outbox.online ? WifiOff : failedOutboxCount > 0 ? AlertCircle : CloudUpload;
   const compactSyncLabel = !outbox.online
     ? "オフライン"
     : failedOutboxCount > 0
-      ? `送信失敗 ${failedOutboxCount}`
-      : `送信待ち ${pendingOutboxCount}`;
+      ? `送信失敗 ${numberFormat.format(failedOutboxCount)}`
+      : `送信待ち ${numberFormat.format(pendingOutboxCount)}`;
   const syncPillContent = (
     <>
       <SyncIcon size={16} aria-hidden="true" />
@@ -306,6 +311,11 @@ export function App() {
       </span>
     </>
   );
+  const browserTitle = activeHousehold ? `${pageTitle(page)} | Horse` : "家計簿 | Horse";
+  useEffect(() => {
+    document.title = browserTitle;
+  }, [browserTitle]);
+
   const confirm = useConfirm();
   const logout = async () => {
     const dirtyIds = unsavedChangesRegistry.getDirtyIds();
@@ -521,8 +531,8 @@ export function App() {
 
   const hasPurchaseHeader = page === "new" || page === "draft";
   const currentPageTitle = activeHousehold || hasPurchaseHeader ? pageTitle(page) : "家計簿";
-  const desktopContext =
-    page !== "home" && activeHousehold ? activeHousehold.name : currentPageTitle;
+  const barContext =
+    page === "home" ? currentPageTitle : (activeHousehold?.name ?? currentPageTitle);
 
   return (
     <div className="app-shell">
@@ -551,13 +561,15 @@ export function App() {
             </button>
           )}
           <div className="crumb">
-            <b className="topbar-desktop-context" title={desktopContext}>
-              {desktopContext}
+            <b className="topbar-desktop-context" title={barContext}>
+              {barContext}
             </b>
             {hasPurchaseHeader ? (
               <h1 className="topbar-purchase-title">{currentPageTitle}</h1>
             ) : (
-              <b className="topbar-mobile-context">{currentPageTitle}</b>
+              <b className="topbar-mobile-context" title={barContext}>
+                {barContext}
+              </b>
             )}
           </div>
           <div className="topbar-actions">
@@ -567,8 +579,11 @@ export function App() {
                   className={`sync-status-pill ${failedOutboxCount ? "sync-status-error" : ""}`}
                   to="/households/$householdId/new"
                   params={{ householdId }}
+                  hash={hasOutboxEntries ? "purchase-outbox" : undefined}
                   onClick={onNavigateToPurchase}
-                  aria-label={syncLabel}
+                  aria-label={
+                    hasOutboxEntries ? `${syncLabel}。送信一覧を開く` : `${syncLabel}。買い物を追加`
+                  }
                 >
                   {syncPillContent}
                 </Link>

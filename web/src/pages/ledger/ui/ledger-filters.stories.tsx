@@ -57,7 +57,6 @@ function FilterStory({
   showAppliedSearch?: boolean;
 }) {
   const [filters, setFilters] = useState(initialFilters);
-  const [filtersReset, setFiltersReset] = useState(0);
   const disclosureButton = useRef<HTMLButtonElement>(null);
   const cancelledSearch = useRef(false);
 
@@ -67,11 +66,10 @@ function FilterStory({
         household={household}
         filters={filters}
         tags={tags}
-        filtersReset={filtersReset}
         disclosureButton={disclosureButton}
         onClearFilters={() => {
-          setFiltersReset((current) => current + 1);
-          setFilters((current) => ({ ...current, ...defaultLedgerFilters }));
+          const { search: _, ...criteria } = defaultLedgerFilters;
+          setFilters((current) => ({ ...current, ...criteria }));
           disclosureButton.current?.focus();
         }}
         onFiltersChange={(updates) => {

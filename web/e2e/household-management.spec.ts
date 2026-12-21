@@ -499,6 +499,7 @@ test("設定から家計簿を書き出し、分析から指定期間の集計�
 
 test("有効期間の変更は新しく発行する招待にだけ適用される", async ({ page, request, baseURL }) => {
   const id = await seedHousehold(page, request, baseURL!, "招待の家計簿");
+  await page.clock.install();
   await page.goto(`/households/${id}/settings?tab=members`);
 
   const form = page.getByRole("form", { name: "新しい招待リンク" });
@@ -546,4 +547,8 @@ test("有効期間の変更は新しく発行する招待にだけ適用され�
   const history = page.locator("details").filter({ hasText: "招待の履歴" });
   await expect(history.getByText("無効", { exact: true })).toBeVisible();
   await expect(newest.getByRole("button", { name: "リンクをコピー" })).toBeVisible();
+
+  await page.clock.fastForward(31 * 86_400_000);
+  await expect(issued).toHaveCount(0);
+  await expect(history.getByText("期限切れ", { exact: true })).toBeVisible();
 });

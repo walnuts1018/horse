@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Download, X } from "lucide-react";
-import { useRef, useState, type SubmitEvent } from "react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 
 import { errorMessage, isRecord } from "../../../shared/lib";
 import { InlineError } from "../../../shared/ui";
@@ -17,6 +17,8 @@ export function SpendingAuditExport({
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [invalidDates, setInvalidDates] = useState(false);
+  const errorId = useId();
   const busy = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const from = `${month}-01`;
@@ -34,7 +36,10 @@ export function SpendingAuditExport({
     };
     const dates = { from: readDate("from"), through: readDate("through") };
     if (dates.from > dates.through) {
+      setInvalidDates(true);
       setError("終了日は開始日以降にしてください。");
+      const throughInput = event.currentTarget.elements.namedItem("through");
+      if (throughInput instanceof HTMLInputElement) throughInput.focus();
       return;
     }
     const search = new URLSearchParams({
@@ -89,6 +94,7 @@ export function SpendingAuditExport({
       onOpenChange={(next) => {
         if (busy.current) return;
         setOpen(next);
+        setInvalidDates(false);
         setError("");
       }}
     >
@@ -110,7 +116,20 @@ export function SpendingAuditExport({
             </Dialog.Close>
           </div>
           {open && (
-            <form className="spending-audit-form" onSubmit={download}>
+            <form
+              className="spending-audit-form"
+              onSubmit={download}
+              onChange={(event) => {
+                if (
+                  invalidDates &&
+                  event.target instanceof HTMLInputElement &&
+                  event.target.type === "date"
+                ) {
+                  setInvalidDates(false);
+                  setError("");
+                }
+              }}
+            >
               <label>
                 開始日
                 <input type="date" name="from" defaultValue={from} required readOnly={pending} />
@@ -121,6 +140,8 @@ export function SpendingAuditExport({
                   type="date"
                   name="through"
                   defaultValue={through}
+                  aria-invalid={invalidDates || undefined}
+                  aria-describedby={invalidDates ? errorId : undefined}
                   required
                   readOnly={pending}
                 />
@@ -134,7 +155,11 @@ export function SpendingAuditExport({
                 />
                 未確認の会計を含む
               </label>
-              {error && <InlineError message={error} />}
+              {error && (
+                <div id={errorId}>
+                  <InlineError message={error} />
+                </div>
+              )}
               <div className="confirm-dialog-actions">
                 <Dialog.Close className="button button-soft" type="button" disabled={pending}>
                   キャンセル

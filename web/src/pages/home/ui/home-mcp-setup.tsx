@@ -24,7 +24,11 @@ export function HomeMcpSetup() {
               <X size={18} aria-hidden="true" />
             </Dialog.Close>
           </div>
-          {open && <McpConnectionDetails />}
+          {open && (
+            <div className="home-mcp-details">
+              <McpConnectionDetails />
+            </div>
+          )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -47,7 +51,7 @@ function McpConnectionDetails() {
         const response = await fetch(METADATA_PATH, {
           credentials: "omit",
           redirect: "error",
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
         });
         if (!response.ok) throw new Error("MCP discovery unavailable");
         const metadata: unknown = await response.json();
@@ -90,7 +94,7 @@ function McpConnectionDetails() {
   if (!url) {
     return (
       <div className="home-mcp-status">
-        <output>{url === undefined ? "接続先を取得中…" : "MCP URLを取得できませんでした"}</output>
+        <output>{url === undefined ? "接続先を取得中…" : "接続先を取得できませんでした"}</output>
         {(attempt > 0 || url === null) && (
           <button
             type="button"

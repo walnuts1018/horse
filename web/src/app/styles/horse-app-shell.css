@@ -1,3 +1,7 @@
+.main-area .purchase-outbox {
+  scroll-margin-block-start: calc(64px + var(--safe-top));
+}
+
 .desktop-sidebar .profile-row .profile-name {
   overflow-wrap: anywhere;
   white-space: normal;
@@ -14,6 +18,22 @@
 }
 
 @media (width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse) {
+  .topbar {
+    grid-template-columns: minmax(44px, 1fr) minmax(0, clamp(5rem, 43vw, 24rem)) minmax(44px, 1fr);
+  }
+
+  .topbar .crumb {
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .topbar .topbar-mobile-context {
+    overflow: hidden;
+    max-inline-size: 100%;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .mobile-more-popup .mobile-more-account .mobile-more-name {
     overflow-wrap: anywhere;
     white-space: normal;

@@ -716,29 +716,50 @@
   min-block-size: 44px;
 }
 
+.dataSections {
+  display: grid;
+  gap: 1rem;
+}
+
 .exportActions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-block-start: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 0.5rem;
+  margin-block-start: 0.625rem;
 }
 
-.exportActions > a {
-  min-block-size: 44px;
+.exportChoice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 3.25rem;
+  min-inline-size: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 650;
 }
 
-.exportActions > a > svg {
+.exportChoice:hover {
+  background: var(--surface-tint);
+}
+
+.exportChoice svg {
   flex: none;
+  color: var(--accent);
+}
+
+.exportChoice small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
 }
 
 .deleteActions {
   margin-block-start: 10px;
-}
-
-@media (width <= 390px) {
-  .exportActions {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .categoryAdd {
@@ -810,13 +831,13 @@
   gap: 0.5rem;
 }
 
-.settingIdentity :is(h2, strong) {
+.settingIdentity :is(.householdNameLabel, strong) {
   display: block;
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.settingIdentity h2 {
+.householdNameLabel {
   font-size: 0.8125rem;
   color: var(--muted);
 }
@@ -866,11 +887,18 @@
 }
 
 .dataDelete {
-  display: flex;
-  justify-content: flex-end;
-  margin-block-start: 1rem;
-  border-block-start: 1px solid var(--line);
-  padding-block-start: 0.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dataDelete h2 {
+  margin: 0;
+  min-inline-size: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
 }
 
 .dataDelete > button {
@@ -878,6 +906,7 @@
   align-items: center;
   gap: 0.375rem;
   min-block-size: 44px;
+  color: var(--danger);
 }
 
 .settingsSearch {
@@ -912,4 +941,52 @@
   border-block-end-color: var(--accent);
   color: var(--ink);
   background: var(--surface-tint);
+}
+
+.categorySearch {
+  position: relative;
+}
+
+.categorySearch > input {
+  padding-inline-end: 3.25rem;
+}
+
+.categorySearch > button {
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-end: 0;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  border: 0;
+  background: transparent;
+}
+
+.categorySearchCount {
+  display: block;
+  min-block-size: 1.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.categoryHint {
+  color: var(--danger);
+}
+
+.categoryColorSelect {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 0.5rem;
+}
+
+.categoryColorSelect > select:only-child {
+  grid-column: 1 / -1;
+}
+
+.categoryColorSelect > span {
+  inline-size: 1rem;
+  block-size: 1rem;
+  padding: 0;
+  border-radius: 50%;
 }

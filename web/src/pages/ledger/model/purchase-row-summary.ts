@@ -18,12 +18,18 @@ export const purchaseReviewLabel = (status: Purchase["reviewStatus"]) => {
   }
 };
 
+export function purchaseHeading(purchase: Purchase) {
+  return (
+    purchase.merchant.trim() || purchase.items.find(({ name }) => name.trim())?.name || "店名なし"
+  );
+}
+
 export function purchaseRowSummary(purchase: Purchase, members: Household["members"]) {
   const memberName = (id: string) =>
     members.find((member) => member.id === id)?.displayName ?? "メンバー";
   const payerName = (payer: Purchase["payer"]) =>
     payer?.kind === "SHARED"
-      ? "共用"
+      ? "共用口座"
       : payer?.kind === "MEMBER" && payer.memberId
         ? memberName(payer.memberId)
         : "未確認";
@@ -38,8 +44,8 @@ export function purchaseRowSummary(purchase: Purchase, members: Household["membe
   }
   const originalShares = [...totals]
     .filter(([, amount]) => amount !== 0)
-    .map(([id, amount]) => `${memberName(id)} ${formatYen(amount)}`);
-  if (incompleteAllocation) originalShares.push("未設定");
+    .map(([id, amount]) => ({ id, label: `${memberName(id)} ${formatYen(amount)}` }));
+  if (incompleteAllocation) originalShares.push({ id: "unset", label: "未設定" });
   const adjusted =
     purchase.reviewStatus === "CONFIRMED" && Boolean(purchase.recordedAdjustments?.length);
   const effective = purchase.effectiveSettlement;
@@ -54,9 +60,12 @@ export function purchaseRowSummary(purchase: Purchase, members: Household["membe
   const shares = effective
     ? effective.memberAmounts
         .filter(({ amountYen }) => amountYen !== 0)
-        .map(({ memberId, amountYen }) => `${memberName(memberId)} ${formatYen(amountYen)}`)
+        .map(({ memberId, amountYen }) => ({
+          id: memberId,
+          label: `${memberName(memberId)} ${formatYen(amountYen)}`,
+        }))
     : adjusted
-      ? ["確認できません"]
+      ? [{ id: "unavailable", label: "確認できません" }]
       : originalShares;
   const reasons: string[] = [];
   if (purchase.reviewStatus === "PENDING") {
@@ -68,11 +77,11 @@ export function purchaseRowSummary(purchase: Purchase, members: Household["membe
   }
 
   const evidence = purchase.hasEvidence
-    ? purchase.sourceKinds
+    ? [...new Set(purchase.sourceKinds)]
         .filter((kind): kind is SourceKind => Object.hasOwn(sourceLabels, kind))
         .map((kind) => sourceLabels[kind])
-        .join("・") || "原本あり"
-    : "原本なし";
+        .join("・") || "資料あり"
+    : null;
   return {
     payer,
     shares,

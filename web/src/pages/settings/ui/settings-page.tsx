@@ -114,10 +114,8 @@ export function SettingsPage({
           key={household.id}
           householdId={household.id}
           categories={household.categories}
-          categoryName={mutations.categoryName}
           disabled={isPending("settings")}
           hidden={activeTab !== "catalog"}
-          onCategoryNameChange={mutations.setCategoryName}
           onAdd={mutations.addCategory}
           onArchive={(categoryId, archived) => void mutations.archiveCategory(categoryId, archived)}
           onRename={mutations.renameCategory}

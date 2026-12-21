@@ -55,6 +55,7 @@ export function HouseholdSelection({
   const [pending, setPending] = useState(false);
   const nameId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const otherHouseholds = useId();
   const inFlight = useRef(false);
   const create = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -80,7 +81,7 @@ export function HouseholdSelection({
   };
   const hasHouseholds = households.length > 0;
   const creationForm = (
-    <form className={styles.creation} onSubmit={create} noValidate>
+    <form className={styles.creation} aria-busy={pending} onSubmit={create} noValidate>
       <div className={styles.formRow}>
         <label htmlFor={nameId}>家計簿名</label>
         <input
@@ -95,7 +96,9 @@ export function HouseholdSelection({
             setCreationError("");
           }}
           aria-invalid={!!nameError}
-          aria-describedby={nameError ? `${nameId}-error` : undefined}
+          aria-describedby={
+            nameError ? `${nameId}-error` : creationError ? `${nameId}-failure` : undefined
+          }
           readOnly={pending}
           required
         />
@@ -109,7 +112,11 @@ export function HouseholdSelection({
             {nameError}
           </p>
         )}
-        {creationError && <p className="inline-error">{creationError}</p>}
+        {creationError && (
+          <p id={`${nameId}-failure`} className="inline-error">
+            {creationError}
+          </p>
+        )}
       </div>
     </form>
   );
@@ -120,32 +127,47 @@ export function HouseholdSelection({
           ? "家計簿を開けません"
           : households.length > 0
             ? "家計簿を選ぶ"
-            : "最初の家計簿"}
+            : "家計簿を作成"}
       </h1>
       {households.length > 0 && (
-        <ul className={`household-options ${styles.options}`}>
-          {households.map((item) => (
-            <li key={item.id}>
-              <button
-                className="household-option"
-                type="button"
-                onClick={() => {
-                  if (!inFlight.current) onSelect(item.id);
-                }}
-                aria-disabled={pending}
-              >
-                <span className="household-avatar" aria-hidden="true">
-                  {Array.from(item.name)[0]}
-                </span>
-                <b>{item.name}</b>
-                <ChevronRight aria-hidden="true" />
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          {unavailable && (
+            <h2 id={otherHouseholds} className={styles.otherHouseholds}>
+              別の家計簿を開く
+            </h2>
+          )}
+          <ul
+            aria-labelledby={unavailable ? otherHouseholds : undefined}
+            className={`household-options ${styles.options}`}
+          >
+            {households.map((item) => (
+              <li key={item.id}>
+                <button
+                  className="household-option"
+                  type="button"
+                  onClick={() => {
+                    if (!inFlight.current) onSelect(item.id);
+                  }}
+                  aria-disabled={pending}
+                >
+                  <span className="household-avatar" aria-hidden="true">
+                    {Array.from(item.name)[0]}
+                  </span>
+                  <b>{item.name}</b>
+                  <ChevronRight aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {hasHouseholds ? (
-        <details className={styles.createDisclosure}>
+        <details
+          className={styles.createDisclosure}
+          onToggle={(event) => {
+            if (event.currentTarget.open) inputRef.current?.focus();
+          }}
+        >
           <summary
             aria-disabled={pending}
             onClick={(event) => {

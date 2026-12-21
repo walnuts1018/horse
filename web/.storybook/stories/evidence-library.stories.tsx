@@ -275,14 +275,24 @@ export const Preview: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "明細を登録" }));
     const dialog = within(await page.findByRole("dialog", { name: "明細を登録" }));
     await userEvent.type(dialog.getByLabelText("明細の発行元"), "青果店");
+    await userEvent.type(dialog.getByLabelText("明細ID", { exact: true }), "manual-1");
     await userEvent.click(dialog.getByLabelText("CSVで一括入力"));
     await userEvent.type(
-      dialog.getByLabelText("明細データ"),
+      dialog.getByRole("textbox", { name: "明細データ" }),
+      "明細ID,種類,店名,金額\nrecord-1,レシート購入,青果店,780",
+    );
+    await userEvent.click(dialog.getByLabelText("CSVで一括入力"));
+    await expect(dialog.getByLabelText("明細ID", { exact: true })).toHaveValue("manual-1");
+    await userEvent.click(dialog.getByLabelText("CSVで一括入力"));
+    await userEvent.click(dialog.getByRole("button", { name: "登録内容を確認" }));
+    await expect(await dialog.findByText("青果店", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: /1件.*780/ })).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "編集に戻る" }));
+    await expect(dialog.getByRole("textbox", { name: "明細データ" })).toHaveValue(
       "明細ID,種類,店名,金額\nrecord-1,レシート購入,青果店,780",
     );
     await userEvent.click(dialog.getByRole("button", { name: "登録内容を確認" }));
-    await expect(await dialog.findByText("青果店", { exact: true })).toBeVisible();
-    await userEvent.click(dialog.getByRole("button", { name: "1件を登録" }));
+    await userEvent.click(await dialog.findByRole("button", { name: "1件を登録" }));
     await expect(await canvas.findByText("1件登録しました")).toBeVisible();
   },
 };

@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, ChevronDown, FileText, Upload } from "lucide-react";
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { ArrowLeft, Camera, ChevronDown, FileText, Upload } from "lucide-react";
+import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 
 import { ObservationImportDialog } from "../../../features/observation-import";
 import { errorMessage } from "../../../shared/lib/errors";
@@ -27,6 +27,17 @@ import { InlineEvidenceForm } from "./inline-evidence-form";
 
 import "./evidence-library.css";
 
+const dateLabel = new Intl.DateTimeFormat("ja-JP", {
+  dateStyle: "medium",
+  timeZone: "Asia/Tokyo",
+});
+const noFilters: DocumentFilters = { store: "", from: "", to: "", sourceKind: "", confirmed: "" };
+
+function documentDate(date: string) {
+  const value = new Date(date);
+  return Number.isNaN(value.getTime()) ? null : dateLabel.format(value);
+}
+
 export function EvidenceLibrary({
   householdId,
   documentFilters,
@@ -48,12 +59,21 @@ export function EvidenceLibrary({
   const camera = useRef<HTMLInputElement>(null);
   const captureButton = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const detailBack = useRef<HTMLButtonElement>(null);
+  const filterToggle = useRef<HTMLElement>(null);
+  const filterErrorId = useId();
+  const listTrigger = useRef<HTMLButtonElement | null>(null);
+  const uploadInProgress = useRef(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [sourceKind, setSourceKind] = useState("");
+  const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
+  const [filterError, setFilterError] = useState("");
+  const [imageFailed, setImageFailed] = useState(false);
   const listKey = ["stored-documents", householdId];
   const records = useInfiniteQuery({
     queryKey: [...listKey, documentFilters],
@@ -71,8 +91,33 @@ export function EvidenceLibrary({
     enabled: selectedId !== null,
   });
   const active = selected.data?.householdId === householdId ? selected.data : undefined;
-  const resetFilters = () =>
-    onApplyDocumentFilters({ store: "", from: "", to: "", sourceKind: "", confirmed: "" });
+  const resetFilters = () => {
+    setFilterError("");
+    onApplyDocumentFilters(noFilters);
+    filterToggle.current?.focus();
+  };
+
+  function selectDocument(id: string, trigger?: HTMLButtonElement) {
+    if (trigger) listTrigger.current = trigger;
+    setImageFailed(false);
+    setSelectedId(id);
+    requestAnimationFrame(() => detailBack.current?.focus());
+  }
+
+  function returnToList(preferTrigger = true) {
+    const hadBackButton = Boolean(detailBack.current?.getClientRects().length);
+    setSelectedId(null);
+    if (hadBackButton || !preferTrigger) {
+      requestAnimationFrame(() => {
+        const target =
+          preferTrigger && listTrigger.current?.isConnected
+            ? listTrigger.current
+            : listHeading.current;
+        target?.focus();
+        listTrigger.current = null;
+      });
+    }
+  }
 
   // iOS Safariはユーザー操作の同期呼び出し以外でファイル選択を開けないため、自動クリックせず操作可能なボタンを表示する。
   useEffect(() => {
@@ -80,27 +125,32 @@ export function EvidenceLibrary({
   }, [captureRequested]);
 
   async function upload(list: File[]) {
-    if (pending || !list.length) return;
+    if (uploadInProgress.current || pending || !list.length) return;
+    uploadInProgress.current = true;
     setPending(true);
     setError("");
     setNotice("");
     let duplicates = 0;
     let added = 0;
+    let lastId: string | null = null;
+    const failures: string[] = [];
     try {
-      for (const file of list) {
-        if (!isSupportedFile(file)) throw new Error("対応していないファイル形式です");
-        const result = await uploadStoredDocument(
-          householdId,
-          file,
-          sourceKind || defaultUploadSourceKind(file),
-        );
-        setSelectedId(result.id);
-        if (result.duplicate) duplicates += 1;
-        else added += 1;
+      for (const [index, file] of list.entries()) {
+        setProgress({ current: index + 1, total: list.length });
+        try {
+          if (!isSupportedFile(file)) throw new Error("対応していないファイル形式です");
+          const result = await uploadStoredDocument(
+            householdId,
+            file,
+            sourceKind || defaultUploadSourceKind(file),
+          );
+          lastId = result.id;
+          if (result.duplicate) duplicates += 1;
+          else added += 1;
+        } catch (cause) {
+          failures.push(`${file.name}: ${errorMessage(cause)}`);
+        }
       }
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
       if (added || duplicates) {
         await client.invalidateQueries({ queryKey: listKey });
         setNotice(
@@ -109,7 +159,12 @@ export function EvidenceLibrary({
             .join("。"),
         );
       }
+      if (lastId && list.length === 1 && failures.length === 0) selectDocument(lastId);
+      setError(failures.join("\n"));
+    } finally {
+      setProgress(null);
       setPending(false);
+      uploadInProgress.current = false;
     }
   }
 
@@ -121,7 +176,7 @@ export function EvidenceLibrary({
     setNotice("");
     try {
       await deleteStoredDocument(id);
-      setSelectedId(null);
+      returnToList(false);
       await client.invalidateQueries({ queryKey: listKey });
       setNotice("添付を削除しました");
     } catch (cause) {
@@ -136,28 +191,32 @@ export function EvidenceLibrary({
     const fields = new FormData(event.currentTarget);
     const value = (key: keyof DocumentFilters) => {
       const input = fields.get(key);
-      return typeof input === "string" ? input : "";
+      return typeof input === "string" ? input.trim() : "";
     };
+    const from = value("from");
+    const to = value("to");
+    if (from && to && from > to) {
+      setFilterError("終了日を開始日以降にしてください。");
+      event.currentTarget.querySelector<HTMLInputElement>('[name="to"]')?.focus();
+      return;
+    }
+    setFilterError("");
     onApplyDocumentFilters({
       store: value("store"),
-      from: value("from"),
-      to: value("to"),
+      from,
+      to,
       sourceKind: value("sourceKind"),
       confirmed: value("confirmed"),
     });
+    filterToggle.current?.focus();
   }
 
   const documents = records.data?.pages.flatMap((page) => page.documents) ?? [];
-  const hasActiveFilters = Boolean(
-    documentFilters.store ||
-    documentFilters.from ||
-    documentFilters.to ||
-    documentFilters.sourceKind ||
-    documentFilters.confirmed,
-  );
+  const filterCount = Object.values(documentFilters).filter(Boolean).length;
+  const hasActiveFilters = filterCount > 0;
   const [filtersOpen, setFiltersOpen] = useState(hasActiveFilters);
   return (
-    <section className="evidence-library">
+    <section className="evidence-library" data-show-detail={selectedId !== null}>
       <header className="page-heading">
         {!embedded && <h1>添付</h1>}
         <div className="evidence-library-actions">
@@ -185,7 +244,7 @@ export function EvidenceLibrary({
             disabled={pending}
             onRegistered={async ({ id, duplicate }) => {
               setError("");
-              setSelectedId(id);
+              selectDocument(id);
               setNotice(duplicate ? "登録済みの添付を開きました" : "添付を登録しました");
               await client.invalidateQueries({ queryKey: listKey });
             }}
@@ -198,14 +257,16 @@ export function EvidenceLibrary({
               void client.invalidateQueries({ queryKey: ["purchase-evidence"] });
             }}
           />
-          <button
-            className="button button-soft"
-            type="button"
-            disabled={pending}
-            onClick={() => camera.current?.click()}
-          >
-            <Camera size={16} aria-hidden="true" /> 撮影
-          </button>
+          {!captureRequested && (
+            <button
+              className="button button-soft"
+              type="button"
+              disabled={pending}
+              onClick={() => camera.current?.click()}
+            >
+              <Camera size={16} aria-hidden="true" /> 撮影
+            </button>
+          )}
           <button
             className="button button-primary"
             type="button"
@@ -242,7 +303,7 @@ export function EvidenceLibrary({
       </header>
       {captureRequested && (
         <output className="capture-request-banner">
-          <p>カメラで証憑を撮影できます。</p>
+          <p>レシートを撮影</p>
           <div className="evidence-library-actions">
             <button
               ref={captureButton}
@@ -262,17 +323,34 @@ export function EvidenceLibrary({
           </div>
         </output>
       )}
-      {error && <InlineError message={error} />}
-      {(notice || pending) && <output>{pending ? "処理中…" : notice}</output>}
+      {error && (
+        <div className="evidence-feedback">
+          <InlineError message={error} />
+        </div>
+      )}
+      <output className="evidence-feedback" hidden={!notice && !pending}>
+        {progress
+          ? `添付を登録中 ${progress.current}/${progress.total}`
+          : pending
+            ? "処理中…"
+            : notice}
+      </output>
       <details
         className="panel evidence-filters-panel"
         open={filtersOpen}
         onToggle={(event) => setFiltersOpen(event.currentTarget.open)}
       >
-        <summary>絞り込み</summary>
+        <summary ref={filterToggle} className="evidence-filter-toggle">
+          絞り込み
+          {hasActiveFilters && <span className="evidence-filter-count">{filterCount}件</span>}
+          <ChevronDown size={16} aria-hidden="true" />
+        </summary>
         <form
           className="evidence-library-filters"
           key={JSON.stringify(documentFilters)}
+          onChange={() => {
+            if (filterError) setFilterError("");
+          }}
           onSubmit={applyFilters}
         >
           <label>
@@ -285,7 +363,13 @@ export function EvidenceLibrary({
           </label>
           <label>
             登録日(終了)
-            <input type="date" name="to" defaultValue={documentFilters.to} />
+            <input
+              type="date"
+              name="to"
+              defaultValue={documentFilters.to}
+              aria-invalid={Boolean(filterError)}
+              aria-describedby={filterError ? filterErrorId : undefined}
+            />
           </label>
           <label>
             種別
@@ -306,6 +390,11 @@ export function EvidenceLibrary({
               <option value="false">未確認</option>
             </select>
           </label>
+          {filterError && (
+            <div id={filterErrorId}>
+              <InlineError message={filterError} />
+            </div>
+          )}
           <div className="evidence-filter-actions">
             <button className="button button-soft" type="submit">
               絞り込む
@@ -318,9 +407,16 @@ export function EvidenceLibrary({
           </div>
         </form>
       </details>
-      <div className="evidence-library-grid">
-        <section aria-label="添付一覧">
-          {records.error ? (
+      <div className="evidence-library-grid" data-show-detail={selectedId !== null}>
+        <section
+          className="evidence-library-results"
+          aria-label="添付一覧"
+          aria-busy={records.isFetching}
+        >
+          <h2 ref={listHeading} className="sr-only" tabIndex={-1}>
+            添付一覧
+          </h2>
+          {records.error && !documents.length ? (
             <div className="settlement-load-error">
               <InlineError message={errorMessage(records.error)} />
               <button
@@ -341,15 +437,17 @@ export function EvidenceLibrary({
                   <button
                     type="button"
                     aria-pressed={selectedId === document.id}
-                    onClick={() => setSelectedId(document.id)}
+                    onClick={(event) => selectDocument(document.id, event.currentTarget)}
                   >
-                    <FileText size={18} />
+                    <FileText size={18} aria-hidden="true" />
                     <span>
                       <strong>{document.title}</strong>
                       <small>
                         {sourceKindLabel(document.sourceKind)} ·{" "}
                         {document.isConfirmed ? "確認済み" : "未確認"}
                       </small>
+                      <small>{documentDate(document.createdAt)}</small>
+                      {document.title !== document.name && <small>{document.name}</small>}
                     </span>
                   </button>
                 </li>
@@ -376,6 +474,9 @@ export function EvidenceLibrary({
               )}
             </div>
           )}
+          {records.isFetchNextPageError && (
+            <InlineError message="続きの添付を読み込めませんでした。" />
+          )}
           {records.hasNextPage && (
             <button
               className="button button-soft"
@@ -383,7 +484,11 @@ export function EvidenceLibrary({
               disabled={records.isFetchingNextPage}
               onClick={() => void records.fetchNextPage()}
             >
-              {records.isFetchingNextPage ? "読み込み中…" : "さらに表示"}
+              {records.isFetchingNextPage
+                ? "読み込み中…"
+                : records.isFetchNextPageError
+                  ? "再試行"
+                  : "さらに表示"}
             </button>
           )}
         </section>
@@ -393,14 +498,53 @@ export function EvidenceLibrary({
               <p style={{ margin: 0 }}>添付を選択すると詳細が表示されます</p>
             </div>
           )}
-          {selected.error && <InlineError message={errorMessage(selected.error)} />}
+          {selectedId && (
+            <button
+              ref={detailBack}
+              className="text-button evidence-detail-back"
+              type="button"
+              onClick={() => returnToList()}
+            >
+              <ArrowLeft size={16} aria-hidden="true" /> 添付一覧に戻る
+            </button>
+          )}
+          {selected.error && (
+            <>
+              <InlineError message={errorMessage(selected.error)} />
+              <button className="text-button" type="button" onClick={() => void selected.refetch()}>
+                再試行
+              </button>
+            </>
+          )}
           {selectedId && selected.isPending && <output>添付を開いています…</output>}
           {active && (
             <>
-              <h2>{active.title}</h2>
-              <p>
-                {sourceKindLabel(active.sourceKind)} · {active.isConfirmed ? "確認済み" : "未確認"}
-              </p>
+              <header className="evidence-detail-heading">
+                <h2>{active.title}</h2>
+                <p>
+                  {sourceKindLabel(active.sourceKind)} ·{" "}
+                  {active.isConfirmed ? "確認済み" : "未確認"}
+                </p>
+                {documentDate(active.createdAt) && <p>登録日 {documentDate(active.createdAt)}</p>}
+              </header>
+              {active.mimeType.startsWith("image/") &&
+                (imageFailed ? (
+                  <InlineError message="画像を表示できませんでした。ダウンロードして確認してください。" />
+                ) : (
+                  <a
+                    href={storedDocumentContentUrl(active.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="画像を別のタブで開く"
+                  >
+                    <img
+                      src={storedDocumentContentUrl(active.id)}
+                      alt={active.name}
+                      onError={() => setImageFailed(true)}
+                    />
+                  </a>
+                ))}
+              {active.mimeType === "text/plain" && <InlineEvidenceContent documentId={active.id} />}
               <div className="evidence-library-actions">
                 {active.metadataRevision !== null && (
                   <DocumentMetadataEditor
@@ -468,7 +612,9 @@ export function EvidenceLibrary({
                   <button
                     className="text-button"
                     type="button"
-                    onClick={() => setSelectedId(active.attachmentParent?.id ?? null)}
+                    onClick={() => {
+                      if (active.attachmentParent) selectDocument(active.attachmentParent.id);
+                    }}
                   >
                     添付元を表示
                   </button>
@@ -479,22 +625,18 @@ export function EvidenceLibrary({
                   <button
                     className="text-button"
                     type="button"
-                    onClick={() => setSelectedId(attachment.id)}
+                    onClick={() => selectDocument(attachment.id)}
                   >
                     {attachment.name}
                   </button>
                 </p>
               ))}
-              {active.mimeType === "text/plain" && <InlineEvidenceContent documentId={active.id} />}
               {active.mimeType === "application/pdf" && (
                 <p>
                   <a href={storedDocumentContentUrl(active.id)} target="_blank" rel="noreferrer">
                     PDFを別のタブで開く
                   </a>
                 </p>
-              )}
-              {active.mimeType.startsWith("image/") && (
-                <img src={storedDocumentContentUrl(active.id)} alt={active.name} />
               )}
             </>
           )}

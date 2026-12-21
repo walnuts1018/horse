@@ -6,7 +6,7 @@ test("品目は未送信の変更だけを破棄でき、送信中の変更や�
     "/iframe.html?id=" + encodeURIComponent("画面-帳簿--legacy-item-editing") + "&viewMode=story",
   );
   const row = page.locator(".ledger-item-row").filter({ hasText: "食器用洗剤" });
-  const edit = row.getByRole("button", { name: "品目を編集" });
+  const edit = row.getByRole("button", { name: "食器用洗剤を編集" });
   const editor = page.getByRole("dialog", { name: "食器用洗剤を編集" });
   const confirmation = page.getByRole("alertdialog", { name: "未保存の変更を破棄しますか？" });
   await edit.click();
