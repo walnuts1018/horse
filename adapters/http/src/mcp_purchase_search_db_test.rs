@@ -210,20 +210,41 @@ async fn purchase_filters_match_web_and_preserve_cursor_and_empty_results() {
     let web = schema
         .execute(
             Request::new(
-                "query($filter: PurchaseFilter!) {
+                "query($filter: PurchaseFilter!, $itemFilter: PurchaseFilter!) {
                     purchases(filter: $filter, first: 10) {
-                        edges { node { id effectiveSettlement { totalYen } } }
+                        edges { node { ...PurchaseTestFields } }
                         totalCount
                     }
+                    filtered: purchases(filter: $itemFilter, first: 1) {
+                        edges {
+                            node { ...PurchaseTestFields }
+                            matchingItems { name amountYen }
+                        }
+                        totalItemCount
+                    }
+                }
+                fragment PurchaseTestFields on Purchase {
+                    id
+                    totalYen
+                    items { name amountYen }
+                    effectiveSettlement { totalYen memberAmounts { memberId amountYen } }
                 }",
             )
-            .variables(Variables::from_json(json!({"filter":{
-                "householdId": encode_household_id(household_id).as_str(),
-                "categoryId": category.as_str(),
-                "minimumAmount": 750,
-                "maximumAmount": 750,
-                "amountTarget": "EFFECTIVE_PURCHASE",
-            }})))
+            .variables(Variables::from_json(json!({
+                "filter": {
+                    "householdId": encode_household_id(household_id).as_str(),
+                    "categoryId": category.as_str(),
+                    "minimumAmount": 750,
+                    "maximumAmount": 750,
+                    "amountTarget": "EFFECTIVE_PURCHASE",
+                },
+                "itemFilter": {
+                    "householdId": encode_household_id(household_id).as_str(),
+                    "categoryId": category.as_str(),
+                    "search": "Tea",
+                    "amountTarget": "ITEM",
+                },
+            })))
             .data(Actor(payer_id)),
         )
         .await;
@@ -237,6 +258,19 @@ async fn purchase_filters_match_web_and_preserve_cursor_and_empty_results() {
     assert_eq!(
         node["purchases"]["edges"][0]["node"]["effectiveSettlement"]["totalYen"],
         750
+    );
+
+    let whole = &node["purchases"]["edges"][0]["node"];
+    let filtered = &node["filtered"]["edges"][0];
+    assert_eq!(whole["items"].as_array().unwrap().len(), 2);
+    assert_eq!(node["filtered"]["totalItemCount"], 1);
+    assert_eq!(filtered["matchingItems"], json!([{"name":"Tea","amountYen":500}]));
+    assert_eq!(filtered["node"]["items"], filtered["matchingItems"]);
+    assert_eq!(filtered["node"]["id"], whole["id"]);
+    assert_eq!(filtered["node"]["totalYen"], whole["totalYen"]);
+    assert_eq!(
+        filtered["node"]["effectiveSettlement"],
+        whole["effectiveSettlement"]
     );
 
     let recorded = unpack(read(amount_filter(500, 500)).await.unwrap());
