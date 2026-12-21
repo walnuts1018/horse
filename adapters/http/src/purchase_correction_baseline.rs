@@ -168,20 +168,10 @@ pub(super) async fn draft(
         };
         return saved_draft(mcp_purchase_correction_proposals::record(&state.pool, proposal).await);
     }
-    if let Some(items) = draft.patch.get("itemMetadata") {
-        if !draft
-            .patch
-            .as_object()
-            .is_some_and(|patch| patch.len() == 1)
-        {
-            return draft_error(selective::Error::Invalid);
-        }
-        let mut raw = json!({"items":items});
-        if translate_ids(&mut raw).is_err() {
-            return draft_error(selective::Error::Invalid);
-        }
-        let Ok(patch) = serde_json::from_value::<ItemMetadataPatch>(raw) else {
-            return draft_error(selective::Error::Invalid);
+    if let Some(patch) = item_metadata_patch(&draft.patch) {
+        let patch = match patch {
+            Ok(patch) => patch,
+            Err(error) => return draft_error(error),
         };
         let editable = match editable_revision(
             &state.pool,
@@ -354,7 +344,7 @@ pub(super) async fn bulk_web(
         return draft_error(selective::Error::Invalid);
     };
     if request.idempotency_key.is_nil()
-        || !(2..=MAX_BATCH_PROPOSALS).contains(&request.corrections.len())
+        || !(1..=MAX_BATCH_PROPOSALS).contains(&request.corrections.len())
     {
         return draft_error(selective::Error::Invalid);
     }
@@ -366,11 +356,18 @@ pub(super) async fn bulk_web(
         if row.expected_revision < 1 || row.patch.get("cancel").is_some() {
             return draft_failure(selective::Error::Invalid, Some(index));
         }
-        let patch = match parse_patch(row.patch) {
+        let patch = match item_metadata_patch(&row.patch) {
+            Some(patch) => patch.map(|item_metadata| WebBatchPatch::Metadata { item_metadata }),
+            None => parse_patch(row.patch).map(WebBatchPatch::Fields),
+        };
+        let patch = match patch {
             Ok(patch) => patch,
             Err(error) => return draft_failure(error, Some(index)),
         };
         edits.push((purchase_id, row.expected_revision, patch));
+    }
+    if matches!(edits.as_slice(), [(_, _, WebBatchPatch::Fields(_))]) {
+        return draft_error(selective::Error::Invalid);
     }
     let Ok(fingerprint_data) = serde_json::to_vec(&("web-field-corrections", reason, &edits))
     else {
@@ -384,20 +381,34 @@ pub(super) async fn bulk_web(
     let key = format!("web-field/{}", request.idempotency_key);
     let proposals = edits
         .into_iter()
-        .map(
-            |(purchase_id, expected_revision, patch)| CorrectionProposalInput {
+        .map(|(purchase_id, expected_revision, patch)| {
+            let (proposed, member_ids, category_ids, item_ids) = match patch {
+                WebBatchPatch::Fields(patch) => (
+                    json!({"webPatch": &patch, "webFieldBatch": true}),
+                    patch.member_ids(),
+                    patch.category_ids(),
+                    patch.item_ids(),
+                ),
+                WebBatchPatch::Metadata { item_metadata } => (
+                    json!({"itemMetadataPatch": &item_metadata, "webPatch": null}),
+                    Vec::new(),
+                    item_metadata.category_ids(),
+                    item_metadata.item_ids(),
+                ),
+            };
+            CorrectionProposalInput {
                 household_id,
                 actor_id: member_id,
                 purchase_id,
                 expected_revision,
                 idempotency_key: key.clone(),
                 reason: reason.to_owned(),
-                proposed: json!({"webPatch": &patch, "webFieldBatch": true}),
-                member_ids: patch.member_ids(),
-                category_ids: patch.category_ids(),
-                item_ids: patch.item_ids(),
-            },
-        )
+                proposed,
+                member_ids,
+                category_ids,
+                item_ids,
+            }
+        })
         .collect();
     match mcp_purchase_correction_proposals::record_batch(
         pool, actor, key, fingerprint, proposals,
@@ -413,6 +424,28 @@ pub(super) async fn bulk_web(
         .into_response(),
         Err(BatchProposalError { index, error }) => draft_failure(proposal_error(error), index),
     }
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum WebBatchPatch {
+    Metadata {
+        #[serde(rename = "itemMetadata")]
+        item_metadata: ItemMetadataPatch,
+    },
+    Fields(CorrectionPatch),
+}
+
+fn item_metadata_patch(raw: &Value) -> Option<Result<ItemMetadataPatch, selective::Error>> {
+    let items = raw.get("itemMetadata")?;
+    Some((|| {
+        if !raw.as_object().is_some_and(|patch| patch.len() == 1) {
+            return Err(selective::Error::Invalid);
+        }
+        let mut patch = json!({"items": items});
+        translate_ids(&mut patch).map_err(|_| selective::Error::Invalid)?;
+        serde_json::from_value(patch).map_err(|_| selective::Error::Invalid)
+    })())
 }
 
 fn valid_reason(input: &str) -> Option<&str> {

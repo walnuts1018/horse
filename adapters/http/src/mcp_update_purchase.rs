@@ -234,25 +234,30 @@ fn correction_constraints(single: bool) -> Value {
         json!({"if":adjustment_mode,"then":adjustment,
                "else":{"not":{"required":["replacement_total_yen"]}}}),
     ];
+    let item_metadata = if single {
+        json!({"properties":{"intent":{"const":"propose_item_metadata"}}})
+    } else {
+        json!({"required":["item_metadata"]})
+    };
+    special_modes.push(item_metadata.clone());
+    constraints.push(json!({
+        "if":item_metadata,
+        "then":{
+            "required":["reason","item_metadata"],
+            "properties":{"reason":{"maxLength":500}},
+            "not":{"anyOf":[{"required":["occurred_on"]},{"required":["occurred_at"]},
+                {"required":["merchant"]},{"required":["payer"]},{"required":["items"]},
+                {"required":["member_allocations"]},{"required":["time_only"]},
+                {"required":["burden_only"]},{"required":["effective_adjustment"]},
+                {"required":["cancel_item_id"]}]}
+        },
+        "else":{"not":{"required":["item_metadata"]}}
+    }));
     if single {
         let cancellation =
             json!({"required":["intent"],"properties":{"intent":{"const":"propose_cancellation"}}});
         let item_cancellation =
             json!({"properties":{"intent":{"const":"propose_item_cancellation"}}});
-        let item_metadata = json!({"properties":{"intent":{"const":"propose_item_metadata"}}});
-        special_modes.push(item_metadata.clone());
-        constraints.push(json!({
-            "if":item_metadata,
-            "then":{
-                "required":["reason","item_metadata"],
-                "properties":{"reason":{"maxLength":500}},
-                "not":{"anyOf":[{"required":["occurred_on"]},{"required":["occurred_at"]},
-                    {"required":["merchant"]},{"required":["payer"]},{"required":["items"]},
-                    {"required":["member_allocations"]},{"required":["time_only"]},
-                    {"required":["burden_only"]},{"required":["effective_adjustment"]}]}
-            },
-            "else":{"not":{"required":["item_metadata"]}}
-        }));
         special_modes.push(item_cancellation.clone());
         constraints.push(json!({
             "if":item_cancellation,
@@ -871,14 +876,19 @@ pub(super) fn batch_tool() -> Tool {
     let entry_properties = entry["properties"]
         .as_object_mut()
         .expect("operation properties");
-    for key in ["household_id", "intent", "idempotency_key"] {
+    for key in [
+        "household_id",
+        "intent",
+        "idempotency_key",
+        "cancel_item_id",
+    ] {
         entry_properties.remove(key);
     }
     entry["required"] = json!(["purchase_id", "expected_revision", "reason"]);
     entry["allOf"] = correction_constraints(false);
     Tool::new(
         BATCH_NAME,
-        "Create up to 100 proposals for distinct confirmed purchases in one household. Each correction can use the same replacement, time_only, burden_only, or effective_adjustment mode as update_purchase with propose_correction. Household and idempotency key are shared by the batch. If any purchase, revision, or reference is invalid nothing is created. This never edits or approves purchases, including zero-net changes.",
+        "Create up to 100 proposals for distinct confirmed purchases in one household. Each correction can use the same replacement, time_only, burden_only, or effective_adjustment mode as update_purchase with propose_correction. Use item_metadata to change only the active items' names or categories without changing amounts or allocations. Household and idempotency key are shared by the batch. If any purchase, revision, or reference is invalid nothing is created. This never edits or approves purchases, including zero-net changes.",
         Arc::new(Map::from_iter([
             ("type".into(), json!("object")),
             ("additionalProperties".into(), json!(false)),
@@ -1094,9 +1104,15 @@ async fn record_proposals(
             error,
         };
         let invalid = || at_row(CorrectionProposalError::InvalidReference);
+        let intent = if matches!(scope, BatchScope::Shared) && values.contains_key("item_metadata")
+        {
+            "propose_item_metadata"
+        } else {
+            "propose_correction"
+        };
         for (key, value) in [
             ("household_id", json!(household_id)),
-            ("intent", json!("propose_correction")),
+            ("intent", json!(intent)),
             ("idempotency_key", json!(&batch.idempotency_key)),
         ] {
             if values.insert(key.into(), value).is_some() {
