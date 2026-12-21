@@ -45,6 +45,7 @@ export function SettlementActivityFilters({
   ].filter(
     (condition): condition is string => typeof condition === "string" && condition.length > 0,
   );
+  const conditionIds = conditions.map((_, i) => `${statusId}-${i}`);
 
   function apply(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -94,7 +95,7 @@ export function SettlementActivityFilters({
         <Dialog.Trigger
           type="button"
           className="button button-soft"
-          aria-describedby={active ? statusId : undefined}
+          aria-describedby={active ? conditionIds.join(" ") : undefined}
         >
           <ListFilter size={16} aria-hidden="true" /> 絞り込み
           {active && (
@@ -218,9 +219,11 @@ export function SettlementActivityFilters({
         </Dialog.Portal>
       </Dialog.Root>
       {active && (
-        <ul id={statusId} className={styles.conditions} aria-label="絞り込み条件">
-          {conditions.map((condition) => (
-            <li key={condition}>{condition}</li>
+        <ul className={styles.conditions} aria-label="絞り込み条件">
+          {conditions.map((condition, i) => (
+            <li id={conditionIds[i]} key={condition}>
+              {condition}
+            </li>
           ))}
         </ul>
       )}

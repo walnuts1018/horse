@@ -242,20 +242,17 @@ export function SpendingCharts({
   const selected = series.find((row) => row.month === month);
   const titleId = useId();
   if (!selected) return null;
+  const hasAdjustments = selected.expenseYen > 0 && selected.refundYen > 0;
   return (
     <div className="spending-cards">
       <section className="spending-card" aria-labelledby={titleId}>
         <div className="spending-card-heading">
           <h2 id={titleId}>カテゴリ別</h2>
-          <div className="spending-totals spending-month-adjustments">
-            {selected.expenseYen > 0 && selected.refundYen > 0 && (
-              <>
-                <span className="spending-refund">
-                  返金・値引き {formatYen(-selected.refundYen)}
-                </span>
-                <b>差引 {formatYen(selected.amountYen)}</b>
-              </>
-            )}
+          <div className="spending-totals" aria-hidden={!hasAdjustments || undefined}>
+            <span className="spending-refund">
+              {hasAdjustments ? `返金・値引き ${formatYen(-selected.refundYen)}` : "\u00a0"}
+            </span>
+            <b>{hasAdjustments ? `差引 ${formatYen(selected.amountYen)}` : "\u00a0"}</b>
           </div>
         </div>
         {includePending && (
@@ -445,8 +442,9 @@ function Donut({
   includePending: boolean;
 }) {
   const refundOnly = data.expenseYen === 0 && data.refundYen > 0;
+  const empty = !data.expenseYen && !data.refundYen;
   return (
-    <div className="spending-donut" data-empty={(!data.expenseYen && !data.refundYen) || undefined}>
+    <div className="spending-donut" data-empty={empty || undefined}>
       <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
         <circle className="spending-donut-track" cx="50" cy="50" r="39" />
         {donutSegments(data).map(({ row, portion, offset }) => (
@@ -471,13 +469,11 @@ function Donut({
           </Link>
         ))}
       </svg>
-      <div className="spending-donut-total">
-        {(data.expenseYen > 0 || refundOnly) && (
-          <>
-            <span>{refundOnly ? "返金・値引き" : "支出合計"}</span>
-            <strong>{formatYen(refundOnly ? -data.refundYen : data.expenseYen)}</strong>
-          </>
-        )}
+      <div className="spending-donut-total" aria-hidden={empty || undefined}>
+        <span>{empty ? "\u00a0" : refundOnly ? "返金・値引き" : "支出合計"}</span>
+        <strong>
+          {empty ? "\u00a0" : formatYen(refundOnly ? -data.refundYen : data.expenseYen)}
+        </strong>
       </div>
     </div>
   );

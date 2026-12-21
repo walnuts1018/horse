@@ -207,7 +207,6 @@
 
 .spending-donut-total {
   display: grid;
-  min-block-size: clamp(2.65rem, 6vw, 3.05rem);
   justify-items: center;
   gap: 0.1rem;
   text-align: center;
@@ -535,10 +534,6 @@
 
 .spending-current-month svg {
   flex: none;
-}
-
-.spending-month-adjustments {
-  min-block-size: 3.15em;
 }
 
 .spending-legend-summary .spending-category-name {
