@@ -15,11 +15,8 @@ test("金額順に確定し、次の取引へ進んだあと元に戻せる", as
   );
   await page.getByRole("button", { name: "確定", exact: true }).click();
   await expect(page.getByRole("heading", { name: "駅前店" })).toBeFocused();
-  const recovery = page.getByText("確認を取り消す (1件)", { exact: true });
-  expect((await recovery.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await recovery.click();
-  const restore = page.getByRole("button", { name: "未確認に戻す" });
-  await expect(restore).toHaveAccessibleDescription(/中央市場/);
+  const restore = page.getByRole("button", { name: "中央市場の取引を未確認に戻す" });
+  expect((await restore.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await restore.click();
   await expect(first).toBeVisible();
 });
@@ -32,18 +29,18 @@ test("別の端末で未確認に戻した取引が件数と一覧に戻る", as
   await page.getByRole("button", { name: "確定", exact: true }).click();
   await expect(page.getByRole("heading", { name: "駅前店" })).toBeFocused();
   await expect(page.getByText("未確認 1件", { exact: true })).toBeVisible();
-  await expect(page.getByText("確認を取り消す (1件)", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "中央市場の取引を未確認に戻す" })).toBeVisible();
 
   await page.getByRole("button", { name: "別の端末で未確認に戻す" }).click();
   await expect(page.getByRole("heading", { name: "再確認する中央市場" })).toBeVisible();
   await expect(page.getByText("未確認 2件", { exact: true })).toBeVisible();
-  await expect(page.getByText("確認を取り消す (1件)", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /取引を未確認に戻す$/ })).toHaveCount(0);
 
   await page.getByRole("button", { name: "確定", exact: true }).click();
   await expect(page.getByRole("heading", { name: "駅前店" })).toBeFocused();
-  await page.getByText("確認を取り消す (1件)", { exact: true }).click();
-  await expect(page.getByRole("button", { name: "未確認に戻す", exact: true })).toHaveCount(1);
-  await page.getByRole("button", { name: "未確認に戻す", exact: true }).click();
+  const restore = page.getByRole("button", { name: "再確認する中央市場の取引を未確認に戻す" });
+  await expect(restore).toHaveCount(1);
+  await restore.click();
   await expect(page.getByRole("heading", { name: "再確認する中央市場" })).toBeVisible();
 });
 
@@ -55,8 +52,8 @@ test("一括確定の前に件数・合計・未精算額を表示する", async
   const modal = page.getByRole("alertdialog", { name: "2件を確定" });
   await expect(modal.getByText(/合計 .*4,080/)).toBeVisible();
   await expect(modal.getByText(/.0 → .2,040/)).toBeVisible();
-  await expect(modal.getByRole("button", { name: "戻る" })).toBeFocused();
-  await modal.getByRole("button", { name: "戻る" }).click();
+  await expect(modal.getByRole("button", { name: "キャンセル" })).toBeFocused();
+  await modal.getByRole("button", { name: "キャンセル" }).click();
   await expect(page.getByRole("heading", { name: "中央市場" })).toBeVisible();
 });
 
@@ -90,7 +87,8 @@ test("確認画面は購読停止を表示し、タブ復帰で取引を取り�
 test("未確認の取引を削除し、削除済みから戻す", async ({ page }) => {
   await page.goto("/iframe.html?id=" + encodeURIComponent("画面-確認--mobile") + "&viewMode=story");
   await expect(page.getByRole("heading", { name: "中央市場" })).toBeVisible();
-  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await page.getByRole("button", { name: "確認のその他の操作" }).click();
+  await page.getByRole("menuitem", { name: "削除", exact: true }).click();
   await page
     .getByRole("alertdialog", { name: "この取引を削除しますか？" })
     .getByRole("button", { name: "削除する" })
@@ -157,8 +155,8 @@ test("取引と品目のメモ・本人申告・外部参照・推定を確認�
   await page.goto(evidenceStory);
   const region = page.getByRole("region", { name: "レシート・添付" });
   await expect(region.getByRole("article").filter({ hasText: "5kgを注文" })).toContainText("お米");
-  await expect(region.getByRole("article").filter({ hasText: "本人申告" })).toContainText(
-    "取引全体",
+  await expect(region.getByRole("article").filter({ hasText: "本人申告" })).not.toContainText(
+    "お米",
   );
   await expect(region.getByText("二人分をまとめて購入", { exact: true })).toBeVisible();
   await expect(region.getByText("推定(中)", { exact: true })).toBeVisible();
@@ -167,7 +165,7 @@ test("取引と品目のメモ・本人申告・外部参照・推定を確認�
   await expect(region.getByText("外部明細 番号123", { exact: true })).toBeVisible();
   await expect(region.getByText(externalUrl, { exact: true })).toBeVisible();
   await expect(region.getByRole("link")).toHaveCount(1);
-  await expect(region.getByRole("link", { name: "領収書.pdfを開く" })).toHaveAttribute(
+  await expect(region.getByRole("link", { name: "領収書.pdfを別タブで開く" })).toHaveAttribute(
     "href",
     "/documents/receipt/content",
   );
@@ -199,13 +197,12 @@ test("添付のアクセスが失効すると、取得済みの本文を表示�
   status = 404;
   await page.getByRole("button", { name: "確定", exact: true }).click();
   await expect(page.getByRole("heading", { name: "駅前店" })).toBeVisible();
-  await page.getByText("確認を取り消す (1件)", { exact: true }).click();
-  await page.getByRole("button", { name: "未確認に戻す" }).click();
+  await page.getByRole("button", { name: "中央市場の取引を未確認に戻す" }).click();
   await expect(
     page.getByRole("alert").filter({ hasText: "添付を取得できませんでした。" }),
   ).toBeVisible();
   await expect(page.getByText("非公開メモ", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "編集", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "会計を編集", exact: true })).toBeDisabled();
 });
 
 test("根拠メモの版が競合しても自分の入力と原本を保ち、最新版を見て再保存できる", async ({
@@ -249,11 +246,12 @@ test("根拠メモの版が競合しても自分の入力と原本を保ち、�
   await attachment.getByRole("button", { name: "メモを保存", exact: true }).click();
   await expect(attachment.getByText("別の端末で保存した根拠", { exact: true })).toBeVisible();
   await expect(draft).toHaveValue("保存したい根拠メモ");
-  await expect(page.getByRole("button", { name: "確定", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "確定", exact: true })).toHaveCount(0);
   await attachment.getByRole("button", { name: "入力した内容で保存" }).click();
-  await expect(attachment.getByText("保存したい根拠メモ", { exact: true })).toBeVisible();
   await expect(edit).toBeFocused();
-  await expect(attachment.getByRole("link", { name: "領収書.pdfを開く" })).toHaveAttribute(
+  await attachment.locator("summary").getByText("メモ", { exact: true }).click();
+  await expect(attachment.getByText("保存したい根拠メモ", { exact: true })).toBeVisible();
+  await expect(attachment.getByRole("link", { name: "領収書.pdfを別タブで開く" })).toHaveAttribute(
     "href",
     "/documents/receipt/content",
   );
@@ -283,6 +281,8 @@ test("確認画面を開いたまま別の端末で更新された根拠メモ�
     "/iframe.html?id=" + encodeURIComponent("画面-確認--with-editable-memo") + "&viewMode=story",
   );
   const attachment = page.getByRole("region", { name: "レシート・添付" });
+  await expect(attachment.getByText("開いた時のメモ", { exact: true })).toBeHidden();
+  await attachment.locator("summary").getByText("メモ", { exact: true }).click();
   await expect(attachment.getByText("開いた時のメモ", { exact: true })).toBeVisible();
   memo = { ...memo, text: "他の端末で更新されたメモ", revision: 2 };
   await attachment.getByRole("button", { name: "メモを編集" }).click();
@@ -291,18 +291,26 @@ test("確認画面を開いたまま別の端末で更新された根拠メモ�
   );
 });
 
-test("支払元が未確認の理由を読み、確認画面で支払元を編集できる", async ({ page }) => {
+test("支払い元が未確認なら、理由の説明を探さず選択画面を開ける", async ({ page }) => {
   await page.goto(
     "/iframe.html?id=" + encodeURIComponent("画面-確認--missing-payer") + "&viewMode=story",
   );
-  const confirm = page.getByRole("button", { name: "確定", exact: true });
-  await expect(confirm).toBeDisabled();
-  await expect(confirm).toHaveAccessibleDescription("編集から支払元を選ぶと確定できます。");
-  await expect(page.getByText("編集から支払元を選ぶと確定できます。")).toBeVisible();
-  const edit = page.getByRole("button", { name: "編集", exact: true });
+  await expect(page.getByRole("button", { name: "確定", exact: true })).toHaveCount(0);
+  const edit = page.getByRole("button", { name: "支払い元を選ぶ", exact: true });
   await edit.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByLabel("支払元", { exact: true })).toBeVisible();
+  const editor = page.getByRole("dialog", { name: "支払い元を選ぶ" });
+  const payer = editor.getByLabel("支払元", { exact: true });
+  await expect(payer).toBeVisible();
+  await payer.selectOption({ label: "花子" });
+  await page.keyboard.press("Escape");
+  const discard = page.getByRole("alertdialog", { name: "編集内容を破棄しますか？" });
+  await discard.getByRole("button", { name: "編集を続ける" }).click();
+  await expect(payer.locator("option:checked")).toHaveText("花子");
+  await editor.getByRole("button", { name: "閉じる", exact: true }).click();
+  await discard.getByRole("button", { name: "破棄する" }).click();
+  await expect(editor).toBeHidden();
+  await expect(edit).toBeFocused();
 });
 
 test("次のページを待たずに取引を確認でき、一括確定の対象が分かる", async ({ page }) => {
@@ -370,7 +378,7 @@ test("退会者の負担を残し、変更時は保存する現役分だけを�
   await page.goto(
     "/iframe.html?id=" + encodeURIComponent("画面-確認--with-former-burden") + "&viewMode=story",
   );
-  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await page.getByRole("button", { name: "会計を編集", exact: true }).click();
   const item = page.getByRole("group", { name: "品目 1" });
   await item.getByText("負担割合", { exact: true }).click();
   const weight = item.getByRole("spinbutton", { name: /花子/ });
@@ -391,7 +399,7 @@ test("確認画面で数量を訂正し、既存の印字単価を消せる", as
       encodeURIComponent("画面-確認--with-editable-measures") +
       "&viewMode=story",
   );
-  await page.getByRole("button", { name: "編集", exact: true }).click();
+  await page.getByRole("button", { name: "会計を編集", exact: true }).click();
   const item = page.getByRole("group", { name: "品目 1" });
   await item.getByText("数量・印字単価", { exact: true }).click();
   const quantity = item.getByRole("textbox", { name: "お米の数量", exact: true });

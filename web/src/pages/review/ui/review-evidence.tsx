@@ -94,23 +94,25 @@ export function ReviewEvidence({
             onSaved={(saved) => memoActions.onSaved(id, saved)}
             readLatest={() => memoActions.readLatest(id)}
           >
-            <EvidenceText label={label} text={memo.text} />
+            <EvidenceText label={label} text={memo.text} collapsed />
           </EvidenceMemoEditor>
         ) : inline ? (
           <EvidenceText label={label} text={inline.text} />
         ) : (
-          <>
-            <a href={content} target="_blank" rel="noreferrer">
-              {title}を開く
-            </a>
-            {mimeType.startsWith("image/") && (
-              <div className="review-attachment-preview">
-                <img alt={title} src={content} />
-              </div>
-            )}
-          </>
+          <a
+            className={mimeType.startsWith("image/") ? "review-attachment-preview" : undefined}
+            href={content}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`${title}を別タブで開く`}
+          >
+            {mimeType.startsWith("image/") && <img alt="" src={content} />}
+            <span>{title}</span>
+          </a>
         )}
-        <p className="review-evidence-target">{targets.join("、")}</p>
+        {(targets.length !== 1 || targets[0] !== "取引全体") && (
+          <p className="review-evidence-target">{targets.join("、")}</p>
+        )}
         {[...reasons].map(([key, reason]) => (
           <EvidenceText key={key} {...reason} />
         ))}
@@ -119,8 +121,16 @@ export function ReviewEvidence({
   });
 }
 
-function EvidenceText({ label, text }: { label: string; text: string }) {
-  return text.length > 320 ? (
+function EvidenceText({
+  label,
+  text,
+  collapsed = false,
+}: {
+  label: string;
+  text: string;
+  collapsed?: boolean;
+}) {
+  return collapsed || text.length > 320 ? (
     <details className="review-evidence-copy">
       <summary>{label}</summary>
       <p>{text}</p>

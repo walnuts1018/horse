@@ -4,7 +4,7 @@ test("金額を読み取って符号を変え、品目を削除した後も編�
   const id = encodeURIComponent("画面-買い物を追加--entry");
   await page.goto(`/iframe.html?id=${id}&viewMode=story`);
   const name = page.getByPlaceholder("品名", { exact: true });
-  const amount = page.getByPlaceholder("金額", { exact: true });
+  const amount = page.getByPlaceholder("金額(円)", { exact: true });
   const toggleSign = page.getByRole("button", { name: "金額の正負を切り替える", exact: true });
   await name.fill("合成品目");
   await amount.fill("123456789012");

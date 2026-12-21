@@ -141,30 +141,6 @@
   background: var(--accent-wash);
 }
 
-.purchase-copy-choice {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--surface-tint);
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.purchase-copy-choice legend {
-  padding: 0;
-  font-weight: 600;
-}
-
-.purchase-copy-choice .button {
-  min-height: 40px;
-}
-
 .item-index {
   color: var(--muted);
   font-size: 12px;
@@ -266,10 +242,7 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 10px;
-  background: var(--surface-muted);
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  padding: 0;
 }
 
 .entry-input-wrap {
@@ -336,10 +309,6 @@
 
 .purchase-meta-form :is(input, select, .text-button, .row-remove) {
   min-height: 44px;
-}
-
-.purchase-copy-section {
-  grid-column: 1 / -1;
 }
 
 .amount-wrap > span {
@@ -820,4 +789,14 @@
 
 .purchase-amount-sign:focus-visible {
   outline: 2px solid var(--accent);
+}
+
+.recent-price-action button small {
+  margin-inline-start: 0.5rem;
+  color: var(--muted);
+}
+
+.purchase-history-actions [aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent-dark);
 }

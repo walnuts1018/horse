@@ -350,15 +350,6 @@ function PurchaseCreatePageContent({
       setSharing(false);
     }
   };
-  const purchaseDate = occurredAtIso ? new Date(occurredAtIso) : null;
-  const dateSummary = purchaseDate
-    ? purchaseDate.toLocaleString("ja-JP", {
-        timeZone: "Asia/Tokyo",
-        month: "numeric",
-        day: "numeric",
-        ...(occurredAt.includes("T") ? { hour: "2-digit", minute: "2-digit" } : {}),
-      })
-    : "日時未設定";
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
@@ -419,7 +410,7 @@ function PurchaseCreatePageContent({
       input.focus({ preventScroll: true });
       input.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
-    updateMerchant(purchase.merchant, true);
+    if (mode === "replace" || !merchant.trim()) updateMerchant(purchase.merchant, true);
     setCopiedPurchase({ ...purchase });
     setMessage("");
   };
@@ -439,20 +430,6 @@ function PurchaseCreatePageContent({
           <h1>{sharedDraft ? "共有下書き" : "買い物を追加"}</h1>
         </div>
         <div className={styles.headingActions}>
-          {!sharedDraft && onShareDraft && (
-            <button
-              type="button"
-              className="button button-soft"
-              aria-describedby={hasDraftContent ? undefined : "purchase-share-reason"}
-              disabled={sharing || !hasDraftContent}
-              onClick={() => void shareDraft()}
-            >
-              {sharing ? "共有中" : "共有する"}
-            </button>
-          )}
-          {!sharedDraft && onShareDraft && !hasDraftContent && (
-            <small id="purchase-share-reason">内容を入力すると共有できます。</small>
-          )}
           {sharedSync?.status === "saving" && <output>同期中</output>}
         </div>
       </div>
@@ -487,7 +464,7 @@ function PurchaseCreatePageContent({
           </button>
         </section>
       )}
-      <div className={`panel purchase-meta-form ${styles.merchant}`}>
+      <div className={`purchase-meta-form ${styles.merchant}`}>
         <EditPurchaseMerchant
           merchant={merchant}
           recentMerchants={recentMerchants}
@@ -632,7 +609,6 @@ function PurchaseCreatePageContent({
               recentPurchases={recentPurchases}
               currentItemCount={items.length}
               occurredAtError={fieldError?.field === "occurredAt"}
-              summary={<span className={styles.summarySecondary}>{dateSummary}</span>}
               detailsExpanded={showDetails}
               onToggleDetails={() => {
                 setDetailsExpanded(!showDetails);
@@ -651,7 +627,17 @@ function PurchaseCreatePageContent({
               }}
               onCopyPurchase={copyPurchaseItems}
             />
-            <div>
+            <div className={styles.secondaryPurchaseActions}>
+              {!sharedDraft && onShareDraft && hasDraftContent && (
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={sharing}
+                  onClick={() => void shareDraft()}
+                >
+                  {sharing ? "共有中…" : "下書きを共有"}
+                </button>
+              )}
               <PurchaseDuplicateCandidatesDialog
                 householdId={household.id}
                 date={allocationDate}
