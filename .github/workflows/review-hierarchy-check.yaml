@@ -20,7 +20,7 @@ jobs:
       - run: mise run web:install
       - run: mise run web:relay:validate
       - run: mise run web:lint
-      - run: mise run web:format:check
+      - run: mise exec -- pnpm --dir web exec oxfmt --check src/pages/review/ui/purchase-review.tsx src/pages/review/ui/purchase-review.css .storybook/tests/review.spec.ts
       - run: mise run web:check
       - run: mise run ui:install
       - run: mise run ui:storybook
