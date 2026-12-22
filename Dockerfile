@@ -75,7 +75,7 @@ RUN --mount=type=bind,source=Cargo.toml,target=Cargo.toml \
     && mkdir -p /out \
     && cp "${CARGO_TARGET_DIR}/release/horse-api" /out/api
 
-FROM docker.io/arigaio/atlas:1.4.6-distroless@sha256:cf798820ef5a34f0a8d2166a76ce8d6abba676086d39026e9e370c89739e205e AS atlas
+FROM docker.io/arigaio/atlas:1.4.8-distroless@sha256:3771cdd102eb6b32bad475e95ec95fdf0bd3840a1a5a1971232d7a1895d691ec AS atlas
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS rust-runtime
 
