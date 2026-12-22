@@ -267,8 +267,7 @@
   grid-template-columns: minmax(0, 1fr) max-content 16px;
   grid-template-rows: minmax(44px, auto) auto;
   align-items: center;
-  column-gap: clamp(6px, 2vw, 16px);
-  row-gap: 0.125rem;
+  gap: 0.125rem clamp(6px, 2vw, 16px);
   min-block-size: 64px;
   min-inline-size: 0;
   padding: 8px;
