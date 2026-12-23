@@ -80,9 +80,13 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await page.goto(`/households/${id}/settings?tab=catalog`);
   const catalogTab = page.getByRole("tab", { name: "カテゴリ", exact: true });
   await expect(catalogTab).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
-  await page.getByText("カテゴリを追加", { exact: true }).click();
-  const category = page.getByPlaceholder("カテゴリ名", { exact: true });
-  await expect(category).toBeVisible();
+  const addCategory = page.getByRole("button", { name: "カテゴリを追加", exact: true });
+  await addCategory.click();
+  const categoryEditor = page.getByRole("dialog", { name: "カテゴリを追加", exact: true });
+  await categoryEditor.getByRole("textbox", { name: "カテゴリ名" }).fill("未保存のカテゴリ");
+  await categoryEditor.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await expect(categoryEditor).toHaveCount(0);
+  await expect(addCategory).toBeFocused();
 
   const dock = page.getByRole("navigation", { name: "主な画面" });
   await expect(dock.getByRole("link")).toHaveText(["ホーム", "確認", "帳簿", "精算"]);
@@ -128,7 +132,6 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   const membersTab = page.getByRole("tab", { name: "メンバー", exact: true });
   await expect(membersTab).toBeInViewport({ ratio: 1 });
 
-  await category.fill("未保存のカテゴリ");
   await openHouseholdMenu(page, originalName);
   const menu = page.getByRole("menu");
   const add = menu.getByRole("menuitem", { name: "家計簿を追加", exact: true });
@@ -148,12 +151,6 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
   await expect(create).toBeDisabled();
   await expect(dialog.getByText("家計簿名が長すぎます")).toBeVisible();
   await name.fill(`  ${createdName}  `);
-  await create.click();
-  const discard = page.getByRole("alertdialog", { name: /未保存の変更/ });
-  await discard.getByRole("button", { name: "キャンセル" }).click();
-  await expect(create).toBeEnabled();
-  await expect(page).toHaveURL(new RegExp(`/households/${id}/settings`));
-  await expect(category).toHaveValue("未保存のカテゴリ");
 
   const delayed = createSignal();
   const createRequested = createSignal();
@@ -176,7 +173,6 @@ test("家計簿が1冊の状態から2冊目を追加し、保存した名前で
       String(response.request().postDataJSON()?.query).includes("mutation CreateHouseholdMutation"),
   );
   await create.click();
-  await discard.getByRole("button", { name: "作成する" }).click();
   await createRequested.promise;
   await expect(dialog.getByRole("button", { name: "閉じる" })).toBeDisabled();
   await page.keyboard.press("Escape");
