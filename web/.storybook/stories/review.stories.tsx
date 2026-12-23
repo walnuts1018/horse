@@ -20,7 +20,7 @@ import {
   storyViewerId,
   StorySurface,
 } from "./fixtures";
-import { householdGraphql } from "./household-data";
+import { householdGraphql, pageConnection } from "./household-data";
 
 const purchase = (id: string, merchant: string, totalYen: number): Purchase => ({
   id,
@@ -407,6 +407,88 @@ export const Swipeable: Story = {
 };
 
 export const FirstPageOnly: Story = { args: { firstPageOnly: true } };
+
+export const LinkStatementLine: Story = {
+  name: "明細を会計に紐付け",
+  globals: { viewport: { value: "mobile", isRotated: false } },
+  render: () => (
+    <StorySurface>
+      <ReviewPage tabs={<span>明細</span>}>
+        <ObservationReviewQueue household={storyHousehold} onUnsavedChanges={fn()} />
+      </ReviewPage>
+    </StorySurface>
+  ),
+  beforeEach: () => {
+    const documentId = "00000000-0000-0000-0000-000000000085";
+    const sourceReference = "mcp:00000000-0000-0000-0000-000000000086";
+    const observation = {
+      __typename: "UnmatchedObservation",
+      id: "story-unmatched-line",
+      documentId,
+      sourceReference,
+      sourceKind: "BANK",
+      merchant: "駅前書店",
+      occurredAt: "2026-12-12T05:00:00Z",
+      amountYen: 980,
+      orderId: "",
+      transactionId: "",
+      ignored: false,
+    };
+    let linked = false;
+    let failedOnce = false;
+    const observationPage = () => ({
+      unmatchedObservations: pageConnection(linked ? [] : [observation]),
+    });
+    return mockStoryApi({
+      graphql: {
+        ...householdGraphql,
+        UnmatchedObservationsQuery: observationPage,
+        UnmatchedObservationsPaginationQuery: observationPage,
+        PurchaseHistoryQuery: (variables) => {
+          const result = householdGraphql.PurchaseHistoryQuery(variables);
+          const purchases = result.purchases;
+          return {
+            purchases: {
+              ...purchases,
+              edges: purchases.edges.map((edge) => ({
+                ...edge,
+                node: { ...edge.node, merchant: edge.node.merchant.repeat(24) },
+              })),
+              pageInfo: {
+                ...purchases.pageInfo,
+                hasNextPage: purchases.edges.length > 0 && !variables.after,
+              },
+            },
+          };
+        },
+      },
+      http: async (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === `/documents/${documentId}/matches`) {
+          return Response.json({ observations: [{ sourceReference, matches: [] }] });
+        }
+        if (pathname === "/purchases/story-purchase-b/evidence" && request.method === "POST") {
+          const input: unknown = await request.json();
+          if (
+            !isRecord(input) ||
+            !Array.isArray(input.sources) ||
+            input.sources.length !== 1 ||
+            input.sources[0]?.documentId !== documentId ||
+            input.sources[0]?.sourceReference !== sourceReference
+          ) {
+            return new Response(null, { status: 400 });
+          }
+          if (!failedOnce) {
+            failedOnce = true;
+            return new Response(null, { status: 503 });
+          }
+          linked = true;
+          return new Response(null, { status: 204 });
+        }
+      },
+    });
+  },
+};
 
 export const ExcludeStatementLine: Story = {
   name: "明細の除外と照合解除",

@@ -35,28 +35,12 @@ describe("candidateListReducer", () => {
     expect(left.selectedId).toBe("a");
   });
 
-  it("keeps fetched candidates when discarded but clears the selection", () => {
-    const selected = candidateListReducer(
-      {
-        ...emptyCandidateList<{ id: string }>(),
-        items: [node("a")],
-        selectedId: "a",
-        page: { endCursor: "a", hasNextPage: false },
-      },
-      { type: "discard" },
-    );
-
-    expect(selected.items).toEqual([node("a")]);
-    expect(selected.page).toEqual({ endCursor: "a", hasNextPage: false });
-    expect(selected.selectedId).toBe("");
-  });
-
-  it("stores errors and resets the whole list", () => {
+  it("reports an error and stops loading", () => {
     const failed = candidateListReducer(emptyCandidateList<{ id: string }>(), {
       type: "failed",
       message: "network error",
     });
     expect(failed.error).toBe("network error");
-    expect(candidateListReducer(failed, { type: "reset" })).toEqual(emptyCandidateList());
+    expect(failed.loading).toBe(false);
   });
 });

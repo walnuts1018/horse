@@ -5,7 +5,10 @@ export type ObservationMatch = {
   reasons: string[];
 };
 
-export async function readObservationMatches(documentId: string, sourceReference: string) {
+export async function readObservationMatches(
+  documentId: string,
+  sourceReference: string,
+): Promise<ObservationMatch[]> {
   const query = new URLSearchParams({ sourceReference });
   const response = await fetch(
     `/documents/${encodeURIComponent(documentId)}/matches?${query.toString()}`,

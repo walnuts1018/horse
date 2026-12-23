@@ -1,6 +1,9 @@
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link2 } from "lucide-react";
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { fetchQuery, useRelayEnvironment } from "react-relay";
+
+import type { Household, UnmatchedObservation } from "../../../shared/api";
 
 import {
   accountIncomesQuery,
@@ -17,6 +20,7 @@ import {
   type StatementTransferCandidatesQuery$data,
 } from "../../../entities/ledger";
 import {
+  purchaseOccurredAtLabel,
   readLinkablePurchases,
   statementRefundCorrectionsQuery,
   useCorrectPurchaseFromStatementMutation,
@@ -24,12 +28,13 @@ import {
   type StatementRefundCorrectionsQuery,
   type StatementRefundCorrectionsQuery$data,
 } from "../../../entities/purchase";
-import { type Household, type Purchase, type UnmatchedObservation } from "../../../shared/api";
-import { errorMessage } from "../../../shared/lib";
-import { InlineError } from "../../../shared/ui";
-import { readObservationMatches, type ObservationMatch } from "../api/observation/matches";
-import { LatestRequest } from "../model/latest-request";
+import { errorMessage, formatTokyoDate, formatYen } from "../../../shared/lib";
+import { InlineError, useConfirm } from "../../../shared/ui";
+import { readObservationMatches } from "../api/observation/matches";
 import { useObservationCandidateList } from "../model/use-observation-candidate-list";
+import { LedgerEditSurface } from "./ledger-edit-surface";
+
+import styles from "./observation-linker.module.css";
 
 type LinkMode =
   | "purchase_evidence"
@@ -47,8 +52,8 @@ type AccountMovementNode = AccountMovementsQuery$data["accountMovements"]["edges
 type AccountIncomeNode = AccountIncomesQuery$data["accountIncomes"]["edges"][number]["node"];
 
 const LINK_MODE_OPTIONS: ReadonlyArray<{ value: LinkMode; label: string }> = [
-  { value: "purchase_evidence", label: "既存購入へ添付" },
-  { value: "purchase_correction", label: "購入を明細差額で訂正" },
+  { value: "purchase_evidence", label: "会計に添付" },
+  { value: "purchase_correction", label: "会計を明細差額で訂正" },
   { value: "refund_correction", label: "返金訂正へ紐付け" },
   { value: "transfer", label: "送金・返済へ紐付け" },
   { value: "account_movement", label: "口座移動・カード支払へ紐付け" },
@@ -59,36 +64,131 @@ function isLinkMode(value: string): value is LinkMode {
   return LINK_MODE_OPTIONS.some((option) => option.value === value);
 }
 
-export function ObservationLinker({
-  household,
-  observation,
-  onConfirmed,
-  onDirtyChange,
-}: {
+type ObservationLinkerProps = {
   household: Household;
   observation: UnmatchedObservation;
   onConfirmed: () => void;
   onDirtyChange: (id: string, dirty: boolean) => void;
+};
+
+export function ObservationLinker(props: ObservationLinkerProps) {
+  const [editing, setEditing] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button className="text-button" type="button" ref={trigger} onClick={() => setEditing(true)}>
+        <Link2 size={15} aria-hidden />
+        照合・紐付け
+      </button>
+      {editing && (
+        <ObservationLinkDialog
+          {...props}
+          finalFocus={() => trigger.current}
+          onClosed={() => setEditing(false)}
+        />
+      )}
+    </>
+  );
+}
+
+const matchStateLabels: Record<string, string> = {
+  POSSIBLE: "一致候補",
+  DUPLICATE: "重複候補",
+  CONFLICT: "相違あり",
+};
+
+type CandidateOption = { id: string; label: string };
+
+function CandidateSelect({
+  label,
+  placeholder,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  placeholder: string;
+  value: string;
+  options: CandidateOption[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className={styles.field}>
+      <span>{label}</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">{placeholder}</option>
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function ObservationLinkDialog({
+  household,
+  observation,
+  onConfirmed,
+  onDirtyChange,
+  finalFocus,
+  onClosed,
+}: ObservationLinkerProps & {
+  finalFocus: () => HTMLElement | null;
+  onClosed: () => void;
 }) {
   const relayEnvironment = useRelayEnvironment();
+  const askToDiscard = useConfirm();
   const observationId = `${observation.documentId}\u0000${observation.sourceReference}`;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [mode, setMode] = useState<LinkMode>("purchase_evidence");
-  const [purchaseLoading, setPurchaseLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [purchases, setPurchases] = useState<Purchase[]>([]);
-  const [matches, setMatches] = useState<ObservationMatch[]>([]);
   const [purchaseSearch, setPurchaseSearch] = useState("");
   const [purchaseSearchTerm, setPurchaseSearchTerm] = useState("");
-  const [purchaseAfter, setPurchaseAfter] = useState<string | null | undefined>(null);
-  const [purchaseHasNextPage, setPurchaseHasNextPage] = useState(false);
   const [selectedPurchaseId, setSelectedPurchaseId] = useState("");
   const [selectedMatches, setSelectedMatches] = useState<Set<string>>(() => new Set());
   const [correctionReason, setCorrectionReason] = useState("");
-  const [sourceAccountId, setSourceAccountId] = useState(() => household.accounts[0]?.id ?? "");
-  // 購入候補の取得はモード切替で並行するため、最新のリクエストだけを状態へ反映する。
-  const [requests] = useState(() => new LatestRequest());
+  const defaultAccountId = household.accounts.length === 1 ? (household.accounts[0]?.id ?? "") : "";
+  const [sourceAccountId, setSourceAccountId] = useState(defaultAccountId);
+  const [showConfirmHint, setShowConfirmHint] = useState(false);
+  const saving = useRef(false);
+  const confirmingDiscard = useRef(false);
+  const wasLinked = useRef(false);
+  const composing = useRef(false);
+  const confirmHintId = useId();
+  const purchaseMode = mode === "purchase_evidence" || mode === "purchase_correction";
+  const needsAccount =
+    mode === "transfer" || mode === "account_movement" || mode === "account_income";
+  const purchaseQuery = useInfiniteQuery({
+    queryKey: ["statement-link-purchases", household.id, purchaseSearchTerm],
+    queryFn: ({ pageParam }) =>
+      readLinkablePurchases(household.id, purchaseSearchTerm, pageParam, 25),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => (page.hasNextPage ? (page.after ?? undefined) : undefined),
+    enabled: open && purchaseMode,
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+  });
+  const matchQuery = useQuery({
+    queryKey: ["statement-link-matches", observation.documentId, observation.sourceReference],
+    queryFn: () => readObservationMatches(observation.documentId, observation.sourceReference),
+    enabled: open && mode === "purchase_evidence",
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+  });
+  const purchases = [
+    ...new Map(
+      purchaseQuery.data?.pages.flatMap((page) =>
+        page.purchases.map((purchase) => [purchase.id, purchase]),
+      ),
+    ).values(),
+  ];
+  const selectedPurchase = purchases.find((purchase) => purchase.id === selectedPurchaseId);
+  const matches = matchQuery.data ?? [];
 
   const refundCandidates = useObservationCandidateList<RefundCorrectionNode>({
     enabled: open && mode === "refund_correction",
@@ -168,93 +268,53 @@ export function ObservationLinker({
   const { mutate: linkAccountMovement } = useLinkStatementAccountMovementMutation();
   const { mutate: linkAccountIncome } = useLinkStatementAccountIncomeMutation();
 
+  const draft = {
+    purchase: selectedPurchaseId,
+    matches: selectedMatches.size,
+    reason: correctionReason.trim(),
+    refund: refundCandidates.selectedId,
+    transfer: transferCandidates.selectedId,
+    movement: movementCandidates.selectedId,
+    income: incomeCandidates.selectedId,
+    accountChanged: sourceAccountId !== defaultAccountId,
+  };
+  const dirty = Object.values(draft).some(Boolean);
+  const reportDirty = (change: Partial<typeof draft>) =>
+    onDirtyChange(observationId, Object.values({ ...draft, ...change }).some(Boolean));
+
   useEffect(() => () => onDirtyChange(observationId, false), [observationId, onDirtyChange]);
 
-  const discard = () => {
-    requests.invalidate();
-    setPurchaseLoading(false);
-    refundCandidates.discard();
-    transferCandidates.discard();
-    movementCandidates.discard();
-    incomeCandidates.discard();
-    setOpen(false);
-    setSelectedPurchaseId("");
-    setSelectedMatches(new Set());
-    setCorrectionReason("");
-    setError("");
+  const requestClose = async () => {
+    if (saving.current || confirmingDiscard.current) return;
+    if (dirty) {
+      confirmingDiscard.current = true;
+      try {
+        if (
+          !(await askToDiscard({
+            title: "編集中の紐付けを破棄しますか？",
+            confirmLabel: "破棄する",
+            cancelLabel: "編集を続ける",
+            tone: "danger",
+          }))
+        )
+          return;
+      } finally {
+        confirmingDiscard.current = false;
+      }
+    }
     onDirtyChange(observationId, false);
-  };
-
-  const loadPurchaseCandidates = async () => {
-    if (purchases.length > 0 || purchaseLoading) return;
-    const requestId = requests.begin();
-    const isCurrent = () => requests.isCurrent(requestId);
-    setPurchaseLoading(true);
-    setError("");
-    try {
-      const [observationMatches, purchasePage] = await Promise.all([
-        readObservationMatches(observation.documentId, observation.sourceReference),
-        readLinkablePurchases(household.id, ""),
-      ]);
-      if (!isCurrent()) return;
-      setMatches(observationMatches);
-      setPurchases(purchasePage.purchases);
-      setPurchaseSearchTerm("");
-      setPurchaseAfter(purchasePage.after);
-      setPurchaseHasNextPage(purchasePage.hasNextPage);
-    } catch (reason) {
-      if (isCurrent()) setError(errorMessage(reason));
-    } finally {
-      if (isCurrent()) setPurchaseLoading(false);
-    }
-  };
-
-  const showLinker = async () => {
-    if (open) {
-      discard();
-      return;
-    }
-    setOpen(true);
-    if (mode === "purchase_evidence" || mode === "purchase_correction")
-      await loadPurchaseCandidates();
+    setOpen(false);
   };
 
   const changeMode = (nextMode: LinkMode) => {
     setMode(nextMode);
     setError("");
-    if (nextMode === "purchase_evidence" || nextMode === "purchase_correction")
-      void loadPurchaseCandidates();
-  };
-
-  const searchPurchases = async (search: string, after?: string | null) => {
-    setPurchaseLoading(true);
-    setError("");
-    try {
-      const page = await readLinkablePurchases(household.id, search, after);
-      setPurchases((current) => {
-        if (!after) return page.purchases;
-        const existing = new Set(current.map(({ id }) => id));
-        return [...current, ...page.purchases.filter(({ id }) => !existing.has(id))];
-      });
-      setPurchaseAfter(page.after);
-      setPurchaseHasNextPage(page.hasNextPage);
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setPurchaseLoading(false);
-    }
-  };
-
-  const submitPurchaseSearch = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const search = purchaseSearch.trim();
-    setPurchaseSearchTerm(search);
-    setSelectedPurchaseId("");
-    onDirtyChange(observationId, selectedMatches.size > 0);
-    void searchPurchases(search);
+    setShowConfirmHint(false);
   };
 
   const confirm = async () => {
+    if (saving.current || disabledReason) return;
+    saving.current = true;
     setPending(true);
     setError("");
     try {
@@ -323,7 +383,7 @@ export function ObservationLinker({
             sourceAccountId,
           },
         });
-      } else if (mode === "account_income") {
+      } else {
         if (!incomeCandidates.selectedId || !sourceAccountId) return;
         await linkAccountIncome({
           input: {
@@ -336,328 +396,375 @@ export function ObservationLinker({
         });
       }
 
-      discard();
-      onConfirmed();
+      wasLinked.current = true;
+      onDirtyChange(observationId, false);
+      setOpen(false);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
+      saving.current = false;
       setPending(false);
     }
   };
 
-  const activeCandidatePage =
+  const activeCandidates =
     mode === "refund_correction"
-      ? refundCandidates.page
+      ? refundCandidates
       : mode === "transfer"
-        ? transferCandidates.page
+        ? transferCandidates
         : mode === "account_movement"
-          ? movementCandidates.page
-          : mode === "account_income"
-            ? incomeCandidates.page
-            : undefined;
-  const activeCandidateError =
-    mode === "refund_correction"
-      ? refundCandidates.error
-      : mode === "transfer"
-        ? transferCandidates.error
-        : mode === "account_movement"
-          ? movementCandidates.error
-          : mode === "account_income"
-            ? incomeCandidates.error
+          ? movementCandidates
+          : purchaseMode
+            ? undefined
+            : incomeCandidates;
+  const purchaseLoading = purchaseMode && purchaseQuery.isFetching;
+  const candidateLoading = activeCandidates?.loading ?? false;
+  const candidateSelection = purchaseMode ? selectedPurchase : activeCandidates?.selectedId;
+  const disabledReason = pending
+    ? "紐付け中…"
+    : purchaseLoading || candidateLoading
+      ? "候補を読み込み中…"
+      : needsAccount && !sourceAccountId
+        ? household.accounts.length
+          ? "明細の口座を選んでください。"
+          : "紐付けに使える口座がありません。"
+        : !candidateSelection
+          ? "紐付け先を選んでください。"
+          : mode === "purchase_correction" && !correctionReason.trim()
+            ? "訂正理由を入力してください。"
             : "";
-  const candidateLoading =
-    mode === "refund_correction"
-      ? refundCandidates.loading
-      : mode === "transfer"
-        ? transferCandidates.loading
-        : mode === "account_movement"
-          ? movementCandidates.loading
-          : mode === "account_income"
-            ? incomeCandidates.loading
-            : false;
-  const loading = purchaseLoading;
-  const showLoading = loading || (candidateLoading && !activeCandidatePage);
-  const canConfirm = (() => {
-    if (pending || loading || candidateLoading) return false;
-    switch (mode) {
-      case "purchase_evidence":
-        return Boolean(selectedPurchaseId);
-      case "purchase_correction":
-        return Boolean(selectedPurchaseId && correctionReason.trim());
-      case "refund_correction":
-        return Boolean(refundCandidates.selectedId);
-      case "transfer":
-        return Boolean(transferCandidates.selectedId && sourceAccountId);
-      case "account_movement":
-        return Boolean(movementCandidates.selectedId && sourceAccountId);
-      case "account_income":
-        return Boolean(incomeCandidates.selectedId && sourceAccountId);
-    }
-  })();
-  const nextCandidateCursor = activeCandidatePage?.hasNextPage
-    ? activeCandidatePage.endCursor
-    : null;
-  const loadMoreCandidates = () => {
-    if (mode === "refund_correction") refundCandidates.loadMore();
-    else if (mode === "transfer") transferCandidates.loadMore();
-    else if (mode === "account_movement") movementCandidates.loadMore();
-    else if (mode === "account_income") incomeCandidates.loadMore();
-  };
 
   return (
-    <div>
-      <button
-        className="text-button"
-        type="button"
-        disabled={pending}
-        onClick={() => void showLinker()}
-      >
-        <Link2 size={15} />
-        照合・紐付け
-      </button>
-      {open && (
-        <div className="panel">
-          <label className="select-filter">
-            <span>照合方法</span>
-            <select
-              value={mode}
-              disabled={pending || loading || candidateLoading}
-              onChange={(event) => {
-                if (isLinkMode(event.target.value)) changeMode(event.target.value);
+    <LedgerEditSurface
+      title="明細を紐付け"
+      open={open}
+      busy={pending}
+      dirty={dirty}
+      finalFocus={finalFocus}
+      requestClose={requestClose}
+      onClosed={() => {
+        onClosed();
+        if (wasLinked.current) onConfirmed();
+      }}
+    >
+      <div className={styles.summary}>
+        <div>
+          <strong>{observation.merchant || "店名なし"}</strong>
+          {observation.occurredAt && (
+            <time dateTime={observation.occurredAt}>{formatTokyoDate(observation.occurredAt)}</time>
+          )}
+        </div>
+        <b>{formatYen(observation.amountYen)}</b>
+      </div>
+      <fieldset className={styles.fields} disabled={pending} aria-label="紐付け内容">
+        <label className={styles.field}>
+          <span>照合方法</span>
+          <select
+            value={mode}
+            onChange={(event) => {
+              if (isLinkMode(event.target.value)) changeMode(event.target.value);
+            }}
+          >
+            {LINK_MODE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {purchaseMode && (
+          <>
+            <form
+              className={styles.search}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (composing.current || saving.current) return;
+                const search = purchaseSearch.trim();
+                setError("");
+                if (search !== purchaseSearchTerm) {
+                  setPurchaseSearchTerm(search);
+                  setSelectedPurchaseId("");
+                  reportDirty({ purchase: "" });
+                } else if (purchaseQuery.isError) {
+                  void purchaseQuery.refetch();
+                }
               }}
             >
-              {LINK_MODE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {showLoading ? (
-            <output>読み込み中</output>
-          ) : (
-            <>
-              {mode === "purchase_evidence" && matches.length > 0 && (
-                <fieldset>
-                  <legend>一致候補</legend>
-                  {matches.map((candidate) => {
+              <label className={styles.field}>
+                <span>会計を検索</span>
+                <input
+                  type="search"
+                  value={purchaseSearch}
+                  onChange={(event) => setPurchaseSearch(event.target.value)}
+                  onCompositionStart={() => {
+                    composing.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    composing.current = false;
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      (event.nativeEvent.isComposing || composing.current)
+                    )
+                      event.preventDefault();
+                  }}
+                  placeholder="店名または品目名"
+                />
+              </label>
+              <button className="button button-soft" type="submit">
+                検索
+              </button>
+            </form>
+            <CandidateSelect
+              label="紐付け先の会計"
+              placeholder="会計を選択"
+              value={selectedPurchaseId}
+              options={purchases.map((purchase) => ({
+                id: purchase.id,
+                label: [
+                  purchaseOccurredAtLabel(purchase.occurredAt, purchase.datePrecision),
+                  purchase.merchant || purchase.items[0]?.name || "店名なし",
+                  formatYen(purchase.totalYen),
+                ].join(" · "),
+              }))}
+              onChange={(purchase) => {
+                setSelectedPurchaseId(purchase);
+                reportDirty({ purchase });
+              }}
+            />
+            {purchaseQuery.isFetching && <output>会計を読み込み中…</output>}
+            {!purchaseQuery.isFetching && !purchaseQuery.isError && purchases.length === 0 && (
+              <p className={styles.hint}>該当する会計はありません。</p>
+            )}
+            {purchaseQuery.isError && <InlineError message={errorMessage(purchaseQuery.error)} />}
+            {purchaseQuery.hasNextPage && (
+              <button
+                className={`text-button ${styles.more}`}
+                type="button"
+                disabled={purchaseQuery.isFetching}
+                onClick={() => void purchaseQuery.fetchNextPage()}
+              >
+                {purchaseQuery.isFetchNextPageError ? "再試行" : "会計をさらに表示"}
+              </button>
+            )}
+            {purchaseQuery.isError && !purchaseQuery.data && (
+              <button
+                className={`text-button ${styles.more}`}
+                type="button"
+                onClick={() => void purchaseQuery.refetch()}
+              >
+                再試行
+              </button>
+            )}
+            {mode === "purchase_correction" && (
+              <label className={styles.field}>
+                <span>訂正理由</span>
+                <input
+                  type="text"
+                  value={correctionReason}
+                  onChange={(event) => {
+                    setCorrectionReason(event.target.value);
+                    reportDirty({ reason: event.target.value.trim() });
+                  }}
+                  placeholder="例: カード明細との差額"
+                />
+              </label>
+            )}
+            {mode === "purchase_evidence" && matches.length > 0 && (
+              <details className={styles.matches}>
+                <summary>
+                  添付候補 {matches.length}件
+                  {selectedMatches.size > 0 && `(${selectedMatches.size}件選択)`}
+                </summary>
+                <fieldset className={styles.matchChoices} aria-label="一緒に添付する明細">
+                  {matches.map((candidate, index) => {
                     const key = `${candidate.documentId}\u0000${candidate.sourceReference}`;
                     return (
-                      <label key={key}>
-                        <input
-                          type="checkbox"
-                          checked={selectedMatches.has(key)}
-                          onChange={(event) => {
-                            const next = new Set(selectedMatches);
-                            if (event.target.checked) next.add(key);
-                            else next.delete(key);
-                            setSelectedMatches(next);
-                            onDirtyChange(
-                              observationId,
-                              pending || selectedPurchaseId !== "" || next.size > 0,
-                            );
-                          }}
-                        />
-                        {candidate.sourceReference || candidate.documentId} · {candidate.state}
-                        {candidate.reasons.length ? ` · ${candidate.reasons.join("、")}` : ""}
-                      </label>
+                      <div key={key} className={styles.match}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={selectedMatches.has(key)}
+                            onChange={(event) => {
+                              const next = new Set(selectedMatches);
+                              if (event.target.checked) next.add(key);
+                              else next.delete(key);
+                              setSelectedMatches(next);
+                              reportDirty({ matches: next.size });
+                            }}
+                          />
+                          <span>
+                            候補{index + 1} · {matchStateLabels[candidate.state] ?? "要確認"}
+                            {candidate.reasons.length > 0 && (
+                              <small>{candidate.reasons.join("、")}</small>
+                            )}
+                          </span>
+                        </label>
+                        <a
+                          className="text-button"
+                          href={`/documents/${encodeURIComponent(candidate.documentId)}/content`}
+                          aria-label={`候補${index + 1}の添付を別タブで開く`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          添付を開く
+                        </a>
+                      </div>
                     );
                   })}
                 </fieldset>
-              )}
-              {(mode === "purchase_evidence" || mode === "purchase_correction") && (
-                <>
-                  <form className="ledger-filters" onSubmit={submitPurchaseSearch}>
-                    <label className="select-filter">
-                      <span>購入を検索</span>
-                      <input
-                        type="search"
-                        value={purchaseSearch}
-                        onChange={(event) => setPurchaseSearch(event.target.value)}
-                        placeholder="店舗名または品目名"
-                      />
-                    </label>
-                    <button className="button button-soft" type="submit" disabled={purchaseLoading}>
-                      検索
-                    </button>
-                  </form>
-                  <label className="select-filter">
-                    <span>対象購入</span>
-                    <select
-                      value={selectedPurchaseId}
-                      onChange={(event) => {
-                        const purchaseId = event.target.value;
-                        setSelectedPurchaseId(purchaseId);
-                        onDirtyChange(
-                          observationId,
-                          pending || purchaseId !== "" || selectedMatches.size > 0,
-                        );
-                      }}
-                    >
-                      <option value="">購入を選択</option>
-                      {purchases.map((purchase) => (
-                        <option key={purchase.id} value={purchase.id}>
-                          {purchase.occurredAt.slice(0, 10)} · {purchase.merchant} ·{" "}
-                          {purchase.totalYen}円
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {purchaseHasNextPage && (
-                    <button
-                      className="button button-soft"
-                      type="button"
-                      disabled={purchaseLoading || !purchaseAfter}
-                      onClick={() => void searchPurchases(purchaseSearchTerm, purchaseAfter)}
-                    >
-                      {purchaseLoading ? "読み込み中" : "購入候補をさらに読み込む"}
-                    </button>
-                  )}
-                  {mode === "purchase_correction" && (
-                    <label className="select-filter">
-                      <span>訂正理由</span>
-                      <input
-                        type="text"
-                        value={correctionReason}
-                        onChange={(event) => {
-                          setCorrectionReason(event.target.value);
-                          onDirtyChange(
-                            observationId,
-                            pending ||
-                              Boolean(selectedPurchaseId) ||
-                              event.target.value.trim() !== "",
-                          );
-                        }}
-                        placeholder="例: カード明細との差額調整"
-                      />
-                    </label>
-                  )}
-                </>
-              )}
-              {mode === "refund_correction" && (
-                <label className="select-filter">
-                  <span>返金訂正候補</span>
-                  <select
-                    value={refundCandidates.selectedId}
-                    onChange={(event) => {
-                      refundCandidates.select(event.target.value);
-                      onDirtyChange(observationId, Boolean(event.target.value));
-                    }}
-                  >
-                    <option value="">返金訂正を選択</option>
-                    {refundCandidates.items.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.occurredAt.slice(0, 10)} · {item.merchant} · {item.amountYen}円
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {(mode === "transfer" ||
-                mode === "account_movement" ||
-                mode === "account_income") && (
-                <label className="select-filter">
-                  <span>明細の口座</span>
-                  <select
-                    value={sourceAccountId}
-                    onChange={(event) => setSourceAccountId(event.target.value)}
-                  >
-                    <option value="">口座を選択</option>
-                    {household.accounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {mode === "transfer" && (
-                <label className="select-filter">
-                  <span>送金・返済候補</span>
-                  <select
-                    value={transferCandidates.selectedId}
-                    onChange={(event) => {
-                      transferCandidates.select(event.target.value);
-                      onDirtyChange(observationId, Boolean(event.target.value));
-                    }}
-                  >
-                    <option value="">送金・返済を選択</option>
-                    {transferCandidates.items.map((entry) => (
-                      <option key={entry.id} value={entry.id}>
-                        {entry.occurredAt.slice(0, 10)} · {entry.description} · {entry.amountYen}円
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {mode === "account_movement" && (
-                <label className="select-filter">
-                  <span>口座移動・カード支払候補</span>
-                  <select
-                    value={movementCandidates.selectedId}
-                    onChange={(event) => {
-                      movementCandidates.select(event.target.value);
-                      onDirtyChange(observationId, Boolean(event.target.value));
-                    }}
-                  >
-                    <option value="">口座移動を選択</option>
-                    {movementCandidates.items.map((movement) => (
-                      <option key={movement.id} value={movement.id}>
-                        {movement.occurredAt.slice(0, 10)} · {movement.description || movement.kind}{" "}
-                        · {movement.amountYen}円
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {mode === "account_income" && (
-                <label className="select-filter">
-                  <span>外部入金候補</span>
-                  <select
-                    value={incomeCandidates.selectedId}
-                    onChange={(event) => {
-                      incomeCandidates.select(event.target.value);
-                      onDirtyChange(observationId, Boolean(event.target.value));
-                    }}
-                  >
-                    <option value="">外部入金を選択</option>
-                    {incomeCandidates.items.map((income) => (
-                      <option key={income.id} value={income.id}>
-                        {income.occurredAt.slice(0, 10)} · {income.description || "入金"} ·{" "}
-                        {income.amountYen}円
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {nextCandidateCursor && (
-                <button
-                  className="button button-soft"
-                  type="button"
-                  disabled={pending || candidateLoading}
-                  onClick={loadMoreCandidates}
-                >
-                  {candidateLoading ? "読み込み中" : "紐付け候補をさらに読み込む"}
-                </button>
-              )}
-              <button
-                className="button button-primary"
-                type="button"
-                disabled={!canConfirm}
-                onClick={() => void confirm()}
-              >
-                {pending ? "処理中" : "確定して紐付け"}
-              </button>
-              <button className="text-button" type="button" disabled={pending} onClick={discard}>
-                閉じる
-              </button>
-            </>
+              </details>
+            )}
+            {mode === "purchase_evidence" && matchQuery.isError && (
+              <InlineError message="一緒に添付する明細の候補を取得できませんでした。" />
+            )}
+          </>
+        )}
+        {needsAccount && (
+          <CandidateSelect
+            label="明細の口座"
+            placeholder="口座を選択"
+            value={sourceAccountId}
+            options={household.accounts.map(({ id, name }) => ({ id, label: name }))}
+            onChange={(accountId) => {
+              setSourceAccountId(accountId);
+              reportDirty({ accountChanged: accountId !== defaultAccountId });
+            }}
+          />
+        )}
+        {mode === "refund_correction" && (
+          <CandidateSelect
+            label="返金訂正"
+            placeholder="返金訂正を選択"
+            value={refundCandidates.selectedId}
+            options={refundCandidates.items.map((item) => ({
+              id: item.id,
+              label: [
+                formatTokyoDate(item.occurredAt),
+                item.merchant,
+                formatYen(item.amountYen),
+              ].join(" · "),
+            }))}
+            onChange={(id) => {
+              refundCandidates.select(id);
+              reportDirty({ refund: id });
+            }}
+          />
+        )}
+        {mode === "transfer" && (
+          <CandidateSelect
+            label="送金・返済"
+            placeholder="送金・返済を選択"
+            value={transferCandidates.selectedId}
+            options={transferCandidates.items.map((entry) => ({
+              id: entry.id,
+              label: [
+                formatTokyoDate(entry.occurredAt),
+                entry.description,
+                formatYen(entry.amountYen),
+              ].join(" · "),
+            }))}
+            onChange={(id) => {
+              transferCandidates.select(id);
+              reportDirty({ transfer: id });
+            }}
+          />
+        )}
+        {mode === "account_movement" && (
+          <CandidateSelect
+            label="口座移動・カード支払い"
+            placeholder="口座移動を選択"
+            value={movementCandidates.selectedId}
+            options={movementCandidates.items.map((movement) => ({
+              id: movement.id,
+              label: [
+                formatTokyoDate(movement.occurredAt),
+                movement.description || "口座移動",
+                formatYen(movement.amountYen),
+              ].join(" · "),
+            }))}
+            onChange={(id) => {
+              movementCandidates.select(id);
+              reportDirty({ movement: id });
+            }}
+          />
+        )}
+        {mode === "account_income" && (
+          <CandidateSelect
+            label="外部入金"
+            placeholder="外部入金を選択"
+            value={incomeCandidates.selectedId}
+            options={incomeCandidates.items.map((income) => ({
+              id: income.id,
+              label: [
+                formatTokyoDate(income.occurredAt),
+                income.description || "入金",
+                formatYen(income.amountYen),
+              ].join(" · "),
+            }))}
+            onChange={(id) => {
+              incomeCandidates.select(id);
+              reportDirty({ income: id });
+            }}
+          />
+        )}
+        {candidateLoading && <output>候補を読み込み中…</output>}
+        {activeCandidates?.error && (
+          <>
+            <InlineError message={activeCandidates.error} />
+            <button
+              className={`text-button ${styles.more}`}
+              type="button"
+              onClick={activeCandidates.retry}
+            >
+              再試行
+            </button>
+          </>
+        )}
+        {!activeCandidates?.error &&
+          activeCandidates?.page?.hasNextPage &&
+          activeCandidates.page.endCursor && (
+            <button
+              className={`text-button ${styles.more}`}
+              type="button"
+              disabled={candidateLoading}
+              onClick={activeCandidates.loadMore}
+            >
+              候補をさらに表示
+            </button>
           )}
-          {(error || activeCandidateError) && (
-            <InlineError message={error || activeCandidateError} />
-          )}
-        </div>
-      )}
-    </div>
+        {activeCandidates &&
+          !candidateLoading &&
+          !activeCandidates.error &&
+          !activeCandidates.page?.hasNextPage &&
+          activeCandidates.items.length === 0 && <p className={styles.hint}>候補はありません。</p>}
+      </fieldset>
+      {error && <InlineError message={error} />}
+      <div className={styles.actions}>
+        {disabledReason && (
+          <span
+            className={showConfirmHint ? styles.hint : "sr-only"}
+            id={confirmHintId}
+            aria-live="polite"
+          >
+            {disabledReason}
+          </span>
+        )}
+        <button
+          className="button button-primary"
+          type="button"
+          disabled={pending}
+          aria-disabled={Boolean(disabledReason)}
+          aria-describedby={disabledReason ? confirmHintId : undefined}
+          onClick={() => {
+            if (disabledReason) setShowConfirmHint(true);
+            else void confirm();
+          }}
+        >
+          {pending ? "紐付け中…" : "紐付ける"}
+        </button>
+      </div>
+    </LedgerEditSurface>
   );
 }

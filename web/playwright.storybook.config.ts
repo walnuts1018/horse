@@ -22,6 +22,7 @@ export default defineConfig({
         "**/home-layout.spec.ts",
         "**/settings-categories.spec.ts",
         "**/ledger-layout.spec.ts",
+        "**/observation-linker.spec.ts",
       ],
       use: { viewport: { width: 1280, height: 900 } },
     },

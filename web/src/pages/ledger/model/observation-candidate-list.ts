@@ -13,9 +13,7 @@ export type CandidateListAction<T> =
   | { type: "loaded"; items: T[]; page: CandidatePageInfo; append: boolean }
   | { type: "failed"; message: string }
   | { type: "deactivate" }
-  | { type: "select"; id: string }
-  | { type: "discard" }
-  | { type: "reset" };
+  | { type: "select"; id: string };
 
 export const emptyCandidateList = <T>(): CandidateListState<T> => ({
   items: [],
@@ -45,10 +43,5 @@ export function candidateListReducer<T extends { id: string }>(
       return state.loading || state.error ? { ...state, loading: false, error: "" } : state;
     case "select":
       return { ...state, selectedId: action.id };
-    case "discard":
-      // 閉じただけでは取得済みの候補を捨てず、開き直したときに再取得せず使えるようにする。
-      return { ...state, selectedId: "", loading: false, error: "" };
-    case "reset":
-      return emptyCandidateList<T>();
   }
 }

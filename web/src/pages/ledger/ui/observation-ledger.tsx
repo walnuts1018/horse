@@ -1,5 +1,5 @@
 import { BookOpen, ExternalLink } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { Household, UnmatchedObservation } from "../../../shared/api";
 import type { useUnmatchedObservations } from "../api/observation/use-unmatched-observations";
@@ -25,11 +25,12 @@ export function ObservationLedger({
   onUnsavedChanges: (unsaved: boolean) => void;
 }) {
   const [notice, setNotice] = useState("");
+  const list = useRef<HTMLElement>(null);
   const [ignoreTarget, setIgnoreTarget] = useState<UnmatchedObservation | null>(null);
   const reportObservationDirty = useObservationDirtyState(onUnsavedChanges);
 
   return (
-    <section className="panel ledger-list">
+    <section className="panel ledger-list" aria-label="明細一覧" ref={list} tabIndex={-1}>
       {notice && <output aria-live="polite">{notice}</output>}
       {unmatched.loading && unmatched.observations.length === 0 ? (
         <div className="skeleton-list">
@@ -72,8 +73,7 @@ export function ObservationLedger({
                     </time>
                   )}
                   <span>
-                    {observationSourceLabels[observation.sourceKind]} ·{" "}
-                    {observation.sourceReference}
+                    {observationSourceLabels[observation.sourceKind]}
                     {observation.orderId ? ` · 注文 ${observation.orderId}` : ""}
                     {observation.transactionId ? ` · 取引 ${observation.transactionId}` : ""}
                   </span>
@@ -110,7 +110,11 @@ export function ObservationLedger({
                     <ObservationLinker
                       household={household}
                       observation={observation}
-                      onConfirmed={unmatched.refresh}
+                      onConfirmed={() => {
+                        setNotice("明細を紐付けました。");
+                        list.current?.focus();
+                        unmatched.refresh();
+                      }}
                       onDirtyChange={reportObservationDirty}
                     />
                     <button

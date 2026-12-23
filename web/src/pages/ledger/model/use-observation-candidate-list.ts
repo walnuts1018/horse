@@ -53,9 +53,9 @@ export function useObservationCandidateList<T extends { id: string }>({
       dispatch({ type: "deactivate" });
       return;
     }
-    if (state.page || state.error) return;
+    if (state.page || state.error || state.loading) return;
     void load();
-  }, [enabled, load, requests, state.error, state.page]);
+  }, [enabled, load, requests, state.error, state.loading, state.page]);
 
   return {
     ...state,
@@ -63,9 +63,6 @@ export function useObservationCandidateList<T extends { id: string }>({
     loadMore: () => {
       if (state.page?.endCursor) void load(state.page.endCursor);
     },
-    discard: () => {
-      requests.invalidate();
-      dispatch({ type: "discard" });
-    },
+    retry: () => void load(state.page?.endCursor ?? undefined),
   };
 }
