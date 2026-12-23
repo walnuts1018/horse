@@ -525,6 +525,7 @@
 
 .analysis-controls {
   display: flex;
+  min-inline-size: 0;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;

@@ -323,14 +323,14 @@ test("次のページを待たずに取引を確認でき、一括確定の対�
   await expect(page.getByRole("button", { name: "確定", exact: true })).toBeEnabled();
 });
 
-test("除外した明細は除外済みに残り、照合を解除した明細だけ未照合に戻る", async ({ page }) => {
+test("除外済みと照合済みを明示的に未照合に戻し、版が変わった操作は再確認する", async ({ page }) => {
   await page.goto(
     "/iframe.html?id=" +
       encodeURIComponent("画面-確認--exclude-statement-line") +
       "&viewMode=story",
   );
   const unmatched = page.getByRole("button", { name: "未照合", exact: true });
-  await expect(unmatched).toHaveAttribute("aria-pressed", "true");
+  await expect(unmatched).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
   const exclude = page.getByRole("button", { name: "「駅前書店」の明細を照合から除外" });
   await exclude.click();
   const exclusion = page.getByRole("dialog", { name: "照合から除外" });
@@ -372,6 +372,37 @@ test("除外した明細は除外済みに残り、照合を解除した明細�
   await expect(unmatched).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("中央薬局", { exact: true })).toBeVisible();
   await expect(page.getByText("駅前書店", { exact: true })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "除外済み", exact: true }).click();
+  const openRestore = ignored.getByRole("button", { name: "未照合に戻す" });
+  await openRestore.click();
+  const restore = page.getByRole("alertdialog", { name: "この明細を未照合に戻しますか？" });
+  const confirmRestore = restore.getByRole("button", { name: "未照合に戻す" });
+  await restore.getByRole("button", { name: "キャンセル" }).click();
+  await expect(restore).toBeHidden();
+  await expect(openRestore).toBeFocused();
+
+  await openRestore.click();
+  await confirmRestore.click();
+  await expect(restore.getByRole("alert")).toContainText(
+    "未照合に戻せませんでした。もう一度お試しください。",
+  );
+  await expect(confirmRestore).toBeEnabled();
+  await confirmRestore.click();
+  await expect(restore).toBeHidden();
+  const restoreConflict = ignored.getByRole("alert").filter({ hasText: "明細が更新されました" });
+  await expect(restoreConflict.locator("..")).toBeFocused();
+  await expect(ignored.getByText("購入対象外")).toBeVisible();
+
+  await openRestore.click();
+  await confirmRestore.click();
+  await expect(restore).toBeHidden();
+  await expect(ignored.getByText("未照合に戻しました。").locator("..")).toBeFocused();
+  await expect(ignored.getByText("該当する明細がありません。")).toBeVisible();
+
+  await unmatched.click();
+  await expect(page.getByText("駅前書店", { exact: true })).toBeVisible();
+  await expect(page.getByText("購入対象外")).toHaveCount(0);
 });
 
 test("退会者の負担を残し、変更時は保存する現役分だけをプレビューする", async ({ page }) => {

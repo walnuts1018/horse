@@ -491,7 +491,7 @@ export const LinkStatementLine: Story = {
 };
 
 export const ExcludeStatementLine: Story = {
-  name: "明細の除外と照合解除",
+  name: "明細の除外・復元と照合解除",
   globals: { viewport: { value: "mobile", isRotated: false } },
   render: () => (
     <StorySurface>
@@ -518,6 +518,8 @@ export const ExcludeStatementLine: Story = {
     const purchaseId = "00000000-0000-0000-0000-000000000084";
     let linkedVersion = `${linkedId}:${purchaseId}`;
     let updatedBeforeUnlink = false;
+    let excludedVersion = version;
+    let restoreAttempts = 0;
     const linkedMerchant = "中央薬局";
     const observation = () => {
       const entries = [
@@ -570,6 +572,7 @@ export const ExcludeStatementLine: Story = {
               ? [
                   {
                     ...stored,
+                    version: excludedVersion,
                     linked_entity_id: null,
                     linked_entity_kind: null,
                     linked_purchase_merchant: null,
@@ -619,6 +622,26 @@ export const ExcludeStatementLine: Story = {
             return Response.json({ observation_id: linkedId, state: "unmatched" });
           });
         }
+        if (pathname === endpoint + "/restore" && request.method === "POST") {
+          return request.json().then((input: unknown) => {
+            if (
+              !isRecord(input) ||
+              !ignored ||
+              input.observation_id !== id ||
+              input.expected_version !== excludedVersion
+            ) {
+              return new Response(null, { status: 409 });
+            }
+            restoreAttempts += 1;
+            if (restoreAttempts === 1) return new Response(null, { status: 503 });
+            if (restoreAttempts === 2) {
+              excludedVersion = id + ":" + linkedId;
+              return new Response(null, { status: 409 });
+            }
+            ignored = false;
+            return Response.json({ ...stored, state: "unmatched", ignore_reason: null });
+          });
+        }
         if (pathname !== endpoint + "/ignore" || request.method !== "POST") return undefined;
         return request.json().then((input: unknown) => {
           if (!isRecord(input) || ignored) return new Response(null, { status: 409 });
@@ -636,7 +659,8 @@ export const ExcludeStatementLine: Story = {
             input.reason === "購入対象外"
           ) {
             ignored = true;
-            return Response.json(stored);
+            excludedVersion = id + ":" + purchaseId;
+            return Response.json({ ...stored, version: excludedVersion });
           }
           return new Response(null, { status: 400 });
         });

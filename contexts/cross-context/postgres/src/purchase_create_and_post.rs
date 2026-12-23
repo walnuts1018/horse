@@ -100,7 +100,8 @@ fn classify_create_and_post_failure(
             | CreatePurchasePersistenceError::ReferenceNotFound(_) => WorkflowFailure::NotFound,
             CreatePurchasePersistenceError::AccountingPeriodClosed
             | CreatePurchasePersistenceError::IdempotencyConflict
-            | CreatePurchasePersistenceError::AllocationRuleMismatch => WorkflowFailure::Conflict,
+            | CreatePurchasePersistenceError::AllocationRuleMismatch
+            | CreatePurchasePersistenceError::SourceExcluded => WorkflowFailure::Conflict,
             CreatePurchasePersistenceError::InvalidUuid(_)
             | CreatePurchasePersistenceError::InvalidOccurredAt
             | CreatePurchasePersistenceError::InvalidIdempotencyKey

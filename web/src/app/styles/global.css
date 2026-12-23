@@ -88,7 +88,7 @@ body {
   color: var(--ink);
   font-size: 15px;
   line-height: 1.55;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   -webkit-tap-highlight-color: rgb(29 53 87 / 0.12);
 }
 
@@ -98,6 +98,17 @@ select,
 textarea {
   font: inherit;
   touch-action: manipulation;
+}
+
+/* フォーム部品の固有幅が親の割り当て幅を超えると、長い選択肢や入力欄でページ全体が広がるため、親の幅を上限にします。 */
+:where(input, select, textarea) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+:where(fieldset, label) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 button,
@@ -536,6 +547,7 @@ a {
 
 .dialog-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 
@@ -1108,6 +1120,7 @@ a {
 /* Forms & Feedback */
 .field-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -1405,12 +1418,14 @@ a {
     --topbar-gutter: 12px;
 
     display: grid;
-    grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr);
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
     gap: 6px;
   }
 
   .topbar .crumb {
     grid-area: 1 / 2;
+    justify-self: center;
+    max-inline-size: 100%;
   }
 
   .topbar-desktop-context {
@@ -1418,7 +1433,10 @@ a {
   }
 
   .topbar-mobile-context {
-    display: block;
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 
   .topbar-purchase-title {
@@ -1472,7 +1490,7 @@ a {
 
   .dialog-actions {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
@@ -1490,7 +1508,7 @@ a {
     font-size: 22px;
   }
 
-  .app-shell
+  :is(.app-shell, .dialog-popup, .floating-positioner)
     input:not(
       [type="checkbox"],
       [type="radio"],
@@ -1503,8 +1521,7 @@ a {
       [type="reset"],
       [type="image"]
     ),
-  .app-shell textarea,
-  .app-shell select {
+  :is(.app-shell, .dialog-popup, .floating-positioner) :is(textarea, select) {
     font-size: var(--mobile-font-input);
     min-height: 44px;
   }

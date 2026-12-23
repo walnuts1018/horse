@@ -57,7 +57,7 @@ export function ObservationReviewQueue({
           key={view}
           householdId={household.id}
           view={view}
-          onUnlinked={() => setChanged(true)}
+          onReturnedToUnmatched={() => setChanged(true)}
         />
       )}
     </>

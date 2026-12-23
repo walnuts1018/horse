@@ -94,6 +94,50 @@ pub(super) async fn unlink(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RestoreRequest {
+    observation_id: Uuid,
+    expected_version: String,
+}
+
+pub(super) async fn restore(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    SessionPrincipal(principal): SessionPrincipal,
+    Json(request): Json<RestoreRequest>,
+) -> Response {
+    let Some(household_id) = decode_relay_uuid(&id, "Household") else {
+        return with_no_store(StatusCode::NOT_FOUND.into_response());
+    };
+    restore_web(
+        &state.pool,
+        Principal {
+            household_id,
+            member_id: principal.member_id,
+            subject: &principal.subject,
+        },
+        request,
+    )
+    .await
+}
+
+pub(super) async fn restore_web(
+    pool: &horse_postgres_common::PgPool,
+    principal: Principal<'_>,
+    request: RestoreRequest,
+) -> Response {
+    let Ok(change) = observation_change(
+        request.observation_id,
+        request.expected_version,
+        None,
+        Action::Restore,
+    ) else {
+        return with_no_store(StatusCode::BAD_REQUEST.into_response());
+    };
+    respond(storage::change_observation(pool, principal, change).await)
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum IgnoreRequest {
     Preview {

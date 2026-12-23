@@ -20,6 +20,7 @@ export default defineConfig({
       testMatch: [
         "**/spending-analysis-layout.spec.ts",
         "**/home-layout.spec.ts",
+        "**/form-layout.spec.ts",
         "**/settings-categories.spec.ts",
         "**/ledger-layout.spec.ts",
         "**/observation-linker.spec.ts",

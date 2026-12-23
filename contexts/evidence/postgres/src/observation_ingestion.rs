@@ -226,7 +226,8 @@ pub async fn attach_purchase_evidence(
     let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
     conn.transaction::<_, Error, _>(async move |conn| {
         authorize(conn, &principal).await?;
-        let revision = lock_purchase(conn, principal.household_id, purchase_id).await?;
+        let revision =
+            lock_purchase_for_evidence_link(conn, principal.household_id, purchase_id).await?;
         require_document(conn, principal.household_id, document_id).await?;
 
         let existing = sql_query(
@@ -478,10 +479,21 @@ impl Observation {
         format!("{confirmation}:{action}")
     }
 
+    fn is_ignored(&self) -> bool {
+        self.confirmation_id.is_none() && self.ignore_reason.is_some()
+    }
+
+    fn require_not_ignored(&self) -> Result<(), Error> {
+        if self.is_ignored() {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
     fn value(&self) -> Value {
         let state = if self.confirmation_id.is_some() {
             "linked"
-        } else if self.ignore_reason.is_some() {
+        } else if self.is_ignored() {
             "ignored"
         } else {
             "unmatched"
@@ -550,6 +562,30 @@ async fn observation(
         .map_err(Into::into)
 }
 
+async fn lock_observation(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    id: Uuid,
+) -> Result<Observation, Error> {
+    sql_query("SELECT id FROM source_observations WHERE household_id = $1 AND id = $2 FOR UPDATE")
+        .bind::<SqlUuid, _>(household_id)
+        .bind::<SqlUuid, _>(id)
+        .get_result::<IdRow>(conn)
+        .await?;
+    // ロック待ちの間に別の操作が明細の状態を変えることがあるため、ロック取得後のクエリで最新状態を読む。
+    observation(conn, household_id, id).await
+}
+
+pub async fn lock_observation_for_confirmation(
+    conn: &mut AsyncPgConnection,
+    household_id: Uuid,
+    id: Uuid,
+) -> Result<(), Error> {
+    lock_observation(conn, household_id, id)
+        .await?
+        .require_not_ignored()
+}
+
 pub struct UnmatchedSource {
     pub document_id: Uuid,
     pub source_reference: String,
@@ -559,10 +595,8 @@ fn require_unmatched_version(
     row: Observation,
     expected_version: &str,
 ) -> Result<UnmatchedSource, Error> {
-    if row.version() != expected_version
-        || row.confirmation_id.is_some()
-        || row.ignore_reason.is_some()
-    {
+    row.require_not_ignored()?;
+    if row.version() != expected_version || row.confirmation_id.is_some() {
         return Err(Error::Conflict);
     }
     Ok(UnmatchedSource {
@@ -606,12 +640,10 @@ pub async fn lock_reconciliation_source(
     .bind::<SqlUuid, _>(id)
     .get_result::<IdRow>(conn)
     .await?;
-    sql_query("SELECT id FROM source_observations WHERE household_id = $1 AND id = $2 FOR UPDATE")
-        .bind::<SqlUuid, _>(household)
-        .bind::<SqlUuid, _>(id)
-        .get_result::<IdRow>(conn)
-        .await?;
-    require_unmatched_version(observation(conn, household, id).await?, expected_version)
+    require_unmatched_version(
+        lock_observation(conn, household, id).await?,
+        expected_version,
+    )
 }
 
 pub async fn preview_ignore(
@@ -631,7 +663,7 @@ pub async fn preview_ignore(
         .bind::<Text, _>(source_reference)
         .get_result::<Observation>(conn)
         .await?;
-        if row.confirmation_id.is_some() || row.ignore_reason.is_some() {
+        if row.confirmation_id.is_some() || row.is_ignored() {
             return Err(Error::Conflict);
         }
         Ok(json!({
@@ -643,22 +675,6 @@ pub async fn preview_ignore(
             "occurred_on": row.occurred_on,
         }))
     })
-    .await
-}
-
-pub async fn list_unmatched(
-    pool: &PgPool,
-    principal: Principal<'_>,
-    after: Option<Uuid>,
-    limit: i64,
-) -> Result<Value, Error> {
-    list_by_state(
-        pool,
-        principal,
-        ObservationListState::Unmatched,
-        after,
-        limit,
-    )
     .await
 }
 
@@ -712,6 +728,7 @@ pub enum Action {
     Unlink(Uuid),
     UnlinkTransfer(Uuid),
     Ignore(String),
+    Restore,
 }
 
 pub struct ObservationChange {
@@ -744,10 +761,13 @@ pub async fn change_observation(
         authorize(conn, &principal).await?;
         let id = change.observation_id;
         let purchase_revision = match &change.action {
-            Action::Link(purchase) | Action::Unlink(purchase) => {
-                Some(lock_purchase(conn, household, *purchase).await?)
+            Action::Link(purchase) => {
+                Some(lock_purchase_for_evidence_link(conn, household, *purchase).await?)
             }
-            Action::UnlinkTransfer(_) | Action::Ignore(_) => None,
+            Action::Unlink(purchase) => {
+                Some(lock_purchase(conn, household, *purchase).await?.revision)
+            }
+            Action::UnlinkTransfer(_) | Action::Ignore(_) | Action::Restore => None,
         };
         // Webの紐付けとファイル削除が先に取るロックと順番を揃え、証憑削除や再紐付けの途中で明細を変更しない。
         let parent = sql_query(
@@ -759,14 +779,7 @@ pub async fn change_observation(
         .get_result::<IdRow>(conn)
         .await?;
         require_document(conn, household, parent.id).await?;
-        sql_query(
-            "SELECT id FROM source_observations WHERE household_id = $1 AND id = $2 FOR UPDATE",
-        )
-        .bind::<SqlUuid, _>(household)
-        .bind::<SqlUuid, _>(id)
-        .get_result::<IdRow>(conn)
-        .await?;
-        let current = observation(conn, household, id).await?;
+        let current = lock_observation(conn, household, id).await?;
         if current.version() != change.expected_version {
             return Err(Error::Conflict);
         }
@@ -774,6 +787,7 @@ pub async fn change_observation(
         let action_id = Uuid::now_v7();
         let (action, purchase, transfer, reason) = match change.action {
             Action::Link(purchase) => {
+                current.require_not_ignored()?;
                 if current.confirmation_id.is_some() {
                     if current.linked_entity_kind.as_deref() == Some("purchase")
                         && current.linked_entity_id == Some(purchase)
@@ -872,10 +886,16 @@ pub async fn change_observation(
                 ("unlink", None, Some(transfer), None)
             }
             Action::Ignore(reason) => {
-                if current.confirmation_id.is_some() {
+                if current.confirmation_id.is_some() || current.is_ignored() {
                     return Err(Error::Conflict);
                 }
                 ("ignore", None, None, Some(reason))
+            }
+            Action::Restore => {
+                if !current.is_ignored() {
+                    return Err(Error::Conflict);
+                }
+                ("restore", None, None, None)
             }
         };
         sql_query(
@@ -932,25 +952,38 @@ async fn revoke_confirmation(
 }
 
 #[derive(QueryableByName)]
-struct PurchaseRevision {
+struct LockedPurchase {
     #[diesel(sql_type = BigInt)]
     revision: i64,
+    #[diesel(sql_type = Text)]
+    review_status: String,
 }
 
 async fn lock_purchase(
     conn: &mut AsyncPgConnection,
     household: Uuid,
     purchase: Uuid,
-) -> Result<i64, Error> {
-    Ok(sql_query(
-        "SELECT revision FROM purchases WHERE household_id = $1 AND id = $2
-           AND review_status NOT IN ('rejected', 'deleted') FOR UPDATE",
+) -> Result<LockedPurchase, Error> {
+    sql_query(
+        "SELECT revision, review_status FROM purchases WHERE household_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind::<SqlUuid, _>(household)
     .bind::<SqlUuid, _>(purchase)
-    .get_result::<PurchaseRevision>(conn)
-    .await?
-    .revision)
+    .get_result::<LockedPurchase>(conn)
+    .await
+    .map_err(Into::into)
+}
+
+pub async fn lock_purchase_for_evidence_link(
+    conn: &mut AsyncPgConnection,
+    household: Uuid,
+    purchase: Uuid,
+) -> Result<i64, Error> {
+    let row = lock_purchase(conn, household, purchase).await?;
+    if !matches!(row.review_status.as_str(), "pending" | "confirmed") {
+        return Err(Error::Conflict);
+    }
+    Ok(row.revision)
 }
 
 async fn evidence_event(

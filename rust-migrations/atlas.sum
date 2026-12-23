@@ -1,4 +1,4 @@
-h1:Y4mZby1CmKQzVt4ECKPtseqg8jY3aGFzbzj1bpo4KDo=
+h1:PESGI2RogGDXTqv8KHfnK6O26TEzLz7Oh6NV+LRZSsM=
 20261015000000_postpurchase.sql h1:Nm8PGsWtSwcoTotZgNgZPFEQ1ymTX4nJ60dXZiYac2g=
 20261015010000_household_mail_forwardings.sql h1:unQMFzawqE4eBgFrj26HLsG507Cuij1yzJIo59rN+qA=
 20261015020000_gemini_quota.sql h1:2demcZmqwpq9EUnpz7nx4WVQT/CS6JtpSVrdMBxqoiE=
@@ -85,3 +85,4 @@ h1:Y4mZby1CmKQzVt4ECKPtseqg8jY3aGFzbzj1bpo4KDo=
 20261221013600_superseded_correction_proposal_withdrawal.sql h1:DEvgiFDOo/Cexxc+a5PR1IqFXHXCC+A1PYQpwZ9/jRU=
 20261222031900_flat_categories.sql h1:ILDYyPnaZEwNBm7xnaAISQ70pWfkWTR2i62A+cxU5+Q=
 20261222032000_expand_category_chart_colors.sql h1:rAnLKmxPXFbhWbopPjHkoWJO9Qz9zs1rK2ufQrnReg0=
+20261223151600_restore_observations.sql h1:kR+Ny4yfH53KVPr5g9QgU/MjbTGOwKkWzWTMSCiY+bA=

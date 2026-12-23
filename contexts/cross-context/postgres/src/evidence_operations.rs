@@ -130,7 +130,17 @@ impl EvidenceOperations for EvidencePostgresOperations {
         conn: &mut AsyncPgConnection,
         query: SourceReferenceQuery<'_>,
     ) -> Result<Option<(Uuid, serde_json::Value)>, diesel::result::Error> {
-        load_statement_observation(conn, query).await
+        use evidence_postgres::observation_ingestion::{self as observations, Error};
+        let Some(row) = load_statement_observation(conn, query).await? else {
+            return Ok(None);
+        };
+        match observations::lock_observation_for_confirmation(conn, query.household_id, row.0).await
+        {
+            Ok(()) => Ok(Some(row)),
+            Err(Error::Conflict | Error::NotFound) => Ok(None),
+            Err(Error::Database(error)) => Err(error),
+            Err(_) => Err(diesel::result::Error::RollbackTransaction),
+        }
     }
 
     async fn source_document_metadata(

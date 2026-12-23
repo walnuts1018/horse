@@ -58,6 +58,23 @@ const meta = {
       }
     }
     Object.defineProperty(globalThis, "EventSource", { value: FixtureEventSource, writable: true });
+    let activityHeadReads = 0;
+    let releaseActivityRefresh: (() => void) | undefined;
+    const releaseRefresh = () => releaseActivityRefresh?.();
+    if (parameters.pauseActivityRefresh) {
+      window.addEventListener("horse:resume-activity-refresh", releaseRefresh);
+    }
+    const paginatedActivity = async (variables: Record<string, unknown>) => {
+      if (variables.after) {
+        window.dispatchEvent(new Event("horse:read-activity-page"));
+      } else if (++activityHeadReads === 2) {
+        await new Promise<void>((resolve) => {
+          releaseActivityRefresh = resolve;
+          window.dispatchEvent(new Event("horse:activity-refresh-paused"));
+        });
+      }
+      return householdGraphql.SettlementActivityQuery(variables);
+    };
     let netYen = 600;
     let depositYen = 0;
     let pendingDeposit: string | undefined;
@@ -107,6 +124,7 @@ const meta = {
       graphql: {
         ...graphql,
         ...(parameters.live && { SettlementQuery: liveSettlement }),
+        ...(parameters.pauseActivityRefresh && { SettlementActivityQuery: paginatedActivity }),
         ...(parameters.recordTransfer && { SettlementRecordTransferMutation: recordTransfer }),
         ...(parameters.noLoans && {
           LoanBalancesQuery: () => ({ loanBalances: pageConnection([]) }),
@@ -209,6 +227,8 @@ const meta = {
       window.removeEventListener("horse:pause-settlement", pause);
       window.removeEventListener("horse:resume-settlement", resume);
       resume();
+      window.removeEventListener("horse:resume-activity-refresh", releaseRefresh);
+      releaseRefresh();
       if (parameters.legacyFunding) clearFundingIntent(legacyFundingScope, storyViewerId);
     };
   },
@@ -218,6 +238,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Balances: Story = {};
+export const ActivityRefresh: Story = { parameters: { pauseActivityRefresh: true } };
 
 const recordTransfer = fn(() => ({
   recordTransfer: {

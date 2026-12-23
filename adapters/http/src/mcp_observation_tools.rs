@@ -34,12 +34,13 @@ enum Operation {
     Link,
     Unlink,
     Ignore,
+    Restore,
 }
 
 pub(super) const LIST_NAME: &str = "list_unmatched_observations";
 pub(crate) const MAX_BATCH_ROWS: usize = 100;
 
-const OPERATIONS: [Operation; 7] = [
+const OPERATIONS: [Operation; 8] = [
     Operation::RegisterEvidence,
     Operation::AttachPurchaseEvidence,
     Operation::RegisterObservations,
@@ -47,6 +48,7 @@ const OPERATIONS: [Operation; 7] = [
     Operation::Link,
     Operation::Unlink,
     Operation::Ignore,
+    Operation::Restore,
 ];
 
 impl Operation {
@@ -59,6 +61,7 @@ impl Operation {
             Self::Link => "link_observation",
             Self::Unlink => "unlink_observation",
             Self::Ignore => "ignore_observation",
+            Self::Restore => "restore_observation",
         }
     }
 
@@ -74,7 +77,7 @@ impl Operation {
                 "Register statement lines from one stable source namespace. An original document is optional; without one, Horse records the declared source. The same external line ID and data returns its existing association. This does not create or confirm a purchase."
             }
             Self::List => {
-                "List unmatched statement lines by default. Use state:linked to find current matches and their linked entity IDs and versions. Use limit to obtain IDs and versions, or first for the legacy unmatched pagination."
+                "List unmatched statement lines by default. Use state:linked for current matches and state:ignored for excluded lines, including the version needed to restore them. Use limit to obtain IDs and versions, or first for the legacy unmatched pagination."
             }
             Self::Link => {
                 "Link an observed line to an existing purchase, refund correction, loan, or repayment in the same household. Supply its current version. Discover refund or loan/repayment targets with list_observation_link_targets. A loan or repayment needs the selected bank account. The tool only records an association; it does not create or confirm a purchase, change an amount, or move money."
@@ -84,6 +87,9 @@ impl Operation {
             }
             Self::Ignore => {
                 "Move an unmatched line out of the review list, with a reason. The line remains stored."
+            }
+            Self::Restore => {
+                "Return an excluded statement line to the unmatched list. Use its observation_id and current version from list_unmatched_observations with state:ignored. The previous exclusion stays in the audit history."
             }
         }
     }
@@ -165,8 +171,8 @@ impl Operation {
             }
             Self::List => {
                 properties.insert("state".into(), json!({
-                    "type":"string","enum":["unmatched","linked"],
-                    "description":"Use linked to read current reconciliations. Do not combine with first."
+                    "type":"string","enum":["unmatched","linked","ignored"],
+                    "description":"Use linked to read current reconciliations or ignored for excluded lines. Do not combine with first."
                 }));
                 properties.insert(
                     "after".into(),
@@ -181,7 +187,7 @@ impl Operation {
                     json!({"type": "integer", "minimum": 1, "maximum": 100, "description": "Select the association-editing format. Do not combine with first."}),
                 );
             }
-            Self::Link | Self::Unlink | Self::Ignore => {
+            Self::Link | Self::Unlink | Self::Ignore | Self::Restore => {
                 properties.insert("observation_id".into(), uuid_schema());
                 properties.insert("expected_version".into(), bounded_text(73));
                 properties.insert("agent_name".into(), bounded_text(120));
@@ -189,7 +195,7 @@ impl Operation {
                 if matches!(self, Self::Ignore) {
                     properties.insert("reason".into(), bounded_text(1000));
                     required.push("reason");
-                } else {
+                } else if !matches!(self, Self::Restore) {
                     properties.insert("purchase_id".into(), bounded_text(100));
                     if matches!(self, Self::Unlink) {
                         properties.insert("transfer_id".into(), uuid_schema());
@@ -620,6 +626,7 @@ struct ListArgs {
 enum ObservationState {
     Unmatched,
     Linked,
+    Ignored,
 }
 
 #[derive(Deserialize)]
@@ -689,6 +696,15 @@ struct IgnoreArgs {
     expected_version: String,
     agent_name: Option<String>,
     reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreArgs {
+    household_id: Uuid,
+    observation_id: Uuid,
+    expected_version: String,
+    agent_name: Option<String>,
 }
 
 pub(super) fn tools() -> impl Iterator<Item = Tool> {
@@ -799,22 +815,14 @@ pub(super) async fn execute(
             if !(1..=100).contains(&limit) {
                 return Err(invalid("limit must be between 1 and 100."));
             }
-            match args.state {
-                Some(ObservationState::Linked) => {
-                    storage::list_by_state(
-                        pool,
-                        principal,
-                        storage::ObservationListState::Linked,
-                        args.after,
-                        limit,
-                    )
-                    .await
-                }
-                None | Some(ObservationState::Unmatched) => {
-                    storage::list_unmatched(pool, principal, args.after, limit).await
-                }
-            }
-            .map_err(storage_error)?
+            let state = match args.state.unwrap_or(ObservationState::Unmatched) {
+                ObservationState::Unmatched => storage::ObservationListState::Unmatched,
+                ObservationState::Linked => storage::ObservationListState::Linked,
+                ObservationState::Ignored => storage::ObservationListState::Ignored,
+            };
+            storage::list_by_state(pool, principal, state, args.after, limit)
+                .await
+                .map_err(storage_error)?
         }
         Operation::Link | Operation::Unlink => {
             let args: LinkArgs = decode(args)?;
@@ -900,6 +908,22 @@ pub(super) async fn execute(
                     args.expected_version,
                     args.agent_name,
                     Action::Ignore(args.reason),
+                )?,
+            )
+            .await
+            .map_err(storage_error)?
+        }
+        Operation::Restore => {
+            let args: RestoreArgs = decode(args)?;
+            let principal = principal(caller, households, args.household_id)?;
+            storage::change_observation(
+                pool,
+                principal,
+                observation_change(
+                    args.observation_id,
+                    args.expected_version,
+                    args.agent_name,
+                    Action::Restore,
                 )?,
             )
             .await

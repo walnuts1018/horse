@@ -275,6 +275,35 @@ async fn resolve_source_confirmation(
             "source_document",
         ));
     }
+    if !source_reference.is_empty() {
+        use evidence_postgres::observation_ingestion::{self as review, Error};
+        use public::source_observations::dsl as observations;
+
+        let current = observations::source_observations
+            .filter(observations::household_id.eq(household_id))
+            .filter(observations::source_document_id.eq(source_document_id))
+            .filter(observations::source_reference.eq(source_reference))
+            .order((observations::created_at.desc(), observations::id.desc()))
+            .select(observations::id)
+            .first::<Uuid>(conn)
+            .await
+            .optional()?;
+
+        if let Some(id) = current {
+            review::lock_observation_for_confirmation(conn, household_id, id)
+                .await
+                .map_err(|error| match error {
+                    Error::Conflict => CreatePurchasePersistenceError::SourceExcluded,
+                    Error::NotFound => {
+                        CreatePurchasePersistenceError::ReferenceNotFound("observation")
+                    }
+                    Error::Database(error) => CreatePurchasePersistenceError::Database(error),
+                    _ => CreatePurchasePersistenceError::Database(
+                        diesel::result::Error::RollbackTransaction,
+                    ),
+                })?;
+        }
+    }
     let latest = confirmations::source_confirmations
         .filter(confirmations::household_id.eq(household_id))
         .filter(confirmations::source_document_id.eq(source_document_id))

@@ -171,6 +171,8 @@ function SettlementActivityTimeline({
   loading,
   more,
   loadingMore,
+  busy,
+  cursor,
   loadMore,
   retry,
   empty,
@@ -186,7 +188,7 @@ function SettlementActivityTimeline({
   const rowBase = useId();
   const observeHistoryEnd = useCallback(
     (node: HTMLDivElement | null) => {
-      if (!node || !more || loadingMore || error) return;
+      if (!node || !more || cursor === null || busy || error) return;
       let active = true;
       const observer = new IntersectionObserver(
         (records) => {
@@ -203,7 +205,7 @@ function SettlementActivityTimeline({
         observer.disconnect();
       };
     },
-    [error, loadMore, loadingMore, more],
+    [busy, cursor, error, loadMore, more],
   );
   const months = new Map<string, SettlementActivityEntry[]>();
   const seen = new Set<string>();
@@ -279,7 +281,7 @@ function SettlementActivityTimeline({
           <button
             className="text-button"
             type="button"
-            disabled={loadingMore}
+            disabled={busy}
             onClick={moreError ? loadMore : retry}
           >
             {moreError ? "続きの取得を再試行" : "再試行"}

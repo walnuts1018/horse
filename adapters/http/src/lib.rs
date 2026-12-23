@@ -222,6 +222,12 @@ pub fn router(pool: PgPool, config: Config, graphql_schema: GraphqlSchema) -> Ro
                 .layer::<_, Infallible>(same_origin.clone())
                 .layer(axum::extract::DefaultBodyLimit::max(8 * 1024)),
         )
+        .route(
+            "/purchases/observation-review/{household}/restore",
+            post(observation_review::restore)
+                .layer::<_, Infallible>(same_origin.clone())
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024)),
+        )
         .route("/events", get(events))
         .route(
             "/exports/purchase-audit/{household}",
@@ -1390,7 +1396,14 @@ async fn confirm_document_evidence(
     let Some(purchase_id) = purchase_id else {
         return (StatusCode::BAD_REQUEST, "invalid evidence confirmation").into_response();
     };
-    confirm_purchase_sources(&state, purchase_id, principal.member_id, vec![source]).await
+    confirm_purchase_sources(
+        &state.pool,
+        purchase_id,
+        principal.member_id,
+        &principal.subject,
+        vec![source],
+    )
+    .await
 }
 
 #[derive(Clone)]
@@ -2107,38 +2120,47 @@ async fn link_purchase_evidence(
     if sources.iter().any(|source| !valid_evidence_source(source)) {
         return (StatusCode::BAD_REQUEST, "invalid evidence source").into_response();
     }
-    confirm_purchase_sources(&state, purchase_id, principal.member_id, sources.clone()).await
+    confirm_purchase_sources(
+        &state.pool,
+        purchase_id,
+        principal.member_id,
+        &principal.subject,
+        sources.clone(),
+    )
+    .await
 }
 
 async fn confirm_purchase_sources(
-    state: &ApiState,
+    pool: &horse_postgres_common::PgPool,
     purchase_id: uuid::Uuid,
     member_id: uuid::Uuid,
+    subject: &str,
     sources: Vec<Value>,
 ) -> Response {
+    use evidence_postgres::observation_ingestion::{self as storage, Error, Principal};
     use horse_postgres_common::schema::public::{
-        evidence_links, household_members, purchase_items, purchases, source_confirmations,
-        source_documents, source_observations,
+        evidence_links, purchase_items, purchases, source_confirmations, source_documents,
+        source_observations,
     };
-    let mut pooled = match state.pool.get().await {
+    let mut pooled = match pool.get().await {
         Ok(pooled) => pooled,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     let result = (*pooled)
-        .transaction::<i64, diesel::result::Error, _>(async |conn| {
-            let (household_id, revision) = purchases::table
-                .filter(purchases::id.eq(purchase_id))
-                // 所属を確認する前に他世帯の行をロックしないよう、取得条件自体にメンバーシップを含める。
-                .filter(diesel::dsl::exists(
-                    household_members::table
-                        .filter(household_members::household_id.eq(purchases::household_id))
-                        .filter(household_members::member_id.eq(member_id))
-                        .filter(household_members::left_at.is_null()),
-                ))
-                .for_update()
-                .select((purchases::household_id, purchases::revision))
-                .first::<(uuid::Uuid, i64)>(conn)
+        .transaction::<i64, Error, _>(async |conn| {
+            let household_id = purchases::table
+                .find(purchase_id)
+                .select(purchases::household_id)
+                .first::<uuid::Uuid>(conn)
                 .await?;
+            let principal = Principal {
+                household_id,
+                member_id,
+                subject,
+            };
+            storage::authorize(conn, &principal).await?;
+            let revision =
+                storage::lock_purchase_for_evidence_link(conn, household_id, purchase_id).await?;
             for source in &sources {
                 let document_id = source
                     .get("documentId")
@@ -2150,7 +2172,7 @@ async fn confirm_purchase_sources(
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 if source_reference.len() > 256 {
-                    return Err(diesel::result::Error::RollbackTransaction);
+                    return Err(Error::Conflict);
                 }
                 let source_household = source_documents::table
                     .filter(source_documents::id.eq(document_id))
@@ -2160,13 +2182,12 @@ async fn confirm_purchase_sources(
                     .first::<uuid::Uuid>(conn)
                     .await?;
                 if source_household != household_id {
-                    return Err(diesel::result::Error::NotFound);
+                    return Err(Error::NotFound);
                 }
                 let item_id = match source.get("itemId").and_then(Value::as_str) {
-                    Some(value) => Some(
-                        decode_relay_uuid(value, "PurchaseItem")
-                            .ok_or(diesel::result::Error::RollbackTransaction)?,
-                    ),
+                    Some(value) => {
+                        Some(decode_relay_uuid(value, "PurchaseItem").ok_or(Error::Conflict)?)
+                    }
                     None => None,
                 };
                 if let Some(item_id) = item_id {
@@ -2179,7 +2200,7 @@ async fn confirm_purchase_sources(
                     .get_result::<bool>(conn)
                     .await?;
                     if !exists {
-                        return Err(diesel::result::Error::NotFound);
+                        return Err(Error::NotFound);
                     }
                 }
                 let observation_id = if source_reference.is_empty() {
@@ -2191,13 +2212,16 @@ async fn confirm_purchase_sources(
                         .filter(source_observations::source_reference.eq(source_reference))
                         .select(source_observations::id)
                         .limit(2)
-                        .for_update()
                         .load::<uuid::Uuid>(conn)
                         .await?;
                     match matches.as_slice() {
                         [] => None,
-                        [id] => Some(*id),
-                        _ => return Err(diesel::result::Error::RollbackTransaction),
+                        [id] => {
+                            storage::lock_observation_for_confirmation(conn, household_id, *id)
+                                .await?;
+                            Some(*id)
+                        }
+                        _ => return Err(Error::Conflict),
                     }
                 };
                 let observation = json!({});
@@ -2239,7 +2263,7 @@ async fn confirm_purchase_sources(
                     .map(|(kind, id)| (kind.as_str(), *id))
                     != Some(("purchase", purchase_id))
                 {
-                    return Err(diesel::result::Error::RollbackTransaction);
+                    return Err(Error::Conflict);
                 }
                 diesel::insert_into(evidence_links::table)
                     .values((
@@ -2275,10 +2299,10 @@ async fn confirm_purchase_sources(
         .await;
     match result {
         Ok(_) => Json(json!({"linked": true, "sourceCount": sources.len()})).into_response(),
-        Err(diesel::result::Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
-        Err(diesel::result::Error::RollbackTransaction) => (
+        Err(Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(Error::Conflict) => (
             StatusCode::CONFLICT,
-            "evidence source conflicts with an existing link",
+            "statement line or target purchase is no longer available for linking",
         )
             .into_response(),
         Err(error) => {

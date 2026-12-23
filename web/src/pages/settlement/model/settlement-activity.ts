@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { fetchQuery, graphql } from "react-relay";
 
 import { getRelayEnvironment, type SettlementActivityQuery } from "../../../shared/api";
@@ -154,8 +154,12 @@ export function useSettlementActivity(
   const refresh = useCallback(() => {
     void client.invalidateQueries({ queryKey: ["settlement-activity", householdId] });
   }, [client, householdId]);
+  const queryKey = useMemo(
+    () => ["settlement-activity", householdId, mode, filter, search] as const,
+    [householdId, mode, filter, search],
+  );
   const result = useInfiniteQuery({
-    queryKey: ["settlement-activity", householdId, mode, filter, search],
+    queryKey,
     queryFn: ({ pageParam, signal }) =>
       readActivity(householdId, pageParam, filter, search, mode, signal),
     initialPageParam: null as string | null,
@@ -164,16 +168,22 @@ export function useSettlementActivity(
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = result;
+  const { dataUpdatedAt, fetchNextPage, hasNextPage, isFetchingNextPage } = result;
   const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) void fetchNextPage({ cancelRefetch: false });
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
+    // 再取得中の要求は進行中の取得に合流してしまうため、監視時点の取得結果が現在も有効かを確認する。
+    const current = client.getQueryState(queryKey);
+    if (!hasNextPage || current?.fetchStatus !== "idle" || current.dataUpdatedAt !== dataUpdatedAt)
+      return;
+    void fetchNextPage({ cancelRefetch: false });
+  }, [client, dataUpdatedAt, fetchNextPage, hasNextPage, queryKey]);
   return {
     entries: result.data?.pages.flatMap((page) => page.edges.map(({ node }) => node)) ?? [],
     error: result.isError,
     moreError: result.isFetchNextPageError,
     loading: result.isPending,
-    loadingMore: result.isFetchingNextPage,
+    loadingMore: isFetchingNextPage,
+    busy: result.fetchStatus !== "idle",
+    cursor: result.data?.pages.at(-1)?.pageInfo.endCursor ?? null,
     more: result.hasNextPage,
     loadMore,
     retry: () => void result.refetch(),

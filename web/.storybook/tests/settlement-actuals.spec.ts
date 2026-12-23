@@ -35,12 +35,12 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   const december = history.getByRole("region", { name: "2026年12月" });
   await expect(december.getByText("共用への入金", { exact: true })).toBeVisible();
   await expect(history.getByRole("region", { name: "2026年11月" })).toHaveCount(0);
-  await december.scrollIntoViewIfNeeded();
+  const auditTrigger = history.getByRole("button", { name: "取消履歴" });
+  await auditTrigger.scrollIntoViewIfNeeded();
   await expect(history.getByRole("region", { name: "2026年10月" }).getByText("貸付")).toBeVisible();
   await expect(history.getByText("￥900", { exact: true })).toHaveCount(0);
   await expect(december.getByText("精算送金")).toBeVisible();
 
-  const auditTrigger = history.getByRole("button", { name: "取消履歴" });
   await auditTrigger.click();
   const audit = page.getByRole("dialog", { name: "入出金の取消履歴" });
   const november = audit.getByRole("region", { name: "2026年11月" });
@@ -50,6 +50,48 @@ test("現在の未精算と月をまたいだ入出金を表示し、古い記�
   await audit.getByRole("button", { name: "閉じる" }).click();
   await expect(audit).toBeHidden();
   await expect(auditTrigger).toBeFocused();
+});
+
+test("入出金の再取得中に末尾まで進んでも、過去の履歴を自動で読み込む", async ({ page }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 240 });
+  await page.addInitScript(() => {
+    window.addEventListener("horse:activity-refresh-paused", () => {
+      document.body.dataset.activityRefresh = "paused";
+    });
+    window.addEventListener("horse:read-activity-page", () => {
+      document.body.dataset.activityPageRequests = String(
+        Number(document.body.dataset.activityPageRequests ?? 0) + 1,
+      );
+    });
+  });
+  await page.goto(
+    `/iframe.html?id=${encodeURIComponent("画面-精算--activity-refresh")}&viewMode=story`,
+  );
+  const body = page.locator("body");
+  const history = page.getByRole("region", { name: "入出金履歴" });
+  const loan = history.getByRole("region", { name: "2026年10月" }).getByText("貸付");
+  await expect(body).toHaveAttribute("data-activity-refresh", "paused");
+  await expect(
+    history.getByRole("region", { name: "2026年12月" }).getByText("共用への入金", { exact: true }),
+  ).toBeVisible();
+  await expect(loan).toHaveCount(0);
+  const historyEnd = history.getByRole("button", { name: "取消履歴" });
+  await historyEnd.scrollIntoViewIfNeeded();
+  await historyEnd.evaluate(
+    (element) =>
+      new Promise<void>((resolve) => {
+        const observer = new IntersectionObserver((entries) => {
+          if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
+          observer.disconnect();
+          requestAnimationFrame(() => resolve());
+        });
+        observer.observe(element);
+      }),
+  );
+  await expect(body).not.toHaveAttribute("data-activity-page-requests");
+  await page.evaluate(() => window.dispatchEvent(new Event("horse:resume-activity-refresh")));
+  await expect(loan).toBeVisible();
+  await expect(body).toHaveAttribute("data-activity-page-requests", "1");
 });
 
 test("入金額と未確認分を比較でき、直接送金の残りの入金先も確認できる", async ({ page }) => {

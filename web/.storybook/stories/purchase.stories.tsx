@@ -53,6 +53,26 @@ type Story = StoryObj<typeof meta>;
 
 export const Entry: Story = {};
 
+export const LongPayerName: Story = {
+  beforeEach: () =>
+    mockStoryApi({
+      graphql: purchaseGraphql,
+      http: (request) =>
+        new URL(request.url).pathname === "/purchases/category-colors/story-long-payer-name"
+          ? Response.json({ colors: [] })
+          : undefined,
+    }),
+  args: {
+    household: {
+      ...storyHousehold,
+      id: "story-long-payer-name",
+      members: storyHousehold.members.map((member, index) =>
+        index === 0 ? { ...member, displayName: "HouseholdMember".repeat(8) } : member,
+      ),
+    },
+  },
+};
+
 const filledHousehold = { ...storyHousehold, id: "story-purchase-filled" };
 
 export const Filled: Story = {

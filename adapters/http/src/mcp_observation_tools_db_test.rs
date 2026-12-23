@@ -334,19 +334,35 @@ async fn exercise(pool: &PgPool) {
     )
     .await;
     assert_eq!(ignored.status(), StatusCode::OK);
-    let ignored_rows = storage::list_by_state(
-        pool,
-        principal(),
-        storage::ObservationListState::Ignored,
-        None,
-        40,
+    let ignored_rows = call(
+        "list_unmatched_observations",
+        json!({"household_id": household, "state": "ignored"}),
     )
     .await
     .unwrap();
-    assert_eq!(
-        ignored_rows["observations"][0]["ignore_reason"],
-        "購入対象外"
-    );
+    let ignored_row = &ignored_rows["observations"][0];
+    assert_eq!(ignored_row["ignore_reason"], "購入対象外");
+    let ignored_version = &ignored_row["version"];
+    let mcp_link_ignored = call(
+        "link_observation",
+        json!({
+            "household_id": household,
+            "purchase_id": purchase,
+            "observation_id": id,
+            "expected_version": ignored_version,
+        }),
+    )
+    .await;
+    assert!(mcp_link_ignored.is_err());
+    let web_sources = || {
+        vec![json!({
+            "documentId": document,
+            "sourceReference": row["source_reference"],
+        })]
+    };
+    let web_link_ignored =
+        crate::confirm_purchase_sources(pool, purchase, member, &actor.0, web_sources()).await;
+    assert_eq!(web_link_ignored.status(), StatusCode::CONFLICT);
     let records = cross_context_postgres::unmatched_observations_query::unmatched_observations(
         pool,
         cross_context_postgres::unmatched_observations_query::UnmatchedObservationsQuery {
@@ -395,6 +411,78 @@ async fn exercise(pool: &PgPool) {
         json!({"household_id": other_household, "evidence": {"kind": "file", "document_id": document}}),
     ).await.is_err());
 
+    let web_restore_request = |version: &Value| {
+        serde_json::from_value(json!({"observation_id": id, "expected_version": version})).unwrap()
+    };
+    let outsider_restore = crate::observation_review::restore_web(
+        pool,
+        Principal {
+            household_id: other_household,
+            member_id: outsider,
+            subject: "observations-outsider",
+        },
+        web_restore_request(ignored_version),
+    )
+    .await;
+    assert_eq!(outsider_restore.status(), StatusCode::NOT_FOUND);
+    let stale_restore = crate::observation_review::restore_web(
+        pool,
+        principal(),
+        web_restore_request(&unlinked["version"]),
+    )
+    .await;
+    assert_eq!(stale_restore.status(), StatusCode::CONFLICT);
+    let restored = crate::observation_review::restore_web(
+        pool,
+        principal(),
+        web_restore_request(ignored_version),
+    )
+    .await;
+    assert_eq!(restored.status(), StatusCode::OK);
+    let restored: Value = serde_json::from_slice(
+        &axum::body::to_bytes(restored.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(restored["state"], "unmatched");
+    assert_eq!(restored["ignore_reason"], Value::Null);
+    assert_ne!(&restored["version"], ignored_version);
+    let excluded_again = call(
+        "ignore_observation",
+        json!({
+            "household_id": household,
+            "observation_id": id,
+            "expected_version": restored["version"],
+            "reason": "二度目の除外",
+        }),
+    )
+    .await
+    .unwrap();
+    let mcp_restored = call(
+        "restore_observation",
+        json!({
+            "household_id": household,
+            "observation_id": id,
+            "expected_version": excluded_again["version"],
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(mcp_restored["state"], "unmatched");
+    assert_eq!(
+        call(
+            "list_unmatched_observations",
+            json!({"household_id": household, "state": "ignored"}),
+        )
+        .await
+        .unwrap()["observations"],
+        json!([]),
+    );
+    let web_link_restored =
+        crate::confirm_purchase_sources(pool, purchase, member, &actor.0, web_sources()).await;
+    assert_eq!(web_link_restored.status(), StatusCode::OK);
+
     let mut conn = pool.get().await.unwrap();
     let review = purchases::table
         .find(purchase)
@@ -409,19 +497,69 @@ async fn exercise(pool: &PgPool) {
         .select((
             source_observation_actions::action,
             source_observation_actions::actor_id,
+            source_observation_actions::reason,
         ))
-        .load::<(String, Uuid)>(&mut conn)
+        .load::<(String, Uuid, Option<String>)>(&mut conn)
         .await
         .unwrap();
     assert_eq!(
         audit,
         vec![
-            ("link".into(), member),
-            ("unlink".into(), member),
-            ("ignore".into(), member)
+            ("link".into(), member, None),
+            ("unlink".into(), member, None),
+            ("ignore".into(), member, Some("購入対象外".into())),
+            ("restore".into(), member, None),
+            ("ignore".into(), member, Some("二度目の除外".into())),
+            ("restore".into(), member, None),
         ]
     );
+    diesel::update(purchases::table.find(purchase))
+        .set(purchases::review_status.eq("deleted"))
+        .execute(&mut conn)
+        .await
+        .unwrap();
     drop(conn);
+
+    let linked = call(
+        "list_unmatched_observations",
+        json!({"household_id": household, "state": "linked"}),
+    )
+    .await
+    .unwrap();
+    let unlink_deleted = call(
+        "unlink_observation",
+        json!({
+            "household_id": household,
+            "observation_id": id,
+            "purchase_id": purchase,
+            "expected_version": linked["observations"][0]["version"],
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unlink_deleted["state"], "unmatched");
+    let web_link_deleted =
+        crate::confirm_purchase_sources(pool, purchase, member, &actor.0, web_sources()).await;
+    assert_eq!(web_link_deleted.status(), StatusCode::CONFLICT);
+    let mcp_link_deleted = call(
+        "link_observation",
+        json!({
+            "household_id": household,
+            "observation_id": id,
+            "purchase_id": purchase,
+            "expected_version": unlink_deleted["version"],
+        }),
+    )
+    .await;
+    assert!(mcp_link_deleted.is_err());
+    {
+        let mut conn = pool.get().await.unwrap();
+        diesel::update(purchases::table.find(purchase))
+            .set(purchases::review_status.eq("pending"))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
 
     let no_original = json!({
         "household_id": household,

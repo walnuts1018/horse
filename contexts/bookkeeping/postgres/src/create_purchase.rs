@@ -82,6 +82,7 @@ pub enum CreatePurchasePersistenceError {
     AllocationRuleMismatch,
     MissingDefaultAllocation,
     SourceAlreadyConfirmedAsCorrection,
+    SourceExcluded,
     ReceiptConfirmationInvalid,
     InvalidDecision,
 }

@@ -6,7 +6,7 @@
   min-inline-size: 0;
 }
 
-@media (width <= 760px) {
+@media (width <= 760px), (height <= 480px) and (orientation: landscape) and (pointer: coarse) {
   .viewport {
     position: fixed;
     inset: 0;
