@@ -693,6 +693,7 @@ pub async fn load_observation_node(
         transaction_id,
         document_created_at,
         ignored,
+        occurred_on,
     )) = public::source_observations::table
         .inner_join(
             public::source_documents::table.on(public::source_documents::id
@@ -714,6 +715,7 @@ pub async fn load_observation_node(
             public::source_observations::external_transaction_id,
             public::source_documents::created_at,
             evidence_postgres::observation_ingestion::observation_is_ignored(),
+            evidence_postgres::observation_ingestion::observation_occurred_on(),
         ))
         .first::<(
             String,
@@ -724,6 +726,7 @@ pub async fn load_observation_node(
             String,
             chrono::DateTime<chrono::Utc>,
             bool,
+            Option<chrono::NaiveDate>,
         )>(&mut *conn)
         .await
         .optional()?
@@ -759,6 +762,7 @@ pub async fn load_observation_node(
         source_kind,
         merchant,
         occurred_at,
+        occurred_on,
         amount_yen,
         order_id,
         transaction_id,

@@ -195,7 +195,7 @@ function analysisFixtures(populated: boolean, failFirstPriceRequest = false) {
           __typename: "UnmatchedObservation",
           sourceKind: "CARD",
           merchant: "書店",
-          amountYen: 2800,
+          reportedAmountYen: 0,
           orderId: "",
           transactionId: "story-analysis-transaction",
         };
@@ -219,7 +219,8 @@ function analysisFixtures(populated: boolean, failFirstPriceRequest = false) {
                   {
                     ...observation,
                     id: "story-analysis-uncleared",
-                    occurredAt,
+                    occurredAt: null,
+                    occurredOn: occurredAt.slice(0, 10),
                   },
                 ]
               : [],
@@ -231,6 +232,7 @@ function analysisFixtures(populated: boolean, failFirstPriceRequest = false) {
                     ...observation,
                     id: "story-analysis-undated",
                     merchant: "店舗不明",
+                    reportedAmountYen: null,
                   },
                 ]
               : [],

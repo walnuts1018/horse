@@ -9,6 +9,8 @@ test("長い候補でも一覧の幅を変えず、紐付けの失敗後も選�
   const open = page.getByRole("button", { name: "照合・紐付け" });
   await expect(open).toBeVisible();
   await expect(list).not.toContainText("mcp:");
+  await expect(list.locator("time")).toHaveText("2026-12-12");
+  await expect(list).toContainText("￥0");
   const size = () =>
     list.evaluate((element) => ({
       width: element.getBoundingClientRect().width,
@@ -19,6 +21,8 @@ test("長い候補でも一覧の幅を変えず、紐付けの失敗後も選�
   await open.click();
   const editor = page.getByRole("dialog", { name: "明細を紐付け" });
   await expect(editor).toBeVisible();
+  await expect(editor.locator("time")).toHaveText("2026-12-12");
+  await expect(editor).toContainText("￥0");
   const select = editor.getByRole("combobox", { name: "紐付け先の会計" });
   await expect(select.locator('option[value="story-purchase-b"]')).toHaveCount(1);
   expect(await size()).toEqual(before);

@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     DateTime, Long,
     pagination::PageInfo,
-    policy_mutations::YearMonth,
+    policy_mutations::{Date, YearMonth},
     purchase_mutations::{PurchaseObject, SourceKind},
 };
 
@@ -28,6 +28,9 @@ pub struct UnmatchedObservation {
     pub(crate) source_kind: SourceKind,
     pub(crate) merchant: String,
     pub(crate) occurred_at: Option<DateTime>,
+    pub(crate) occurred_on: Option<Date>,
+    pub(crate) reported_amount_yen: Option<Long>,
+    #[graphql(deprecation = "Use reportedAmountYen, which returns null for an unknown amount.")]
     pub(crate) amount_yen: Long,
     pub(crate) order_id: String,
     pub(crate) transaction_id: String,
@@ -42,6 +45,9 @@ pub struct ConfirmedObservation {
     pub(crate) source_kind: SourceKind,
     pub(crate) merchant: String,
     pub(crate) occurred_at: Option<DateTime>,
+    pub(crate) occurred_on: Option<Date>,
+    pub(crate) reported_amount_yen: Option<Long>,
+    #[graphql(deprecation = "Use reportedAmountYen, which returns null for an unknown amount.")]
     pub(crate) amount_yen: Long,
     pub(crate) order_id: String,
     pub(crate) transaction_id: String,
@@ -57,7 +63,13 @@ pub struct ConfirmedObservation {
     field(name = "source_kind", ty = "&SourceKind"),
     field(name = "merchant", ty = "&String"),
     field(name = "occurred_at", ty = "&Option<DateTime>"),
-    field(name = "amount_yen", ty = "&Long"),
+    field(name = "occurred_on", ty = "&Option<Date>"),
+    field(name = "reported_amount_yen", ty = "&Option<Long>"),
+    field(
+        name = "amount_yen",
+        ty = "&Long",
+        deprecation = "Use reportedAmountYen, which returns null for an unknown amount."
+    ),
     field(name = "order_id", ty = "&String"),
     field(name = "transaction_id", ty = "&String")
 )]
@@ -240,6 +252,8 @@ fn observation_from_projection(
     let id = encode_node_id(row.document_id, &row.source_reference)?;
     let source_kind = parse_source_kind(&row.source_kind)?;
     let occurred_at = row.occurred_at.map(DateTime::from);
+    let occurred_on = row.occurred_on.map(Date);
+    let reported_amount_yen = row.amount_yen.map(Long);
     let amount_yen = Long(row.amount_yen.unwrap_or_default());
     if let Some(purchase_id) = row.confirmed_purchase_id {
         let Some(crate::ledger_entry::Node::Purchase(purchase)) = purchase_nodes
@@ -258,6 +272,8 @@ fn observation_from_projection(
                 source_kind,
                 merchant: row.merchant,
                 occurred_at,
+                occurred_on,
+                reported_amount_yen,
                 amount_yen,
                 order_id: row.order_id,
                 transaction_id: row.transaction_id,
@@ -274,6 +290,8 @@ fn observation_from_projection(
                 source_kind,
                 merchant: row.merchant,
                 occurred_at,
+                occurred_on,
+                reported_amount_yen,
                 amount_yen,
                 order_id: row.order_id,
                 transaction_id: row.transaction_id,

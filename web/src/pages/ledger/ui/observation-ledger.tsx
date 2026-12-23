@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import type { Household, UnmatchedObservation } from "../../../shared/api";
 import type { useUnmatchedObservations } from "../api/observation/use-unmatched-observations";
 
-import { formatTokyoDate, formatYen } from "../../../shared/lib";
+import { formatRecordedAmountYen, formatRecordedDate, formatTokyoDate } from "../../../shared/lib";
 import { EmptyState, InlineError } from "../../../shared/ui";
 import { sourceLabels } from "../model/ledger-search";
 import { useObservationDirtyState } from "../model/observation-dirty";
@@ -67,9 +67,9 @@ export function ObservationLedger({
               >
                 <div className="purchase-description">
                   <b>{observation.merchant || "店舗未入力"}</b>
-                  {observation.occurredAt && (
-                    <time dateTime={observation.occurredAt}>
-                      {formatTokyoDate(observation.occurredAt)}
+                  {(observation.occurredAt || observation.occurredOn) && (
+                    <time dateTime={observation.occurredAt ?? observation.occurredOn ?? undefined}>
+                      {formatRecordedDate(observation.occurredAt, observation.occurredOn)}
                     </time>
                   )}
                   <span>
@@ -79,7 +79,7 @@ export function ObservationLedger({
                   </span>
                 </div>
                 <div className="purchase-meta">
-                  <b>{formatYen(observation.amountYen)}</b>
+                  <b>{formatRecordedAmountYen(observation.reportedAmountYen)}</b>
                   <span>
                     {observation.__typename === "ConfirmedObservation"
                       ? "照合済み"

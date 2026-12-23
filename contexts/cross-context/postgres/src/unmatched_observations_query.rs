@@ -5,7 +5,7 @@ use diesel::{
     BoolExpressionMethods, ExpressionMethods, JoinOnDsl, QueryDsl, result::Error as DieselError,
 };
 use diesel_async::RunQueryDsl;
-use evidence_postgres::observation_ingestion::observation_is_ignored;
+use evidence_postgres::observation_ingestion::{observation_is_ignored, observation_occurred_on};
 use uuid::Uuid;
 
 use crate::{PgPool, schema::public};
@@ -17,6 +17,7 @@ pub struct ObservationRow {
     pub source_kind: String,
     pub merchant: String,
     pub occurred_at: Option<DateTime<Utc>>,
+    pub occurred_on: Option<NaiveDate>,
     pub amount_yen: Option<i64>,
     pub order_id: String,
     pub transaction_id: String,
@@ -82,6 +83,7 @@ type ObservationDatabaseRow = (
     String,
     DateTime<Utc>,
     bool,
+    Option<NaiveDate>,
 );
 
 pub async fn unmatched_observations(
@@ -138,13 +140,35 @@ pub async fn unmatched_observations(
         query = query.filter(observations::source_kind.eq(kind.to_ascii_lowercase()));
     }
     if let Some(from) = from {
-        query = query.filter(observations::occurred_at.ge(from));
+        let from_day = from
+            .with_timezone(&horse_postgres_common::TOKYO_OFFSET)
+            .date_naive();
+        query = query.filter(
+            observations::occurred_at
+                .ge(from)
+                .or(observations::occurred_at
+                    .is_null()
+                    .and(observation_occurred_on().ge(from_day))),
+        );
     }
     if let Some(to) = to {
-        query = query.filter(observations::occurred_at.lt(to));
+        let to_day = to
+            .with_timezone(&horse_postgres_common::TOKYO_OFFSET)
+            .date_naive();
+        query = query.filter(
+            observations::occurred_at
+                .lt(to)
+                .or(observations::occurred_at
+                    .is_null()
+                    .and(observation_occurred_on().lt(to_day))),
+        );
     }
     if undated_only {
-        query = query.filter(observations::occurred_at.is_null());
+        query = query.filter(
+            observations::occurred_at
+                .is_null()
+                .and(observation_occurred_on().is_null()),
+        );
     }
     let active_confirmations = confirmations::table
         .filter(confirmations::household_id.eq(household_id))
@@ -181,6 +205,7 @@ pub async fn unmatched_observations(
             observations::external_transaction_id,
             documents::created_at,
             observation_is_ignored(),
+            observation_occurred_on(),
         ))
         .load::<ObservationDatabaseRow>(&mut *conn)
         .await?;
@@ -281,6 +306,7 @@ pub async fn unmatched_observations(
             source_kind: item.2.clone(),
             merchant: item.3.clone(),
             occurred_at: item.4,
+            occurred_on: item.10,
             amount_yen: item.5,
             order_id: item.6.clone(),
             transaction_id: item.7.clone(),

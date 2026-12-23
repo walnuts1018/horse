@@ -618,7 +618,7 @@ const OBSERVATIONS_QUERY: &str = "query($household: ID!, $after: String, $first:
     unmatchedObservations(householdId: $household, state: UNMATCHED, after: $after, first: $first) {
         totalCount
         pageInfo { hasNextPage endCursor }
-        edges { node { id documentId sourceReference sourceKind merchant occurredAt amountYen orderId transactionId } }
+        edges { node { id documentId sourceReference sourceKind merchant occurredAt occurredOn reportedAmountYen amountYen orderId transactionId } }
     }
 }";
 

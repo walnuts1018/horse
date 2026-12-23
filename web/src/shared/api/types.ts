@@ -256,8 +256,9 @@ type ObservationFields = {
   sourceReference: string;
   sourceKind: ObservationSourceKind;
   merchant: string;
-  occurredAt?: string | null;
-  amountYen: number;
+  occurredAt: string | null;
+  occurredOn: string | null;
+  reportedAmountYen: number | null;
   orderId: string;
   transactionId: string;
 };

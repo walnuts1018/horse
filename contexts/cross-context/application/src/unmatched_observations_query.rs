@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,6 +30,7 @@ pub struct ObservationProjection {
     pub source_kind: String,
     pub merchant: String,
     pub occurred_at: Option<DateTime<Utc>>,
+    pub occurred_on: Option<NaiveDate>,
     pub amount_yen: Option<i64>,
     pub order_id: String,
     pub transaction_id: String,

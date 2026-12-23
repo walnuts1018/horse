@@ -21,6 +21,7 @@ pub struct ObservationNodeProjection {
     pub source_kind: String,
     pub merchant: String,
     pub occurred_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub occurred_on: Option<chrono::NaiveDate>,
     pub amount_yen: Option<i64>,
     pub external_order_id: String,
     pub external_transaction_id: String,

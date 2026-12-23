@@ -60,6 +60,13 @@ export function formatTokyoDate(iso: string): string {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+export function formatRecordedDate(
+  occurredAt: string | null,
+  occurredOn: string | null,
+): string | null {
+  return occurredAt ? formatTokyoDate(occurredAt) : occurredOn;
+}
+
 /** Asia/Tokyoのdatetime-local入力値をUTCのISO文字列へ変換する。不正な日時はnullを返す。 */
 export function parseTokyoDateTimeLocal(value: string): string | null {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null;

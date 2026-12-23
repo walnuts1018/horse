@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<16c415b255e766884ca1942ab4c158c8>>
+ * @generated SignedSource<<be492923c0e46c1cafad7a6e4cb0abc4>>
  * @lightSyntaxTransform
  */
 
@@ -15,11 +15,12 @@ export type AnalysisUnmatchedObservationsFragment$data = {
     readonly edges: ReadonlyArray<{
       readonly node: {
         readonly __typename: string;
-        readonly amountYen?: number;
         readonly id: string;
         readonly merchant?: string;
         readonly occurredAt?: string | null | undefined;
+        readonly occurredOn?: string | null | undefined;
         readonly orderId?: string;
+        readonly reportedAmountYen?: number | null | undefined;
         readonly sourceKind?: SourceKind;
         readonly transactionId?: string;
       };
@@ -178,7 +179,14 @@ return {
                       "alias": null,
                       "args": null,
                       "kind": "ScalarField",
-                      "name": "amountYen",
+                      "name": "occurredOn",
+                      "storageKey": null
+                    },
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "reportedAmountYen",
                       "storageKey": null
                     },
                     {
@@ -253,6 +261,6 @@ return {
 };
 })();
 
-(node as any).hash = "c1bec1a5ce3c923cff05f5053e3a1340";
+(node as any).hash = "30ccf6ab1d1e3dd15cbb1ece33408692";
 
 export default node;

@@ -6,6 +6,17 @@ test("日本時間の月初に発生した入金を当月の履歴に表示す�
   await expect(funding.locator("time")).toHaveText("2026-06-01");
 });
 
+test("日付だけの明細を月の取引に表示し、金額不明と0円を区別する", async ({ page }) => {
+  const story = encodeURIComponent("画面-支出内訳--with-activity");
+  await page.goto(`/iframe.html?id=${story}&viewMode=story`);
+  const dated = page.getByRole("listitem").filter({ hasText: "書店" });
+  await expect(dated.locator("time")).toHaveAttribute("datetime", /^\d{4}-\d{2}-10$/);
+  await expect(dated).toContainText("￥0");
+  const undated = page.getByRole("listitem").filter({ hasText: "店舗不明" });
+  await expect(undated).toContainText("金額不明");
+  await expect(undated).not.toContainText("￥0");
+});
+
 test("品目の単価取得に失敗しても、支出内訳を残して単価だけを再取得できる", async ({ page }) => {
   const story = encodeURIComponent("画面-支出内訳--price-retry");
   await page.goto(`/iframe.html?id=${story}&viewMode=story`);

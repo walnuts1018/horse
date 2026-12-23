@@ -92,6 +92,8 @@ pub(crate) async fn load(
         let document_id_value = ID(document_id.to_string());
         let source_kind = unmatched_observations_query::parse_source_kind(&source_kind)?;
         let occurred_at = occurred_at.map(Into::into);
+        let occurred_on = row.occurred_on.map(crate::policy_mutations::Date);
+        let reported_amount_yen = amount_yen.map(crate::Long);
         let amount_yen = crate::Long(amount_yen.unwrap_or_default());
         let node = if let Some(purchase_id) = purchase_id {
             let Some(crate::ledger_entry::Node::Purchase(purchase)) =
@@ -107,6 +109,8 @@ pub(crate) async fn load(
                 source_kind,
                 merchant,
                 occurred_at,
+                occurred_on,
+                reported_amount_yen,
                 amount_yen,
                 order_id,
                 transaction_id,
@@ -121,6 +125,8 @@ pub(crate) async fn load(
                 source_kind,
                 merchant,
                 occurred_at,
+                occurred_on,
+                reported_amount_yen,
                 amount_yen,
                 order_id,
                 transaction_id,

@@ -7,3 +7,7 @@ const yenFormatter = new Intl.NumberFormat("ja-JP", {
 export function formatYen(amount = 0): string {
   return yenFormatter.format(amount);
 }
+
+export function formatRecordedAmountYen(amount: number | null): string {
+  return amount === null ? "金額不明" : formatYen(amount);
+}

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f343a7ecf4da607f2ea3bbfeb35c04bc>>
+ * @generated SignedSource<<2719111868cae9b5d98b0861662abbb5>>
  * @lightSyntaxTransform
  */
 
@@ -138,7 +138,7 @@ return {
                         "alias": null,
                         "args": null,
                         "kind": "ScalarField",
-                        "name": "amountYen",
+                        "name": "reportedAmountYen",
                         "storageKey": null
                       },
                       {
@@ -221,16 +221,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "8bdcc03c9427db78b8d0994f9b7f4fc5",
+    "cacheID": "3bf07840d8b468ee4d652053e42d437c",
     "id": null,
     "metadata": {},
     "name": "AnalysisUndatedUnmatchedObservationsPaginationQuery",
     "operationKind": "query",
-    "text": "query AnalysisUndatedUnmatchedObservationsPaginationQuery(\n  $after: String\n  $first: Int = 8\n  $householdId: ID!\n) {\n  ...AnalysisUndatedUnmatchedObservationsFragment_1x5y0e\n}\n\nfragment AnalysisUndatedUnmatchedObservationsFragment_1x5y0e on Query {\n  undatedUnmatchedObservations(householdId: $householdId, first: $first, after: $after) {\n    edges {\n      node {\n        __typename\n        id\n        ... on UnmatchedObservation {\n          sourceKind\n          merchant\n          amountYen\n          orderId\n          transactionId\n        }\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
+    "text": "query AnalysisUndatedUnmatchedObservationsPaginationQuery(\n  $after: String\n  $first: Int = 8\n  $householdId: ID!\n) {\n  ...AnalysisUndatedUnmatchedObservationsFragment_1x5y0e\n}\n\nfragment AnalysisUndatedUnmatchedObservationsFragment_1x5y0e on Query {\n  undatedUnmatchedObservations(householdId: $householdId, first: $first, after: $after) {\n    edges {\n      node {\n        __typename\n        id\n        ... on UnmatchedObservation {\n          sourceKind\n          merchant\n          reportedAmountYen\n          orderId\n          transactionId\n        }\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5ef1b23b0130155a37c7006826968b25";
+(node as any).hash = "a6adf7d566f3e53446bea7741a49e95f";
 
 export default node;

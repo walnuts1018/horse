@@ -28,7 +28,13 @@ import {
   type StatementRefundCorrectionsQuery,
   type StatementRefundCorrectionsQuery$data,
 } from "../../../entities/purchase";
-import { errorMessage, formatTokyoDate, formatYen } from "../../../shared/lib";
+import {
+  errorMessage,
+  formatRecordedAmountYen,
+  formatRecordedDate,
+  formatTokyoDate,
+  formatYen,
+} from "../../../shared/lib";
 import { InlineError, useConfirm } from "../../../shared/ui";
 import { readObservationMatches } from "../api/observation/matches";
 import { useObservationCandidateList } from "../model/use-observation-candidate-list";
@@ -450,11 +456,13 @@ function ObservationLinkDialog({
       <div className={styles.summary}>
         <div>
           <strong>{observation.merchant || "店名なし"}</strong>
-          {observation.occurredAt && (
-            <time dateTime={observation.occurredAt}>{formatTokyoDate(observation.occurredAt)}</time>
+          {(observation.occurredAt || observation.occurredOn) && (
+            <time dateTime={observation.occurredAt ?? observation.occurredOn ?? undefined}>
+              {formatRecordedDate(observation.occurredAt, observation.occurredOn)}
+            </time>
           )}
         </div>
-        <b>{formatYen(observation.amountYen)}</b>
+        <b>{formatRecordedAmountYen(observation.reportedAmountYen)}</b>
       </div>
       <fieldset className={styles.fields} disabled={pending} aria-label="紐付け内容">
         <label className={styles.field}>

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<33bfbbfe8b9fc92f3f015de2b88d1610>>
+ * @generated SignedSource<<4af93def887e807b95742d8a76e4cb27>>
  * @lightSyntaxTransform
  */
 
@@ -197,7 +197,7 @@ v19 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "amountYen",
+  "name": "reportedAmountYen",
   "storageKey": null
 },
 v20 = {
@@ -358,6 +358,13 @@ return {
                       (v18/*:: as any*/),
                       (v12/*:: as any*/),
                       (v11/*:: as any*/),
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "occurredOn",
+                        "storageKey": null
+                      },
                       (v19/*:: as any*/),
                       (v20/*:: as any*/),
                       (v21/*:: as any*/)
@@ -454,12 +461,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "3af0f95a0d64b80e67339eeb5fa556af",
+    "cacheID": "788bef235a4d7f144193ecef36a54aa7",
     "id": null,
     "metadata": {},
     "name": "AnalysisEvidenceQuery",
     "operationKind": "query",
-    "text": "query AnalysisEvidenceQuery(\n  $householdId: ID!\n  $from: YearMonth!\n  $to: YearMonth!\n  $purchaseFilter: PurchaseFilter!\n) {\n  ...AnalysisUnbackedPurchasesFragment_i4QhS\n  ...AnalysisUnmatchedObservationsFragment_2M8lQq\n  ...AnalysisUndatedUnmatchedObservationsFragment_2BD5SD\n}\n\nfragment AnalysisUnbackedPurchasesFragment_i4QhS on Query {\n  purchases(filter: $purchaseFilter, first: 8) {\n    edges {\n      node {\n        id\n        occurredAt\n        merchant\n        totalYen\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n\nfragment AnalysisUndatedUnmatchedObservationsFragment_2BD5SD on Query {\n  undatedUnmatchedObservations(householdId: $householdId, first: 8) {\n    edges {\n      node {\n        __typename\n        id\n        ... on UnmatchedObservation {\n          sourceKind\n          merchant\n          amountYen\n          orderId\n          transactionId\n        }\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n\nfragment AnalysisUnmatchedObservationsFragment_2M8lQq on Query {\n  unmatchedObservations(householdId: $householdId, from: $from, to: $to, state: UNMATCHED, first: 8) {\n    edges {\n      node {\n        __typename\n        id\n        ... on UnmatchedObservation {\n          sourceKind\n          merchant\n          occurredAt\n          amountYen\n          orderId\n          transactionId\n        }\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
+    "text": "query AnalysisEvidenceQuery(\n  $householdId: ID!\n  $from: YearMonth!\n  $to: YearMonth!\n  $purchaseFilter: PurchaseFilter!\n) {\n  ...AnalysisUnbackedPurchasesFragment_i4QhS\n  ...AnalysisUnmatchedObservationsFragment_2M8lQq\n  ...AnalysisUndatedUnmatchedObservationsFragment_2BD5SD\n}\n\nfragment AnalysisUnbackedPurchasesFragment_i4QhS on Query {\n  purchases(filter: $purchaseFilter, first: 8) {\n    edges {\n      node {\n        id\n        occurredAt\n        merchant\n        totalYen\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n\nfragment AnalysisUndatedUnmatchedObservationsFragment_2BD5SD on Query {\n  undatedUnmatchedObservations(householdId: $householdId, first: 8) {\n    edges {\n      node {\n        __typename\n        id\n        ... on UnmatchedObservation {\n          sourceKind\n          merchant\n          reportedAmountYen\n          orderId\n          transactionId\n        }\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n\nfragment AnalysisUnmatchedObservationsFragment_2M8lQq on Query {\n  unmatchedObservations(householdId: $householdId, from: $from, to: $to, state: UNMATCHED, first: 8) {\n    edges {\n      node {\n        __typename\n        id\n        ... on UnmatchedObservation {\n          sourceKind\n          merchant\n          occurredAt\n          occurredOn\n          reportedAmountYen\n          orderId\n          transactionId\n        }\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    totalCount\n  }\n}\n"
   }
 };
 })();

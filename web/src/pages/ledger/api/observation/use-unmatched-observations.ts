@@ -98,8 +98,9 @@ function mapObservation(record: ObservationRecord): UnmatchedObservation | null 
     sourceReference: record.sourceReference,
     sourceKind: mapSourceKind(record.sourceKind),
     merchant: record.merchant,
-    occurredAt: record.occurredAt,
-    amountYen: record.amountYen,
+    occurredAt: record.occurredAt ?? null,
+    occurredOn: record.occurredOn ?? null,
+    reportedAmountYen: record.reportedAmountYen ?? null,
     orderId: record.orderId,
     transactionId: record.transactionId,
   };

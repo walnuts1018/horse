@@ -5,7 +5,10 @@ interface Observation implements Node {
   sourceKind: SourceKind!
   merchant: String!
   occurredAt: DateTime
+  occurredOn: Date
+  reportedAmountYen: Long
   amountYen: Long!
+    @deprecated(reason: "Use reportedAmountYen, which returns null for an unknown amount.")
   orderId: String!
   transactionId: String!
 }
@@ -17,7 +20,10 @@ type UnmatchedObservation implements Node & Observation {
   sourceKind: SourceKind!
   merchant: String!
   occurredAt: DateTime
+  occurredOn: Date
+  reportedAmountYen: Long
   amountYen: Long!
+    @deprecated(reason: "Use reportedAmountYen, which returns null for an unknown amount.")
   orderId: String!
   transactionId: String!
   ignored: Boolean!
@@ -30,7 +36,10 @@ type ConfirmedObservation implements Node & Observation {
   sourceKind: SourceKind!
   merchant: String!
   occurredAt: DateTime
+  occurredOn: Date
+  reportedAmountYen: Long
   amountYen: Long!
+    @deprecated(reason: "Use reportedAmountYen, which returns null for an unknown amount.")
   orderId: String!
   transactionId: String!
   purchase: Purchase!

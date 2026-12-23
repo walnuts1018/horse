@@ -1,3 +1,4 @@
+import { formatRecordedAmountYen, formatRecordedDate } from "../../../shared/lib";
 import { formatTokyoDate } from "../model/format-tokyo-date";
 import { yen } from "../model/format-yen";
 
@@ -13,7 +14,8 @@ type UnmatchedObservation = {
   sourceKind: string;
   merchant: string;
   occurredAt: string | null;
-  amountYen: number;
+  occurredOn: string | null;
+  reportedAmountYen: number | null;
   orderId: string;
   transactionId: string;
 };
@@ -26,7 +28,7 @@ const sourceKindLabels: Record<string, string> = {
   RECEIPT: "レシート",
 };
 
-type UndatedUnmatchedObservation = Omit<UnmatchedObservation, "occurredAt">;
+type UndatedUnmatchedObservation = Omit<UnmatchedObservation, "occurredAt" | "occurredOn">;
 
 export function AnalysisEvidencePanel({
   unbackedPurchases,
@@ -107,8 +109,8 @@ export function AnalysisEvidencePanel({
           <ul className="analysis-ledger-list">
             {unmatchedObservations.map((observation) => (
               <li key={observation.id}>
-                <time dateTime={observation.occurredAt ?? undefined}>
-                  {formatTokyoDate(observation.occurredAt)}
+                <time dateTime={observation.occurredAt ?? observation.occurredOn ?? undefined}>
+                  {formatRecordedDate(observation.occurredAt, observation.occurredOn)}
                 </time>
                 <span className="analysis-ledger-description">
                   {observation.merchant ||
@@ -117,7 +119,7 @@ export function AnalysisEvidencePanel({
                     sourceKindLabels[observation.sourceKind] ||
                     "取引"}
                 </span>
-                <strong>{yen(observation.amountYen)}</strong>
+                <strong>{formatRecordedAmountYen(observation.reportedAmountYen)}</strong>
               </li>
             ))}
           </ul>
@@ -153,7 +155,7 @@ export function AnalysisEvidencePanel({
                     observation.transactionId ||
                     "取引"}
                 </span>
-                <strong>{yen(observation.amountYen)}</strong>
+                <strong>{formatRecordedAmountYen(observation.reportedAmountYen)}</strong>
               </li>
             ))}
           </ul>

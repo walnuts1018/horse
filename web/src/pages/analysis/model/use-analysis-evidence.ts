@@ -75,7 +75,6 @@ export function useAnalysisEvidence(householdId: string, fromMonth: string, toMo
         node.__typename !== "UnmatchedObservation" ||
         node.sourceKind == null ||
         node.merchant == null ||
-        node.amountYen == null ||
         node.orderId == null ||
         node.transactionId == null
       ) {
@@ -86,7 +85,8 @@ export function useAnalysisEvidence(householdId: string, fromMonth: string, toMo
         sourceKind: node.sourceKind,
         merchant: node.merchant,
         occurredAt: node.occurredAt ?? null,
-        amountYen: node.amountYen,
+        occurredOn: node.occurredOn ?? null,
+        reportedAmountYen: node.reportedAmountYen ?? null,
         orderId: node.orderId,
         transactionId: node.transactionId,
       };
@@ -101,7 +101,6 @@ export function useAnalysisEvidence(householdId: string, fromMonth: string, toMo
           node.__typename !== "UnmatchedObservation" ||
           node.sourceKind == null ||
           node.merchant == null ||
-          node.amountYen == null ||
           node.orderId == null ||
           node.transactionId == null
         ) {
@@ -111,7 +110,7 @@ export function useAnalysisEvidence(householdId: string, fromMonth: string, toMo
           id: node.id,
           sourceKind: node.sourceKind,
           merchant: node.merchant,
-          amountYen: node.amountYen,
+          reportedAmountYen: node.reportedAmountYen ?? null,
           orderId: node.orderId,
           transactionId: node.transactionId,
         };

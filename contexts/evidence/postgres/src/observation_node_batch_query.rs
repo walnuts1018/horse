@@ -47,6 +47,7 @@ type ObservationRow = (
     String,
     String,
     bool,
+    Option<chrono::NaiveDate>,
 );
 
 async fn query(
@@ -87,6 +88,7 @@ async fn query(
             observations::external_order_id,
             observations::external_transaction_id,
             crate::observation_ingestion::observation_is_ignored(),
+            crate::observation_ingestion::observation_occurred_on(),
         ))
         .load::<ObservationRow>(&mut conn)
         .await
@@ -186,6 +188,7 @@ async fn query(
                 external_order_id,
                 external_transaction_id,
                 ignored,
+                occurred_on,
             ) = row;
             let confirmation = confirmation_by_key.get(&key);
             let confirmed_purchase_id = confirmation.and_then(
@@ -214,6 +217,7 @@ async fn query(
                 source_kind,
                 merchant,
                 occurred_at,
+                occurred_on,
                 amount_yen,
                 external_order_id,
                 external_transaction_id,

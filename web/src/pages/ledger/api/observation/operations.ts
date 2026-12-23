@@ -55,7 +55,8 @@ export const unmatchedObservationsFragment = graphql`
           sourceKind
           merchant
           occurredAt
-          amountYen
+          occurredOn
+          reportedAmountYen
           orderId
           transactionId
           ... on UnmatchedObservation {

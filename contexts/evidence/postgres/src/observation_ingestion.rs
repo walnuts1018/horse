@@ -1,9 +1,9 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use diesel::{
     OptionalExtension, QueryableByName,
     result::Error as DieselError,
     sql_query,
-    sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
+    sql_types::{BigInt, Date, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
 };
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use serde_json::{Value, json};
@@ -13,6 +13,16 @@ use crate::{PgPool, document_registration::register_document_in_transaction};
 use evidence_application::RegisterDocumentCommand;
 
 pub const INLINE_OBJECT_PREFIX: &str = "inline:";
+
+// 不正な日付文字列を直接変換すると一覧全体を取得できなくなるため、形式と実在日を確認してから変換する。
+const OBSERVATION_OCCURRED_ON_SQL: &str = "CASE
+    WHEN (raw_observation->'data'->>'occurred_on') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+     AND pg_input_is_valid(raw_observation->'data'->>'occurred_on', 'date')
+    THEN (raw_observation->'data'->>'occurred_on')::date END";
+
+pub fn observation_occurred_on() -> diesel::expression::SqlLiteral<Nullable<Date>> {
+    diesel::dsl::sql(OBSERVATION_OCCURRED_ON_SQL)
+}
 
 pub fn observation_is_ignored() -> diesel::expression::SqlLiteral<diesel::sql_types::Bool> {
     diesel::dsl::sql(
@@ -452,8 +462,8 @@ struct Observation {
     card_last4: String,
     #[diesel(sql_type = Nullable<Timestamptz>)]
     occurred_at: Option<DateTime<Utc>>,
-    #[diesel(sql_type = Nullable<Text>)]
-    occurred_on: Option<String>,
+    #[diesel(sql_type = Nullable<Date>)]
+    occurred_on: Option<NaiveDate>,
     #[diesel(sql_type = Nullable<Jsonb>)]
     source_period: Option<Value>,
     #[diesel(sql_type = Nullable<BigInt>)]
@@ -525,13 +535,14 @@ impl Observation {
     }
 }
 
-const OBSERVATION_QUERY: &str = "
+fn observation_query(filter: &str) -> String {
+    format!("
  SELECT o.id, o.source_document_id AS document_id,
         COALESCE(d.metadata->'source'->>'hasOriginal' = 'false', false) AS evidence_reference_only,
         o.source_reference, o.source_kind,
         o.external_source, o.external_line_id, o.merchant, o.transaction_kind,
         o.external_transaction_id, o.external_order_id, o.card_last4, o.occurred_at, o.amount_yen,
-        o.raw_observation->'data'->>'occurred_on' AS occurred_on,
+        {OBSERVATION_OCCURRED_ON_SQL} AS occurred_on,
         o.raw_observation->'data'->'source_period' AS source_period,
         c.id AS confirmation_id, c.entity_kind AS linked_entity_kind, c.entity_id AS linked_entity_id,
         p.merchant AS linked_purchase_merchant,
@@ -547,14 +558,15 @@ const OBSERVATION_QUERY: &str = "
       WHERE household_id = o.household_id AND observation_id = o.id
       ORDER BY created_at DESC, id DESC LIMIT 1
  ) a ON true
- WHERE o.household_id = $1";
+ WHERE o.household_id = $1 {filter}")
+}
 
 async fn observation(
     conn: &mut AsyncPgConnection,
     household_id: Uuid,
     id: Uuid,
 ) -> Result<Observation, Error> {
-    sql_query(format!("{OBSERVATION_QUERY} AND o.id = $2"))
+    sql_query(observation_query("AND o.id = $2"))
         .bind::<SqlUuid, _>(household_id)
         .bind::<SqlUuid, _>(id)
         .get_result::<Observation>(conn)
@@ -655,8 +667,8 @@ pub async fn preview_ignore(
     let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
     conn.transaction::<_, Error, _>(async move |conn| {
         authorize(conn, &principal).await?;
-        let row = sql_query(format!(
-            "{OBSERVATION_QUERY} AND o.source_document_id = $2 AND o.source_reference = $3"
+        let row = sql_query(observation_query(
+            "AND o.source_document_id = $2 AND o.source_reference = $3",
         ))
         .bind::<SqlUuid, _>(principal.household_id)
         .bind::<SqlUuid, _>(document_id)
@@ -700,12 +712,11 @@ pub async fn list_by_state(
     let mut conn = pool.get().await.map_err(|_| Error::Pool)?;
     conn.transaction::<_, Error, _>(async move |conn| {
         authorize(conn, &principal).await?;
-        let mut rows = sql_query(format!(
-            "{OBSERVATION_QUERY}
-             AND {predicate}
+        let mut rows = sql_query(observation_query(&format!(
+            "AND {predicate}
              AND ($2 IS NULL OR o.id < $2)
              ORDER BY o.id DESC LIMIT $3"
-        ))
+        )))
         .bind::<SqlUuid, _>(principal.household_id)
         .bind::<Nullable<SqlUuid>, _>(after)
         .bind::<BigInt, _>(limit + 1)

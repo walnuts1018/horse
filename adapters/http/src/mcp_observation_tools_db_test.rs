@@ -690,6 +690,116 @@ async fn exercise(pool: &PgPool) {
             .all(|entry| { entry["external_line_id"] != "wallet-0" })
     );
 
+    let boundaries = call(
+        "register_observations",
+        json!({
+            "household_id": household,
+            "source_kind": "bank",
+            "external_source": "wallet-test",
+            "rows": [
+                {"external_line_id": "dec-start", "transaction_kind": "PURCHASE_PAYMENT",
+                 "occurred_at": "2026-11-30T15:00:00Z", "amount_yen": 0},
+                {"external_line_id": "jan-start", "transaction_kind": "PURCHASE_PAYMENT",
+                 "occurred_at": "2026-12-31T15:00:00Z", "amount_yen": 1},
+                {"external_line_id": "unknown", "transaction_kind": "PURCHASE_PAYMENT"}
+            ]
+        }),
+    )
+    .await
+    .unwrap();
+    let source_key =
+        |observation: &Value| evidence_application::observation_node_batch_query::ObservationKey {
+            document_id: observation["document_id"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            source_reference: observation["source_reference"].as_str().unwrap().to_owned(),
+        };
+    let dated_only = async |from, to, undated_only| {
+        cross_context_postgres::unmatched_observations_query::unmatched_observations(
+            pool,
+            cross_context_postgres::unmatched_observations_query::UnmatchedObservationsQuery {
+                actor_id: member,
+                household_id: household,
+                from,
+                to,
+                source_kind: Some("bank"),
+                state: Some("UNMATCHED"),
+                undated_only,
+                after: None,
+                before: None,
+                first: Some(25),
+                last: None,
+            },
+        )
+        .await
+        .unwrap()
+    };
+    let december = dated_only(Some("2026-12"), Some("2026-12"), false).await;
+    assert_eq!(december.total_count, 3);
+    let start = source_key(&boundaries["observations"][0]);
+    let zero = december
+        .rows
+        .iter()
+        .find(|row| row.source_reference == start.source_reference)
+        .unwrap();
+    assert_eq!(zero.amount_yen, Some(0));
+    assert!(zero.occurred_at.is_some() && zero.occurred_on.is_none());
+    let date = source_key(wallet);
+    let date_only = december
+        .rows
+        .iter()
+        .find(|row| row.source_reference == date.source_reference)
+        .unwrap();
+    assert_eq!(date_only.occurred_on.unwrap().to_string(), "2026-12-07");
+    assert!(date_only.occurred_at.is_none());
+    let january = dated_only(Some("2027-01"), Some("2027-01"), false).await;
+    assert_eq!(january.total_count, 1);
+    assert_eq!(
+        january.rows[0].source_reference,
+        source_key(&boundaries["observations"][1]).source_reference
+    );
+    let unknown = source_key(&boundaries["observations"][2]);
+    let undated = dated_only(None, None, true).await;
+    assert_eq!(undated.total_count, 2);
+    let absent = undated
+        .rows
+        .iter()
+        .find(|row| row.source_reference == unknown.source_reference)
+        .unwrap();
+    assert!(absent.occurred_on.is_none() && absent.amount_yen.is_none());
+
+    use evidence_application::observation_node_batch_query::{
+        ObservationNodeBatchInput, ObservationNodeBatchQuery as _,
+    };
+    let requested = [date, start, unknown].into_iter().collect();
+    let nodes =
+        evidence_postgres::observation_node_batch_query::PostgresObservationNodeBatchQuery::new(
+            pool.clone(),
+        )
+        .query(ObservationNodeBatchInput {
+            household_ids: vec![household],
+            requested,
+        })
+        .await
+        .unwrap();
+    assert_eq!(nodes.len(), 3);
+    for expected in [date_only, zero, absent] {
+        let actual = nodes
+            .iter()
+            .find(|node| node.source_reference == expected.source_reference)
+            .unwrap();
+        assert_eq!(
+            (actual.occurred_at, actual.occurred_on, actual.amount_yen),
+            (
+                expected.occurred_at,
+                expected.occurred_on,
+                expected.amount_yen
+            )
+        );
+    }
+
     let mut conn = pool.get().await.unwrap();
     diesel::update(household_members::table)
         .filter(household_members::household_id.eq(household))
