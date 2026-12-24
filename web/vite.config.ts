@@ -17,7 +17,10 @@ export default defineConfig({
       apiOrigin
         ? {
             routeRules: {
-              "/graphql": proxy(`${apiOrigin}/graphql`),
+              // Nitroのプロキシは既定でAcceptを転送しないため、GraphQLのSSE購読に必要なヘッダーを明示する。
+              "/graphql": {
+                proxy: { ...proxy(`${apiOrigin}/graphql`).proxy, forwardHeaders: ["accept"] },
+              },
               "/events": proxy(`${apiOrigin}/events`),
               "/events/**": proxy(`${apiOrigin}/events/**`),
               "/auth/**": proxy(`${apiOrigin}/auth/**`),

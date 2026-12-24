@@ -95,5 +95,14 @@ function isSharedPurchaseDraft(value: unknown): value is PurchaseDraft {
 }
 
 export function encodeSharedPurchaseDraft(draft: PurchaseDraft) {
-  return JSON.stringify(draft);
+  // サーバーでJSONオブジェクトのキー順が変わっても、同じ内容を別の編集として扱わない。
+  return JSON.stringify(draft, (_key, value: unknown) =>
+    isRecord(value)
+      ? Object.fromEntries(
+          Object.entries(value).toSorted(([left], [right]) =>
+            left === right ? 0 : left < right ? -1 : 1,
+          ),
+        )
+      : value,
+  );
 }

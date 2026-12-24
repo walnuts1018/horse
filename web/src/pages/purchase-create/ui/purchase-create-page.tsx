@@ -58,13 +58,13 @@ type PurchaseCreatePageProps = {
   sharedDraftId?: string;
   onShareDraft?: (draft: PurchaseDraft) => Promise<void>;
   sharedSync?: {
-    status: "saved" | "saving" | "conflict" | "error";
+    syncing: boolean;
+    canResolveConflict: boolean;
     serverDraft?: PurchaseDraft;
-    error?: string;
+    failure?: { message: string; retryLabel: string; retry: () => void };
     recoveryError?: string;
     onUseServer: () => void;
     onKeepMine: () => void;
-    onRetry: () => void;
   };
 };
 
@@ -263,13 +263,15 @@ function PurchaseCreatePageContent({
     enabled: Boolean(storageReady && recording && allocationDate),
     retry: false,
   }).data;
+  // 表示用の既定値で復元結果が補完されても、利用者が編集していなければ共有下書きを更新しない。
   useEffect(() => {
-    if (storageReady) onDraftChange?.(draft);
-  }, [draft, onDraftChange, storageReady]);
+    if (storageReady && hasUnsavedChanges) onDraftChange?.(draft);
+  }, [draft, hasUnsavedChanges, onDraftChange, storageReady]);
   useEffect(() => {
+    if (sharedDraft) return;
     onUnsavedChanges(hasUnsavedChanges);
     return () => onUnsavedChanges(false);
-  }, [hasUnsavedChanges, onUnsavedChanges]);
+  }, [hasUnsavedChanges, onUnsavedChanges, sharedDraft]);
   useEffect(() => {
     let active = true;
     void readHouseholdPurchases(household.id, 80, true)
@@ -430,10 +432,10 @@ function PurchaseCreatePageContent({
           <h1>{sharedDraft ? "共有下書き" : "買い物を追加"}</h1>
         </div>
         <div className={styles.headingActions}>
-          {sharedSync?.status === "saving" && <output>同期中</output>}
+          {sharedSync?.syncing && <output>同期中</output>}
         </div>
       </div>
-      {sharedSync?.status === "conflict" && sharedSync.serverDraft && (
+      {sharedSync?.serverDraft && (
         <section className={`panel ${styles.sharedConflict}`} aria-live="polite">
           <h2>別の編集があります</h2>
           <p>
@@ -447,22 +449,32 @@ function PurchaseCreatePageContent({
             )}
           </p>
           <div>
-            <button type="button" className="button button-soft" onClick={sharedSync.onUseServer}>
+            <button
+              type="button"
+              className="button button-soft"
+              disabled={!sharedSync.canResolveConflict}
+              onClick={sharedSync.onUseServer}
+            >
               サーバー版を使う
             </button>
-            <button type="button" className="button button-primary" onClick={sharedSync.onKeepMine}>
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={!sharedSync.canResolveConflict}
+              onClick={sharedSync.onKeepMine}
+            >
               手元の内容を保存
             </button>
           </div>
         </section>
       )}
-      {sharedSync?.status === "error" && sharedSync.error && (
-        <section className={styles.sharedConflict} role="alert">
-          <InlineError message={sharedSync.error} />
-          <button type="button" className="text-button" onClick={sharedSync.onRetry}>
-            再試行
+      {sharedSync?.failure && (
+        <div className={styles.sharedConflict}>
+          <InlineError message={sharedSync.failure.message} />
+          <button type="button" className="text-button" onClick={sharedSync.failure.retry}>
+            {sharedSync.failure.retryLabel}
           </button>
-        </section>
+        </div>
       )}
       <div className={`purchase-meta-form ${styles.merchant}`}>
         <EditPurchaseMerchant

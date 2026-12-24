@@ -265,6 +265,7 @@ async fn validate_references<C: SharedDraftReferenceData>(
         DraftReferenceKind::Category,
         DraftReferenceKind::Pool,
         DraftReferenceKind::ProductVariant,
+        DraftReferenceKind::Member,
     ] {
         let ids = references
             .iter()
@@ -351,6 +352,7 @@ fn parse_payload(
             "selectedProductVariantId",
             "categoryId",
             "items",
+            "recording",
         ],
     )?;
     for field in [
@@ -404,6 +406,39 @@ fn parse_payload(
         }
     }
 
+    if let Some(recording) = object.get("recording") {
+        let recording =
+            recording
+                .as_object()
+                .ok_or(SharedPurchaseDraftPersistenceError::InvalidPayload(
+                    "recording must be an object",
+                ))?;
+        check_keys(
+            recording,
+            &["payer", "paymentIdentifier", "memberAllocations"],
+        )?;
+        optional_string(recording, "paymentIdentifier")?;
+        add_member_allocations(recording, &mut references)?;
+        if let Some(payer) = recording.get("payer") {
+            let payer =
+                payer
+                    .as_object()
+                    .ok_or(SharedPurchaseDraftPersistenceError::InvalidPayload(
+                        "payer must be an object",
+                    ))?;
+            check_keys(payer, &["kind", "memberId"])?;
+            match required_string(payer, "kind")? {
+                "MEMBER" => add_member_reference(payer, &mut references)?,
+                "SHARED" | "UNKNOWN" if !payer.contains_key("memberId") => {}
+                _ => {
+                    return Err(SharedPurchaseDraftPersistenceError::InvalidPayload(
+                        "invalid purchase draft payer",
+                    ));
+                }
+            }
+        }
+    }
+
     let items = object.get("items").and_then(Value::as_array).ok_or(
         SharedPurchaseDraftPersistenceError::InvalidPayload("items must be an array"),
     )?;
@@ -424,6 +459,7 @@ fn parse_payload(
                 "categoryId",
                 "productVariantId",
                 "allocations",
+                "memberAllocations",
             ],
         )?;
         for field in ["key", "name", "amount", "categoryId"] {
@@ -434,6 +470,7 @@ fn parse_payload(
         }
         add_reference(item, "categoryId", Category, &mut references)?;
         add_reference(item, "productVariantId", ProductVariant, &mut references)?;
+        add_member_allocations(item, &mut references)?;
         let allocations = item.get("allocations").and_then(Value::as_array).ok_or(
             SharedPurchaseDraftPersistenceError::InvalidPayload("allocations must be an array"),
         )?;
@@ -461,6 +498,59 @@ fn parse_payload(
         )
     })?;
     Ok((canonical, references))
+}
+
+fn add_member_allocations(
+    object: &serde_json::Map<String, Value>,
+    references: &mut Vec<DraftReference>,
+) -> Result<(), SharedPurchaseDraftPersistenceError> {
+    let Some(allocations) = object.get("memberAllocations") else {
+        return Ok(());
+    };
+    let allocations =
+        allocations
+            .as_array()
+            .ok_or(SharedPurchaseDraftPersistenceError::InvalidPayload(
+                "memberAllocations must be an array",
+            ))?;
+    for allocation in allocations {
+        let allocation =
+            allocation
+                .as_object()
+                .ok_or(SharedPurchaseDraftPersistenceError::InvalidPayload(
+                    "member allocation must be an object",
+                ))?;
+        check_keys(allocation, &["memberId", "weight"])?;
+        if !allocation
+            .get("weight")
+            .and_then(Value::as_i64)
+            .is_some_and(|weight| (0..=i64::from(i32::MAX)).contains(&weight))
+        {
+            return Err(SharedPurchaseDraftPersistenceError::InvalidPayload(
+                "member allocation weight must be a non-negative integer",
+            ));
+        }
+        add_member_reference(allocation, references)?;
+    }
+    Ok(())
+}
+
+fn add_member_reference(
+    object: &serde_json::Map<String, Value>,
+    references: &mut Vec<DraftReference>,
+) -> Result<(), SharedPurchaseDraftPersistenceError> {
+    let member_id = required_string(object, "memberId")?;
+    let id = Uuid::parse_str(member_id)
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or(SharedPurchaseDraftPersistenceError::InvalidPayload(
+            "invalid purchase draft member",
+        ))?;
+    references.push(DraftReference {
+        kind: DraftReferenceKind::Member,
+        id: id.to_string(),
+    });
+    Ok(())
 }
 
 fn check_keys(
@@ -529,6 +619,7 @@ fn reference_error(kind: DraftReferenceKind) -> &'static str {
         DraftReferenceKind::Account => "account reference does not belong to household",
         DraftReferenceKind::Category => "category reference does not belong to household",
         DraftReferenceKind::Pool => "pool reference does not belong to household",
+        DraftReferenceKind::Member => "member reference does not belong to household",
         DraftReferenceKind::ProductVariant => {
             "product variant reference does not belong to household"
         }

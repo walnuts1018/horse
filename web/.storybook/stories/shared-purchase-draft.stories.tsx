@@ -90,21 +90,19 @@ function setupDraft(state: State) {
     window.addEventListener("story:draft-notification", requestNotification, { once: true });
   }
   const resetApi = mockStoryApi({
-    graphqlEvents:
-      state === "notification"
-        ? () =>
-            new ReadableStream({
-              start(controller) {
-                notify = (revision) => {
-                  const payload = JSON.stringify({
-                    data: { sharedPurchaseDraftChanges: { cursor: String(revision) } },
-                  });
-                  controller.enqueue(new TextEncoder().encode(`event: next\ndata: ${payload}\n\n`));
-                };
-                deliverNotification();
-              },
-            })
-        : undefined,
+    graphqlEvents: () =>
+      new ReadableStream({
+        start(controller) {
+          if (state !== "notification") return;
+          notify = (revision) => {
+            const payload = JSON.stringify({
+              data: { sharedPurchaseDraftChanges: { cursor: String(revision) } },
+            });
+            controller.enqueue(new TextEncoder().encode(`event: next\ndata: ${payload}\n\n`));
+          };
+          deliverNotification();
+        },
+      }),
     graphql: {
       SharedPurchaseDraftQuery: () => {
         if (finishFirstSave) {

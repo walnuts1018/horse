@@ -637,6 +637,17 @@ impl SharedDraftReferenceData for SharedDraftReferences {
     ) -> Result<Vec<Uuid>, DieselError> {
         use bookkeeping_domain::purchase_commands::DraftReferenceKind;
         match kind {
+            DraftReferenceKind::Member => {
+                household_postgres::household_access::member_ids_for_household(
+                    conn,
+                    household_id,
+                    ids,
+                    true,
+                    false,
+                )
+                .await
+                .map(|members| members.into_iter().collect())
+            }
             DraftReferenceKind::Account => {
                 public::accounts::table
                     .filter(public::accounts::household_id.eq(household_id))

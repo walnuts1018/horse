@@ -136,7 +136,11 @@ export function createRelayEnvironment(): Environment {
                   undefined,
                   response.status,
                 );
-              if (!response.body) throw new ApiError("GraphQL subscription stream is unavailable");
+              const contentType = response.headers.get("content-type")?.split(";")[0]?.trim();
+              if (contentType?.toLowerCase() !== "text/event-stream" || !response.body) {
+                void response.body?.cancel().catch(() => undefined);
+                throw new ApiError("GraphQL subscription did not return an event stream");
+              }
 
               const reader = response.body.getReader();
               const decoder = new TextDecoder();

@@ -6,6 +6,7 @@ pub enum DraftReferenceKind {
     Category,
     Pool,
     ProductVariant,
+    Member,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

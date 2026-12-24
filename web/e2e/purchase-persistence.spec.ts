@@ -1082,3 +1082,202 @@ test("帳簿の品目数は全ページの一致件数を示し、負担は品�
   await expect(search).toHaveValue("豆腐");
   await expect(summary).toHaveText("102品目");
 });
+
+for (const operation of ["SharedPurchaseDraftQuery", "SharedPurchaseDraftChangesSubscription"]) {
+  const failsOnSubscribe = operation === "SharedPurchaseDraftChangesSubscription";
+  const failure = failsOnSubscribe ? "更新通知" : "最新版の取得";
+  test(`共有下書きの${failure}に失敗したら、書き込まずに同期を再開する`, async ({
+    page,
+    browser,
+    request,
+    baseURL,
+  }) => {
+    const householdId = await createAuthenticatedHousehold(
+      page,
+      request,
+      baseURL!,
+      `E2E共有下書き ${failure}`,
+      true,
+    );
+    const { household } = await graphql(
+      request,
+      "query DraftOwner($id: ID!) { household(id: $id) { members { id role } } }",
+      z.object({
+        household: z.object({
+          members: z.array(z.object({ id: z.string(), role: z.string() })),
+        }),
+      }),
+      { id: householdId },
+    );
+    const owner = household.members.find(({ role }) => role === "OWNER")!;
+    const payload = {
+      merchant: "青果店",
+      occurredAt: "2026-12-18T18:30",
+      itemName: "",
+      itemAmount: "",
+      categoryId: "",
+      ...(failsOnSubscribe
+        ? {}
+        : {
+            recording: {
+              payer: { kind: "MEMBER", memberId: owner.id },
+              memberAllocations: [{ memberId: owner.id, weight: 1 }],
+            },
+          }),
+      items: failsOnSubscribe
+        ? []
+        : [
+            {
+              key: "draft-item",
+              name: "りんご",
+              amount: "480",
+              categoryId: "",
+              allocations: [],
+              memberAllocations: [{ memberId: owner.id, weight: 1 }],
+            },
+          ],
+    };
+    const { createSharedPurchaseDraft } = await graphql(
+      request,
+      `
+        mutation SeedSharedPurchaseDraft($input: CreateSharedPurchaseDraftInput!) {
+          createSharedPurchaseDraft(input: $input) {
+            ... on CreateSharedPurchaseDraftSuccess {
+              result {
+                id
+              }
+            }
+          }
+        }
+      `,
+      z.object({ createSharedPurchaseDraft: z.object({ result: z.object({ id: z.string() }) }) }),
+      {
+        input: {
+          householdId,
+          payload: JSON.stringify(payload),
+        },
+      },
+    );
+    if (!failsOnSubscribe) {
+      await graphql(
+        request,
+        `
+          mutation InvalidSharedDraftMember($input: UpdateSharedPurchaseDraftInput!) {
+            updateSharedPurchaseDraft(input: $input) {
+              ... on SharedPurchaseDraftUserError {
+                code
+              }
+            }
+          }
+        `,
+        z.object({ updateSharedPurchaseDraft: z.object({ code: z.literal("BAD_INPUT") }) }),
+        {
+          input: {
+            id: createSharedPurchaseDraft.result.id,
+            expectedRevision: 1,
+            payload: JSON.stringify({
+              ...payload,
+              recording: { payer: { kind: "MEMBER", memberId: crypto.randomUUID() } },
+            }),
+          },
+        },
+      );
+    }
+    const path = `/households/${householdId}/drafts/${createSharedPurchaseDraft.result.id}`;
+    await page.goto(path);
+    const merchantA = page.getByRole("combobox", { name: "店名" });
+    await expect(merchantA).toHaveValue("青果店", { timeout: 15_000 });
+
+    const partner = await browser.newContext({
+      viewport: { width: 390, height: 820 },
+      serviceWorkers: "block",
+    });
+    try {
+      await partner.addCookies([
+        {
+          name: "horse_session",
+          value: "horse-e2e-partner-session-token",
+          url: baseURL!,
+          httpOnly: true,
+          sameSite: "Lax",
+        },
+      ]);
+      const other = await partner.newPage();
+      const partnerWrites: string[] = [];
+      other.on("request", (outgoing) => {
+        if (!outgoing.url().endsWith("/graphql")) return;
+        const query = String(outgoing.postDataJSON()?.query ?? "");
+        if (query.startsWith("mutation UpdateSharedPurchaseDraftMutation"))
+          partnerWrites.push(query);
+      });
+      await other.addInitScript(
+        (fault) => {
+          let failing = fault.failsOnSubscribe;
+          window.addEventListener("test-fail-draft-read", () => {
+            failing = true;
+          });
+          window.addEventListener("test-restore-draft-network", () => {
+            failing = false;
+          });
+          const realFetch = window.fetch.bind(window);
+          window.fetch = async (input, init) => {
+            if (
+              failing &&
+              typeof init?.body === "string" &&
+              init.body.includes(`${fault.operation}(`)
+            ) {
+              return fault.failsOnSubscribe
+                ? Response.json({
+                    errors: [{ message: "Subscriptions are not supported on this transport." }],
+                  })
+                : new Response(null, { status: 503 });
+            }
+            return realFetch(input, init);
+          };
+        },
+        { operation, failsOnSubscribe },
+      );
+      await other.goto(new URL(path, baseURL).href);
+      const merchantB = other.getByRole("combobox", { name: "店名" });
+      await expect(merchantB).toHaveValue("青果店", { timeout: 15_000 });
+      const retry = other.getByRole("button", { name: /再試行|同期を再開/ });
+      if (failsOnSubscribe) await expect(retry).toBeVisible();
+      else await other.evaluate(() => window.dispatchEvent(new Event("test-fail-draft-read")));
+
+      const save = async (name: string) => {
+        const saveResponse = page.waitForResponse((response) => {
+          if (!response.url().endsWith("/graphql")) return false;
+          const post = response.request().postDataJSON();
+          return (
+            String(post?.query ?? "").startsWith("mutation UpdateSharedPurchaseDraftMutation") &&
+            typeof post?.variables?.payload === "string" &&
+            JSON.parse(post.variables.payload).merchant === name
+          );
+        });
+        await merchantA.fill(name);
+        const result = graphqlEnvelopeSchema.parse(await (await saveResponse).json());
+        expect(result.errors).toBeUndefined();
+        expect(result.data).toMatchObject({
+          updateSharedPurchaseDraft: { __typename: "UpdateSharedPurchaseDraftSuccess" },
+        });
+      };
+      await save("青果店 東口");
+      await expect(retry).toBeVisible({ timeout: 12_000 });
+      await expect(merchantB).toHaveValue("青果店");
+      await other.evaluate(() => window.dispatchEvent(new Event("test-restore-draft-network")));
+      await retry.click();
+      await expect(merchantB).toHaveValue("青果店 東口");
+      await expect(retry).toBeHidden();
+      await save("青果店 西口");
+      await expect(merchantB).toHaveValue("青果店 西口", { timeout: 12_000 });
+      if (!failsOnSubscribe) {
+        await expect(other.getByRole("combobox", { name: "支払い元" })).toHaveValue(
+          `member:${owner.id}`,
+        );
+      }
+      expect(partnerWrites).toEqual([]);
+    } finally {
+      await partner.close();
+    }
+  });
+}
