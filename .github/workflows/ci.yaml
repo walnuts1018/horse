@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18.7@sha256:3eab16bcc9f03c3cda15c4195d98f241677556ca95ade20ead13fabb1c089ac9
+        image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
         env:
           POSTGRES_USER: horse_test
           POSTGRES_PASSWORD: horse_test_ci_only
@@ -47,7 +47,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install tools
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
 
       - name: Lint GitHub Actions
         run: mise run lint:actions
@@ -111,7 +111,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18.7@sha256:3eab16bcc9f03c3cda15c4195d98f241677556ca95ade20ead13fabb1c089ac9
+        image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
         env:
           POSTGRES_USER: horse_test
           POSTGRES_PASSWORD: horse_test_ci_only
@@ -135,7 +135,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install tools
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
 
       - name: Restore shared Rust dependency build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -267,7 +267,7 @@ jobs:
           printf '%s\n' "$IMAGE_DIGEST" > "$RUNNER_TEMP/oci/digest"
 
       - name: Upload OCI archive
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: horse-image-${{ matrix.id }}
           path: ${{ runner.temp }}/oci/
@@ -291,7 +291,7 @@ jobs:
     steps:
       - parallel:
           - name: Download built OCI archives
-            uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+            uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
             with:
               pattern: horse-image-*
               path: ${{ runner.temp }}/images
